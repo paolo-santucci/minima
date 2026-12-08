@@ -4,7 +4,9 @@ import type { BookMetadata, Highlight } from './model';
 import { downloadNote } from './export';
 import { mergeNote, noteFilename } from './obsidian-note';
 
-export const nativeExportAvailable = () => isTauri();
+export async function nativeExportAvailable(): Promise<boolean> {
+  return isTauri() && await invoke<boolean>('supports_obsidian_file_export');
+}
 
 export async function exportSnapshot(book: BookMetadata, highlights: Highlight[], existing: string | null = null, filename?: string) {
   const result = await mergeNote(book, highlights, existing);

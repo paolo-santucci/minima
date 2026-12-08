@@ -47,6 +47,11 @@ describe('managed Obsidian note', () => {
     const content = (await created()).replace(/\n/g,'\r\n')+'Outside\n';
     expect(await mergeNote(book,[h],content)).toEqual({kind:'unchanged',content});
   });
+  it('bounds Unicode filenames by UTF-8 bytes', () => {
+    const name = noteFilename({...book,title:'文'.repeat(120)});
+    expect(new TextEncoder().encode(name).length).toBeLessThan(255);
+    expect(name.endsWith('_'+book.id+'.md')).toBe(true);
+  });
   it('prevents identity collisions for different editions', () => {
     expect(noteFilename(book)).not.toBe(noteFilename({...book,id:'b'.repeat(64)}));
     expect(noteFilename(book)).toMatch(/\.md$/);

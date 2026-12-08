@@ -22,7 +22,7 @@
   let exportMessage = $state('');
   let exportBusy = $state(false);
   let noteInput = $state<HTMLInputElement>();
-  const nativeExport = nativeExportAvailable();
+  let nativeExport = $state(false);
   let controls = $state(false);
   let panel = $state<'toc'|'highlights'|'typography'|null>(null);
   let toc = $state<TocItem[]>([]);
@@ -45,6 +45,7 @@
   }
   onMount(() => {
     typography = loadTypography();
+    nativeExportAvailable().then(value => { if (!destroyed) nativeExport = value; }).catch(fail);
     listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
     document.addEventListener('visibilitychange', resetPace);
     window.addEventListener('blur', resetPace);
@@ -119,7 +120,7 @@
     finally { busy = false; }
   }
   async function closeBook() {
-    if (busy) return;
+    if (busy || exportBusy) return;
     ++locationVersion; resetPace(); engine?.dispose(); engine = undefined;
     await pending;
     current = null; reading = null; selection = null; panel = null; controls = false; activeAnnotation = null;
@@ -138,7 +139,7 @@
       if (mode === 'native') exportMessage = await exportToFile(book, highlights);
       else {
         if (file && file.size > 8 * 1024 * 1024) throw new Error('Markdown note exceeds 8 MiB');
-        await exportSnapshot(book, highlights, file ? await file.text() : null, file?.name);
+        await exportSnapshot(book, highlights, file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer()) : null, file?.name);
         exportMessage = file ? 'Updated copy downloaded. Replace the original only after checking it.' : 'Markdown download requested.';
       }
     } catch (e) { fail(e); }
@@ -191,7 +192,7 @@
       <div class="publication" bind:this={host}></div>
       <button class="status" onclick={toggle} aria-label="Toggle reading controls">{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
       {#if controls}
-        <header class="reader-top"><button onclick={closeBook} disabled={busy}>Library</button><span>{current.title}</span><button onclick={toggle}>Hide</button></header>
+        <header class="reader-top"><button onclick={closeBook} disabled={busy || exportBusy}>Library</button><span>{current.title}</span><button onclick={toggle}>Hide</button></header>
         <nav class="reader-tools" aria-label="Reading controls">
           <button onclick={() => nav(-1)}>Previous</button><button onclick={() => nav(1)}>Next</button>
           <button onclick={() => panel = panel === 'toc' ? null : 'toc'}>Contents</button>

@@ -2,7 +2,7 @@
 mod reading_store;
 mod library_store;
 mod obsidian_file;
-use obsidian_file::{ExportSession, choose_obsidian_note, write_obsidian_note};
+use obsidian_file::{ExportSession, choose_obsidian_note, write_obsidian_note, supports_obsidian_file_export};
 use library_store::{LibraryStore, list_library, read_publication, import_publication};
 use reading_store::{ReadingStore, read_reading_state, write_reading_state, migrate_reading_state};
 use std::sync::Mutex;
@@ -22,7 +22,7 @@ pub fn run() {
             app.manage(Mutex::new(LibraryStore::open(&db)?));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_reading_state, write_reading_state, migrate_reading_state, list_library, read_publication, import_publication, choose_obsidian_note, write_obsidian_note])
+        .invoke_handler(tauri::generate_handler![read_reading_state, write_reading_state, migrate_reading_state, list_library, read_publication, import_publication, choose_obsidian_note, write_obsidian_note, supports_obsidian_file_export])
         .run(tauri::generate_context!())
         .expect("error running Minima");
 }

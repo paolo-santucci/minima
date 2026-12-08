@@ -18,7 +18,7 @@ Native reading state now uses Rust/SQLite through typed commands; lazy migration
 
 Typography is configurable through temporary controls (serif/sans, size, spacing, margins) with device-local persistence. Added chapter-boundary and typography domain tests. The new increments must pass CI before v0.2 is closed.
 
-Obsidian v0.3 started: deterministic fingerprinted filenames, checksum-protected managed section, idempotent replacement, preserved manual content outside the region, conflict refusal for edited/legacy/wrong-book notes. Browser exports an updated copy; desktop selects a file through native dialog and uses guarded atomic replacement (external concurrent write race remains). No direct mobile vault integration. Tests added; see [Obsidian](docs/obsidian.md).
+Obsidian v0.3 started: deterministic fingerprinted filenames, checksum-protected managed section, idempotent replacement, preserved manual content outside the region, conflict refusal for edited/legacy/wrong-book notes. Browser exports an updated copy; desktop selects a file through native dialog and uses guarded atomic replacement (external concurrent write race remains). No direct mobile vault integration; desktop control is capability-gated. Invalid UTF-8 updates are refused and portable filenames are bounded by UTF-8 bytes. Tests added; see [Obsidian](docs/obsidian.md).
 
 ## Work remaining
 

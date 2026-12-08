@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 use serde::Serialize;
+#[cfg(desktop)]
 use std::sync::Mutex;
 use tauri::{AppHandle, State};
 
@@ -103,6 +104,9 @@ mod desktop {
         }
     }
 }
+
+#[tauri::command]
+pub fn supports_obsidian_file_export() -> bool { cfg!(desktop) }
 
 #[tauri::command]
 pub async fn choose_obsidian_note(app: AppHandle, filename: String, session: State<'_, ExportSession>) -> Result<Option<NoteSelection>, String> {

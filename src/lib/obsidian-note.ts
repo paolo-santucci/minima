@@ -16,7 +16,14 @@ async function checksum(text: string): Promise<string> {
 }
 export function noteFilename(book: BookMetadata): string {
   if (!/^[a-f0-9]{64}$/.test(book.id)) throw new Error('Invalid book identity');
-  return exportFilename(book.title, book.author).slice(0, -3).slice(0, 60) + '_' + book.id + '.md';
+  const encoder = new TextEncoder();
+  const raw = exportFilename(book.title, book.author).slice(0, -3);
+  let title = '';
+  for (const character of raw) {
+    if (encoder.encode(title + character).length > 120) break;
+    title += character;
+  }
+  return (title || 'book') + '_' + book.id + '.md';
 }
 async function managedBlock(book: BookMetadata, highlights: Highlight[]): Promise<string> {
   if (!/^[a-f0-9]{64}$/.test(book.id)) throw new Error('Invalid book identity');

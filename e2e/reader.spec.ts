@@ -77,6 +77,9 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   if (!updatedPath) throw new Error('Missing updated Markdown');
   expect(await readFile(updatedPath,'utf8')).toBe(note+'\nMy manual notes\n');
   await page.getByRole('button',{name:'Dismiss',exact:true}).click();
+  await page.locator('input[accept=".md,text/markdown"]').setInputFiles({name:download.suggestedFilename(),mimeType:'text/markdown',buffer:Buffer.from(note.replace('> Reading is the quiet beginning.','> My edited quote'))});
+  await expect(page.getByRole('alert')).toContainText('managed highlights were edited');
+  await page.getByRole('button',{name:'Dismiss',exact:true}).click();
   await page.getByRole('button',{name:'Contents',exact:true}).click();
   await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
   await publicationFrame(page, 'Another quiet page.');

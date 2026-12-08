@@ -16,7 +16,8 @@
   "dependencies": {
     "svelte": "^5.0.0",
     "@zip.js/zip.js": "2.8.22",
-    "fflate": "0.8.4"
+    "fflate": "0.8.4",
+    "@tauri-apps/api": "^2.0.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",

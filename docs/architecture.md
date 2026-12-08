@@ -2,7 +2,7 @@
 
 Target baseline: Tauri 2, Svelte 5, TypeScript, Rust, SQLite, foliate-js.
 
-The PoC uses a Foliate engine adapter and IndexedDB to validate rendering, CFI, offline persistence and Markdown snapshots before migration to SQLite. See [PoC](poc.md).
+The PoC uses a Foliate engine adapter and IndexedDB. Reading Core now routes native reading state (CFI, annotations, notes and pace) through a typed Rust/SQLite repository, lazily importing old IndexedDB records without overwriting existing SQLite data. Browser preview still uses IndexedDB; EPUB bytes and library metadata remain there until the next migration increment. See [PoC](poc.md) and [Reading Core](reading-core.md).
 
 ## Boundaries
 

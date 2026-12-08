@@ -7,4 +7,4 @@
 5. MVP: Linux, Android and iOS validation and packaging.
 6. Readium LCP, then Adobe DRM if feasible.
 
-Current status: EPUB PoC passed browser and Linux CI; Reading Core started with adaptive pace. Mobile and cloud validation remain open. See [PoC](poc.md).
+Current status: EPUB PoC passed browser and Linux CI; Reading Core started with adaptive pace and native SQLite reading state; native library storage and semantic chapter boundaries remain. Mobile and cloud validation remain open. See [PoC](poc.md).

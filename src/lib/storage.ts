@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookRecord, ReadingState } from './model';
-import { emptyState } from './model';
+import { ReadingStateService } from './state-repository';
+import { nativeStateRepository } from './native-state';
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -38,8 +39,12 @@ async function write(store: string, value: BookRecord | ReadingState): Promise<v
 }
 export const listBooks = () => read<BookRecord[]>('books');
 export const saveBook = (book: BookRecord) => write('books', book);
-export const saveState = (state: ReadingState) => write('states', state);
-export const getState = async (id: string) => await read<ReadingState | undefined>('states', id) ?? emptyState(id);
+const states = new ReadingStateService({
+  get: id => read<ReadingState | undefined>('states', id),
+  save: state => write('states', state),
+}, nativeStateRepository());
+export const saveState = (state: ReadingState) => states.save(state);
+export const getState = (id: string) => states.get(id);
 export async function fingerprint(file: Blob): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
   return Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');

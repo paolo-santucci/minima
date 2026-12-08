@@ -2,17 +2,33 @@
 
 > Nothing but the book.
 
-Minima is a distraction-free, local-first eBook reader for Linux, Android and iOS, designed to keep reading and personal knowledge connected.
+Distraction-free, local-first eBook reader for Linux, Android and iOS.
 
-## Product goals
+## Scope
 
-- A reading view with only the text and estimated time remaining in the chapter.
-- Persistent highlights and personal annotations, exportable as one Markdown note per book for Obsidian.
-- Offline reading and optional library, progress and annotation synchronization through Dropbox or WebDAV.
-- DRM-free EPUB 2/3 first; Readium LCP and Adobe DRM are post-MVP feasibility tracks.
+- Minimal reading view: text and estimated time remaining in the chapter.
+- Persistent highlights and one Markdown note per book for Obsidian.
+- Offline reading and library synchronization via Dropbox or WebDAV.
+- DRM-free EPUB first; Readium LCP and Adobe DRM after MVP, subject to feasibility.
 
 ## Status
 
-Project initialization. The reader, sync and DRM integrations are not implemented yet.
+Initial scaffold only. The sample UI is not a functional EPUB reader yet.
 
-The proposed stack is Tauri 2, Svelte 5, TypeScript, Rust, SQLite and foliate-js. Open-source dependencies are preferred. Licensing is pending a decision on compatibility with future DRM SDKs; no distribution license is granted yet.
+See [requirements](docs/requirements.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [development](docs/development.md).
+
+## Development
+
+```sh
+npm install
+npm run check
+npm test
+npm run dev
+npm run tauri -- dev
+```
+
+Native development requires Rust and the Tauri platform prerequisites.
+
+## License
+
+The existing [GNU GPL v3](LICENSE) remains in force. MPL-2.0 is a proposed alternative; a license change requires the copyright holder's decision and a review of third-party code and DRM SDK terms.

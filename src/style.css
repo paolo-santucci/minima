@@ -1,0 +1,7 @@
+:root { font-family: Georgia, serif; color: #292923; background: #f5f2e9; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.reader { min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; padding: 1.5rem; }
+article { width: min(100%, 38rem); margin: 0 auto; font-size: clamp(1.15rem, 3vw, 1.45rem); line-height: 1.8; }
+footer { text-align: center; font: 0.75rem system-ui, sans-serif; color: #69675e; }
+@media (prefers-color-scheme: dark) { :root { background: #20211f; color: #e7e4da; } footer { color: #aaa99f; } }

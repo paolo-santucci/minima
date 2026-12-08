@@ -48,6 +48,16 @@ export function sanitizeMarkup(source: string, type: string): string {
         el.removeAttributeNode(attr);
     }
   }
+  // A publication document must not inherit the privileges of the application shell.
+  if (type !== 'image/svg+xml') {
+    const ns = doc.documentElement.namespaceURI;
+    const head = doc.getElementsByTagNameNS(ns, 'head')[0];
+    if (!head) throw new Error('Publication document has no head');
+    const meta = doc.createElementNS(ns, 'meta');
+    meta.setAttribute('http-equiv', 'Content-Security-Policy');
+    meta.setAttribute('content', "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src blob: data:; font-src blob: data:; media-src blob: data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+    head.insertBefore(meta, head.firstChild);
+  }
   return type === 'text/html' ? doc.documentElement.outerHTML : new XMLSerializer().serializeToString(doc);
 }
 export async function openPublication(file: File) {

@@ -7,7 +7,7 @@ const fixture = () => Buffer.from(zipSync({
   'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
   'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-fixture</dc:identifier><dc:title>Minima Fixture</dc:title><dc:language>en</dc:language><dc:creator>Test Author</dc:creator><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>'),
   'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li><li><a href="two.xhtml">Chapter 2</a></li></ol></nav></body></html>'),
-  'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p><script>window.parent.document.body.dataset.compromised="yes"</script></body></html>'),
+  'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p><img src="https://minima-test.invalid/tracker.png" onerror="window.parent.document.body.dataset.compromised=\'yes\'"/><script>window.parent.document.body.dataset.compromised="yes"</script></body></html>'),
   'two.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two</title></head><body><h1>Chapter 2</h1><p>Another quiet page.</p></body></html>'),
 }));
 async function publicationFrame(page: Page, text: string): Promise<Frame> {
@@ -31,6 +31,11 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   page.on('pageerror', e => console.error('PAGE ERROR:', e.message));
   page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log('BROWSER:', m.text()); });
   page.on('requestfailed', r => console.log('REQUEST FAILED:', r.url(), r.failure()?.errorText));
+  const remoteRequests: string[] = [];
+  await page.route('https://minima-test.invalid/**', route => {
+    remoteRequests.push(route.request().url());
+    return route.abort();
+  });
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles({ name:'fixture.epub', mimeType:'application/epub+zip', buffer:fixture() });
   const status = page.getByRole('button',{name:'Toggle reading controls'});
@@ -43,6 +48,9 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   const frame = await publicationFrame(page, 'Reading is the quiet beginning.');
   const paragraph = frame.getByText('Reading is the quiet beginning.');
   await expect(paragraph).toBeVisible();
+  expect(await frame.locator('script').count()).toBe(0);
+  expect(await frame.locator('[onerror]').count()).toBe(0);
+  expect(remoteRequests).toEqual([]);
   await paragraph.evaluate(el => {
     const doc = el.ownerDocument; const range = doc.createRange(); range.selectNodeContents(el);
     const selection = doc.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
@@ -70,4 +78,8 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   await page.reload();
   await page.getByRole('button',{name:/Minima Fixture/}).click();
   await publicationFrame(page, 'Another quiet page.');
+  await status.click();
+  await page.getByRole('button',{name:'Highlights',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();
+  expect(remoteRequests).toEqual([]);
 });

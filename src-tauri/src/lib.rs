@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 mod reading_store;
 mod library_store;
+mod obsidian_file;
+use obsidian_file::{ExportSession, choose_obsidian_note, write_obsidian_note};
 use library_store::{LibraryStore, list_library, read_publication, import_publication};
 use reading_store::{ReadingStore, read_reading_state, write_reading_state, migrate_reading_state};
 use std::sync::Mutex;
@@ -8,7 +10,10 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    builder.manage(ExportSession::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -17,7 +22,7 @@ pub fn run() {
             app.manage(Mutex::new(LibraryStore::open(&db)?));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_reading_state, write_reading_state, migrate_reading_state, list_library, read_publication, import_publication])
+        .invoke_handler(tauri::generate_handler![read_reading_state, write_reading_state, migrate_reading_state, list_library, read_publication, import_publication, choose_obsidian_note, write_obsidian_note])
         .run(tauri::generate_context!())
         .expect("error running Minima");
 }

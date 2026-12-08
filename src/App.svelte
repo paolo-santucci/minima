@@ -9,7 +9,7 @@
   import { ReadingPace } from './lib/reading-pace';
   import { ChapterIndex } from './lib/chapter-index';
   import { DEFAULT_TYPOGRAPHY, loadTypography, saveTypography, normalizeTypography, type Typography } from './lib/typography';
-  import { downloadMarkdown } from './lib/export';
+  import { exportSnapshot, exportToFile, nativeExportAvailable } from './lib/obsidian-export';
 
   let books = $state<BookMetadata[]>([]);
   let current = $state<BookMetadata | null>(null);
@@ -19,6 +19,10 @@
   let engine: ReaderEngine | undefined;
   let busy = $state(false);
   let error = $state('');
+  let exportMessage = $state('');
+  let exportBusy = $state(false);
+  let noteInput = $state<HTMLInputElement>();
+  const nativeExport = nativeExportAvailable();
   let controls = $state(false);
   let panel = $state<'toc'|'highlights'|'typography'|null>(null);
   let toc = $state<TocItem[]>([]);
@@ -125,6 +129,27 @@
     typography = normalizeTypography({...typography, ...change});
     try { saveTypography($state.snapshot(typography)); engine?.setAppearance(dark, $state.snapshot(typography)); } catch (e) { fail(e); }
   }
+  async function exportNote(mode: 'snapshot' | 'native' | 'merge', file?: File) {
+    if (!current || !reading || exportBusy) return;
+    exportBusy = true; exportMessage = ''; error = '';
+    const book = $state.snapshot(current);
+    const highlights = $state.snapshot(reading).highlights;
+    try {
+      if (mode === 'native') exportMessage = await exportToFile(book, highlights);
+      else {
+        if (file && file.size > 8 * 1024 * 1024) throw new Error('Markdown note exceeds 8 MiB');
+        await exportSnapshot(book, highlights, file ? await file.text() : null, file?.name);
+        exportMessage = file ? 'Updated copy downloaded. Replace the original only after checking it.' : 'Markdown download requested.';
+      }
+    } catch (e) { fail(e); }
+    finally { exportBusy = false; }
+  }
+  function updateExisting(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) void exportNote('merge', file);
+  }
   function highlight() {
     if (!reading || !selection) return;
     if (reading.highlights.some(h => h.cfi === selection?.cfi)) { selection.clear(); selection = null; return; }
@@ -173,7 +198,10 @@
           <button onclick={() => panel = panel === 'highlights' ? null : 'highlights'}>Highlights</button>
           <button onclick={() => panel = panel === 'typography' ? null : 'typography'}>Typography</button>
           <button onclick={() => { resetPace(); dark = !dark; engine?.setAppearance(dark, $state.snapshot(typography)); }}>Theme</button>
-          <button onclick={() => { if (current && reading) downloadMarkdown(current, reading.highlights).catch(fail); }}>Export Markdown</button>
+          <button onclick={() => exportNote('snapshot')} disabled={exportBusy}>Export Markdown</button>
+          <button onclick={() => noteInput?.click()} disabled={exportBusy}>Update Markdown copy</button>
+          {#if nativeExport}<button onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>{/if}
+          <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
         </nav>
       {/if}
       {#if selection}
@@ -208,6 +236,7 @@
       {/if}
     </section>
   {/if}
+  {#if exportMessage}<div class="notice" role="status">{exportMessage}<button onclick={() => exportMessage = ''}>Dismiss</button></div>{/if}
   {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
   {#if error}<div class="notice error" role="alert">{error}<button onclick={() => error = ''}>Dismiss</button></div>{/if}
 </main>

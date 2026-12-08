@@ -1,0 +1,13 @@
+# Obsidian integration (v0.3 in development)
+
+Minima creates one Markdown note per publication fingerprint. Export filenames include the full SHA-256 identity to avoid collisions between editions; choose the same file on subsequent desktop exports. YAML metadata and the heading are created once. Highlight order follows the reading position, and each highlight has its own stable marker.
+
+## Updating
+
+- Export Markdown downloads a new managed note.
+- Update Markdown copy reads an existing .md selected by the user and downloads an updated copy. It never writes the original; inspect the result before replacing it.
+- Save to vault opens the native desktop save dialog. Select the Markdown file in the Obsidian vault (the same file for future exports). A new file is created if absent. Existing notes are read, merged, checked for changes and replaced via a temporary file. The command accepts no arbitrary path from JavaScript; the dialog grants a one-use selection. Direct mobile vault writing is not implemented.
+
+Keep personal text, links, tags and custom frontmatter outside the minima-begin/minima-end section. The checksum detects edits inside the managed region and refuses the update; move manual edits outside it before retrying. Unknown/legacy notes and mismatched publication identities are refused. Legacy snapshots can be kept and their personal text copied outside the new managed section; no automatic destructive conversion. A removed highlight disappears only from an unchanged managed region. Existing note paths are not remembered.
+
+The desktop file replacement detects changes between selection and the final check. It cannot provide an atomic compare-and-swap against an external writer during the tiny check/rename window; avoid simultaneous edits. No Obsidian plugin, account, network or URI handler is required. Native runtime and mobile export require device tests. Browser/Rust/domain tests are included, not yet validated at time of writing.

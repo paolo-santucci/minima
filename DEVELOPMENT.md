@@ -18,6 +18,8 @@ Native reading state now uses Rust/SQLite through typed commands; lazy migration
 
 Typography is configurable through temporary controls (serif/sans, size, spacing, margins) with device-local persistence. Added chapter-boundary and typography domain tests. The new increments must pass CI before v0.2 is closed.
 
+Obsidian v0.3 started: deterministic fingerprinted filenames, checksum-protected managed section, idempotent replacement, preserved manual content outside the region, conflict refusal for edited/legacy/wrong-book notes. Browser exports an updated copy; desktop selects a file through native dialog and uses guarded atomic replacement (external concurrent write race remains). No direct mobile vault integration. Tests added; see [Obsidian](docs/obsidian.md).
+
 ## Work remaining
 
-Native IPC and migration validation; semantic chapter/typography verification on real books; safe Markdown merge and native export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).
+Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

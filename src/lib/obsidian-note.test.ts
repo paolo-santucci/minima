@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { describe, expect, it } from 'vitest';
+import { mergeNote, noteFilename } from './obsidian-note';
+import type { BookMetadata, Highlight } from './model';
+const book: BookMetadata = { id:'a'.repeat(64), title:'Book', author:'Author', filename:'book.epub' };
+const h: Highlight = { id:'one', cfi:'epubcfi(/6/2)', section:0, chapter:'Chapter 1', offset:1, text:'Original quote', note:'My note', createdAt:'2026-01-01' };
+async function created(highlights = [h]) {
+  const result = await mergeNote(book, highlights, null);
+  if (result.kind === 'conflict') throw new Error(result.reason);
+  return result.content;
+}
+describe('managed Obsidian note', () => {
+  it('creates a deterministic note and repeats without changes', async () => {
+    const content = await created();
+    expect(content).toContain('> Original quote');
+    expect(content).toContain('My note');
+    expect(await mergeNote(book,[h],content)).toEqual({kind:'unchanged',content});
+  });
+  it('preserves arbitrary manual content and frontmatter outside the block', async () => {
+    const original = (await created()).replace('type: book','type: book\ntags: [reading]').replace('# Book\n','# My title\nPersonal introduction\n');
+    const existing = original + '\n## My thoughts\n[[Other book]]\n';
+    const result = await mergeNote(book,[{...h,note:'Updated from Minima'}, {...h,id:'two',offset:2,text:'Second quote'}],existing);
+    expect(result.kind).toBe('updated');
+    if (result.kind === 'conflict') throw new Error(result.reason);
+    expect(result.content).toContain('tags: [reading]');
+    expect(result.content).toContain('Personal introduction');
+    expect(result.content.endsWith('\n## My thoughts\n[[Other book]]\n')).toBe(true);
+    expect(result.content.match(/<!-- minima:one -->/g)).toHaveLength(1);
+    expect(result.content).toContain('Updated from Minima');
+    expect(result.content).toContain('Second quote');
+  });
+  it('removes deleted highlights only from an unmodified managed section', async () => {
+    const existing = (await created()) + '\nMy own note\n';
+    const result = await mergeNote(book,[],existing);
+    expect(result.kind).toBe('updated');
+    if (result.kind === 'conflict') throw new Error(result.reason);
+    expect(result.content).not.toContain('Original quote');
+    expect(result.content).toContain('My own note');
+    expect(await mergeNote(book,[],result.content)).toEqual({kind:'unchanged',content:result.content});
+  });
+  it('refuses manual managed edits, legacy snapshots, wrong books and duplicate markers', async () => {
+    const content = await created();
+    for (const note of [content.replace('Original quote','Edited quote'), '# Legacy note', content+content, content.replace(book.id+':','b'.repeat(64)+':')])
+      expect((await mergeNote(book,[h],note)).kind).toBe('conflict');
+  });
+  it('preserves CRLF files and different line endings outside the block', async () => {
+    const content = (await created()).replace(/\n/g,'\r\n')+'Outside\n';
+    expect(await mergeNote(book,[h],content)).toEqual({kind:'unchanged',content});
+  });
+  it('prevents identity collisions for different editions', () => {
+    expect(noteFilename(book)).not.toBe(noteFilename({...book,id:'b'.repeat(64)}));
+    expect(noteFilename(book)).toMatch(/\.md$/);
+  });
+});

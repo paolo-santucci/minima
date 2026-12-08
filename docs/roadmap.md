@@ -8,3 +8,5 @@
 6. Readium LCP, then Adobe DRM if feasible.
 
 Current status: EPUB PoC passed browser and Linux CI; Reading Core started with adaptive pace and native SQLite library and reading state; semantic chapter boundaries and typography are implemented, pending CI and real-device validation. Mobile and cloud validation remain open. See [PoC](poc.md).
+
+Obsidian integration started: managed Markdown export, conservative conflict detection, browser update copy and desktop file dialog; see [Obsidian](obsidian.md). CI and native runtime validation pending.

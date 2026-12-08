@@ -61,3 +61,24 @@ describe('sync engine', () => {
     expect(remote.compareAndSwap).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('publication preparation', () => {
+  it('does not publish the journal when preparing immutable bytes fails', async () => {
+    const remote = new Remote();
+    const local = new MemoryJournalRepository(journal(1));
+    const write = vi.spyOn(remote,'compareAndSwap');
+    const publications = {beforePublish:vi.fn(async () => { throw new Error('Publication missing'); })};
+    await expect(new SyncEngine(local,remote,4,publications).synchronize()).rejects.toThrow('Publication missing');
+    expect(write).not.toHaveBeenCalled();
+    expect(await local.load()).toEqual(journal(1));
+  });
+  it('prepares publications before conditional journal publication', async () => {
+    const remote = new Remote();
+    const local = new MemoryJournalRepository(journal(1));
+    const write = vi.spyOn(remote,'compareAndSwap');
+    const publications = {beforePublish:vi.fn(async () => { expect(write).not.toHaveBeenCalled(); })};
+    await new SyncEngine(local,remote,4,publications).synchronize();
+    expect(publications.beforePublish).toHaveBeenCalledWith(emptyJournal(),journal(1));
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+});

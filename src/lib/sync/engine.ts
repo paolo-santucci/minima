@@ -12,10 +12,13 @@ export interface JournalRepository {
   /** Atomically union with local operations, never replace the local journal. */
   merge(incoming: Journal): Promise<Journal>;
 }
+export interface PublicationPreparation {
+  beforePublish(remote: Journal, merged: Journal): Promise<void>;
+}
 export interface SyncResult { attempts: number; uploaded: boolean; operationCount: number }
 
 export class SyncEngine {
-  constructor(private local: JournalRepository, private remote: JournalProvider, private maxAttempts = 4) {}
+  constructor(private local: JournalRepository, private remote: JournalProvider, private maxAttempts = 4, private publications?: PublicationPreparation) {}
 
   async synchronize(): Promise<SyncResult> {
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
@@ -28,6 +31,8 @@ export class SyncEngine {
         return { attempts: attempt, uploaded: false, operationCount: merged.operations.length };
       if (!snapshot && merged.operations.length === 0)
         return { attempts: attempt, uploaded: false, operationCount: 0 };
+      // Production orchestration must provide publication preparation before enabling sync.
+      await this.publications?.beforePublish(remote,merged);
       if (await this.remote.compareAndSwap(snapshot?.revision ?? null, content))
         return { attempts: attempt, uploaded: true, operationCount: merged.operations.length };
     }

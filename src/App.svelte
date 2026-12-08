@@ -4,7 +4,9 @@
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
   import { fingerprint, getState, listBooks, saveBook, saveState } from './lib/storage';
   import { emptyState, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
-  import { sectionMinutes } from './lib/chapter-time';
+  import { sectionPosition } from './lib/chapter-time';
+  import { remainingMinutes } from './lib/reading-time';
+  import { ReadingPace } from './lib/reading-pace';
   import { downloadMarkdown } from './lib/export';
 
   let books = $state<BookRecord[]>([]);
@@ -24,6 +26,8 @@
   let activeAnnotation = $state<string|null>(null);
   let pending = Promise.resolve();
   let destroyed = false;
+  let pace = new ReadingPace();
+  const resetPace = () => pace.reset();
 
   function fail(e: unknown) { console.error('Minima:', e); error = e instanceof Error ? e.message : String(e); }
   function persist() {
@@ -33,9 +37,11 @@
   }
   onMount(() => {
     listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
-    return () => { destroyed = true; engine?.dispose(); };
+    document.addEventListener('visibilitychange', resetPace);
+    window.addEventListener('blur', resetPace);
+    return () => { destroyed = true; engine?.dispose(); document.removeEventListener('visibilitychange', resetPace); window.removeEventListener('blur', resetPace); };
   });
-  function toggle() { controls = !controls; if (!controls) panel = null; }
+  function toggle() { resetPace(); controls = !controls; if (!controls) panel = null; }
   function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
     return items.flatMap(item => [{ item, depth }, ...flatten(item.subitems ?? [], depth + 1)]);
   }
@@ -64,6 +70,7 @@
     engine?.dispose(); engine = undefined;
     current = book;
     reading = await getState(book.id);
+    pace = new ReadingPace(reading.wordsPerMinute);
     selection = null; controls = false; panel = null; minutes = null;
     await tick();
     const publication = await openPublication(new File([book.data], book.filename, { type: 'application/epub+zip' }));
@@ -73,13 +80,21 @@
       relocate: location => {
         if (!reading || reading.id !== book.id) return;
         reading.cfi = location.cfi;
-        try { minutes = sectionMinutes(location, reading.wordsPerMinute); } catch { minutes = null; }
+        try {
+          const position = sectionPosition(location);
+          if (!position) { pace.reset(); minutes = null; }
+          else {
+            reading.wordsPerMinute = pace.observe({ section: position.section, word: position.word, at: performance.now() },
+              Boolean(location.forwardPageTurn) && !controls && !selection && !document.hidden);
+            minutes = remainingMinutes(position.remaining, reading.wordsPerMinute);
+          }
+        } catch { pace.reset(); minutes = null; }
         persist();
       },
-      select: value => { selection = value; },
+      select: value => { selection = value; if (value) resetPace(); },
       toggle,
       error: fail,
-      annotation: cfi => { activeAnnotation = cfi; controls = true; panel = 'highlights'; },
+      annotation: cfi => { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; },
     });
     await engine.start(reading.cfi);
     engine.setTheme(dark);
@@ -92,7 +107,7 @@
   }
   async function closeBook() {
     if (busy) return;
-    engine?.dispose(); engine = undefined;
+    resetPace(); engine?.dispose(); engine = undefined;
     await pending;
     current = null; reading = null; selection = null; panel = null; controls = false; activeAnnotation = null;
   }
@@ -142,7 +157,7 @@
           <button onclick={() => nav(-1)}>Previous</button><button onclick={() => nav(1)}>Next</button>
           <button onclick={() => panel = panel === 'toc' ? null : 'toc'}>Contents</button>
           <button onclick={() => panel = panel === 'highlights' ? null : 'highlights'}>Highlights</button>
-          <button onclick={() => { dark = !dark; engine?.setTheme(dark); }}>Theme</button>
+          <button onclick={() => { resetPace(); dark = !dark; engine?.setTheme(dark); }}>Theme</button>
           <button onclick={() => { if (current && reading) downloadMarkdown(current, reading.highlights).catch(fail); }}>Export Markdown</button>
         </nav>
       {/if}

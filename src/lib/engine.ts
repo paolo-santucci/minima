@@ -7,6 +7,7 @@ import { Overlayer } from '@foliate/overlayer.js';
 
 export interface Publication {
   metadata?: { title?: unknown; author?: unknown };
+  dir?: string;
   toc?: TocItem[];
   sections: { createDocument?: () => Promise<Document> }[];
   transformTarget?: EventTarget;
@@ -89,6 +90,8 @@ export class ReaderEngine {
   private view: View;
   private location: Location | undefined;
   private disposed = false;
+  private forwardPageTurn = false;
+  private navigating = false;
   private annotations: Highlight[];
   private documents = new Map<number, Document>();
   private abort = new AbortController();
@@ -98,7 +101,8 @@ export class ReaderEngine {
     this.view.style.cssText = 'display:block;width:100%;height:100%';
     this.host.replaceChildren(this.view);
     this.on('relocate', event => {
-      this.location = event.detail as Location;
+      this.location = { ...event.detail as Location, forwardPageTurn: this.forwardPageTurn };
+      this.forwardPageTurn = false;
       events.relocate(this.location);
     });
     this.on('external-link', event => event.preventDefault());
@@ -161,8 +165,24 @@ export class ReaderEngine {
       else this.events.toggle();
     }, options);
   }
-  navigate(direction: number) { return direction < 0 ? this.view.goLeft() : this.view.goRight(); }
-  goTo(target: string) { return this.view.goTo(target); }
+  async navigate(direction: number) {
+    if (this.navigating || this.disposed) return;
+    this.navigating = true;
+    this.forwardPageTurn = this.book.dir === 'rtl' ? direction < 0 : direction > 0;
+    try {
+      await (direction < 0 ? this.view.goLeft() : this.view.goRight());
+    } finally {
+      this.forwardPageTurn = false;
+      this.navigating = false;
+    }
+  }
+  async goTo(target: string) {
+    if (this.navigating || this.disposed) return;
+    this.navigating = true;
+    this.forwardPageTurn = false;
+    try { return await this.view.goTo(target); }
+    finally { this.navigating = false; }
+  }
   private draw(h: Highlight) {
     this.view.addAnnotation({ value: h.cfi, color: '#e5c76a' }).catch(this.events.error);
   }

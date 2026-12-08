@@ -13,7 +13,7 @@ Distraction-free, local-first eBook reader for Linux, Android and iOS.
 
 ## Status
 
-EPUB proof of concept implemented; validation pending. See [PoC](docs/poc.md), [requirements](docs/requirements.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [development](docs/development.md).
+EPUB proof of concept passed browser and Linux CI; Reading Core is in development. See [PoC](docs/poc.md), [requirements](docs/requirements.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [development](docs/development.md).
 
 ## Development
 

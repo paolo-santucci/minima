@@ -25,6 +25,7 @@ export interface ReadingState {
 export const emptyState = (id: string): ReadingState => ({ id, cfi: null, highlights: [], wordsPerMinute: 225 });
 export interface TocItem { label: string; href: string; subitems?: TocItem[] }
 export interface Location {
+  forwardPageTurn?: boolean;
   cfi: string;
   section?: { current: number; total: number };
   tocItem?: TocItem;

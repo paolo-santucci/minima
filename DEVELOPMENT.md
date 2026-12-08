@@ -1,0 +1,19 @@
+# Minima development memory
+
+## Product and decisions
+
+- Linux, Android, iOS; text and remaining chapter time only while reading.
+- Local-first; EPUB without DRM for MVP; Dropbox and WebDAV; one Markdown file per book for Obsidian.
+- Readium LCP and Adobe DRM after MVP, subject to contracts and technical feasibility.
+- MPL-2.0; Tauri 2, Svelte 5, TypeScript, Rust, foliate-js (pinned), SQLite target.
+- TDD, Clean Code, SOLID, SLAP. Keep pure domain logic independent of UI and persistence; add tests for changes. Never mark unexecuted tests as passed.
+
+## Status (2026-12-08)
+
+PoC baseline `c835026` passed [CI](https://github.com/paolo-santucci/minima/actions/runs/48100994685) (audit, frontend checks/build, Chromium + WebKit E2E, Linux native job). No mobile device or live provider validation. Publication isolation is defense in depth, not a security audit. Use trusted books.
+
+Reading Core: adaptive reading pace per book, with bounded samples from deliberate page turns in the same spine section; no background, long pauses, jumps or reverse samples. The estimate persists with reading state. Time still refers to a spine section, not necessarily a semantic chapter. Swipe-based learning is not yet implemented. Tests added; current CI must be checked.
+
+## Work remaining
+
+SQLite native persistence/migration; chapter boundaries and typography; safe Markdown merge and native export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

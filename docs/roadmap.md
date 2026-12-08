@@ -1,10 +1,10 @@
 # Roadmap
 
-1. Spikes: EPUB rendering, selection/CFI and security isolation (implemented, validation pending); Dropbox OAuth; WebDAV concurrency; Obsidian export on each OS; DRM licensing feasibility.
+1. Spikes: EPUB rendering, selection/CFI and security isolation (browser and Linux CI passed); Dropbox OAuth; WebDAV concurrency; Obsidian export on each OS; DRM licensing feasibility.
 2. Reading core: SQLite, library and adaptive semantic chapter reading time.
 3. Highlights and safe Markdown/Obsidian merge/export.
 4. Offline sync, conflicts, selective downloads.
 5. MVP: Linux, Android and iOS validation and packaging.
 6. Readium LCP, then Adobe DRM if feasible.
 
-Current status: EPUB PoC implemented, browser and native checks pending. See [PoC](poc.md).
+Current status: EPUB PoC passed browser and Linux CI; Reading Core started with adaptive pace. Mobile and cloud validation remain open. See [PoC](poc.md).

@@ -3,6 +3,8 @@ mod reading_store;
 mod library_store;
 mod obsidian_file;
 mod sync_store;
+mod sync_http;
+use sync_http::{SyncHttp, sync_http_request};
 use sync_store::{SyncStore, read_sync_snapshot, commit_sync_snapshot};
 use obsidian_file::{ExportSession, choose_obsidian_note, write_obsidian_note, supports_obsidian_file_export};
 use library_store::{LibraryStore, list_library, read_publication, import_publication};
@@ -23,9 +25,10 @@ pub fn run() {
             app.manage(Mutex::new(ReadingStore::open(&db)?));
             app.manage(Mutex::new(LibraryStore::open(&db)?));
             app.manage(Mutex::new(SyncStore::open(&db)?));
+            app.manage(SyncHttp::new()?);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_reading_state, write_reading_state, migrate_reading_state, list_library, read_publication, import_publication, choose_obsidian_note, write_obsidian_note, supports_obsidian_file_export, read_sync_snapshot, commit_sync_snapshot])
+        .invoke_handler(tauri::generate_handler![read_reading_state, write_reading_state, migrate_reading_state, list_library, read_publication, import_publication, choose_obsidian_note, write_obsidian_note, supports_obsidian_file_export, read_sync_snapshot, commit_sync_snapshot, sync_http_request])
         .run(tauri::generate_context!())
         .expect("error running Minima");
 }

@@ -13,22 +13,18 @@ Distraction-free, local-first eBook reader for Linux, Android and iOS.
 
 ## Status
 
-Initial scaffold only. The sample UI is not a functional EPUB reader yet.
-
-See [requirements](docs/requirements.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [development](docs/development.md).
+EPUB proof of concept implemented; validation pending. See [PoC](docs/poc.md), [requirements](docs/requirements.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [development](docs/development.md).
 
 ## Development
 
-```sh
-npm install
-npm run check
-npm test
-npm run dev
-npm run tauri -- dev
-```
+    npm install
+    npm run check
+    npm test
+    npm run dev
+    npm run tauri -- dev
 
-Native development requires Rust and the Tauri platform prerequisites.
+Native development requires Rust and the Tauri platform prerequisites. Git is required for the pinned Foliate engine. Use trusted EPUBs during the PoC.
 
 ## License
 
-Minima is licensed under the [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`). Third-party dependencies retain their respective licenses. Future DRM integrations are subject to separate compatibility and distribution reviews.
+Minima is licensed under the [Mozilla Public License 2.0](LICENSE) (MPL-2.0). Third-party dependencies retain their respective licenses. Future DRM integrations are subject to separate compatibility and distribution reviews.

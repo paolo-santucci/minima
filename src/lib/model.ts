@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+export interface BookRecord {
+  id: string;
+  title: string;
+  author: string;
+  filename: string;
+  data: Blob;
+}
+export interface Highlight {
+  id: string;
+  cfi: string;
+  section: number;
+  chapter: string;
+  offset: number;
+  text: string;
+  note: string;
+  createdAt: string;
+}
+export interface ReadingState {
+  id: string;
+  cfi: string | null;
+  highlights: Highlight[];
+  wordsPerMinute: number;
+}
+export const emptyState = (id: string): ReadingState => ({ id, cfi: null, highlights: [], wordsPerMinute: 225 });
+export interface TocItem { label: string; href: string; subitems?: TocItem[] }
+export interface Location {
+  cfi: string;
+  section?: { current: number; total: number };
+  tocItem?: TocItem;
+  range?: Range;
+  time?: { section: number; total: number };
+}

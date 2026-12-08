@@ -1,17 +1,174 @@
-<!--
-This Source Code Form is subject to the terms of the Mozilla Public
-License, v. 2.0. If a copy of the MPL was not distributed with this
-file, You can obtain one at https://mozilla.org/MPL/2.0/.
--->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
-  import { remainingMinutes } from './lib/reading-time';
-  const minutes = remainingMinutes(1800);
+  import { onMount, tick } from 'svelte';
+  import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
+  import { fingerprint, getState, listBooks, saveBook, saveState } from './lib/storage';
+  import { emptyState, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
+  import { sectionMinutes } from './lib/chapter-time';
+  import { downloadMarkdown } from './lib/export';
+
+  let books = $state<BookRecord[]>([]);
+  let current = $state<BookRecord | null>(null);
+  let reading = $state<ReadingState | null>(null);
+  let host: HTMLElement;
+  let input: HTMLInputElement;
+  let engine: ReaderEngine | undefined;
+  let busy = $state(false);
+  let error = $state('');
+  let controls = $state(false);
+  let panel = $state<'toc'|'highlights'|null>(null);
+  let toc = $state<TocItem[]>([]);
+  let selection = $state<Selection|null>(null);
+  let minutes = $state<number|null>(null);
+  let dark = $state(false);
+  let activeAnnotation = $state<string|null>(null);
+  let pending = Promise.resolve();
+  let destroyed = false;
+
+  function fail(e: unknown) { error = e instanceof Error ? e.message : String(e); }
+  function persist() {
+    if (!reading) return;
+    const snapshot = $state.snapshot(reading) as ReadingState;
+    pending = pending.catch(() => {}).then(() => saveState(snapshot)).catch(fail);
+  }
+  onMount(() => {
+    listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
+    return () => { destroyed = true; engine?.dispose(); };
+  });
+  function toggle() { controls = !controls; if (!controls) panel = null; }
+  function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
+    return items.flatMap(item => [{ item, depth }, ...flatten(item.subitems ?? [], depth + 1)]);
+  }
+  async function importFile(event: Event) {
+    const file = (event.currentTarget as HTMLInputElement).files?.[0];
+    input.value = '';
+    if (!file || busy) return;
+    busy = true; error = '';
+    try {
+      const publication = await openPublication(file);
+      let record: BookRecord;
+      try {
+        const id = await fingerprint(file);
+        record = { id, title: metadataText(publication.metadata?.title) || file.name.replace(/\.epub$/i, ''),
+          author: metadataText(publication.metadata?.author), filename: file.name, data: file };
+        await saveBook(record);
+      } finally { publication.destroy?.(); }
+      books = await listBooks();
+      await showBook(record);
+    } catch (e) { fail(e); }
+    finally { busy = false; }
+  }
+  async function showBook(book: BookRecord) {
+    error = '';
+    await pending;
+    engine?.dispose(); engine = undefined;
+    current = book;
+    reading = await getState(book.id);
+    selection = null; controls = false; panel = null; minutes = null;
+    await tick();
+    const publication = await openPublication(new File([book.data], book.filename, { type: 'application/epub+zip' }));
+    toc = publication.toc ?? [];
+    engine = new ReaderEngine(host, publication, $state.snapshot(reading).highlights, {
+      relocate: location => {
+        if (!reading || reading.id !== book.id) return;
+        reading.cfi = location.cfi;
+        try { minutes = sectionMinutes(location, reading.wordsPerMinute); } catch { minutes = null; }
+        persist();
+      },
+      select: value => { selection = value; },
+      toggle,
+      error: fail,
+      annotation: cfi => { activeAnnotation = cfi; controls = true; panel = 'highlights'; },
+    });
+    await engine.start(reading.cfi);
+    engine.setTheme(dark);
+  }
+  async function openExisting(book: BookRecord) {
+    if (busy) return;
+    busy = true;
+    try { await showBook(book); } catch (e) { fail(e); }
+    finally { busy = false; }
+  }
+  async function closeBook() {
+    if (busy) return;
+    engine?.dispose(); engine = undefined;
+    await pending;
+    current = null; reading = null; selection = null; panel = null; controls = false; activeAnnotation = null;
+  }
+  function highlight() {
+    if (!reading || !selection) return;
+    if (reading.highlights.some(h => h.cfi === selection?.cfi)) { selection.clear(); selection = null; return; }
+    const selected = selection;
+    const item: Highlight = { id: crypto.randomUUID(), cfi: selected.cfi, text: selected.text, section: selected.section,
+      chapter: selected.chapter, offset: selected.offset, note: '', createdAt: new Date().toISOString() };
+    reading.highlights.push(item);
+    engine?.add(item);
+    selected.clear(); selection = null; persist();
+  }
+  async function deleteHighlight(item: Highlight) {
+    if (!reading) return;
+    try { await engine?.remove(item); } catch (e) { fail(e); }
+    reading.highlights = reading.highlights.filter(h => h.id !== item.id);
+    persist();
+  }
+  function nav(direction: number) { engine?.navigate(direction).catch(fail); }
+  function go(target: string) { engine?.goTo(target).then(() => { panel = null; controls = false; }).catch(fail); }
+  function key(event: KeyboardEvent) {
+    if (!current || (event.target as HTMLElement)?.matches('input, textarea, select, button')) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); nav(event.key === 'ArrowLeft' ? -1 : 1); }
+    else if (event.key === 'Escape') toggle();
+  }
 </script>
-<main class="reader" aria-label="Minima design preview">
-  <article>
-    <p>A book opens a small space in the day. Here, the noise of the world gives way to words, and words give way to thought.</p>
-    <p>What stays with us is not always the entire story, but a sentence, a question, a fragment we carry into another day.</p>
-    <p>This is a design preview of Minima, not an imported book.</p>
-  </article>
-  <footer>{minutes} min left in chapter</footer>
+
+<svelte:window onkeydown={key} />
+<main class:dark>
+  {#if !current}
+    <section class="library">
+      <header><h1>minima</h1><button onclick={() => input.click()} disabled={busy}>Import EPUB</button></header>
+      <input type="file" accept=".epub,application/epub+zip" bind:this={input} onchange={importFile} hidden />
+      {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
+      {#each books as book (book.id)}
+        <button class="book" onclick={() => openExisting(book)} disabled={busy}><strong>{book.title}</strong><span>{book.author}</span></button>
+      {/each}
+    </section>
+  {:else}
+    <section class="reader" aria-label="Reader">
+      <div class="publication" bind:this={host}></div>
+      <button class="status" onclick={toggle} aria-label="Toggle reading controls">{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
+      {#if controls}
+        <header class="reader-top"><button onclick={closeBook} disabled={busy}>Library</button><span>{current.title}</span><button onclick={toggle}>Hide</button></header>
+        <nav class="reader-tools" aria-label="Reading controls">
+          <button onclick={() => nav(-1)}>Previous</button><button onclick={() => nav(1)}>Next</button>
+          <button onclick={() => panel = panel === 'toc' ? null : 'toc'}>Contents</button>
+          <button onclick={() => panel = panel === 'highlights' ? null : 'highlights'}>Highlights</button>
+          <button onclick={() => { dark = !dark; engine?.setTheme(dark); }}>Theme</button>
+          <button onclick={() => { if (current && reading) downloadMarkdown(current, reading.highlights).catch(fail); }}>Export Markdown</button>
+        </nav>
+      {/if}
+      {#if selection}
+        <div class="selection"><button onpointerdown={e => e.preventDefault()} onclick={highlight}>Highlight selection</button></div>
+      {/if}
+      {#if panel}
+        <aside class="panel" aria-label={panel === 'toc' ? 'Contents' : 'Highlights'}>
+          <header><h2>{panel === 'toc' ? 'Contents' : 'Highlights'}</h2><button onclick={() => panel = null}>Close</button></header>
+          {#if panel === 'toc'}
+            {#each flatten(toc) as {item, depth}}
+              <button class="toc" style:padding-left={depth * 16 + 8 + 'px'} onclick={() => go(item.href)}>{item.label}</button>
+            {:else}<p>No table of contents.</p>{/each}
+          {:else if reading}
+            {#each reading.highlights as item (item.id)}
+              <section class:active={activeAnnotation === item.cfi} class="highlight">
+                <button class="quote" onclick={() => go(item.cfi)}>{item.text}</button>
+                <small>{item.chapter}</small>
+                <textarea aria-label="Personal note" placeholder="Personal note" bind:value={item.note} oninput={persist}></textarea>
+                <button onclick={() => deleteHighlight(item)}>Delete</button>
+              </section>
+            {:else}<p>No highlights yet.</p>{/each}
+          {/if}
+        </aside>
+      {/if}
+    </section>
+  {/if}
+  {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
+  {#if error}<div class="notice error" role="alert">{error}<button onclick={() => error = ''}>Dismiss</button></div>{/if}
 </main>

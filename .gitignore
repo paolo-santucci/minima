@@ -8,3 +8,6 @@ src-tauri/target/
 src-tauri/gen/
 .DS_Store
 .idea/
+vendor/
+playwright-report/
+test-results/

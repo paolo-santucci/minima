@@ -1,12 +1,14 @@
 # Architecture
 
-Proposed baseline: Tauri 2, Svelte 5, TypeScript, Rust, SQLite, foliate-js. All runtime integrations remain to be implemented.
+Target baseline: Tauri 2, Svelte 5, TypeScript, Rust, SQLite, foliate-js.
+
+The PoC uses a Foliate engine adapter and IndexedDB to validate rendering, CFI, offline persistence and Markdown snapshots before migration to SQLite. See [PoC](poc.md).
 
 ## Boundaries
 
 PublicationProvider (import and access), ReadingEngine (rendering and navigation), PublicationLocator (versioned position and text context), AnnotationRepository, RightsManager (fail closed for unsupported protection), StorageProvider (conditional remote writes and delta listing), SyncEngine, ExportEngine.
 
-Use SQLite only locally. Sync immutable publication bytes, versioned JSON records and tombstones; never copy live databases. Use SHA-256 for deduplication, stable IDs for annotations, per-device progress and conditional writes. Keep credentials in OS secure storage. Dropbox uses OAuth PKCE and app folder; WebDAV uses ETags and conditional requests. Do not silently overwrite conflicts. Persist offline operations and retry safely.
+Use SQLite only locally in the target application. Sync immutable publication bytes, versioned JSON records and tombstones; never copy live databases. Use SHA-256 for deduplication, stable IDs for annotations, per-device progress and conditional writes. Keep credentials in OS secure storage. Dropbox uses OAuth PKCE and app folder; WebDAV uses ETags and conditional requests. Do not silently overwrite conflicts. Persist offline operations and retry safely.
 
 Use EPUB CFI where supported, but keep locators engine-neutral. Markdown exports must retain user content and stable highlight IDs.
 

@@ -1,7 +1,7 @@
 # Development
 
-Proposed reference: Fedora with Node.js 22+, npm and stable Rust. Install Tauri 2 platform prerequisites using https://v2.tauri.app/start/prerequisites/ before building the native shell.
+Reference environment: Fedora with Git, Node.js 22+, npm and stable Rust. Install Tauri 2 platform prerequisites using https://v2.tauri.app/start/prerequisites/ before building the native shell.
 
-Run npm install, npm run check, npm test, npm run build. Start browser preview with npm run dev; desktop with npm run tauri -- dev.
+Run npm install (fetches the pinned Foliate engine), npm run check, npm test, npm run build. Start browser with npm run dev; desktop with npm run tauri -- dev. Run npx playwright install --with-deps chromium webkit and npx playwright test for browser tests.
 
-Mobile initialization requires Android SDK/NDK or macOS with Xcode respectively. Not initialized or validated yet. Dependency lockfiles must be generated and committed after successful installation. CI starts with frontend checks; native build matrix follows the spikes.
+Mobile initialization requires Android SDK/NDK or macOS with Xcode respectively. Not initialized or validated yet. Dependency lockfiles must be generated and committed after successful installation. CI includes browser and Linux compile checks.

@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { test, expect } from '@playwright/test';
+import { zipSync, strToU8 } from 'fflate';
+const fixture = () => Buffer.from(zipSync({
+  mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+  'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+  'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-fixture</dc:identifier><dc:title>Minima Fixture</dc:title><dc:language>en</dc:language><dc:creator>Test Author</dc:creator><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>'),
+  'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li><li><a href="two.xhtml">Chapter 2</a></li></ol></nav></body></html>'),
+  'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p><script>window.parent.document.body.dataset.compromised="yes"</script></body></html>'),
+  'two.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two</title></head><body><h1>Chapter 2</h1><p>Another quiet page.</p></body></html>'),
+}));
+test('import, highlight, export, navigate and restore', async ({page}) => {
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles({ name:'fixture.epub', mimeType:'application/epub+zip', buffer:fixture() });
+  const status = page.getByRole('button',{name:'Toggle reading controls'});
+  await expect(status).toContainText('min left in chapter');
+  await expect(page.locator('body')).not.toHaveAttribute('data-compromised','yes');
+  const frame = page.frameLocator('foliate-view iframe').first();
+  const paragraph = frame.getByText('Reading is the quiet beginning.');
+  await expect(paragraph).toBeVisible();
+  await paragraph.evaluate(el => {
+    const doc = el.ownerDocument; const range = doc.createRange(); range.selectNodeContents(el);
+    const selection = doc.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+    doc.dispatchEvent(new Event('selectionchange'));
+  });
+  await page.getByRole('button',{name:'Highlight selection'}).click();
+  await status.click();
+  await page.getByRole('button',{name:'Highlights',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export Markdown'}).click();
+  expect((await downloadPromise).suggestedFilename()).toBe('Minima Fixture - Test Author.md');
+  await page.getByRole('button',{name:'Contents',exact:true}).click();
+  await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
+  await expect(frame.getByText('Another quiet page.')).toBeVisible();
+  await status.click();
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  await page.reload();
+  await page.getByRole('button',{name:/Minima Fixture/}).click();
+  await expect(frame.getByText('Another quiet page.')).toBeVisible();
+});

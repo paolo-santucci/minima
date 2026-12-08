@@ -1,0 +1,133 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import type { BookMetadata, ReadingState } from '../model';
+import type { JournalRepository } from './engine';
+import { decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
+
+export interface PendingSnapshot {
+  sequence: number;
+  kind: 'book' | 'state';
+  bookId: string;
+  payload: string;
+  capturedAt: string;
+}
+export interface StorageSnapshot {
+  revision: number;
+  document: string | null;
+  pending: PendingSnapshot | null;
+}
+export interface SyncStorage {
+  read(includePending: boolean): Promise<StorageSnapshot>;
+  commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
+}
+interface Document {
+  version: 1;
+  deviceId: string;
+  journal: Journal;
+  observed: Record<string,string>;
+}
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const fingerprint = /^[a-f0-9]{64}$/;
+function encode(doc: Document): string {
+  return JSON.stringify({...doc,journal: JSON.parse(encodeJournal(doc.journal))});
+}
+function decode(raw: string | null, createId: () => string): Document {
+  if (raw === null) return {version:1,deviceId:createId(),journal:emptyJournal(),observed:{}};
+  const doc = JSON.parse(raw) as Document;
+  if (doc.version !== 1 || typeof doc.deviceId !== 'string' || !uuid.test(doc.deviceId) ||
+      !doc.observed || typeof doc.observed !== 'object' || Array.isArray(doc.observed)) throw new Error('Invalid local sync document');
+  doc.journal = decodeJournal(JSON.stringify(doc.journal));
+  const ops = new Map(doc.journal.operations.map(op => [op.id,op]));
+  for (const [key,id] of Object.entries(doc.observed)) {
+    const op = ops.get(id);
+    if (!op || entityKey(op) !== key) throw new Error('Invalid local observed version');
+  }
+  return doc;
+}
+
+function equalPayload(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const x = a as Record<string,unknown>, y = b as Record<string,unknown>;
+  return Object.keys(x).length === Object.keys(y).length && Object.keys(x).every(key => x[key] === y[key]);
+}
+
+function changesFor(pending: PendingSnapshot, doc: Document): Change[] {
+  const { bookId } = pending;
+  if (!fingerprint.test(bookId)) throw new Error('Invalid pending book identity');
+  if (pending.kind === 'book') {
+    const book = JSON.parse(pending.payload) as BookMetadata;
+    if (book.id !== bookId) throw new Error('Pending book identity mismatch');
+    return [{kind:'book',bookId,value:{title:book.title,author:book.author,filename:book.filename}}];
+  }
+  if (pending.kind !== 'state') throw new Error('Unknown pending snapshot kind');
+  const state = JSON.parse(pending.payload) as ReadingState;
+  if (state.id !== bookId || !Array.isArray(state.highlights)) throw new Error('Pending state identity mismatch');
+  const ids = new Set(state.highlights.map(h => h.id));
+  if (ids.size !== state.highlights.length) throw new Error('Duplicate local highlight');
+  const changes: Change[] = state.highlights.map(h => ({kind:'highlight',bookId,highlightId:h.id,value:h}));
+  const prefix = bookId + '/highlight/';
+  for (const key of Object.keys(doc.observed)) {
+    if (key.startsWith(prefix) && !ids.has(key.slice(prefix.length))) {
+      changes.push({kind:'highlight',bookId,highlightId:key.slice(prefix.length),value:null});
+    }
+  }
+  if (state.cfi !== null || doc.observed[bookId+'/progress/'+doc.deviceId]) {
+    changes.push({kind:'progress',bookId,deviceId:doc.deviceId,value:{
+      cfi:state.cfi,wordsPerMinute:state.wordsPerMinute,readAt:pending.capturedAt,
+    }});
+  }
+  return changes;
+}
+function applyPending(doc: Document, pending: PendingSnapshot, createId: () => string): Document {
+  const observed = {...doc.observed};
+  const previous = new Map(doc.journal.operations.map(op => [op.id,op]));
+  const operations: Operation[] = [];
+  for (const change of changesFor(pending,doc)) {
+    const key = entityKey(change);
+    const parent = observed[key];
+    const old = previous.get(parent);
+    if (old && change.kind === 'progress' && old.kind === 'progress' && old.value && change.value &&
+        old.value.cfi === change.value.cfi && old.value.wordsPerMinute === change.value.wordsPerMinute) continue;
+    if (old && equalPayload(old.value,change.value)) continue;
+    const id = createId();
+    operations.push({...change,id,parents:parent ? [parent] : []});
+    observed[key] = id;
+  }
+  return {...doc,observed,journal:mergeJournals(doc.journal,{version:1,operations})};
+}
+
+/** Local snapshot revisions and outbox acknowledgements commit in a single transaction.
+ * Remote heads are never implicitly treated as versions observed by the reader. */
+export class PersistentJournalRepository implements JournalRepository {
+  constructor(private storage: SyncStorage, private createId = () => crypto.randomUUID()) {}
+
+  async load(): Promise<Journal> {
+    return decode((await this.storage.read(false)).document,this.createId).journal;
+  }
+
+  async merge(incoming: Journal): Promise<Journal> {
+    for (let attempt=0;attempt<8;attempt++) {
+      const snapshot = await this.storage.read(false);
+      const doc = decode(snapshot.document,this.createId);
+      const next = {...doc,journal:mergeJournals(doc.journal,incoming)};
+      const content = encode(next);
+      if (content === snapshot.document || await this.storage.commit(snapshot.revision,content)) return next.journal;
+    }
+    throw new Error('Local sync contention; changes retained');
+  }
+
+  /** Materialize at most maxSnapshots coalesced local snapshots. Call before sync.
+   * Bounded work avoids blocking normal reading on a large initial library. */
+  async capture(maxSnapshots = 128): Promise<{captured:number; pending:boolean}> {
+    let captured = 0, conflicts = 0;
+    while (captured < maxSnapshots) {
+      const snapshot = await this.storage.read(true);
+      if (!snapshot.pending) return {captured,pending:false};
+      const next = applyPending(decode(snapshot.document,this.createId),snapshot.pending,this.createId);
+      if (await this.storage.commit(snapshot.revision,encode(next),snapshot.pending.sequence)) {
+        captured++; conflicts=0;
+      } else if (++conflicts >= 8) throw new Error('Local sync contention; pending changes retained');
+    }
+    return {captured,pending:Boolean((await this.storage.read(true)).pending)};
+  }
+}

@@ -1,0 +1,82 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { describe, expect, it } from 'vitest';
+import { PersistentJournalRepository, type PendingSnapshot, type StorageSnapshot, type SyncStorage } from './persistent';
+import { appendChange, emptyJournal, heads, type Change } from './journal';
+import type { ReadingState, Highlight } from '../model';
+const uuid = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
+const bookId = 'a'.repeat(64), highlightId = uuid(100);
+const highlight: Highlight = {id:highlightId,cfi:'epubcfi(/6/2)',section:0,chapter:'One',offset:0,text:'Quote',note:'Original',createdAt:'2026-12-08'};
+const state = (highlights: Highlight[] = [highlight]): ReadingState => ({id:bookId,cfi:'epubcfi(/6/2)',highlights,wordsPerMinute:225});
+class Storage implements SyncStorage {
+  revision=0; document:string|null=null; pending:PendingSnapshot|null=null; sequence=0;
+  rejectNext=false;
+  stage(value: ReadingState) {
+    this.pending={sequence:++this.sequence,kind:'state',bookId,payload:JSON.stringify(value),capturedAt:'2026-12-08T10:00:00Z'};
+  }
+  async read(includePending: boolean): Promise<StorageSnapshot> {
+    return {revision:this.revision,document:this.document,pending:includePending ? this.pending : null};
+  }
+  async commit(revision: number, document: string, acknowledge?: number) {
+    if (this.rejectNext) { this.rejectNext=false; return false; }
+    if (revision !== this.revision) return false;
+    this.revision++; this.document=document;
+    if (this.pending?.sequence === acknowledge) this.pending=null;
+    return true;
+  }
+}
+function setup() {
+  const storage=new Storage(); let next=1;
+  const repository=() => new PersistentJournalRepository(storage,()=>uuid(next++));
+  return {storage,repository};
+}
+describe('persistent local journal',()=>{
+  it('captures real state snapshots, resumes after restart and avoids duplicate edits',async()=>{
+    const {storage,repository}=setup();
+    storage.stage(state());
+    expect(await repository().capture()).toEqual({captured:1,pending:false});
+    expect((await repository().load()).operations).toHaveLength(2);
+    storage.stage(state());
+    await repository().capture();
+    expect((await repository().load()).operations).toHaveLength(2);
+    storage.stage(state([]));
+    await repository().capture();
+    expect(heads(await repository().load()).get(bookId+'/highlight/'+highlightId)?.[0].value).toBeNull();
+  });
+  it('does not silently supersede a remote edit not observed by the reader',async()=>{
+    const {storage,repository}=setup(); storage.stage(state()); const repo=repository();
+    await repo.capture();
+    const local=await repo.load();
+    const previous=local.operations.find(op=>op.kind==='highlight')!;
+    const remote:Change={kind:'highlight',bookId,highlightId,value:{...highlight,note:'Remote'}};
+    await repo.merge(appendChange(local,remote,uuid(200),[previous.id]));
+    storage.stage(state([{...highlight,note:'Local'}]));
+    await repo.capture();
+    expect(heads(await repo.load()).get(bookId+'/highlight/'+highlightId)).toHaveLength(2);
+  });
+  it('retries local contention without dropping staged data',async()=>{
+    const {storage,repository}=setup(); storage.stage(state()); storage.rejectNext=true;
+    await repository().capture();
+    expect(storage.pending).toBeNull();
+    expect((await repository().load()).operations).toHaveLength(2);
+  });
+  it('preserves pending data if validation fails',async()=>{
+    const {storage,repository}=setup();
+    storage.stage({...state(),highlights:[highlight,highlight]});
+    await expect(repository().capture()).rejects.toThrow('Duplicate');
+    expect(storage.pending).not.toBeNull();
+    expect((await repository().load()).operations).toHaveLength(0);
+  });
+  it('captures catalog metadata without publication bytes',async()=>{
+    const {storage,repository}=setup();
+    storage.pending={sequence:1,kind:'book',bookId,payload:JSON.stringify({id:bookId,title:'Title',author:'Author',filename:'a.epub'}),capturedAt:'2026-12-08T10:00:00Z'};
+    await repository().capture();
+    expect((await repository().load()).operations[0]).toMatchObject({kind:'book',bookId,value:{title:'Title',author:'Author',filename:'a.epub'}});
+  });
+  it('does not consume remote-only highlights as local deletions',async()=>{
+    const {storage,repository}=setup();
+    const repo=repository();
+    await repo.merge(appendChange(emptyJournal(),{kind:'highlight',bookId,highlightId,value:highlight},uuid(200),[]));
+    storage.stage(state([])); await repo.capture();
+    expect(heads(await repo.load()).get(bookId+'/highlight/'+highlightId)?.[0].value).toEqual(highlight);
+  });
+});

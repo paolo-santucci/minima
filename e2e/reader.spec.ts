@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { zipSync, strToU8 } from 'fflate';
 const fixture = () => Buffer.from(zipSync({
   mimetype: [strToU8('application/epub+zip'), { level: 0 }],
@@ -53,7 +54,14 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button',{name:'Export Markdown'}).click();
-  expect((await downloadPromise).suggestedFilename()).toBe('Minima Fixture - Test Author.md');
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe('Minima_Fixture_-_Test_Author.md');
+  const downloaded = await download.path();
+  if (!downloaded) throw new Error('Missing downloaded Markdown');
+  const note = await readFile(downloaded, 'utf8');
+  expect(note).toContain('title: "Minima Fixture"');
+  expect(note).toContain('> Reading is the quiet beginning.');
+  expect(note.match(/<!-- minima:/g)).toHaveLength(1);
   await page.getByRole('button',{name:'Contents',exact:true}).click();
   await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
   await publicationFrame(page, 'Another quiet page.');

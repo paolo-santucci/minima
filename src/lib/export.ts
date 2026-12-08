@@ -16,7 +16,7 @@ export function markdown(book: Pick<BookRecord, 'id'|'title'|'author'>, highligh
   return lines.join('\n') + '\n';
 }
 export function exportFilename(title: string, author: string) {
-  return ((title + (author ? ' - ' + author : '')).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/g, '').slice(0, 120) || 'book') + '.md';
+  return ((title + (author ? ' - ' + author : '')).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/\s+/g, '_').replace(/[. ]+$/g, '').slice(0, 120) || 'book') + '.md';
 }
 export async function downloadMarkdown(book: BookRecord, highlights: Highlight[]) {
   const blob = new Blob([markdown(book, highlights)], { type: 'text/markdown;charset=utf-8' });

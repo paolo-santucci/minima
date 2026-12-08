@@ -24,7 +24,7 @@ describe('Markdown', () => {
     expect(result).toContain('> line 1\n> line 2');
     expect(result.indexOf('Chapter 1')).toBeLessThan(result.indexOf('Chapter 2'));
     expect(result).toContain('My note');
-    expect(exportFilename(b.title,b.author)).toBe('A_ book - Author.md');
+    expect(exportFilename(b.title,b.author)).toBe('A__book_-_Author.md');
   });
 });
 describe('reading time', () => { it('counts words', () => expect(wordCount(' one   two\nthree ')).toBe(3)); });

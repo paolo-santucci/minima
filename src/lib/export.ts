@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import type { BookRecord, Highlight } from './model';
+import type { BookMetadata, Highlight } from './model';
 const inline = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}\[\]<>#!|]/g, '\\$&');
-export function markdown(book: Pick<BookRecord, 'id'|'title'|'author'>, highlights: Highlight[]) {
+export function markdown(book: Pick<BookMetadata, 'id'|'title'|'author'>, highlights: Highlight[]) {
   const sorted = [...highlights].sort((a,b) => a.section-b.section || a.offset-b.offset || a.id.localeCompare(b.id));
   const lines = ['---', 'title: ' + JSON.stringify(book.title), 'author: ' + JSON.stringify(book.author), 'minima_id: ' + JSON.stringify(book.id), 'type: book', '---', '', '# ' + inline(book.title), ''];
   let section = -1;
@@ -18,7 +18,7 @@ export function markdown(book: Pick<BookRecord, 'id'|'title'|'author'>, highligh
 export function exportFilename(title: string, author: string) {
   return ((title + (author ? ' - ' + author : '')).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/\s+/g, '_').replace(/[. ]+$/g, '').slice(0, 120) || 'book') + '.md';
 }
-export async function downloadMarkdown(book: BookRecord, highlights: Highlight[]) {
+export async function downloadMarkdown(book: BookMetadata, highlights: Highlight[]) {
   const blob = new Blob([markdown(book, highlights)], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');

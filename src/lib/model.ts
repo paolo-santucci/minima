@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-export interface BookRecord {
+export interface BookMetadata {
   id: string;
   title: string;
   author: string;
   filename: string;
+}
+export interface BookRecord extends BookMetadata {
   data: ArrayBuffer | Blob; // Blob accepted for compatibility with the first PoC.
 }
 export interface Highlight {

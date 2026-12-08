@@ -2,15 +2,15 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
-  import { fingerprint, getState, listBooks, saveBook, saveState } from './lib/storage';
-  import { emptyState, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
+  import { fingerprint, getState, listBooks, readBook, saveBook, saveState } from './lib/storage';
+  import { type BookMetadata, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
   import { ReadingPace } from './lib/reading-pace';
   import { downloadMarkdown } from './lib/export';
 
-  let books = $state<BookRecord[]>([]);
-  let current = $state<BookRecord | null>(null);
+  let books = $state<BookMetadata[]>([]);
+  let current = $state<BookMetadata | null>(null);
   let reading = $state<ReadingState | null>(null);
   let host = $state<HTMLElement>();
   let input = $state<HTMLInputElement>();
@@ -60,11 +60,11 @@
         await saveBook(record).catch(e => { throw new Error('Save book: ' + String(e), { cause: e }); });
       } finally { publication.destroy?.(); }
       books = await listBooks().catch(e => { throw new Error('Reload library: ' + String(e), { cause: e }); });
-      await showBook(record).catch(e => { throw new Error('Open stored book: ' + String(e), { cause: e }); });
+      await showBook(books.find(book => book.id === record.id) ?? record).catch(e => { throw new Error('Open stored book: ' + String(e), { cause: e }); });
     } catch (e) { fail(e); }
     finally { busy = false; }
   }
-  async function showBook(book: BookRecord) {
+  async function showBook(book: BookMetadata) {
     error = '';
     await pending;
     engine?.dispose(); engine = undefined;
@@ -73,7 +73,7 @@
     pace = new ReadingPace(reading.wordsPerMinute);
     selection = null; controls = false; panel = null; minutes = null;
     await tick();
-    const publication = await openPublication(new File([book.data], book.filename, { type: 'application/epub+zip' }));
+    const publication = await openPublication(new File([await readBook(book.id)], book.filename, { type: 'application/epub+zip' }));
     toc = publication.toc ?? [];
     if (!host) { publication.destroy?.(); throw new Error('Reader host unavailable'); }
     engine = new ReaderEngine(host, publication, $state.snapshot(reading).highlights, {
@@ -99,7 +99,7 @@
     await engine.start(reading.cfi);
     engine.setTheme(dark);
   }
-  async function openExisting(book: BookRecord) {
+  async function openExisting(book: BookMetadata) {
     if (busy) return;
     busy = true;
     try { await showBook(book); } catch (e) { fail(e); }

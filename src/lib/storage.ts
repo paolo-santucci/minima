@@ -2,6 +2,8 @@
 import type { BookRecord, ReadingState } from './model';
 import { ReadingStateService } from './state-repository';
 import { nativeStateRepository } from './native-state';
+import { LibraryService } from './library-repository';
+import { nativeLibrary } from './native-library';
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -37,8 +39,24 @@ async function write(store: string, value: BookRecord | ReadingState): Promise<v
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted: ' + store));
   });
 }
-export const listBooks = () => read<BookRecord[]>('books');
-export const saveBook = (book: BookRecord) => write('books', book);
+async function bookIds(): Promise<string[]> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('books', 'readonly');
+    const req = tx.objectStore('books').getAllKeys();
+    req.onsuccess = () => resolve(req.result.map(String));
+    req.onerror = () => reject(req.error ?? new Error('Library keys unavailable'));
+    tx.onabort = () => reject(tx.error ?? new Error('Library listing aborted'));
+  });
+}
+const library = new LibraryService({
+  ids: bookIds,
+  get: id => read<BookRecord | undefined>('books', id),
+  save: book => write('books', book),
+}, nativeLibrary());
+export const listBooks = () => library.list();
+export const saveBook = (book: BookRecord) => library.save(book);
+export const readBook = (id: string) => library.read(id);
 const states = new ReadingStateService({
   get: id => read<ReadingState | undefined>('states', id),
   save: state => write('states', state),

@@ -27,7 +27,7 @@ pub struct ReadingState {
     words_per_minute: u32,
 }
 
-fn validate_id(id: &str) -> Result<(), String> {
+pub(crate) fn validate_id(id: &str) -> Result<(), String> {
     if id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         Ok(())
     } else {
@@ -56,6 +56,7 @@ impl ReadingStore {
     }
 
     fn initialize(connection: Connection) -> rusqlite::Result<Self> {
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS reading_states (
                 book_id TEXT NOT NULL PRIMARY KEY,

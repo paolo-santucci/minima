@@ -14,8 +14,8 @@ PoC baseline `c835026` passed [CI](https://github.com/paolo-santucci/minima/acti
 
 Reading Core: adaptive reading pace per book, with bounded samples from deliberate page turns in the same spine section; no background, long pauses, jumps or reverse samples. The estimate persists with reading state. Time still refers to a spine section, not necessarily a semantic chapter. Swipe-based learning is not yet implemented. Tests added; current CI must be checked.
 
-Native reading state now uses Rust/SQLite through typed commands; lazy migration from IndexedDB is conditional and non-destructive. Browser preview and native library metadata/EPUB bytes still use IndexedDB. Rust and TypeScript tests added; check current CI and exercise native IPC on a real device.
+Native reading state now uses Rust/SQLite through typed commands; lazy migration from IndexedDB is conditional and non-destructive. Native library metadata and immutable EPUB bytes now use SQLite too, with conditional import of missing legacy books and SHA-256 verification. Browser preview retains IndexedDB. Catalog queries exclude book BLOBs; native import uses bounded Base64 and binary reads, pending on-device validation. Rust and TypeScript tests added; check current CI and exercise native IPC on a real device.
 
 ## Work remaining
 
-SQLite library persistence/migration; chapter boundaries and typography; safe Markdown merge and native export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).
+Native IPC and migration validation; chapter boundaries and typography; safe Markdown merge and native export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

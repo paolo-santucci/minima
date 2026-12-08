@@ -7,6 +7,8 @@
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
   import { ReadingPace } from './lib/reading-pace';
+  import { ChapterIndex } from './lib/chapter-index';
+  import { DEFAULT_TYPOGRAPHY, loadTypography, saveTypography, normalizeTypography, type Typography } from './lib/typography';
   import { downloadMarkdown } from './lib/export';
 
   let books = $state<BookMetadata[]>([]);
@@ -18,11 +20,13 @@
   let busy = $state(false);
   let error = $state('');
   let controls = $state(false);
-  let panel = $state<'toc'|'highlights'|null>(null);
+  let panel = $state<'toc'|'highlights'|'typography'|null>(null);
   let toc = $state<TocItem[]>([]);
   let selection = $state<Selection|null>(null);
   let minutes = $state<number|null>(null);
   let dark = $state(false);
+  let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
+  let locationVersion = 0;
   let activeAnnotation = $state<string|null>(null);
   let pending = Promise.resolve();
   let destroyed = false;
@@ -36,6 +40,7 @@
     pending = pending.catch(() => {}).then(() => saveState(snapshot)).catch(fail);
   }
   onMount(() => {
+    typography = loadTypography();
     listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
     document.addEventListener('visibilitychange', resetPace);
     window.addEventListener('blur', resetPace);
@@ -75,11 +80,13 @@
     await tick();
     const publication = await openPublication(new File([await readBook(book.id)], book.filename, { type: 'application/epub+zip' }));
     toc = publication.toc ?? [];
+    const chapterIndex = new ChapterIndex(publication);
     if (!host) { publication.destroy?.(); throw new Error('Reader host unavailable'); }
     engine = new ReaderEngine(host, publication, $state.snapshot(reading).highlights, {
       relocate: location => {
         if (!reading || reading.id !== book.id) return;
         reading.cfi = location.cfi;
+        const version = ++locationVersion;
         try {
           const position = sectionPosition(location);
           if (!position) { pace.reset(); minutes = null; }
@@ -87,6 +94,9 @@
             reading.wordsPerMinute = pace.observe({ section: position.section, word: position.word, at: performance.now() },
               Boolean(location.forwardPageTurn) && !controls && !selection && !document.hidden);
             minutes = remainingMinutes(position.remaining, reading.wordsPerMinute);
+            void chapterIndex.remaining(position).then(words => {
+              if (version === locationVersion && reading?.id === book.id) minutes = remainingMinutes(words, reading.wordsPerMinute);
+            });
           }
         } catch { pace.reset(); minutes = null; }
         persist();
@@ -96,8 +106,7 @@
       error: fail,
       annotation: cfi => { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; },
     });
-    await engine.start(reading.cfi);
-    engine.setTheme(dark);
+    await engine.start(reading.cfi, dark, $state.snapshot(typography));
   }
   async function openExisting(book: BookMetadata) {
     if (busy) return;
@@ -107,9 +116,14 @@
   }
   async function closeBook() {
     if (busy) return;
-    resetPace(); engine?.dispose(); engine = undefined;
+    ++locationVersion; resetPace(); engine?.dispose(); engine = undefined;
     await pending;
     current = null; reading = null; selection = null; panel = null; controls = false; activeAnnotation = null;
+  }
+  function changeTypography(change: Partial<Typography>) {
+    resetPace();
+    typography = normalizeTypography({...typography, ...change});
+    try { saveTypography($state.snapshot(typography)); engine?.setAppearance(dark, $state.snapshot(typography)); } catch (e) { fail(e); }
   }
   function highlight() {
     if (!reading || !selection) return;
@@ -157,7 +171,8 @@
           <button onclick={() => nav(-1)}>Previous</button><button onclick={() => nav(1)}>Next</button>
           <button onclick={() => panel = panel === 'toc' ? null : 'toc'}>Contents</button>
           <button onclick={() => panel = panel === 'highlights' ? null : 'highlights'}>Highlights</button>
-          <button onclick={() => { resetPace(); dark = !dark; engine?.setTheme(dark); }}>Theme</button>
+          <button onclick={() => panel = panel === 'typography' ? null : 'typography'}>Typography</button>
+          <button onclick={() => { resetPace(); dark = !dark; engine?.setAppearance(dark, $state.snapshot(typography)); }}>Theme</button>
           <button onclick={() => { if (current && reading) downloadMarkdown(current, reading.highlights).catch(fail); }}>Export Markdown</button>
         </nav>
       {/if}
@@ -165,12 +180,20 @@
         <div class="selection"><button onpointerdown={e => e.preventDefault()} onclick={highlight}>Highlight selection</button></div>
       {/if}
       {#if panel}
-        <aside class="panel" aria-label={panel === 'toc' ? 'Contents' : 'Highlights'}>
+        <aside class="panel" aria-label={panel === 'toc' ? 'Contents' : panel === 'typography' ? 'Typography' : 'Highlights'}>
           <header><h2>{panel === 'toc' ? 'Contents' : 'Highlights'}</h2><button onclick={() => panel = null}>Close</button></header>
           {#if panel === 'toc'}
             {#each flatten(toc) as {item, depth}}
               <button class="toc" style:padding-left={depth * 16 + 8 + 'px'} onclick={() => go(item.href)}>{item.label}</button>
             {:else}<p>No table of contents.</p>{/each}
+          {:else if panel === 'typography'}
+            <div class="typography">
+              <label>Font <select value={typography.font} onchange={e => changeTypography({font: e.currentTarget.value === 'sans' ? 'sans' : 'serif'})}><option value="serif">Serif</option><option value="sans">Sans serif</option></select></label>
+              <label>Text size ({typography.size}%) <input aria-label="Text size" type="range" min="80" max="180" step="5" value={typography.size} onchange={e => changeTypography({size: e.currentTarget.valueAsNumber})} /></label>
+              <label>Line spacing ({typography.lineHeight.toFixed(2)}) <input type="range" min="1.2" max="2.2" step="0.05" value={typography.lineHeight} onchange={e => changeTypography({lineHeight: e.currentTarget.valueAsNumber})} /></label>
+              <label>Page margin ({typography.margin}px) <input type="range" min="12" max="48" step="4" value={typography.margin} onchange={e => changeTypography({margin: e.currentTarget.valueAsNumber})} /></label>
+              <button onclick={() => changeTypography(DEFAULT_TYPOGRAPHY)}>Reset typography</button>
+            </div>
           {:else if reading}
             {#each reading.highlights as item (item.id)}
               <section class:active={activeAnnotation === item.cfi} class="highlight">

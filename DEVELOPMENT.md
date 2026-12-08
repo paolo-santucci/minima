@@ -12,10 +12,12 @@
 
 PoC baseline `c835026` passed [CI](https://github.com/paolo-santucci/minima/actions/runs/48100994685) (audit, frontend checks/build, Chromium + WebKit E2E, Linux native job). No mobile device or live provider validation. Publication isolation is defense in depth, not a security audit. Use trusted books.
 
-Reading Core: adaptive reading pace per book, with bounded samples from deliberate page turns in the same spine section; no background, long pauses, jumps or reverse samples. The estimate persists with reading state. Time still refers to a spine section, not necessarily a semantic chapter. Swipe-based learning is not yet implemented. Tests added; current CI must be checked.
+Reading Core: adaptive reading pace per book, with bounded samples from deliberate page turns in the same spine section; no background, long pauses, jumps or reverse samples. The estimate persists with reading state. Time now uses primary TOC boundaries, including fragment anchors and multiple spine sections, with section fallback. Swipe-based learning is not yet implemented. Tests added; current CI must be checked.
 
 Native reading state now uses Rust/SQLite through typed commands; lazy migration from IndexedDB is conditional and non-destructive. Native library metadata and immutable EPUB bytes now use SQLite too, with conditional import of missing legacy books and SHA-256 verification. Browser preview retains IndexedDB. Catalog queries exclude book BLOBs; native import uses bounded Base64 and binary reads, pending on-device validation. Rust and TypeScript tests added; check current CI and exercise native IPC on a real device.
 
+Typography is configurable through temporary controls (serif/sans, size, spacing, margins) with device-local persistence. Added chapter-boundary and typography domain tests. The new increments must pass CI before v0.2 is closed.
+
 ## Work remaining
 
-Native IPC and migration validation; chapter boundaries and typography; safe Markdown merge and native export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).
+Native IPC and migration validation; semantic chapter/typography verification on real books; safe Markdown merge and native export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

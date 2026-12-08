@@ -32,3 +32,8 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .selection { bottom: 7rem; left: 50%; transform: translateX(-50%); padding: .3rem; border-radius: .5rem; white-space: nowrap; z-index: 4; }
 .notice { position: fixed; top: .5rem; left: .5rem; right: .5rem; z-index: 6; padding: .8rem; }
 .error { border-color: #b64e3e; display: flex; justify-content: space-between; gap: 1rem; }
+
+.typography { display: grid; gap: 1rem; }
+.typography label { display: grid; gap: .4rem; }
+.typography select { font: inherit; color: inherit; background: inherit; border: 1px solid currentColor; padding: .4rem; }
+.typography input[type=range] { width: 100%; }

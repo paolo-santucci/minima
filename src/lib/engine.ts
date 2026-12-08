@@ -4,12 +4,14 @@ import { validateEpub } from './epub-validation';
 import '@foliate/view.js';
 import { makeBook } from '@foliate/view.js';
 import { Overlayer } from '@foliate/overlayer.js';
+import { readerCSS, type Typography, DEFAULT_TYPOGRAPHY } from './typography';
 
 export interface Publication {
   metadata?: { title?: unknown; author?: unknown };
   dir?: string;
   toc?: TocItem[];
-  sections: { createDocument?: () => Promise<Document> }[];
+  sections: { linear?: string; createDocument?: () => Promise<Document> }[];
+  resolveHref?: (href: string) => { index: number; anchor: (doc: Document) => Node | number | null } | null;
   transformTarget?: EventTarget;
   destroy?: () => void;
 }
@@ -120,11 +122,10 @@ export class ReaderEngine {
   private on(name: string, listener: (event: CustomEvent) => void) {
     this.view.addEventListener(name, listener as EventListener, { signal: this.abort.signal });
   }
-  async start(cfi: string | null) {
+  async start(cfi: string | null, dark = false, typography = DEFAULT_TYPOGRAPHY) {
     await this.view.open(this.book);
     this.view.renderer.setAttribute('flow', 'paginated');
-    this.view.renderer.setAttribute('margin', '24px');
-    this.view.renderer.setStyles?.('body { font-family: Georgia, serif !important; line-height: 1.65 !important; } p { orphans: 2; widows: 2; }');
+    this.setAppearance(dark, typography);
     await this.view.init({ lastLocation: cfi ?? undefined, showTextStart: true });
   }
   private bindDocument(doc: Document, section: number) {
@@ -191,9 +192,9 @@ export class ReaderEngine {
     this.annotations = this.annotations.filter(x => x.id !== h.id);
     return this.view.deleteAnnotation({ value: h.cfi, color: '#e5c76a' });
   }
-  setTheme(dark: boolean) {
-    this.view.renderer.setStyles?.('body { font-family: Georgia, serif !important; line-height: 1.65 !important; color: ' +
-      (dark ? '#e7e4da' : '#292923') + ' !important; background: transparent !important; }');
+  setAppearance(dark: boolean, typography: Typography) {
+    this.view.renderer.setAttribute('margin', typography.margin + 'px');
+    this.view.renderer.setStyles?.(readerCSS(dark, typography));
   }
   dispose() {
     this.disposed = true;

@@ -210,14 +210,14 @@
       {/if}
       {#if panel}
         <aside class="panel" aria-label={panel === 'toc' ? 'Contents' : panel === 'typography' ? 'Typography' : 'Highlights'}>
-          <header><h2>{panel === 'toc' ? 'Contents' : 'Highlights'}</h2><button onclick={() => panel = null}>Close</button></header>
+          <header><h2>{panel === 'toc' ? 'Contents' : panel === 'typography' ? 'Typography' : 'Highlights'}</h2><button onclick={() => panel = null}>Close</button></header>
           {#if panel === 'toc'}
             {#each flatten(toc) as {item, depth}}
               <button class="toc" style:padding-left={depth * 16 + 8 + 'px'} onclick={() => go(item.href)}>{item.label}</button>
             {:else}<p>No table of contents.</p>{/each}
           {:else if panel === 'typography'}
             <div class="typography">
-              <label>Font <select value={typography.font} onchange={e => changeTypography({font: e.currentTarget.value === 'sans' ? 'sans' : 'serif'})}><option value="serif">Serif</option><option value="sans">Sans serif</option></select></label>
+              <label>Font <select aria-label="Font" value={typography.font} onchange={e => changeTypography({font: e.currentTarget.value === 'sans' ? 'sans' : 'serif'})}><option value="serif">Serif</option><option value="sans">Sans serif</option></select></label>
               <label>Text size ({typography.size}%) <input aria-label="Text size" type="range" min="80" max="180" step="5" value={typography.size} onchange={e => changeTypography({size: e.currentTarget.valueAsNumber})} /></label>
               <label>Line spacing ({typography.lineHeight.toFixed(2)}) <input type="range" min="1.2" max="2.2" step="0.05" value={typography.lineHeight} onchange={e => changeTypography({lineHeight: e.currentTarget.valueAsNumber})} /></label>
               <label>Page margin ({typography.margin}px) <input type="range" min="12" max="48" step="4" value={typography.margin} onchange={e => changeTypography({margin: e.currentTarget.valueAsNumber})} /></label>

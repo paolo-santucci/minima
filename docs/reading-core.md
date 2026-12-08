@@ -18,4 +18,4 @@ Temporary controls expose serif/sans, text scale, line spacing and page margins.
 
 ## Validation
 
-Unit tests cover bounded pace samples, interruption, migration, canonical reads and error propagation. Rust unit tests cover the SQLite round trip, conditional import, book separation and validation. Browser E2E remains in CI. Native runtime IPC and migration of an existing device library still require an interactive smoke test on Linux and mobile. No claim is made that this increment has passed until its CI completes.
+Unit tests cover bounded pace samples, interruption, migration, canonical reads and error propagation. Rust unit tests cover the SQLite round trip, conditional import, book separation and validation. Browser E2E covers the original reader flow plus a chapter spanning spine sections with an intra-section boundary and persistent typography. Native runtime IPC and migration of an existing device library still require an interactive smoke test on Linux and mobile. No claim is made that this increment has passed until its CI completes.

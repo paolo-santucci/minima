@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { zipSync, strToU8 } from 'fflate';
+import { zipSync, unzipSync, strToU8 } from 'fflate';
 const fixture = () => Buffer.from(zipSync({
   mimetype: [strToU8('application/epub+zip'), { level: 0 }],
   'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
@@ -82,4 +82,31 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   await page.getByRole('button',{name:'Highlights',exact:true}).click();
   await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();
   expect(remoteRequests).toEqual([]);
+});
+
+test('semantic chapter spans spine sections; typography survives reopening', async ({page}) => {
+  const data = unzipSync(fixture());
+  const html = (body: string) => '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head><body>' + body + '</body></html>';
+  data['nav.xhtml'] = strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li><li><a href="two.xhtml#next">Chapter 2</a></li></ol></nav></body></html>');
+  data['one.xhtml'] = strToU8(html('<h1>Beginning</h1><p>' + 'word '.repeat(100) + '</p>'));
+  data['two.xhtml'] = strToU8(html('<p>' + 'continuation '.repeat(400) + '</p><h1 id="next">Next chapter</h1><p>Finish.</p>'));
+  const buffer = Buffer.from(zipSync(data));
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles({ name:'chapters.epub', mimeType:'application/epub+zip', buffer });
+  const status = page.getByRole('button',{name:'Toggle reading controls'});
+  await expect(status).toHaveText('3 min left in chapter', {timeout: 20000});
+  let frame = await publicationFrame(page, 'Beginning');
+  await status.click();
+  await page.getByRole('button',{name:'Typography',exact:true}).click();
+  await page.getByLabel('Font', {exact:true}).selectOption('sans');
+  await expect.poll(async () => frame.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).toContain('system-ui');
+  await page.getByRole('button',{name:'Library',exact:true}).click();
+  await page.reload();
+  await page.getByRole('button',{name:/Minima Fixture/}).click();
+  frame = await publicationFrame(page, 'Beginning');
+  await expect.poll(async () => frame.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).toContain('system-ui');
+  await status.click();
+  await page.getByRole('button',{name:'Contents',exact:true}).click();
+  await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
+  await expect(status).toHaveText('1 min left in chapter');
 });

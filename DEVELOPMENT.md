@@ -20,6 +20,8 @@ Typography is configurable through temporary controls (serif/sans, size, spacing
 
 Obsidian v0.3 started: deterministic fingerprinted filenames, checksum-protected managed section, idempotent replacement, preserved manual content outside the region, conflict refusal for edited/legacy/wrong-book notes. Browser exports an updated copy; desktop selects a file through native dialog and uses guarded atomic replacement (external concurrent write race remains). No direct mobile vault integration; desktop control is capability-gated. Invalid UTF-8 updates are refused and portable filenames are bounded by UTF-8 bytes. Tests added; see [Obsidian](docs/obsidian.md).
 
+Sync v0.4 started: versioned causal operation journal, explicit observed parents, multi-value conflicts (including edit/delete), per-device reading progress, deterministic merge, bounded CAS retries. In-memory repository is only a reference implementation; not yet connected to library, SQLite or network. No production sync enabled.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

@@ -14,4 +14,4 @@ Use EPUB CFI where supported, but keep locators engine-neutral. Markdown exports
 
 Treat publication content as untrusted; isolate scripts, resource access and native IPC. Validate paths and archive sizes. No plaintext protected books or DRM credentials in sync. Rights checks must cover copy/export/sync. LCP certification and Adobe SDK contracts, supported platforms and costs require separate feasibility checks.
 
-Existing GPL-3.0 license is retained pending owner decision. MPL-2.0 is a candidate for file-level copyleft and separate proprietary SDK integration. No license compatibility is assumed.
+Minima uses MPL-2.0 (file-level copyleft). Proprietary DRM SDKs, if integrated, must remain separately identifiable and their terms and distribution compatibility must be verified. No license compatibility is assumed.

@@ -31,4 +31,4 @@ Native development requires Rust and the Tauri platform prerequisites.
 
 ## License
 
-The existing [GNU GPL v3](LICENSE) remains in force. MPL-2.0 is a proposed alternative; a license change requires the copyright holder's decision and a review of third-party code and DRM SDK terms.
+Minima is licensed under the [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`). Third-party dependencies retain their respective licenses. Future DRM integrations are subject to separate compatibility and distribution reviews.

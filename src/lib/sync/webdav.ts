@@ -30,7 +30,7 @@ export class WebDavJournalProvider implements JournalProvider {
   }
   async compareAndSwap(expectedRevision: string | null, content: string): Promise<boolean> {
     if (new TextEncoder().encode(content).length > MAX_JOURNAL_BYTES) throw new Error('Sync journal byte limit exceeded');
-    const condition = expectedRevision === null ? {'If-None-Match':'*'} : {'If-Match':strongETag(expectedRevision)};
+    const condition: Record<string,string> = expectedRevision === null ? {'If-None-Match':'*'} : {'If-Match':strongETag(expectedRevision)};
     const response = await this.transport.request({method:'PUT',url:this.url,headers:{
       Authorization:this.authorization,'Content-Type':'application/json;charset=utf-8',...condition,
     },body:content});

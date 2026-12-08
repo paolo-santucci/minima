@@ -10,8 +10,8 @@
   let books = $state<BookRecord[]>([]);
   let current = $state<BookRecord | null>(null);
   let reading = $state<ReadingState | null>(null);
-  let host: HTMLElement;
-  let input: HTMLInputElement;
+  let host = $state<HTMLElement>();
+  let input = $state<HTMLInputElement>();
   let engine: ReaderEngine | undefined;
   let busy = $state(false);
   let error = $state('');
@@ -25,7 +25,7 @@
   let pending = Promise.resolve();
   let destroyed = false;
 
-  function fail(e: unknown) { error = e instanceof Error ? e.message : String(e); }
+  function fail(e: unknown) { console.error('Minima:', e); error = e instanceof Error ? e.message : String(e); }
   function persist() {
     if (!reading) return;
     const snapshot = $state.snapshot(reading) as ReadingState;
@@ -41,7 +41,7 @@
   }
   async function importFile(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
-    input.value = '';
+    if (input) input.value = '';
     if (!file || busy) return;
     busy = true; error = '';
     try {
@@ -50,7 +50,7 @@
       try {
         const id = await fingerprint(file);
         record = { id, title: metadataText(publication.metadata?.title) || file.name.replace(/\.epub$/i, ''),
-          author: metadataText(publication.metadata?.author), filename: file.name, data: file };
+          author: metadataText(publication.metadata?.author), filename: file.name, data: new Blob([await file.arrayBuffer()], { type: 'application/epub+zip' }) };
         await saveBook(record);
       } finally { publication.destroy?.(); }
       books = await listBooks();
@@ -68,6 +68,7 @@
     await tick();
     const publication = await openPublication(new File([book.data], book.filename, { type: 'application/epub+zip' }));
     toc = publication.toc ?? [];
+    if (!host) { publication.destroy?.(); throw new Error('Reader host unavailable'); }
     engine = new ReaderEngine(host, publication, $state.snapshot(reading).highlights, {
       relocate: location => {
         if (!reading || reading.id !== book.id) return;
@@ -124,7 +125,7 @@
 <main class:dark>
   {#if !current}
     <section class="library">
-      <header><h1>minima</h1><button onclick={() => input.click()} disabled={busy}>Import EPUB</button></header>
+      <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy}>Import EPUB</button></header>
       <input type="file" accept=".epub,application/epub+zip" bind:this={input} onchange={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
       {#each books as book (book.id)}

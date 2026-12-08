@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page, type Frame } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 const fixture = () => Buffer.from(zipSync({
   mimetype: [strToU8('application/epub+zip'), { level: 0 }],
@@ -9,13 +9,37 @@ const fixture = () => Buffer.from(zipSync({
   'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p><script>window.parent.document.body.dataset.compromised="yes"</script></body></html>'),
   'two.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two</title></head><body><h1>Chapter 2</h1><p>Another quiet page.</p></body></html>'),
 }));
+async function publicationFrame(page: Page, text: string): Promise<Frame> {
+  let found: Frame | undefined;
+  await expect.poll(async () => {
+    for (const candidate of page.frames()) {
+      if (candidate === page.mainFrame()) continue;
+      try {
+        if (await candidate.getByText(text, { exact: true }).isVisible()) {
+          found = candidate;
+          return true;
+        }
+      } catch { /* a paginator frame may have been replaced */ }
+    }
+    return false;
+  }, { message: 'Find publication text: ' + text, timeout: 15000 }).toBe(true);
+  if (!found) throw new Error('Publication frame missing');
+  return found;
+}
 test('import, highlight, export, navigate and restore', async ({page}) => {
+  page.on('pageerror', e => console.error('PAGE ERROR:', e.message));
+  page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log('BROWSER:', m.text()); });
+  page.on('requestfailed', r => console.log('REQUEST FAILED:', r.url(), r.failure()?.errorText));
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles({ name:'fixture.epub', mimeType:'application/epub+zip', buffer:fixture() });
   const status = page.getByRole('button',{name:'Toggle reading controls'});
-  await expect(status).toContainText('min left in chapter');
+  await expect.poll(async () => {
+    const alert = page.getByRole('alert');
+    if (await alert.isVisible()) throw new Error('Import failed: ' + await alert.innerText());
+    return await status.count() ? await status.innerText() : 'Opening';
+  }, { timeout: 15000 }).toContain('min left in chapter');
   await expect(page.locator('body')).not.toHaveAttribute('data-compromised','yes');
-  const frame = page.frameLocator('foliate-view iframe').first();
+  const frame = await publicationFrame(page, 'Reading is the quiet beginning.');
   const paragraph = frame.getByText('Reading is the quiet beginning.');
   await expect(paragraph).toBeVisible();
   await paragraph.evaluate(el => {
@@ -32,10 +56,10 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   expect((await downloadPromise).suggestedFilename()).toBe('Minima Fixture - Test Author.md');
   await page.getByRole('button',{name:'Contents',exact:true}).click();
   await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
-  await expect(frame.getByText('Another quiet page.')).toBeVisible();
+  await publicationFrame(page, 'Another quiet page.');
   await status.click();
   await page.getByRole('button',{name:'Library',exact:true}).click();
   await page.reload();
   await page.getByRole('button',{name:/Minima Fixture/}).click();
-  await expect(frame.getByText('Another quiet page.')).toBeVisible();
+  await publicationFrame(page, 'Another quiet page.');
 });

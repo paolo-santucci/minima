@@ -9,8 +9,9 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run",
-    "tauri": "tauri"
+    "test": "vitest run src",
+    "tauri": "tauri",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "svelte": "^5.0.0",

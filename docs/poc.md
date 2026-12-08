@@ -25,4 +25,5 @@ For browser tests: npx playwright install --with-deps chromium webkit; npx playw
 
 ## Remaining spikes
 
-Dropbox OAuth PKCE and WebDAV concurrency, Obsidian native export, SQLite migration, semantic chapter boundaries and adaptive speed, mobile deployment and DRM contract feasibility. No cloud account or provider credentials configured by this PoC.
+Dropbox OAuth PKCE and live WebDAV/Dropbox validation (see [sync probes](sync-probes.md)), Obsidian native export, SQLite migration, semantic chapter boundaries and adaptive speed, mobile deployment and DRM contract feasibility. No cloud account or provider credentials configured by this PoC.
+

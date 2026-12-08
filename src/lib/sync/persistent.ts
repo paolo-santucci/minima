@@ -99,7 +99,7 @@ function applyPending(doc: Document, pending: PendingSnapshot, createId: () => s
 /** Local snapshot revisions and outbox acknowledgements commit in a single transaction.
  * Remote heads are never implicitly treated as versions observed by the reader. */
 export class PersistentJournalRepository implements JournalRepository {
-  constructor(private storage: SyncStorage, private createId = () => crypto.randomUUID()) {}
+  constructor(private storage: SyncStorage, private createId: () => string = () => crypto.randomUUID()) {}
 
   async load(): Promise<Journal> {
     return decode((await this.storage.read(false)).document,this.createId).journal;

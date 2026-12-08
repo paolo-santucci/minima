@@ -4,7 +4,7 @@ export interface BookRecord {
   title: string;
   author: string;
   filename: string;
-  data: Blob;
+  data: ArrayBuffer | Blob; // Blob accepted for compatibility with the first PoC.
 }
 export interface Highlight {
   id: string;

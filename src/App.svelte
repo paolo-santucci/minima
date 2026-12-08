@@ -45,16 +45,16 @@
     if (!file || busy) return;
     busy = true; error = '';
     try {
-      const publication = await openPublication(file);
+      const publication = await openPublication(file).catch(e => { throw new Error('EPUB preflight/open: ' + String(e), { cause: e }); });
       let record: BookRecord;
       try {
-        const id = await fingerprint(file);
+        const id = await fingerprint(file).catch(e => { throw new Error('Book fingerprint: ' + String(e), { cause: e }); });
         record = { id, title: metadataText(publication.metadata?.title) || file.name.replace(/\.epub$/i, ''),
-          author: metadataText(publication.metadata?.author), filename: file.name, data: new Blob([await file.arrayBuffer()], { type: 'application/epub+zip' }) };
-        await saveBook(record);
+          author: metadataText(publication.metadata?.author), filename: file.name, data: await file.arrayBuffer() };
+        await saveBook(record).catch(e => { throw new Error('Save book: ' + String(e), { cause: e }); });
       } finally { publication.destroy?.(); }
-      books = await listBooks();
-      await showBook(record);
+      books = await listBooks().catch(e => { throw new Error('Reload library: ' + String(e), { cause: e }); });
+      await showBook(record).catch(e => { throw new Error('Open stored book: ' + String(e), { cause: e }); });
     } catch (e) { fail(e); }
     finally { busy = false; }
   }

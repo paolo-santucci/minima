@@ -22,18 +22,18 @@ async function read<T>(store: string, key?: string): Promise<T> {
     const tx = db.transaction(store, 'readonly');
     const req = key === undefined ? tx.objectStore(store).getAll() : tx.objectStore(store).get(key);
     req.onsuccess = () => resolve(req.result as T);
-    req.onerror = () => reject(req.error);
-    tx.onabort = () => reject(tx.error);
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB read failed: ' + store));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB read aborted: ' + store));
   });
 }
 async function write(store: string, value: BookRecord | ReadingState): Promise<void> {
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).put(value);
+    const req = tx.objectStore(store).put(value);
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB put failed: ' + store));
     tx.oncomplete = () => resolve();
-    tx.onabort = () => reject(tx.error ?? new Error('Storage write aborted'));
-    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted: ' + store));
   });
 }
 export const listBooks = () => read<BookRecord[]>('books');

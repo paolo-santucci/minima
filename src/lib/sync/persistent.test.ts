@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { zipSync, strToU8 } from 'fflate';
 import { PersistentJournalRepository, type PendingSnapshot, type StorageSnapshot, type SyncStorage } from './persistent';
 import { appendChange, emptyJournal, heads, type Change } from './journal';
 import type { ReadingState, Highlight, BookMetadata } from '../model';
@@ -13,6 +14,10 @@ class Storage implements SyncStorage {
   applied: ReadingState | null=null;
   expectedState: ReadingState | null | undefined;
   appliedBook: BookMetadata | null=null;
+  async insertBook(revision:number, document:string, next:BookMetadata, _bytes:ArrayBuffer) {
+    if (this.rejectNext || this.pending || this.revision!==revision || this.appliedBook) return false;
+    this.appliedBook=next; this.document=document; this.revision++; return true;
+  }
   async applyBookMetadata(revision:number, document:string, expected:BookMetadata, next:BookMetadata) {
     if (this.rejectNext || this.pending || this.revision!==revision || expected.id!==next.id) return false;
     this.appliedBook=next; this.document=document; this.revision++; return true;
@@ -176,6 +181,37 @@ describe('persistent local journal',()=>{
     storage.pending={sequence:2,kind:'book',bookId,payload:JSON.stringify(updated),capturedAt:'2026-12-08T10:01:00Z'};
     await repo.capture();
     expect((await repo.load()).operations).toHaveLength(2);
+  });
+  it('downloads only an explicit unobserved book, verifies bytes, and never acknowledges rejected inserts',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const bytes=new Uint8Array(zipSync({
+      mimetype:[strToU8('application/epub+zip'),{level:0}],
+      'META-INF/container.xml':strToU8('<container/>'),
+    })).buffer;
+    const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    const metadata={title:'Title',author:'Author',filename:'a.epub'};
+    await repo.merge(appendChange(emptyJournal(),{kind:'book',bookId:id,value:metadata},uuid(199),[]));
+    const before=storage.document, revision=storage.revision;
+    const read=vi.fn(async (_id:string):Promise<ArrayBuffer|null>=>bytes);
+    storage.stage(state([]));
+    expect(await repo.downloadBook(id,read)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    storage.pending=null;
+    read.mockResolvedValueOnce(null);
+    await expect(repo.downloadBook(id,read)).rejects.toThrow('missing');
+    read.mockResolvedValueOnce(new Uint8Array([0]).buffer);
+    await expect(repo.downloadBook(id,read)).rejects.toThrow('fingerprint mismatch');
+    storage.rejectNext=true;
+    expect(await repo.downloadBook(id,read)).toBeNull();
+    expect(storage.document).toBe(before);
+    expect(storage.revision).toBe(revision);
+    storage.rejectNext=false;
+    expect(await repo.downloadBook(id,read)).toEqual({kind:'download',book:{id,...metadata},observedOperation:uuid(199)});
+    expect(storage.appliedBook).toEqual({id,...metadata});
+    expect(storage.revision).toBe(revision+1);
+    read.mockClear();
+    expect(await repo.downloadBook(id,read)).toEqual({kind:'deferred',reason:'previously-observed-absence'});
+    expect(read).not.toHaveBeenCalled();
   });
   it('plans selected book materialization without writes and defers pending local snapshots',async()=>{
     const {storage,repository}=setup(); const repo=repository();

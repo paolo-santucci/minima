@@ -65,3 +65,8 @@ A read-only per-publication plan distinguishes new downloads, causal metadata up
 ### Existing catalog metadata application
 
 The persistent repository can now apply a causal metadata update to an already downloaded publication through a typed native transaction. It compares revision, empty outbox, expected catalog metadata and observed book history, rejects competing heads and updates only the metadata columns and observed version atomically. The immutable BLOB is neither read nor changed. A metadata-update trigger stages ordinary edits; the transaction removes only its own echo. Contention returns null and requires a fresh catalog read. This path does not insert missing books or activate production network access. Regression tests are included, pending CI.
+
+
+### Selected remote publication insertion
+
+An explicit selected-book repository operation reads the original journal revision, defers pending local snapshots, and downloads only an unobserved live unconflicted publication. It verifies the existing EPUB ZIP/DRM preflight and SHA-256 before bounded binary IPC. Native storage rechecks size and digest and uses the same atomic catalog transaction as metadata updates: the catalog row must remain absent, the journal and unrelated observations unchanged, the candidate the sole live head, and the previous observation absent. The insertion and observation commit together; the import trigger echo is removed inside the transaction. No existing BLOB is replaced. CI for new regressions is pending. Callers must still coordinate legacy migration and explicit selection, and provide an authorized transport; no production caller, network or background sync is enabled.

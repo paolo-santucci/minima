@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-use crate::library_store::BookMetadata;
+use crate::library_store::{BookMetadata, MAX_BOOK_BYTES};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use crate::reading_store::{encode, ReadingState};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
@@ -148,14 +149,22 @@ impl SyncStore {
         tx.commit().map_err(db_error)?;
         Ok(true)
     }
-    /// Apply metadata only to an existing immutable publication. The journal
-    /// and all unrelated observations must remain unchanged; a single live
-    /// book head must match the candidate. Never read or replace the EPUB BLOB.
-    fn apply_book_metadata(&mut self, revision: i64, document: &str,
-        expected: &BookMetadata, next: &BookMetadata) -> Result<bool, String> {
-        expected.validate()?;
+    /// Apply a causal book head to an existing row or insert a selected,
+    /// previously unobserved publication. The caller must preflight EPUB format
+    /// and rights before passing downloaded bytes; native storage rechecks identity.
+    /// A concurrent import or a previously observed absence must never be replaced.
+    fn apply_book(&mut self, revision: i64, document: &str,
+        expected: Option<&BookMetadata>, next: &BookMetadata, bytes: Option<&[u8]>) -> Result<bool, String> {
         next.validate()?;
-        if expected.id != next.id || revision < 0 || revision >= 9_007_199_254_740_991 ||
+        match (expected, bytes) {
+            (Some(expected), None) => {
+                expected.validate()?;
+                if expected.id != next.id { return Err("Invalid book identity".into()); }
+            }
+            (None, Some(bytes)) => next.validate_bytes(bytes)?,
+            _ => return Err("Invalid book application mode".into()),
+        }
+        if revision < 0 || revision >= 9_007_199_254_740_991 ||
             document.len() > MAX_DOCUMENT_BYTES {
             return Err("Invalid book projection".into());
         }
@@ -174,7 +183,7 @@ impl SyncStore {
             |row| Ok(BookMetadata { id: row.get(0)?, title: row.get(1)?,
                 author: row.get(2)?, filename: row.get(3)? }),
         ).optional().map_err(db_error)?;
-        if current.as_ref() != Some(expected) { return Ok(false); }
+        if current.as_ref() != expected { return Ok(false); }
         let Some(original) = original else { return Ok(false); };
         let mut original: serde_json::Value = serde_json::from_str(&original)
             .map_err(|_| "Invalid stored sync JSON".to_string())?;
@@ -183,13 +192,12 @@ impl SyncStore {
         let mut new = proposed.as_object_mut().and_then(|o| o.remove("observed"))
             .ok_or("Missing proposed observed versions")?;
         let key = format!("{}/book", next.id);
-        let previous = old.as_object_mut().and_then(|o| o.remove(&key))
-            .ok_or("Missing previous book observation")?;
+        let previous = old.as_object_mut().and_then(|o| o.remove(&key));
         let candidate = new.as_object_mut().and_then(|o| o.remove(&key))
             .ok_or("Missing candidate book observation")?;
         if original != proposed || old != new || !old.is_object() ||
             original.get("version").and_then(|v| v.as_u64()) != Some(1) ||
-            !previous.is_string() || !candidate.is_string() || previous == candidate {
+            !candidate.is_string() || previous.as_ref() == Some(&candidate) {
             return Err("Invalid observed book update".into());
         }
         let operations = original["journal"]["operations"].as_array()
@@ -204,14 +212,24 @@ impl SyncStore {
         let mut heads = book_ops.iter().copied().filter(|op|
             op["id"].as_str().is_some_and(|id| !superseded.contains(id)));
         let head = heads.next().ok_or("Missing book head")?;
-        let expected_value = serde_json::json!({"title":expected.title,"author":expected.author,"filename":expected.filename});
         let next_value = serde_json::json!({"title":next.title,"author":next.author,"filename":next.filename});
-        if heads.next().is_some() || head["id"] != candidate || head["value"] != next_value ||
-            !book_ops.iter().any(|op| op["id"] == previous && op["value"] == expected_value) {
+        if heads.next().is_some() || head["id"] != candidate || head["value"] != next_value {
             return Err("Invalid book history projection".into());
         }
-        tx.execute("UPDATE books SET title=?1,author=?2,filename=?3 WHERE id=?4",
-            params![&next.title, &next.author, &next.filename, &next.id]).map_err(db_error)?;
+        if let Some(expected) = expected {
+            let previous = previous.as_ref().and_then(|v| v.as_str())
+                .ok_or("Missing previous book observation")?;
+            let expected_value = serde_json::json!({"title":expected.title,"author":expected.author,"filename":expected.filename});
+            if !book_ops.iter().any(|op| op["id"].as_str() == Some(previous) && op["value"] == expected_value) {
+                return Err("Invalid book history projection".into());
+            }
+            tx.execute("UPDATE books SET title=?1,author=?2,filename=?3 WHERE id=?4",
+                params![&next.title, &next.author, &next.filename, &next.id]).map_err(db_error)?;
+        } else if let Some(bytes) = bytes {
+            if previous.is_some() { return Ok(false); }
+            tx.execute("INSERT INTO books (id,title,author,filename,data) VALUES (?1,?2,?3,?4,?5)",
+                params![&next.id, &next.title, &next.author, &next.filename, bytes]).map_err(db_error)?;
+        }
         // The empty-outbox guard and write transaction ensure only our own echo
         // can exist here, including when metadata changes are staged by a trigger.
         tx.execute("DELETE FROM sync_outbox WHERE kind='book' AND book_id=?1",
@@ -251,7 +269,20 @@ pub fn apply_sync_highlights(revision: i64, document: String, expected: Option<R
 pub fn apply_sync_book_metadata(revision: i64, document: String, expected: BookMetadata,
     next: BookMetadata, store: State<'_, ManagedSyncStore>) -> Result<bool, String> {
     store.lock().map_err(|_| "Sync store unavailable".to_string())?
-        .apply_book_metadata(revision, &document, &expected, &next)
+        .apply_book(revision, &document, Some(&expected), &next, None)
+}
+
+/// Accept only bounded binary IPC; the shared transaction verifies the digest
+/// before acquiring its SQLite write transaction.
+#[tauri::command]
+pub fn insert_sync_book(revision: i64, document: String, next: BookMetadata, encoded: String,
+    store: State<'_, ManagedSyncStore>) -> Result<bool, String> {
+    if encoded.len() > MAX_BOOK_BYTES.div_ceil(3) * 4 {
+        return Err("Publication exceeds 50 MiB".into());
+    }
+    let bytes = STANDARD.decode(encoded).map_err(|_| "Invalid publication encoding".to_string())?;
+    store.lock().map_err(|_| "Sync store unavailable".to_string())?
+        .apply_book(revision, &document, None, &next, Some(&bytes))
 }
 
 #[cfg(test)]
@@ -421,22 +452,22 @@ mod tests {
         let mut proposed = base.clone();
         proposed["observed"][&key] = serde_json::json!("new");
         let pending = store.read(true).unwrap();
-        assert!(!store.apply_book_metadata(pending.revision, &proposed.to_string(), &expected, &next).unwrap());
+        assert!(!store.apply_book(pending.revision, &proposed.to_string(), Some(&expected), &next, None).unwrap());
         assert!(store.commit(pending.revision, &base.to_string(), Some(pending.pending.unwrap().sequence)).unwrap());
         let revision = store.read(true).unwrap().revision;
-        assert!(!store.apply_book_metadata(revision-1, &proposed.to_string(), &expected, &next).unwrap());
-        assert!(!store.apply_book_metadata(revision, &proposed.to_string(), &next, &next).unwrap());
+        assert!(!store.apply_book(revision-1, &proposed.to_string(), Some(&expected), &next, None).unwrap());
+        assert!(!store.apply_book(revision, &proposed.to_string(), Some(&next), &next, None).unwrap());
         let mut invalid = next.clone();
         invalid.title = "Wrong".into();
-        assert!(store.apply_book_metadata(revision, &proposed.to_string(), &expected, &invalid).is_err());
+        assert!(store.apply_book(revision, &proposed.to_string(), Some(&expected), &invalid, None).is_err());
         store.0.execute_batch("CREATE TRIGGER reject_sync_document BEFORE UPDATE ON sync_document BEGIN SELECT RAISE(ABORT, 'test rollback'); END;").unwrap();
-        assert!(store.apply_book_metadata(revision, &proposed.to_string(), &expected, &next).is_err());
+        assert!(store.apply_book(revision, &proposed.to_string(), Some(&expected), &next, None).is_err());
         let title: String = store.0.query_row("SELECT title FROM books WHERE id=?1", [&id], |r| r.get(0)).unwrap();
         assert_eq!(title, "Title");
         assert!(store.read(true).unwrap().pending.is_none());
         assert_eq!(store.read(true).unwrap().revision, revision);
         store.0.execute_batch("DROP TRIGGER reject_sync_document").unwrap();
-        assert!(store.apply_book_metadata(revision, &proposed.to_string(), &expected, &next).unwrap());
+        assert!(store.apply_book(revision, &proposed.to_string(), Some(&expected), &next, None).unwrap());
         let (title, bytes): (String, Vec<u8>) = store.0.query_row("SELECT title,data FROM books WHERE id=?1", [&id],
             |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
         assert_eq!(title, "Remote");
@@ -445,9 +476,55 @@ mod tests {
         assert_eq!(after.revision, revision+1);
         assert_eq!(after.document.as_deref(), Some(proposed.to_string().as_str()));
         assert!(after.pending.is_none());
-        assert!(!store.apply_book_metadata(revision, &proposed.to_string(), &expected, &next).unwrap());
+        assert!(!store.apply_book(revision, &proposed.to_string(), Some(&expected), &next, None).unwrap());
         store.0.execute("UPDATE books SET title='Local' WHERE id=?1", [&id]).unwrap();
         assert_eq!(store.read(true).unwrap().pending.unwrap().kind, "book");
+    }
+
+    #[test]
+    fn selected_remote_book_insertion_is_atomic_and_never_replaces_local_bytes() {
+        use sha2::{Digest, Sha256};
+        let mut store = store();
+        let initial = store.read(true).unwrap();
+        let bytes = b"fixture bytes";
+        let id = format!("{:x}", Sha256::digest(bytes));
+        let next = BookMetadata { id: id.clone(), title: "Remote".into(),
+            author: "Author".into(), filename: "a.epub".into() };
+        let key = format!("{}/book", id);
+        let base = serde_json::json!({"version":1,"deviceId":"device","journal":{"version":1,"operations":[
+            {"id":"remote","kind":"book","bookId":id,"parents":[],"value":{"title":"Remote","author":"Author","filename":"a.epub"}}
+        ]},"observed":{}});
+        let mut proposed = base.clone();
+        proposed["observed"][&key] = serde_json::json!("remote");
+        let document = proposed.to_string();
+        assert!(!store.apply_book(initial.revision, &document, None, &next, Some(bytes)).unwrap());
+        assert!(store.commit(initial.revision, &base.to_string(), Some(initial.pending.unwrap().sequence)).unwrap());
+        let revision = store.read(true).unwrap().revision;
+        assert!(!store.apply_book(revision-1, &document, None, &next, Some(bytes)).unwrap());
+        assert!(store.apply_book(revision, &document, None, &next, Some(b"wrong")).is_err());
+        let mut invalid = next.clone();
+        invalid.title = "Wrong".into();
+        assert!(store.apply_book(revision, &document, None, &invalid, Some(bytes)).is_err());
+        store.0.execute_batch("CREATE TRIGGER reject_sync_document BEFORE UPDATE ON sync_document BEGIN SELECT RAISE(ABORT, 'test rollback'); END;").unwrap();
+        assert!(store.apply_book(revision, &document, None, &next, Some(bytes)).is_err());
+        let exists: bool = store.0.query_row("SELECT EXISTS(SELECT 1 FROM books WHERE id=?1)", [&id], |r| r.get(0)).unwrap();
+        assert!(!exists);
+        assert!(store.read(true).unwrap().pending.is_none());
+        assert_eq!(store.read(true).unwrap().revision, revision);
+        store.0.execute_batch("DROP TRIGGER reject_sync_document").unwrap();
+        assert!(store.apply_book(revision, &document, None, &next, Some(bytes)).unwrap());
+        let stored: Vec<u8> = store.0.query_row("SELECT data FROM books WHERE id=?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(stored, bytes);
+        let after = store.read(true).unwrap();
+        assert_eq!(after.revision, revision+1);
+        assert_eq!(after.document.as_deref(), Some(document.as_str()));
+        assert!(after.pending.is_none());
+        assert!(!store.apply_book(after.revision, &document, None, &next, Some(bytes)).unwrap());
+        // A missing catalog row with an existing observation is not permission
+        // to undo a deliberate eviction.
+        store.0.execute("DELETE FROM books WHERE id=?1", [&id]).unwrap();
+        assert!(store.apply_book(after.revision, &document, None, &next, Some(bytes)).is_err());
+        assert!(store.read(true).unwrap().pending.is_none());
     }
 
     #[test]

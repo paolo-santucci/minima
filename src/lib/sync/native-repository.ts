@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { encodeBinary } from './native-http';
 import { PersistentJournalRepository, type StorageSnapshot } from './persistent';
 
 /** Native-only; browser preview remains local and does not stage cloud changes. */
 export function nativeJournalRepository(): PersistentJournalRepository | undefined {
   if (!isTauri()) return undefined;
   return new PersistentJournalRepository({
+    insertBook: (revision,document,next,bytes) => invoke<boolean>('insert_sync_book',{
+      revision,document,next,encoded:encodeBinary(bytes),
+    }),
     applyBookMetadata: (revision,document,expected,next) => invoke<boolean>('apply_sync_book_metadata',{
       revision,document,expected,next,
     }),

@@ -2,6 +2,7 @@
 import { emptyState, type BookMetadata, type ReadingState } from '../model';
 import type { JournalRepository } from './engine';
 import { projectBook, type BookProjection } from './book-materialization';
+import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
 import { decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
 
@@ -20,6 +21,7 @@ export interface StorageSnapshot {
 export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
+  insertBook?(revision: number, document: string, next: BookMetadata, bytes: ArrayBuffer): Promise<boolean>;
   applyBookMetadata?(revision: number, document: string, expected: BookMetadata, next: BookMetadata): Promise<boolean>;
   applyHighlights?(revision: number, document: string, expected: ReadingState | null, next: ReadingState): Promise<boolean>;
 }
@@ -142,6 +144,24 @@ export class PersistentJournalRepository implements JournalRepository {
     if (projection.kind !== 'update') return projection;
     const document = encode({...doc,observed:{...doc.observed,[local.id+'/book']:projection.observedOperation}});
     return await this.storage.applyBookMetadata(snapshot.revision,document,local,projection.book) ? projection : null;
+  }
+
+  /** Explicitly selected download only. Verify format, rights and identity
+   * before attempting a native transaction using the original journal revision.
+   * The storage guard must reject a concurrent import or newly staged edits.
+   * Null indicates contention; no observation is committed on failure. */
+  async downloadBook(bookId: string, read: (id: string) => Promise<ArrayBuffer | null>): Promise<BookProjection | null> {
+    if (!this.storage.insertBook) return null;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const projection = projectBook(doc.journal,bookId,null,doc.observed);
+    if (projection.kind !== 'download') return projection;
+    const bytes = await read(bookId);
+    if (bytes === null) throw new Error('Remote publication missing');
+    await verifyPublication(bookId,bytes);
+    const document = encode({...doc,observed:{...doc.observed,[bookId+'/book']:projection.observedOperation}});
+    return await this.storage.insertBook(snapshot.revision,document,projection.book,bytes) ? projection : null;
   }
 
   /** Read-only plan: pending local snapshots must be captured first. A future

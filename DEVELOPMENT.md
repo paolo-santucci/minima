@@ -100,3 +100,10 @@ Rubric v1 unchanged (previous → current): phases 1–6 62.5→62.5 / 50→50 /
 Parent `9ff03e0` passed [CI run 48256192789](https://github.com/paolo-santucci/minima/actions/runs/48256192789) and [CI run 48256184864](https://github.com/paolo-santucci/minima/actions/runs/48256184864). App now acquires the shared per-book lease before loading/migrating state and retains it through queued saves, including failure and teardown paths. Stale callbacks cannot persist into a later session; deletion is captured before waiting for the renderer. Native inactive highlight composition uses the same gate and migration service without activating network or scheduling. Three regression tests added; new CI pending. Physical-device validation remains open.
 
 Rubric v1 unchanged (previous → current): phases 1–6 62.5→62.5 / 50→50 / 50→50 / 68.75→68.75 / 20→20 / 0→0%; MVP 51.5→51.5%; overall including DRM 43.775→43.775%; all deltas 0 pp. Materialization/conflict UX remains partial. Next: guarded remote book metadata/bytes materialization, followed by conflict UX and authorized provider configuration.
+
+
+### Increment: guarded remote book metadata projection (2026-12-09)
+
+Parent `0c08e3e` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48277272195) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48277284576). Added a pure per-book metadata projection and read-only persistent repository plan with journal revision and pending-outbox guard. New download and causal metadata update candidates are distinguished from conflicts, tombstones, local divergence and previously observed missing catalog rows (possible cache eviction). No observed version is committed, no bytes downloaded and no catalog rows written. Seven regression tests added; new CI pending.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, MVP 51.5%, overall 43.775%; all deltas 0 pp. Remote materialization/conflict UX remains partial. Next: atomic native catalog insertion/update with verified EPUB bytes, revision/catalog/outbox guards and echo suppression; then explicit selective-download and conflict UX. No production sync enabled.

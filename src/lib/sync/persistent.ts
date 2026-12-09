@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { emptyState, type BookMetadata, type ReadingState } from '../model';
 import type { JournalRepository } from './engine';
+import { projectBook, type BookProjection } from './book-materialization';
 import { projectHighlights, type HighlightProjection } from './materialization';
 import { decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
 
@@ -116,6 +117,16 @@ export class PersistentJournalRepository implements JournalRepository {
       if (content === snapshot.document || await this.storage.commit(snapshot.revision,content)) return next.journal;
     }
     throw new Error('Local sync contention; changes retained');
+  }
+
+  /** Read-only plan for a selected publication. Pending local snapshots defer
+   * planning; a future apply transaction must compare the revision, original
+   * catalog row and outbox again. No observed operation is acknowledged here. */
+  async planBook(bookId: string, local: BookMetadata | null): Promise<{revision:number; projection:BookProjection} | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    return {revision:snapshot.revision,projection:projectBook(doc.journal,bookId,local,doc.observed)};
   }
 
   /** Read-only plan: pending local snapshots must be captured first. A future

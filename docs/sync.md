@@ -55,3 +55,8 @@ The persisted-state service now distinguishes a missing row from a default readi
 ### Reader session integration
 
 The App now acquires the shared per-book gate before state lookup or legacy migration, refuses a busy book, and releases only after the accepted save queue settles. Closing invalidates stale callbacks before draining; opening failure and unmount also clean up the lease, including an in-flight state lookup. The native inactive highlight materializer factory shares the same gate and persisted-state service. No scheduler or cloud network is activated. Native CAS is still required across processes. Added lifecycle/queue regression tests; CI pending.
+
+
+### Remote book metadata projection
+
+A read-only per-publication plan distinguishes new downloads, causal metadata updates, unchanged records and explicit deferrals. Concurrent heads, tombstones, unobserved or divergent local metadata, and previously observed but absent catalog rows are preserved; absence may mean deliberate eviction. Planning defers while the outbox is pending and carries the journal revision and candidate observed operation, but does not acknowledge it, fetch EPUB bytes or alter the catalog. A future native transaction must check the original catalog row, journal revision and empty outbox, verify downloaded bytes with the existing preflight, and atomically suppress import echoes. Selective download and deletion policies remain separate. No production network is enabled. Regression tests added; CI pending.

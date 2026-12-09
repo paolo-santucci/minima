@@ -146,4 +146,18 @@ describe('persistent local journal',()=>{
     expect(await repo.planHighlights(state([]))).toBeNull();
     expect(storage.pending).not.toBeNull();
   });
+  it('plans selected book materialization without writes and defers pending local snapshots',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const metadata={title:'Title',author:'Author',filename:'a.epub'};
+    await repo.merge(appendChange(emptyJournal(),{kind:'book',bookId,value:metadata},uuid(199),[]));
+    const document=storage.document, revision=storage.revision;
+    expect(await repo.planBook(bookId,null)).toEqual({revision,projection:{
+      kind:'download',book:{id:bookId,...metadata},observedOperation:uuid(199),
+    }});
+    expect(storage.document).toBe(document);
+    expect(storage.revision).toBe(revision);
+    storage.stage(state([]));
+    expect(await repo.planBook(bookId,null)).toBeNull();
+    expect(storage.pending).not.toBeNull();
+  });
 });

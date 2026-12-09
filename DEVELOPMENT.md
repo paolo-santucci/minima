@@ -76,3 +76,8 @@ Parent `c4b443e` passed [push CI](https://github.com/paolo-santucci/minima/actio
 Rubric v1 unchanged: bounded coordinator 0.5→1 (automated CI verified); remote materialization/conflict UX stays 0.5 (partial, new CI pending). Phase 4: 62.5%→68.75% (+6.25 pp); phases 1/2/3/5/6 unchanged at 62.5/50/50/20/0%. Weighted MVP 49.625%→51.5% (+1.875 pp); overall including DRM 42.18125%→43.775% (+1.59375 pp).
 
 Next: verify this CI, handle absent reader rows and reader-session coordination before enabling application; then book metadata/bytes and conflict UX.
+
+
+### Regression coverage: atomic highlight application (2026-12-09)
+
+Concurrent HEAD `1211f4b` already implemented the planned transaction. Retained it and added a forced SQLite journal-update failure to verify rollback of reader state, document revision and outbox echo; added TypeScript regression cases for rejected application, successful acknowledgement without duplicate highlight operations, and pending local edits. CI for the parent was in progress at start (48236536405 and 48236542711); new tests not yet executed. Rubric v1 and estimates unchanged from parent (MVP 51.5%, overall 43.775%; phase 4 68.75%). No production sync enabled. Next: verify CI, then missing reader rows and active-reader coordination.

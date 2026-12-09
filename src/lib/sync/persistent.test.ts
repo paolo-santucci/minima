@@ -10,6 +10,11 @@ const state = (highlights: Highlight[] = [highlight]): ReadingState => ({id:book
 class Storage implements SyncStorage {
   revision=0; document:string|null=null; pending:PendingSnapshot|null=null; sequence=0;
   rejectNext=false;
+  applied: ReadingState | null=null;
+  async applyHighlights(revision:number, document:string, _expected:ReadingState, next:ReadingState) {
+    if (this.rejectNext || this.pending || this.revision!==revision) return false;
+    this.applied=next; this.document=document; this.revision++; return true;
+  }
   stage(value: ReadingState) {
     this.pending={sequence:++this.sequence,kind:'state',bookId,payload:JSON.stringify(value),capturedAt:'2026-12-08T10:00:00Z'};
   }
@@ -78,6 +83,36 @@ describe('persistent local journal',()=>{
     await repo.merge(appendChange(emptyJournal(),{kind:'highlight',bookId,highlightId,value:highlight},uuid(200),[]));
     storage.stage(state([])); await repo.capture();
     expect(heads(await repo.load()).get(bookId+'/highlight/'+highlightId)?.[0].value).toEqual(highlight);
+  });
+  it('only acknowledges a projected highlight after the atomic storage commit',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const book=appendChange(emptyJournal(),{kind:'book',bookId,value:{title:'Title',author:'Author',filename:'a.epub'}},uuid(199),[]);
+    await repo.merge(appendChange(book,{kind:'highlight',bookId,highlightId,value:highlight},uuid(200),[]));
+    const before=storage.document, revision=storage.revision;
+    storage.rejectNext=true;
+    expect(await repo.applyHighlights(state([]))).toBeNull();
+    expect(storage.document).toBe(before);
+    expect(storage.revision).toBe(revision);
+    expect(storage.applied).toBeNull();
+    storage.rejectNext=false;
+    expect((await repo.applyHighlights(state([])))?.state.highlights).toEqual([highlight]);
+    expect(storage.applied?.highlights).toEqual([highlight]);
+    expect(storage.revision).toBe(revision+1);
+    // Subsequent ordinary capture must not create another highlight operation.
+    storage.stage(state()); await repo.capture();
+    expect((await repo.load()).operations.filter(op=>op.kind==='highlight')).toHaveLength(1);
+    expect(heads(await repo.load()).get(bookId+'/highlight/'+highlightId)?.[0].id).toBe(uuid(200));
+  });
+  it('defers application without writing observed versions while local edits are pending',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const book=appendChange(emptyJournal(),{kind:'book',bookId,value:{title:'Title',author:'Author',filename:'a.epub'}},uuid(199),[]);
+    await repo.merge(appendChange(book,{kind:'highlight',bookId,highlightId,value:highlight},uuid(200),[]));
+    const before=storage.document;
+    storage.stage(state([]));
+    expect(await repo.applyHighlights(state([]))).toBeNull();
+    expect(storage.document).toBe(before);
+    expect(storage.applied).toBeNull();
+    expect(storage.pending).not.toBeNull();
   });
   it('plans remote highlights without acknowledging them and defers while local snapshots are pending',async()=>{
     const {storage,repository}=setup();

@@ -247,6 +247,18 @@ mod tests {
         wrong.words_per_minute = 300;
         assert!(store.apply_highlights(revision, &proposed, &expected, &wrong).is_err());
         assert_eq!(store.read(true).unwrap().revision, revision);
+        // Force failure after writing the reader state and removing the echo.
+        // Dropping the failed transaction must roll all of those writes back.
+        store.0.execute_batch("CREATE TRIGGER reject_sync_document BEFORE UPDATE ON sync_document BEGIN SELECT RAISE(ABORT, 'test rollback'); END;").unwrap();
+        assert!(store.apply_highlights(revision, &proposed, &expected, &next).is_err());
+        let rollback = store.read(true).unwrap();
+        assert_eq!(rollback.revision, revision);
+        assert_eq!(rollback.document.as_deref(), Some(base.as_str()));
+        assert!(rollback.pending.is_none());
+        let payload: String = store.0.query_row("SELECT payload FROM reading_states WHERE book_id=?1",
+            [&id], |r| r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<ReadingState>(&payload).unwrap(), expected);
+        store.0.execute_batch("DROP TRIGGER reject_sync_document").unwrap();
         assert!(store.apply_highlights(revision, &proposed, &expected, &next).unwrap());
         let after = store.read(true).unwrap();
         assert_eq!(after.revision, revision+1);

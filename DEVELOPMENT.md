@@ -29,3 +29,22 @@ Immutable EPUB object transfer added: content-addressed flat filenames, 50 MiB b
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).
+
+## Status (2026-12-09)
+
+Previous HEAD `a9d0126` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48180818575) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48180830917), validating the native binary transport in automated tests. Added a bounded sync coordinator and native composition for journal, outbox, immutable publication preparation and provider transports. The coordinator defers remote access while capture is incomplete, rejects overlapping cycles on the same instance and releases the guard on failure. New regression tests are included, pending CI. No UI, scheduler or cloud traffic enabled; consent, secure credentials and remote materialization are still required.
+
+### Roadmap progress rubric v1 (estimates, not time estimates)
+
+Baseline: `a9d0126` with green CI. Current: coordinator increment in this commit, CI pending. Each phase has equal-weight acceptance criteria scored 0 (absent), 0.5 (implemented in part or not yet verified), 1 (criterion verified within its stated scope). Do not count unvalidated implementation as complete; physical-device/live checks are distinct criteria. Retain the same criteria and weights in future updates. MVP phase weights total 100%; overall roadmap weights MVP 85%, post-MVP DRM 15%. DRM feasibility from the spikes is tracked only in phase 6, not an MVP dependency.
+
+| Phase | MVP weight | Criteria (baseline → current) | Baseline | Current |
+| --- | ---: | --- | ---: | ---: |
+| 1 Spikes | 15% | EPUB/CFI/isolation automated checks 1→1; Dropbox probe & OAuth feasibility 0.5→0.5; WebDAV concurrency probe live 0.5→0.5; Obsidian export feasibility across OS 0.5→0.5 | 62.5% | 62.5% |
+| 2 Reading core | 20% | SQLite library/state automated checks 1→1; adaptive semantic chapter time incl. swipes 0.5→0.5; typography/navigation/resume on real EPUBs 0.5→0.5; native runtime migration validation 0→0 | 50% | 50% |
+| 3 Highlights/export | 15% | stable native highlights on device 0.5→0.5; managed Markdown merge automated checks 1→1; desktop vault runtime 0.5→0.5; mobile export 0→0 | 50% | 50% |
+| 4 Sync | 30% | causal journal/CAS tests 1→1; provider adapters/native journal transport tests 1→1; durable capture/repository tests 1→1; immutable transfer/native binary tests 1→1; bounded capture/transfer/reconcile composition 0→0.5; authorized configuration/secure auth 0→0; remote materialization/conflict UX 0→0; live providers/selective downloads 0→0 | 50% | 56.25% |
+| 5 MVP validation/packaging | 20% | Linux automated compile/tests 1→1; Linux runtime/package 0→0; Android runtime/package 0→0; iOS runtime/package 0→0; reproducible lockfiles/builds 0→0 | 20% | 20% |
+| 6 Post-MVP DRM | excluded | LCP feasibility/licensing 0→0; LCP integration/validation 0→0; Adobe feasibility/licensing 0→0; Adobe integration/validation 0→0 | 0% | 0% |
+
+Weighted MVP: 45.875% → 47.75% (+1.875 pp). Overall including DRM: 38.99375% → 40.5875% (+1.59375 pp). Rubric introduced here; historical values before baseline are not claimed. No device or live provider validation inferred from CI.

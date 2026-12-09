@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import type { BookMetadata, ReadingState } from '../model';
+import { emptyState, type BookMetadata, type ReadingState } from '../model';
 import type { JournalRepository } from './engine';
 import { projectHighlights, type HighlightProjection } from './materialization';
 import { decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
@@ -19,7 +19,7 @@ export interface StorageSnapshot {
 export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
-  applyHighlights?(revision: number, document: string, expected: ReadingState, next: ReadingState): Promise<boolean>;
+  applyHighlights?(revision: number, document: string, expected: ReadingState | null, next: ReadingState): Promise<boolean>;
 }
 interface Document {
   version: 1;
@@ -132,6 +132,18 @@ export class PersistentJournalRepository implements JournalRepository {
    * deferred; callers must reload state before retrying a rejected projection.
    * Do not invoke while the reader has unsaved in-memory edits. */
   async applyHighlights(state: ReadingState): Promise<HighlightProjection | null> {
+    return this.applyProjection(state, state);
+  }
+
+  /** For a locally downloaded book with no reader row. Call only after checking
+   * legacy migration and excluding an active reader session. Storage must
+   * atomically verify the row is still absent; never replace a concurrent save. */
+  async applyHighlightsForMissingState(bookId: string): Promise<HighlightProjection | null> {
+    if (!fingerprint.test(bookId)) throw new Error('Invalid publication fingerprint');
+    return this.applyProjection(emptyState(bookId), null);
+  }
+
+  private async applyProjection(state: ReadingState, expected: ReadingState | null): Promise<HighlightProjection | null> {
     if (!this.storage.applyHighlights) return null;
     const snapshot = await this.storage.read(true);
     if (snapshot.pending) return null;
@@ -139,7 +151,7 @@ export class PersistentJournalRepository implements JournalRepository {
     const projection = projectHighlights(doc.journal,state,doc.observed);
     if (!Object.keys(projection.observedUpdates).length) return projection;
     const next = encode({...doc,observed:{...doc.observed,...projection.observedUpdates}});
-    return await this.storage.applyHighlights(snapshot.revision,next,state,projection.state) ? projection : null;
+    return await this.storage.applyHighlights(snapshot.revision,next,expected,projection.state) ? projection : null;
   }
 
   /** Materialize at most maxSnapshots coalesced local snapshots. Call before sync.

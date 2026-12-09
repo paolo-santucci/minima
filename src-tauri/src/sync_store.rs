@@ -82,18 +82,21 @@ impl SyncStore {
         tx.commit().map_err(db_error)?;
         Ok(true)
     }
-    /// Apply a projected highlight state to an already persisted local book.
+    /// Apply a projected highlight state to a local book, optionally creating a missing state.
     /// No pending local edits may exist, and both revision and reader state
     /// must still match. The trigger-generated echo is removed inside the
     /// same write transaction, before any other connection can insert work.
     fn apply_highlights(&mut self, revision: i64, document: &str,
-        expected: &ReadingState, next: &ReadingState) -> Result<bool, String> {
+        expected: Option<&ReadingState>, next: &ReadingState) -> Result<bool, String> {
         if revision < 0 || revision >= 9_007_199_254_740_991 ||
-            document.len() > MAX_DOCUMENT_BYTES || expected.id != next.id ||
-            expected.cfi != next.cfi || expected.words_per_minute != next.words_per_minute {
+            document.len() > MAX_DOCUMENT_BYTES || match expected {
+                Some(state) => state.id != next.id || state.cfi != next.cfi ||
+                    state.words_per_minute != next.words_per_minute,
+                None => next.cfi.is_some() || next.words_per_minute != 225,
+            } {
             return Err("Invalid highlight projection".into());
         }
-        encode(expected)?;
+        if let Some(state) = expected { encode(state)?; }
         let payload = encode(next)?;
         let mut proposed: serde_json::Value = serde_json::from_str(document)
             .map_err(|_| "Invalid sync JSON".to_string())?;
@@ -105,12 +108,17 @@ impl SyncStore {
         let pending: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_outbox)", [],
             |row| row.get(0)).map_err(db_error)?;
         if actual_revision != revision || pending { return Ok(false); }
-        let current: Option<String> = tx.query_row(
-            "SELECT s.payload FROM reading_states s JOIN books b ON b.id=s.book_id WHERE s.book_id=?1",
-            [&expected.id], |row| row.get(0)).optional().map_err(db_error)?;
-        let Some(current) = current else { return Ok(false); };
-        let persisted: ReadingState = serde_json::from_str(&current).map_err(|e| e.to_string())?;
-        if &persisted != expected { return Ok(false); }
+        let current: Option<Option<String>> = tx.query_row(
+            "SELECT s.payload FROM books b LEFT JOIN reading_states s ON b.id=s.book_id WHERE b.id=?1",
+            [&next.id], |row| row.get(0)).optional().map_err(db_error)?;
+        match (current, expected) {
+            (Some(Some(payload)), Some(state)) => {
+                let persisted: ReadingState = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+                if &persisted != state { return Ok(false); }
+            }
+            (Some(None), None) => {}
+            _ => return Ok(false),
+        }
         let Some(original) = original else { return Ok(false); };
         let mut original: serde_json::Value = serde_json::from_str(&original)
             .map_err(|_| "Invalid stored sync JSON".to_string())?;
@@ -122,17 +130,18 @@ impl SyncStore {
             .ok_or("Missing proposed observed versions")?;
         let old = old_observed.as_object().ok_or("Invalid stored observed versions")?;
         let new = new_observed.as_object().ok_or("Invalid proposed observed versions")?;
-        let prefix = format!("{}/highlight/", expected.id);
+        let prefix = format!("{}/highlight/", next.id);
         if original != proposed || original.get("version").and_then(|v| v.as_u64()) != Some(1) ||
             old.keys().any(|key| !new.contains_key(key)) ||
             new.iter().any(|(key, value)| old.get(key) != Some(value) &&
                 (!key.starts_with(&prefix) || !value.is_string())) || old == new {
             return Err("Invalid observed highlight update".into());
         }
-        tx.execute("UPDATE reading_states SET payload=?1 WHERE book_id=?2",
-            params![payload, &expected.id]).map_err(db_error)?;
+        tx.execute("INSERT INTO reading_states (book_id,payload) VALUES (?2,?1)
+            ON CONFLICT(book_id) DO UPDATE SET payload=excluded.payload",
+            params![payload, &next.id]).map_err(db_error)?;
         tx.execute("DELETE FROM sync_outbox WHERE kind='state' AND book_id=?1",
-            [&expected.id]).map_err(db_error)?;
+            [&next.id]).map_err(db_error)?;
         tx.execute("UPDATE sync_document SET revision=revision+1, document=?1 WHERE singleton=1",
             [document]).map_err(db_error)?;
         tx.commit().map_err(db_error)?;
@@ -158,10 +167,10 @@ pub fn commit_sync_snapshot(revision: i64, document: String, acknowledge: Option
 }
 
 #[tauri::command]
-pub fn apply_sync_highlights(revision: i64, document: String, expected: ReadingState,
+pub fn apply_sync_highlights(revision: i64, document: String, expected: Option<ReadingState>,
     next: ReadingState, store: State<'_, ManagedSyncStore>) -> Result<bool, String> {
     store.lock().map_err(|_| "Sync store unavailable".to_string())?
-        .apply_highlights(revision, &document, &expected, &next)
+        .apply_highlights(revision, &document, expected.as_ref(), &next)
 }
 
 #[cfg(test)]
@@ -235,22 +244,22 @@ mod tests {
         proposed["observed"][format!("{}/highlight/h", id)] = serde_json::json!("remote-version");
         let proposed = proposed.to_string();
         let pending = store.read(true).unwrap();
-        assert!(!store.apply_highlights(pending.revision, &proposed, &expected, &next).unwrap());
+        assert!(!store.apply_highlights(pending.revision, &proposed, Some(&expected), &next).unwrap());
         for _ in 0..2 {
             let snapshot = store.read(true).unwrap();
             assert!(store.commit(snapshot.revision, &base, Some(snapshot.pending.unwrap().sequence)).unwrap());
         }
         let revision = store.read(true).unwrap().revision;
-        assert!(!store.apply_highlights(revision-1, &proposed, &expected, &next).unwrap());
-        assert!(!store.apply_highlights(revision, &proposed, &next, &next).unwrap());
+        assert!(!store.apply_highlights(revision-1, &proposed, Some(&expected), &next).unwrap());
+        assert!(!store.apply_highlights(revision, &proposed, Some(&next), &next).unwrap());
         let mut wrong = next.clone();
         wrong.words_per_minute = 300;
-        assert!(store.apply_highlights(revision, &proposed, &expected, &wrong).is_err());
+        assert!(store.apply_highlights(revision, &proposed, Some(&expected), &wrong).is_err());
         assert_eq!(store.read(true).unwrap().revision, revision);
         // Force failure after writing the reader state and removing the echo.
         // Dropping the failed transaction must roll all of those writes back.
         store.0.execute_batch("CREATE TRIGGER reject_sync_document BEFORE UPDATE ON sync_document BEGIN SELECT RAISE(ABORT, 'test rollback'); END;").unwrap();
-        assert!(store.apply_highlights(revision, &proposed, &expected, &next).is_err());
+        assert!(store.apply_highlights(revision, &proposed, Some(&expected), &next).is_err());
         let rollback = store.read(true).unwrap();
         assert_eq!(rollback.revision, revision);
         assert_eq!(rollback.document.as_deref(), Some(base.as_str()));
@@ -259,7 +268,7 @@ mod tests {
             [&id], |r| r.get(0)).unwrap();
         assert_eq!(serde_json::from_str::<ReadingState>(&payload).unwrap(), expected);
         store.0.execute_batch("DROP TRIGGER reject_sync_document").unwrap();
-        assert!(store.apply_highlights(revision, &proposed, &expected, &next).unwrap());
+        assert!(store.apply_highlights(revision, &proposed, Some(&expected), &next).unwrap());
         let after = store.read(true).unwrap();
         assert_eq!(after.revision, revision+1);
         assert_eq!(after.document.as_deref(), Some(proposed.as_str()));
@@ -267,11 +276,48 @@ mod tests {
         let stored: String = store.0.query_row("SELECT payload FROM reading_states WHERE book_id=?1",
             [&id], |r| r.get(0)).unwrap();
         assert_eq!(serde_json::from_str::<ReadingState>(&stored).unwrap(), next);
-        assert!(!store.apply_highlights(revision, &proposed, &expected, &next).unwrap());
+        assert!(!store.apply_highlights(revision, &proposed, Some(&expected), &next).unwrap());
         // Ordinary local edits still stage a new snapshot after remote application.
         store.0.execute("UPDATE reading_states SET payload=?1 WHERE book_id=?2",
             params![encode(&expected).unwrap(), &id]).unwrap();
         assert!(store.read(true).unwrap().pending.is_some());
+    }
+
+    #[test]
+    fn remote_highlights_create_only_a_missing_state_without_echo() {
+        let mut store = store();
+        let initial = store.read(true).unwrap();
+        store.commit(initial.revision, DOC, Some(initial.pending.unwrap().sequence)).unwrap();
+        let id = "b".repeat(64);
+        let next: ReadingState = serde_json::from_value(serde_json::json!({
+            "id": id, "cfi": null, "wordsPerMinute": 225, "highlights": [{
+                "id":"h", "cfi":"epubcfi(/6/2)", "section":0, "chapter":"One",
+                "offset":0, "text":"Quote", "note":"Remote", "createdAt":"2026-12-09"
+            }]
+        })).unwrap();
+        let base = serde_json::json!({"version":1,"deviceId":"device","journal":{"version":1,"operations":[]},"observed":{}}).to_string();
+        let mut proposed: serde_json::Value = serde_json::from_str(&base).unwrap();
+        proposed["observed"][format!("{}/highlight/h", id)] = serde_json::json!("remote-version");
+        let proposed = proposed.to_string();
+        let revision = store.read(true).unwrap().revision;
+        assert!(store.commit(revision, &base, None).unwrap());
+        assert!(!store.apply_highlights(revision+1, &proposed, None, &next).unwrap());
+        store.0.execute("INSERT INTO books VALUES (?1,'Title','Author','b.epub',X'00')", [&id]).unwrap();
+        let pending = store.read(true).unwrap();
+        assert!(!store.apply_highlights(pending.revision, &proposed, None, &next).unwrap());
+        assert!(store.commit(pending.revision, &base, Some(pending.pending.unwrap().sequence)).unwrap());
+        let revision = store.read(true).unwrap().revision;
+        let mut invalid = next.clone();
+        invalid.cfi = Some("epubcfi(/6/4)".into());
+        assert!(store.apply_highlights(revision, &proposed, None, &invalid).is_err());
+        assert!(store.apply_highlights(revision, &proposed, None, &next).unwrap());
+        let stored: String = store.0.query_row("SELECT payload FROM reading_states WHERE book_id=?1",
+            [&id], |r| r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<ReadingState>(&stored).unwrap(), next);
+        let after = store.read(true).unwrap();
+        assert!(after.pending.is_none());
+        assert_eq!(after.revision, revision+1);
+        assert!(!store.apply_highlights(after.revision, &proposed, None, &next).unwrap());
     }
 
     #[test]

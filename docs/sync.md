@@ -40,3 +40,8 @@ A read-only persistent repository plan defers while the outbox contains pending 
 ### Native atomic application (existing local reader rows)
 
 The native bridge now provides a guarded transaction for a projected state. It refuses stale journal revisions, pending outbox work, absent local book/state rows and mismatched reader state. It preserves local progress and pace, writes the updated observed mapping with the reader state, and removes only the trigger-generated state echo before committing. The repository returns null on contention; callers must reload before retrying. No production caller exists: in-memory reader edits and initialization of absent rows must be coordinated first. Rust regression coverage added; new CI pending.
+
+
+### Missing local reader rows
+
+For an existing local book, the native transaction accepts an explicit null expected state to create a reader row only if still absent, with null CFI and default 225 words/minute. The same journal revision, outbox, observed-version and echo-suppression guards apply. The separate repository method must only be invoked after checking legacy migration and excluding active reader sessions; no production caller is wired. Regression coverage is pending CI.

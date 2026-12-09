@@ -11,8 +11,10 @@ class Storage implements SyncStorage {
   revision=0; document:string|null=null; pending:PendingSnapshot|null=null; sequence=0;
   rejectNext=false;
   applied: ReadingState | null=null;
-  async applyHighlights(revision:number, document:string, _expected:ReadingState, next:ReadingState) {
+  expectedState: ReadingState | null | undefined;
+  async applyHighlights(revision:number, document:string, expected:ReadingState | null, next:ReadingState) {
     if (this.rejectNext || this.pending || this.revision!==revision) return false;
+    this.expectedState=expected;
     this.applied=next; this.document=document; this.revision++; return true;
   }
   stage(value: ReadingState) {
@@ -102,6 +104,21 @@ describe('persistent local journal',()=>{
     storage.stage(state()); await repo.capture();
     expect((await repo.load()).operations.filter(op=>op.kind==='highlight')).toHaveLength(1);
     expect(heads(await repo.load()).get(bookId+'/highlight/'+highlightId)?.[0].id).toBe(uuid(200));
+  });
+  it('projects a missing reader row with default local progress and an explicit absence guard',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const book=appendChange(emptyJournal(),{kind:'book',bookId,value:{title:'Title',author:'Author',filename:'a.epub'}},uuid(199),[]);
+    await repo.merge(appendChange(book,{kind:'highlight',bookId,highlightId,value:highlight},uuid(200),[]));
+    const before=storage.document;
+    storage.rejectNext=true;
+    expect(await repo.applyHighlightsForMissingState(bookId)).toBeNull();
+    expect(storage.document).toBe(before);
+    storage.rejectNext=false;
+    const projected=await repo.applyHighlightsForMissingState(bookId);
+    expect(projected?.state).toEqual({id:bookId,cfi:null,highlights:[highlight],wordsPerMinute:225});
+    expect(storage.expectedState).toBeNull();
+    expect(storage.applied).toEqual(projected?.state);
+    await expect(repo.applyHighlightsForMissingState('invalid')).rejects.toThrow('fingerprint');
   });
   it('defers application without writing observed versions while local edits are pending',async()=>{
     const {storage,repository}=setup(); const repo=repository();

@@ -2,6 +2,7 @@
 import { emptyState, type BookMetadata, type ReadingState } from '../model';
 import type { JournalRepository } from './engine';
 import { projectBook, type BookProjection } from './book-materialization';
+import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
 import { decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
@@ -120,6 +121,17 @@ export class PersistentJournalRepository implements JournalRepository {
       if (content === snapshot.document || await this.storage.commit(snapshot.revision,content)) return next.journal;
     }
     throw new Error('Local sync contention; changes retained');
+  }
+
+  /** Read a single merged journal revision for catalog presentation. Pending
+   * local snapshots defer the listing; no provider request or write occurs.
+   * Entries are advisory, not authority to replace or download a book.
+   */
+  async listRemoteCatalog(): Promise<{revision:number; entries:RemoteCatalogEntry[]} | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    return {revision:snapshot.revision,entries:remoteCatalog(doc.journal,doc.observed)};
   }
 
   /** Read-only plan for a selected publication. Pending local snapshots defer

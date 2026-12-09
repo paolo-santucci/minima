@@ -47,6 +47,47 @@ function setup() {
   return {storage,repository};
 }
 describe('persistent local journal',()=>{
+  it('lists the merged remote catalog without writing observations or reading publications',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const local={id:bookId,title:'Local',author:'Author',filename:'a.epub'};
+    storage.pending={sequence:1,kind:'book',bookId,payload:JSON.stringify(local),capturedAt:'2026-12-08T10:00:00Z'};
+    await repo.capture();
+    const observed=(await repo.load()).operations[0].id;
+    const remoteId='b'.repeat(64), deletedId='c'.repeat(64), conflictId='d'.repeat(64);
+    const metadata={title:'Remote',author:'Author',filename:'b.epub'};
+    let journal=appendChange(await repo.load(),{kind:'book',bookId:remoteId,value:metadata},uuid(199),[]);
+    journal=appendChange(journal,{kind:'book',bookId:deletedId,value:null},uuid(200),[]);
+    journal=appendChange(journal,{kind:'book',bookId:conflictId,value:metadata},uuid(201),[]);
+    journal=appendChange(journal,{kind:'book',bookId:conflictId,value:null},uuid(202),[]);
+    journal=appendChange(journal,{kind:'highlight',bookId:remoteId,highlightId,value:highlight},uuid(203),[]);
+    journal=appendChange(journal,{kind:'book',bookId,value:{...metadata,title:'Updated'}},uuid(204),[observed]);
+    await repo.merge(journal);
+    const before=storage.document, revision=storage.revision;
+    const result=await repo.listRemoteCatalog();
+    expect(result).toEqual({revision,entries:[
+      {bookId,status:'live',observedOperation:observed,versions:[{operationId:uuid(204),metadata:{id:bookId,...metadata,title:'Updated'}}]},
+      {bookId:remoteId,status:'live',observedOperation:null,versions:[{operationId:uuid(199),metadata:{id:remoteId,...metadata}}]},
+      {bookId:deletedId,status:'tombstone',observedOperation:null,versions:[{operationId:uuid(200),metadata:null}]},
+      {bookId:conflictId,status:'conflict',observedOperation:null,versions:[
+        {operationId:uuid(201),metadata:{id:conflictId,...metadata}},
+        {operationId:uuid(202),metadata:null},
+      ]},
+    ]});
+    expect(storage.document).toBe(before);
+    expect(storage.revision).toBe(revision);
+    expect(storage.appliedBook).toBeNull();
+    storage.stage(state([]));
+    expect(await repo.listRemoteCatalog()).toBeNull();
+    expect(storage.document).toBe(before);
+    expect(storage.pending).not.toBeNull();
+  });
+  it('returns an empty read-only catalog when no journal exists',async()=>{
+    const {storage,repository}=setup();
+    expect(await repository().listRemoteCatalog()).toEqual({revision:0,entries:[]});
+    expect(storage.document).toBeNull();
+    expect(storage.revision).toBe(0);
+  });
+
   it('captures real state snapshots, resumes after restart and avoids duplicate edits',async()=>{
     const {storage,repository}=setup();
     storage.stage(state());

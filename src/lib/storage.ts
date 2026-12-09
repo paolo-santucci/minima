@@ -6,6 +6,7 @@ import { LibraryService } from './library-repository';
 import { nativeLibrary } from './native-library';
 import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactive-highlights';
 import { nativeJournalRepository } from './sync/native-repository';
+import { SelectedBookMaterializer } from './sync/selected-book';
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -68,6 +69,12 @@ export const readerSessionGate = new ReaderSessionGate();
 export function nativeInactiveHighlightMaterializer() {
   const journal = nativeJournalRepository();
   return journal ? new InactiveHighlightMaterializer(readerSessionGate, states, journal) : undefined;
+}
+/** Internal composition boundary; no provider access is initiated here.
+ * The caller must supply a scoped, authorized reader before production use. */
+export function nativeSelectedBookMaterializer(read: (id: string) => Promise<ArrayBuffer | null>) {
+  const journal = nativeJournalRepository();
+  return journal ? new SelectedBookMaterializer(readerSessionGate, library, journal, read) : undefined;
 }
 export const saveState = (state: ReadingState) => states.save(state);
 export const getState = (id: string) => states.get(id);

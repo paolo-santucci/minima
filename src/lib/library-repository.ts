@@ -41,6 +41,25 @@ export class LibraryService {
     return imported ? this.native.list() : known;
   }
 
+  /** Resolve one catalog entry before a selected remote download. Native data
+   * wins; a legacy book is migrated before absence can authorize a download.
+   * Storage failures propagate, rather than being treated as absence. */
+  async getMetadata(id: string): Promise<BookMetadata | undefined> {
+    if (!this.native) {
+      const book = await this.legacy.get(id);
+      return book ? metadataOf(book) : undefined;
+    }
+    const existing = (await this.native.list()).find(book => book.id === id);
+    if (existing) return existing;
+    const legacy = await this.legacy.get(id);
+    if (!legacy) return undefined;
+    await this.native.importIfMissing(legacy);
+    // A competing import may have supplied different canonical metadata.
+    const migrated = (await this.native.list()).find(book => book.id === id);
+    if (!migrated) throw new Error('Migrated publication unavailable');
+    return migrated;
+  }
+
   save(book: BookRecord): Promise<void> {
     return this.native ? this.native.importIfMissing(book) : this.legacy.save(book);
   }

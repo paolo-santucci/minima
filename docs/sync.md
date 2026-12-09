@@ -50,3 +50,8 @@ For an existing local book, the native transaction accepts an explicit null expe
 ### Migration-aware inactive reader boundary
 
 The persisted-state service now distinguishes a missing row from a default reading state, performing conditional legacy migration first. The inactive highlight materializer holds a per-book in-process lease throughout lookup and atomic application, defers on active readers or native contention, and releases on errors. The App must share this lease with reader sessions and keep it through queued saves before production wiring. Native revision/outbox/state guards remain required across processes. New regression tests pending CI; no production cloud traffic enabled.
+
+
+### Reader session integration
+
+The App now acquires the shared per-book gate before state lookup or legacy migration, refuses a busy book, and releases only after the accepted save queue settles. Closing invalidates stale callbacks before draining; opening failure and unmount also clean up the lease, including an in-flight state lookup. The native inactive highlight materializer factory shares the same gate and persisted-state service. No scheduler or cloud network is activated. Native CAS is still required across processes. Added lifecycle/queue regression tests; CI pending.

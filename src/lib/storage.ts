@@ -4,6 +4,8 @@ import { ReadingStateService } from './state-repository';
 import { nativeStateRepository } from './native-state';
 import { LibraryService } from './library-repository';
 import { nativeLibrary } from './native-library';
+import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactive-highlights';
+import { nativeJournalRepository } from './sync/native-repository';
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -61,6 +63,12 @@ const states = new ReadingStateService({
   get: id => read<ReadingState | undefined>('states', id),
   save: state => write('states', state),
 }, nativeStateRepository());
+// The reader and any future native projection must use the same gate and migration service.
+export const readerSessionGate = new ReaderSessionGate();
+export function nativeInactiveHighlightMaterializer() {
+  const journal = nativeJournalRepository();
+  return journal ? new InactiveHighlightMaterializer(readerSessionGate, states, journal) : undefined;
+}
 export const saveState = (state: ReadingState) => states.save(state);
 export const getState = (id: string) => states.get(id);
 export async function fingerprint(file: Blob): Promise<string> {

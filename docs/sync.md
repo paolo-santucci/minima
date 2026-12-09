@@ -45,3 +45,8 @@ The native bridge now provides a guarded transaction for a projected state. It r
 ### Missing local reader rows
 
 For an existing local book, the native transaction accepts an explicit null expected state to create a reader row only if still absent, with null CFI and default 225 words/minute. The same journal revision, outbox, observed-version and echo-suppression guards apply. The separate repository method must only be invoked after checking legacy migration and excluding active reader sessions; no production caller is wired. Regression coverage is pending CI.
+
+
+### Migration-aware inactive reader boundary
+
+The persisted-state service now distinguishes a missing row from a default reading state, performing conditional legacy migration first. The inactive highlight materializer holds a per-book in-process lease throughout lookup and atomic application, defers on active readers or native contention, and releases on errors. The App must share this lease with reader sessions and keep it through queued saves before production wiring. Native revision/outbox/state guards remain required across processes. New regression tests pending CI; no production cloud traffic enabled.

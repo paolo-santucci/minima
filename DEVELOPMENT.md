@@ -48,3 +48,22 @@ Baseline: `a9d0126` with green CI. Current: coordinator increment in this commit
 | 6 Post-MVP DRM | excluded | LCP feasibility/licensing 0→0; LCP integration/validation 0→0; Adobe feasibility/licensing 0→0; Adobe integration/validation 0→0 | 0% | 0% |
 
 Weighted MVP: 45.875% → 47.75% (+1.875 pp). Overall including DRM: 38.99375% → 40.5875% (+1.59375 pp). Rubric introduced here; historical values before baseline are not claimed. No device or live provider validation inferred from CI.
+
+### Increment: remote highlight projection (2026-12-09)
+
+Parent `064a79a` introduces the bounded coordinator; its CI is in progress (push 48235050430 and PR 48235055781). Added a pure highlight projection and read-only persistent repository plan. Applies only unambiguous causal heads for a live book, retains local divergence and conflicts, preserves local reading position/pace, and returns observed-version updates for a future atomic transaction. Pending outbox snapshots defer planning. Six regression tests added; new CI pending. No reader database writes or production sync enabled by this increment.
+
+Rubric v1 unchanged (previous snapshot `064a79a` → this commit). Only phase 4 remote materialization/conflict UX changes 0→0.5 for partial implementation; the coordinator remains 0.5 pending verification. Criteria and weights remain as above.
+
+| Phase | Previous | Current | Delta pp |
+| --- | ---: | ---: | ---: |
+| 1 Spikes | 62.5% | 62.5% | 0 |
+| 2 Reading core | 50% | 50% | 0 |
+| 3 Highlights/export | 50% | 50% | 0 |
+| 4 Sync | 56.25% | 62.5% | +6.25 |
+| 5 MVP validation/packaging | 20% | 20% | 0 |
+| 6 Post-MVP DRM | 0% | 0% | 0 |
+| MVP weighted | 47.75% | 49.625% | +1.875 |
+| Overall incl. DRM | 40.5875% | 42.18125% | +1.59375 |
+
+Next: implement the atomic native reader-state/journal transaction with outbox and state guards, suppressing echo operations; then materialize metadata/bytes, enable authorized provider configuration and validate on real providers/devices.

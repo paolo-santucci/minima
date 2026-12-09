@@ -79,4 +79,19 @@ describe('persistent local journal',()=>{
     storage.stage(state([])); await repo.capture();
     expect(heads(await repo.load()).get(bookId+'/highlight/'+highlightId)?.[0].value).toEqual(highlight);
   });
+  it('plans remote highlights without acknowledging them and defers while local snapshots are pending',async()=>{
+    const {storage,repository}=setup();
+    const repo=repository();
+    const book=appendChange(emptyJournal(),{kind:'book',bookId,value:{title:'Title',author:'Author',filename:'a.epub'}},uuid(199),[]);
+    await repo.merge(appendChange(book,{kind:'highlight',bookId,highlightId,value:highlight},uuid(200),[]));
+    const document=storage.document, revision=storage.revision;
+    const plan=await repo.planHighlights(state([]));
+    expect(plan?.revision).toBe(revision);
+    expect(plan?.projection.state.highlights).toEqual([highlight]);
+    expect(storage.document).toBe(document);
+    expect(storage.revision).toBe(revision);
+    storage.stage(state([]));
+    expect(await repo.planHighlights(state([]))).toBeNull();
+    expect(storage.pending).not.toBeNull();
+  });
 });

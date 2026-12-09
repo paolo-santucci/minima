@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata, ReadingState } from '../model';
 import type { JournalRepository } from './engine';
+import { projectHighlights, type HighlightProjection } from './materialization';
 import { decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
@@ -114,6 +115,16 @@ export class PersistentJournalRepository implements JournalRepository {
       if (content === snapshot.document || await this.storage.commit(snapshot.revision,content)) return next.journal;
     }
     throw new Error('Local sync contention; changes retained');
+  }
+
+  /** Read-only plan: pending local snapshots must be captured first. A future
+   * native transaction must check the revision, original reader state and outbox
+   * again before applying the plan; this method does not mark remote heads seen. */
+  async planHighlights(state: ReadingState): Promise<{revision:number; projection:HighlightProjection} | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    return {revision:snapshot.revision,projection:projectHighlights(doc.journal,state,doc.observed)};
   }
 
   /** Materialize at most maxSnapshots coalesced local snapshots. Call before sync.

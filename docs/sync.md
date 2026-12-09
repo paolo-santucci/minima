@@ -60,3 +60,8 @@ The App now acquires the shared per-book gate before state lookup or legacy migr
 ### Remote book metadata projection
 
 A read-only per-publication plan distinguishes new downloads, causal metadata updates, unchanged records and explicit deferrals. Concurrent heads, tombstones, unobserved or divergent local metadata, and previously observed but absent catalog rows are preserved; absence may mean deliberate eviction. Planning defers while the outbox is pending and carries the journal revision and candidate observed operation, but does not acknowledge it, fetch EPUB bytes or alter the catalog. A future native transaction must check the original catalog row, journal revision and empty outbox, verify downloaded bytes with the existing preflight, and atomically suppress import echoes. Selective download and deletion policies remain separate. No production network is enabled. Regression tests added; CI pending.
+
+
+### Existing catalog metadata application
+
+The persistent repository can now apply a causal metadata update to an already downloaded publication through a typed native transaction. It compares revision, empty outbox, expected catalog metadata and observed book history, rejects competing heads and updates only the metadata columns and observed version atomically. The immutable BLOB is neither read nor changed. A metadata-update trigger stages ordinary edits; the transaction removes only its own echo. Contention returns null and requires a fresh catalog read. This path does not insert missing books or activate production network access. Regression tests are included, pending CI.

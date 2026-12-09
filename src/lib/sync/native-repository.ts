@@ -6,6 +6,9 @@ import { PersistentJournalRepository, type StorageSnapshot } from './persistent'
 export function nativeJournalRepository(): PersistentJournalRepository | undefined {
   if (!isTauri()) return undefined;
   return new PersistentJournalRepository({
+    applyBookMetadata: (revision,document,expected,next) => invoke<boolean>('apply_sync_book_metadata',{
+      revision,document,expected,next,
+    }),
     applyHighlights: (revision,document,expected,next) => invoke<boolean>('apply_sync_highlights',{
       revision,document,expected,next,
     }),

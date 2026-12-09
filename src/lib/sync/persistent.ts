@@ -20,6 +20,7 @@ export interface StorageSnapshot {
 export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
+  applyBookMetadata?(revision: number, document: string, expected: BookMetadata, next: BookMetadata): Promise<boolean>;
   applyHighlights?(revision: number, document: string, expected: ReadingState | null, next: ReadingState): Promise<boolean>;
 }
 interface Document {
@@ -127,6 +128,20 @@ export class PersistentJournalRepository implements JournalRepository {
     if (snapshot.pending) return null;
     const doc = decode(snapshot.document,this.createId);
     return {revision:snapshot.revision,projection:projectBook(doc.journal,bookId,local,doc.observed)};
+  }
+
+  /** Apply only an existing catalog entry; downloads need a separate verified
+   * byte insertion path. Null indicates contention or unavailable storage.
+   * Deferred/unchanged projections never write observations. */
+  async applyBookMetadata(local: BookMetadata): Promise<BookProjection | null> {
+    if (!this.storage.applyBookMetadata) return null;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const projection = projectBook(doc.journal,local.id,local,doc.observed);
+    if (projection.kind !== 'update') return projection;
+    const document = encode({...doc,observed:{...doc.observed,[local.id+'/book']:projection.observedOperation}});
+    return await this.storage.applyBookMetadata(snapshot.revision,document,local,projection.book) ? projection : null;
   }
 
   /** Read-only plan: pending local snapshots must be captured first. A future

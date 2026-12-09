@@ -11,10 +11,22 @@ const MAX_BOOK_BYTES: usize = 50 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BookMetadata {
-    id: String,
-    title: String,
-    author: String,
-    filename: String,
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) author: String,
+    pub(crate) filename: String,
+}
+
+impl BookMetadata {
+    /// Apply the same metadata limits to imports and remote catalog updates.
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        validate_id(&self.id)?;
+        if self.title.len() > 4096 || self.author.len() > 4096 || self.filename.len() > 1024 ||
+            !self.filename.to_ascii_lowercase().ends_with(".epub") {
+            return Err("Invalid publication metadata".into());
+        }
+        Ok(())
+    }
 }
 
 pub struct LibraryStore(Connection);
@@ -56,13 +68,9 @@ impl LibraryStore {
     }
 
     fn insert_if_missing(&self, book: &BookMetadata, bytes: &[u8]) -> Result<(), String> {
-        validate_id(&book.id)?;
+        book.validate()?;
         if bytes.is_empty() || bytes.len() > MAX_BOOK_BYTES {
             return Err("Invalid publication size".into());
-        }
-        if book.title.len() > 4096 || book.author.len() > 4096 || book.filename.len() > 1024 ||
-            !book.filename.to_ascii_lowercase().ends_with(".epub") {
-            return Err("Invalid publication metadata".into());
         }
         if format!("{:x}", Sha256::digest(bytes)) != book.id {
             return Err("Publication fingerprint mismatch".into());

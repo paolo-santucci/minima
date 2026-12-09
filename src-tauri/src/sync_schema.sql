@@ -46,3 +46,14 @@ BEGIN
     INSERT INTO sync_outbox(kind,book_id,payload,captured_at)
     VALUES('state',NEW.book_id,NEW.payload,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 END;
+
+-- Metadata changes must stage local edits; remote application removes its own
+-- echo inside the same guarded transaction.
+CREATE TRIGGER IF NOT EXISTS sync_book_update AFTER UPDATE OF title,author,filename ON books
+WHEN OLD.title <> NEW.title OR OLD.author <> NEW.author OR OLD.filename <> NEW.filename
+BEGIN
+    DELETE FROM sync_outbox WHERE kind='book' AND book_id=NEW.id;
+    INSERT INTO sync_outbox(kind,book_id,payload,captured_at)
+    VALUES('book',NEW.id,json_object('id',NEW.id,'title',NEW.title,'author',NEW.author,'filename',NEW.filename),
+        strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;

@@ -107,3 +107,10 @@ Rubric v1 unchanged (previous → current): phases 1–6 62.5→62.5 / 50→50 /
 Parent `0c08e3e` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48277272195) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48277284576). Added a pure per-book metadata projection and read-only persistent repository plan with journal revision and pending-outbox guard. New download and causal metadata update candidates are distinguished from conflicts, tombstones, local divergence and previously observed missing catalog rows (possible cache eviction). No observed version is committed, no bytes downloaded and no catalog rows written. Seven regression tests added; new CI pending.
 
 Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, MVP 51.5%, overall 43.775%; all deltas 0 pp. Remote materialization/conflict UX remains partial. Next: atomic native catalog insertion/update with verified EPUB bytes, revision/catalog/outbox guards and echo suppression; then explicit selective-download and conflict UX. No production sync enabled.
+
+
+### Increment: atomic update of existing remote book metadata (2026-12-09)
+
+Parent `83e5ec7` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48279932835) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48279944120). Added the guarded native catalog metadata update and typed persistent repository/IPC bridge for already downloaded books. The transaction verifies journal revision, empty outbox, original catalog metadata and the sole live journal head; updates only metadata and its observation, preserves immutable bytes and suppresses its own trigger echo. Ordinary metadata changes now stage an outbox snapshot. Added native rollback/guard and repository regression coverage; new CI pending. No new download, eviction, conflict resolution or production network activation.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: guarded insertion of newly selected remote EPUBs with verified bytes, explicit selective-download policy and conflict UX.

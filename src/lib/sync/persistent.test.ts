@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { PersistentJournalRepository, type PendingSnapshot, type StorageSnapshot, type SyncStorage } from './persistent';
 import { appendChange, emptyJournal, heads, type Change } from './journal';
-import type { ReadingState, Highlight } from '../model';
+import type { ReadingState, Highlight, BookMetadata } from '../model';
 const uuid = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const bookId = 'a'.repeat(64), highlightId = uuid(100);
 const highlight: Highlight = {id:highlightId,cfi:'epubcfi(/6/2)',section:0,chapter:'One',offset:0,text:'Quote',note:'Original',createdAt:'2026-12-08'};
@@ -12,6 +12,11 @@ class Storage implements SyncStorage {
   rejectNext=false;
   applied: ReadingState | null=null;
   expectedState: ReadingState | null | undefined;
+  appliedBook: BookMetadata | null=null;
+  async applyBookMetadata(revision:number, document:string, expected:BookMetadata, next:BookMetadata) {
+    if (this.rejectNext || this.pending || this.revision!==revision || expected.id!==next.id) return false;
+    this.appliedBook=next; this.document=document; this.revision++; return true;
+  }
   async applyHighlights(revision:number, document:string, expected:ReadingState | null, next:ReadingState) {
     if (this.rejectNext || this.pending || this.revision!==revision) return false;
     this.expectedState=expected;
@@ -145,6 +150,32 @@ describe('persistent local journal',()=>{
     storage.stage(state([]));
     expect(await repo.planHighlights(state([]))).toBeNull();
     expect(storage.pending).not.toBeNull();
+  });
+  it('acknowledges existing book metadata only after a guarded storage update',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const local={id:bookId,title:'Title',author:'Author',filename:'a.epub'};
+    storage.pending={sequence:1,kind:'book',bookId,payload:JSON.stringify(local),capturedAt:'2026-12-08T10:00:00Z'};
+    await repo.capture();
+    const journal=await repo.load();
+    await repo.merge(appendChange(journal,{kind:'book',bookId,value:{title:'Remote',author:'Author',filename:'a.epub'}},uuid(199),[journal.operations[0].id]));
+    const before=storage.document, revision=storage.revision;
+    expect(await repo.applyBookMetadata({...local,title:'Diverged'})).toEqual({kind:'deferred',reason:'local-divergence'});
+    storage.stage(state([]));
+    expect(await repo.applyBookMetadata(local)).toBeNull();
+    storage.pending=null;
+    storage.rejectNext=true;
+    expect(await repo.applyBookMetadata(local)).toBeNull();
+    expect(storage.document).toBe(before);
+    expect(storage.revision).toBe(revision);
+    storage.rejectNext=false;
+    const updated={...local,title:'Remote'};
+    expect(await repo.applyBookMetadata(local)).toEqual({kind:'update',book:updated,observedOperation:uuid(199)});
+    expect(storage.appliedBook).toEqual(updated);
+    expect(await repo.applyBookMetadata(updated)).toEqual({kind:'unchanged'});
+    expect(storage.revision).toBe(revision+1);
+    storage.pending={sequence:2,kind:'book',bookId,payload:JSON.stringify(updated),capturedAt:'2026-12-08T10:01:00Z'};
+    await repo.capture();
+    expect((await repo.load()).operations).toHaveLength(2);
   });
   it('plans selected book materialization without writes and defers pending local snapshots',async()=>{
     const {storage,repository}=setup(); const repo=repository();

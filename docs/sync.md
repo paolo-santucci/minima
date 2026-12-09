@@ -35,3 +35,8 @@ A native composition factory now pairs the SQLite capture repository and library
 ## Remote highlight materialization (initial domain increment)
 
 A read-only persistent repository plan defers while the outbox contains pending snapshots. For a live, unconflicted book, the pure projection compares each local highlight against its observed operation before applying an unambiguous journal head; concurrent versions and local divergence are deferred, including edit/delete conflicts. Local progress and pace are never changed. It returns a projected state and observed-version updates, without marking anything observed or writing SQLite. A future native transaction must compare the original reader state, journal revision and absence of pending edits, persist both changes atomically and suppress echo triggers. Book materialization, selective downloads, conflict resolution UI and device/provider validation remain open. Regression tests added; CI pending.
+
+
+### Native atomic application (existing local reader rows)
+
+The native bridge now provides a guarded transaction for a projected state. It refuses stale journal revisions, pending outbox work, absent local book/state rows and mismatched reader state. It preserves local progress and pace, writes the updated observed mapping with the reader state, and removes only the trigger-generated state echo before committing. The repository returns null on contention; callers must reload before retrying. No production caller exists: in-memory reader edits and initialization of absent rows must be coordinated first. Rust regression coverage added; new CI pending.

@@ -6,6 +6,9 @@ import { PersistentJournalRepository, type StorageSnapshot } from './persistent'
 export function nativeJournalRepository(): PersistentJournalRepository | undefined {
   if (!isTauri()) return undefined;
   return new PersistentJournalRepository({
+    applyHighlights: (revision,document,expected,next) => invoke<boolean>('apply_sync_highlights',{
+      revision,document,expected,next,
+    }),
     read: includePending => invoke<StorageSnapshot>('read_sync_snapshot',{includePending}),
     commit: (revision,document,acknowledge) => invoke<boolean>('commit_sync_snapshot',{
       revision,document,acknowledge:acknowledge ?? null,

@@ -19,6 +19,7 @@ export interface StorageSnapshot {
 export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
+  applyHighlights?(revision: number, document: string, expected: ReadingState, next: ReadingState): Promise<boolean>;
 }
 interface Document {
   version: 1;
@@ -125,6 +126,20 @@ export class PersistentJournalRepository implements JournalRepository {
     if (snapshot.pending) return null;
     const doc = decode(snapshot.document,this.createId);
     return {revision:snapshot.revision,projection:projectHighlights(doc.journal,state,doc.observed)};
+  }
+
+  /** Apply only to a persisted state with no pending local edits. Null means
+   * deferred; callers must reload state before retrying a rejected projection.
+   * Do not invoke while the reader has unsaved in-memory edits. */
+  async applyHighlights(state: ReadingState): Promise<HighlightProjection | null> {
+    if (!this.storage.applyHighlights) return null;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const projection = projectHighlights(doc.journal,state,doc.observed);
+    if (!Object.keys(projection.observedUpdates).length) return projection;
+    const next = encode({...doc,observed:{...doc.observed,...projection.observedUpdates}});
+    return await this.storage.applyHighlights(snapshot.revision,next,state,projection.state) ? projection : null;
   }
 
   /** Materialize at most maxSnapshots coalesced local snapshots. Call before sync.

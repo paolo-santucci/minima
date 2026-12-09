@@ -67,3 +67,12 @@ Rubric v1 unchanged (previous snapshot `064a79a` → this commit). Only phase 4 
 | Overall incl. DRM | 40.5875% | 42.18125% | +1.59375 |
 
 Next: implement the atomic native reader-state/journal transaction with outbox and state guards, suppressing echo operations; then materialize metadata/bytes, enable authorized provider configuration and validate on real providers/devices.
+
+
+### Increment: atomic native highlight application (2026-12-09)
+
+Parent `c4b443e` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48235303357) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48235308305); coordinator parent `064a79a` passed [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48235055781). Added a native transaction and typed repository bridge for already-persisted reading states: revision, empty outbox and reader snapshot guards; journal/device identity unchanged; observed versions and state persisted together; trigger echo removed within the transaction. Rust regression test covers rejection, atomic application, replay and subsequent local capture. New CI pending. No UI or network activation. Missing reader rows and stale in-memory reader sessions still require orchestration.
+
+Rubric v1 unchanged: bounded coordinator 0.5→1 (automated CI verified); remote materialization/conflict UX stays 0.5 (partial, new CI pending). Phase 4: 62.5%→68.75% (+6.25 pp); phases 1/2/3/5/6 unchanged at 62.5/50/50/20/0%. Weighted MVP 49.625%→51.5% (+1.875 pp); overall including DRM 42.18125%→43.775% (+1.59375 pp).
+
+Next: verify this CI, handle absent reader rows and reader-session coordination before enabling application; then book metadata/bytes and conflict UX.

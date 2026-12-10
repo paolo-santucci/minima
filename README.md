@@ -19,9 +19,7 @@ EPUB proof of concept passed browser and Linux CI; Reading Core is in developmen
 
 ### Dev container (recommended)
 
-Use the [development container guide](.devcontainer/README.md) to start the preconfigured Linux/amd64 environment with Docker or VS Code Dev Containers. It covers the GHCR image, first-run project setup, Android SDK/NDK installation, the Android emulator (KVM), and local builds and tests. The image is available after its first successful publication by GitHub Actions; the guide also explains how to build it locally.
-
-For iOS, the planned build and simulator-test environment is GitHub Actions on macOS with Xcode, rather than the Linux container. The iOS workflow is not yet implemented.
+Use the [development container guide](docs/devcontainer.md) for Docker, rootless Podman, VS Code, local image builds, and Android emulator setup. The guide also covers the planned iOS GitHub Actions environment.
 
 ### Manual setup
 

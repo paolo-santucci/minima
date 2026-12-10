@@ -100,3 +100,8 @@ An explicit choice is bound to the displayed journal revision, publication ident
 ### Atomic live conflict resolution for existing books
 
 A revision-bound explicit review of all current book heads may resolve to a chosen live version for an existing, previously observed local catalog row. The native validator checks that exactly one new operation names every current head and retains the selected payload; unrelated operations and observations must be unchanged. The shared SQLite transaction checks revision, empty outbox and the expected catalog metadata, updates metadata and observation together, and suppresses its own trigger echo. Immutable bytes are untouched. Tombstone and remote-only choices defer; the repository is not wired to UI or provider activation. Regression tests are pending CI.
+
+
+### Local conflict coordination
+
+A catalog review can select a live version only for a conflicting, previously observed native publication. Its request retains the displayed revision and every displayed head. The local resolver acquires the shared per-book reader lease, reads canonical metadata without legacy migration or EPUB bytes and forwards the reviewed selection to the guarded native transaction. Active readers, missing native rows and stale or rejected reviews defer without authorizing any alternate mutation. The lease is released on success, deferral or failure; storage errors propagate. Explicit confirmation and library refresh must be supplied by the UI before use. No provider request, deletion, or download is initiated. Regression tests are pending CI.

@@ -8,6 +8,7 @@ import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactiv
 import { nativeJournalRepository } from './sync/native-repository';
 import { SelectedBookMaterializer } from './sync/selected-book';
 import { listCatalogAvailability } from './sync/catalog-availability';
+import { LocalBookConflictResolver } from './sync/local-book-conflict';
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -76,6 +77,13 @@ export function nativeInactiveHighlightMaterializer() {
 export function nativeSelectedBookMaterializer(read: (id: string) => Promise<ArrayBuffer | null>) {
   const journal = nativeJournalRepository();
   return journal ? new SelectedBookMaterializer(readerSessionGate, library, journal, read) : undefined;
+}
+/** Local-only conflict coordination. Call only after explicit user confirmation. */
+export function nativeLocalBookConflictResolver() {
+  const journal = nativeJournalRepository();
+  const native = nativeLibrary();
+  if (!journal || !native) return undefined;
+  return new LocalBookConflictResolver(readerSessionGate,native,journal);
 }
 /** Native-only advisory catalog; does not migrate legacy rows or start sync. */
 export function nativeCatalogAvailability() {

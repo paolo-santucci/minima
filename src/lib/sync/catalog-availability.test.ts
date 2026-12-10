@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BookMetadata } from '../model';
 import type { RemoteCatalogEntry } from './remote-catalog';
-import { listCatalogAvailability, selectCatalogDownload } from './catalog-availability';
+import { listCatalogAvailability, selectCatalogDownload, selectCatalogConflict } from './catalog-availability';
 
 const book = (id: string): BookMetadata => ({id,title:'Book',author:'Author',filename:'book.epub'});
 const entry = (id: string, status: RemoteCatalogEntry['status'] = 'live',
@@ -66,5 +66,27 @@ describe('explicit catalog selection', () => {
     for (const id of ['conflict','deleted','local','missing']) {
       expect(selectCatalogDownload(catalog,id)).toBeNull();
     }
+  });
+});
+
+describe('explicit live conflict selection', () => {
+  const local = {...entry('native','conflict','old'),local:'native' as const,canRequestDownload:false};
+  const catalog = {revision:12,entries:[local]};
+  it('binds a chosen live version to every displayed head and revision', () => {
+    expect(selectCatalogConflict(catalog,'native','live')).toEqual({
+      bookId:'native',revision:12,headIds:['live','delete'],selectedId:'live',
+    });
+  });
+  it('does not offer deletion, unknown versions or missing observations', () => {
+    expect(selectCatalogConflict(catalog,'native','delete')).toBeNull();
+    expect(selectCatalogConflict(catalog,'native','missing')).toBeNull();
+    expect(selectCatalogConflict(catalog,'missing','live')).toBeNull();
+    expect(selectCatalogConflict({...catalog,entries:[{...local,observedOperation:null}]},'native','live')).toBeNull();
+  });
+  it('does not offer remote-only, legacy-only or non-conflicting entries', () => {
+    for (const localStatus of ['absent','legacy-candidate'] as const) {
+      expect(selectCatalogConflict({...catalog,entries:[{...local,local:localStatus}]},'native','live')).toBeNull();
+    }
+    expect(selectCatalogConflict({...catalog,entries:[{...local,status:'live'}]},'native','live')).toBeNull();
   });
 });

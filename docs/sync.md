@@ -95,3 +95,8 @@ The library exposes an explicitly opened native-only panel for the last merged l
 ### Explicit book conflict resolution planning
 
 An explicit choice is bound to the displayed journal revision, publication identity, complete reviewed causal head set and selected head. The read-only repository rejects pending local capture and stale revisions; the pure planner rejects incomplete, duplicated, superseded or excessive head sets. A valid plan proposes a single causal book change with all reviewed heads as parents, preserving the selected metadata or tombstone. No journal operation is appended, observation changed, or local file deleted by planning. Atomic native persistence, local catalog coordination, confirmation UI and provider authorization remain required. Regression coverage is pending CI.
+
+
+### Atomic live conflict resolution for existing books
+
+A revision-bound explicit review of all current book heads may resolve to a chosen live version for an existing, previously observed local catalog row. The native validator checks that exactly one new operation names every current head and retains the selected payload; unrelated operations and observations must be unchanged. The shared SQLite transaction checks revision, empty outbox and the expected catalog metadata, updates metadata and observation together, and suppresses its own trigger echo. Immutable bytes are untouched. Tombstone and remote-only choices defer; the repository is not wired to UI or provider activation. Regression tests are pending CI.

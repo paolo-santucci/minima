@@ -18,6 +18,9 @@ class Storage implements SyncStorage {
     if (this.rejectNext || this.pending || this.revision!==revision || this.appliedBook) return false;
     this.appliedBook=next; this.document=document; this.revision++; return true;
   }
+  async resolveBookConflict(revision:number, document:string, expected:BookMetadata, next:BookMetadata, _selectedId:string) {
+    return this.applyBookMetadata(revision,document,expected,next);
+  }
   async applyBookMetadata(revision:number, document:string, expected:BookMetadata, next:BookMetadata) {
     if (this.rejectNext || this.pending || this.revision!==revision || expected.id!==next.id) return false;
     this.appliedBook=next; this.document=document; this.revision++; return true;
@@ -65,6 +68,43 @@ describe('persistent local journal',()=>{
     expect(storage.document).toBe(document);
     expect(storage.revision).toBe(revision);
     expect(storage.appliedBook).toBeNull();
+  });
+
+  it('atomically resolves a reviewed live conflict for an existing observed book',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const local={id:bookId,title:'Local',author:'Author',filename:'a.epub'};
+    storage.pending={sequence:1,kind:'book',bookId,payload:JSON.stringify(local),capturedAt:'2026-12-10'};
+    await repo.capture();
+    const journal=await repo.load(), original=journal.operations[0];
+    const remote={title:'Remote',author:'Author',filename:'a.epub'};
+    const fork=appendChange(journal,{kind:'book',bookId,value:remote},uuid(199),[original.id]);
+    await repo.merge(appendChange(fork,{kind:'book',bookId,value:null},uuid(200),[original.id]));
+    const revision=storage.revision, before=storage.document;
+    const selection={revision,bookId,headIds:[uuid(199),uuid(200)],selectedId:uuid(199)};
+    expect(await repo.resolveBookConflict({...selection,revision:revision-1},local)).toBeNull();
+    expect(await repo.resolveBookConflict({...selection,selectedId:uuid(200)},local)).toBeNull();
+    expect(await repo.resolveBookConflict({...selection,headIds:[uuid(199)]},local)).toBeNull();
+    expect(await repo.resolveBookConflict(selection,{...local,title:'Uncaptured'})).toBeNull();
+    storage.stage(state([]));
+    expect(await repo.resolveBookConflict(selection,local)).toBeNull();
+    storage.pending=null;
+    storage.rejectNext=true;
+    expect(await repo.resolveBookConflict(selection,local)).toBeNull();
+    expect(storage.document).toBe(before);
+    expect(storage.revision).toBe(revision);
+    expect(storage.appliedBook).toBeNull();
+    storage.rejectNext=false;
+    const resolved=await repo.resolveBookConflict(selection,local);
+    expect(resolved).toMatchObject({kind:'update',book:{id:bookId,...remote}});
+    const current=heads(await repo.load()).get(bookId+'/book')!;
+    expect(current).toHaveLength(1);
+    expect(current[0]).toMatchObject({value:remote,parents:selection.headIds});
+    expect(storage.appliedBook).toEqual({id:bookId,...remote});
+    expect(storage.revision).toBe(revision+1);
+    expect(await repo.resolveBookConflict(selection,local)).toBeNull();
+    storage.pending={sequence:2,kind:'book',bookId,payload:JSON.stringify(storage.appliedBook),capturedAt:'2026-12-10'};
+    await repo.capture();
+    expect((await repo.load()).operations).toHaveLength(4);
   });
 
   it('lists the merged remote catalog without writing observations or reading publications',async()=>{

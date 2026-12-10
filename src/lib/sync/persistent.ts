@@ -7,7 +7,7 @@ import { projectBook, type BookProjection } from './book-materialization';
 import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
+import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -25,6 +25,7 @@ export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
   insertBook?(revision: number, document: string, next: BookMetadata, bytes: ArrayBuffer): Promise<boolean>;
+  resolveBookConflict?(revision: number, document: string, expected: BookMetadata, next: BookMetadata, selectedId: string): Promise<boolean>;
   applyBookMetadata?(revision: number, document: string, expected: BookMetadata, next: BookMetadata): Promise<boolean>;
   applyHighlights?(revision: number, document: string, expected: ReadingState | null, next: ReadingState): Promise<boolean>;
 }
@@ -144,6 +145,23 @@ export class PersistentJournalRepository implements JournalRepository {
     if (snapshot.pending || snapshot.revision !== selection.revision) return null;
     const doc = decode(snapshot.document,this.createId);
     return planBookConflict(doc.journal,selection);
+  }
+
+  /** Resolve a reviewed live conflict only for an existing, previously observed
+   * catalog row. Stale reviews, local divergence, tombstones and storage
+   * contention defer; no bytes are deleted or downloaded. */
+  async resolveBookConflict(selection: BookConflictSelection, local: BookMetadata): Promise<BookProjection | null> {
+    if (!this.storage.resolveBookConflict || local.id !== selection.bookId) return null;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending || snapshot.revision !== selection.revision) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const plan = planBookConflict(doc.journal,selection);
+    if (!plan || plan.change.value === null) return null;
+    const journal = appendChange(doc.journal,plan.change,this.createId(),plan.parents);
+    const projection = projectBook(journal,local.id,local,doc.observed);
+    if (projection.kind !== 'update') return null;
+    const document = encode({...doc,journal,observed:{...doc.observed,[local.id+'/book']:projection.observedOperation}});
+    return await this.storage.resolveBookConflict(snapshot.revision,document,local,projection.book,selection.selectedId) ? projection : null;
   }
 
   /** Read-only plan for a selected publication. Pending local snapshots defer

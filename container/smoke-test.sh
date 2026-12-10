@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The *_works helpers below are called indirectly through check(); shellcheck
-# cannot see that and reports them as unreachable.
-# shellcheck disable=SC2317
+# cannot see that and reports them as unreachable (SC2317) or never invoked
+# (SC2329, newer releases).
+# shellcheck disable=SC2317,SC2329
 #
 # container/smoke-test.sh — health checks for the Minima development
 # container. Installed in the image as `minima-smoke-test`.
@@ -66,9 +67,7 @@ done
 # of the checks test the installation rather than the entry point.
 # ---------------------------------------------------------------------------
 MISSING_ENV=()
-for v in RUSTUP_HOME; do
-    [[ -n "${!v:-}" ]] || MISSING_ENV+=("$v")
-done
+[[ -n "${RUSTUP_HOME:-}" ]] || MISSING_ENV+=("RUSTUP_HOME")
 PROFILE=/etc/profile.d/10-minima.sh
 [[ -r "$PROFILE" ]] || PROFILE="$(dirname "$(readlink -f "$0")")/profile.sh"
 # shellcheck source-path=SCRIPTDIR source=profile.sh
@@ -310,7 +309,9 @@ webkit_compiles() {
 }
 check "cc compiles and links a WebKitGTK 4.1 program" webkit_compiles
 
+# shellcheck disable=SC2016 # expanded by the inner shell, on purpose
 check "Xvfb starts a display (xvfb-run)" xvfb-run -a sh -c 'test -n "$DISPLAY"'
+# shellcheck disable=SC2016 # expanded by the inner shell, on purpose
 check "a private session D-Bus starts (dbus-run-session)" dbus-run-session -- sh -c 'test -n "$DBUS_SESSION_BUS_ADDRESS"'
 
 # ---------------------------------------------------------------------------

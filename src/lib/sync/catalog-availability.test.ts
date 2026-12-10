@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BookMetadata } from '../model';
 import type { RemoteCatalogEntry } from './remote-catalog';
-import { listCatalogAvailability } from './catalog-availability';
+import { listCatalogAvailability, selectCatalogDownload } from './catalog-availability';
 
 const book = (id: string): BookMetadata => ({id,title:'Book',author:'Author',filename:'book.epub'});
 const entry = (id: string, status: RemoteCatalogEntry['status'] = 'live',
@@ -50,5 +50,21 @@ describe('remote catalog availability', () => {
     const result = await listCatalogAvailability({listRemoteCatalog:async () => ({revision:2,entries:[conflict]})},
       {list:async () => [book('native')]},{ids:async () => []});
     expect(result?.entries).toEqual([{...conflict,local:'native',canRequestDownload:false}]);
+  });
+});
+
+describe('explicit catalog selection', () => {
+  it('creates a revision and head bound request only for a selectable live book', () => {
+    const entries = [
+      {...entry('remote'),local:'absent' as const,canRequestDownload:true},
+      {...entry('conflict','conflict'),local:'absent' as const,canRequestDownload:false},
+      {...entry('deleted','tombstone'),local:'absent' as const,canRequestDownload:false},
+      {...entry('local'),local:'native' as const,canRequestDownload:false},
+    ];
+    const catalog = {revision:7,entries};
+    expect(selectCatalogDownload(catalog,'remote')).toEqual({bookId:'remote',revision:7,operationId:'head'});
+    for (const id of ['conflict','deleted','local','missing']) {
+      expect(selectCatalogDownload(catalog,id)).toBeNull();
+    }
   });
 });

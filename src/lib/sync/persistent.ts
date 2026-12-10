@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import type { CatalogDownloadSelection } from './catalog-availability';
 import { emptyState, type BookMetadata, type ReadingState } from '../model';
 import type { JournalRepository } from './engine';
 import { projectBook, type BookProjection } from './book-materialization';
@@ -162,12 +163,15 @@ export class PersistentJournalRepository implements JournalRepository {
    * before attempting a native transaction using the original journal revision.
    * The storage guard must reject a concurrent import or newly staged edits.
    * Null indicates contention; no observation is committed on failure. */
-  async downloadBook(bookId: string, read: (id: string) => Promise<ArrayBuffer | null>): Promise<BookProjection | null> {
+  async downloadBook(bookId: string, read: (id: string) => Promise<ArrayBuffer | null>,
+    selection?: CatalogDownloadSelection): Promise<BookProjection | null> {
     if (!this.storage.insertBook) return null;
     const snapshot = await this.storage.read(true);
     if (snapshot.pending) return null;
     const doc = decode(snapshot.document,this.createId);
     const projection = projectBook(doc.journal,bookId,null,doc.observed);
+    if (selection && (selection.bookId !== bookId || selection.revision !== snapshot.revision
+      || projection.kind !== 'download' || selection.operationId !== projection.observedOperation)) return null;
     if (projection.kind !== 'download') return projection;
     const bytes = await read(bookId);
     if (bytes === null) throw new Error('Remote publication missing');

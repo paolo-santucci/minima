@@ -44,3 +44,19 @@ export async function listCatalogAvailability(
     }),
   };
 }
+
+/** A user selection is bound to the displayed journal revision and causal head. */
+export interface CatalogDownloadSelection {
+  bookId: string;
+  revision: number;
+  operationId: string;
+}
+
+/** Does not initiate a download. Conflicts and ineligible rows stay visible. */
+export function selectCatalogDownload(catalog: CatalogAvailability, bookId: string): CatalogDownloadSelection | null {
+  const entry = catalog.entries.find(candidate => candidate.bookId === bookId);
+  if (!entry?.canRequestDownload || entry.status !== 'live' || entry.versions.length !== 1) return null;
+  const [version] = entry.versions;
+  if (version.metadata === null) return null;
+  return {bookId,revision:catalog.revision,operationId:version.operationId};
+}

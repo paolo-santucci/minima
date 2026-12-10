@@ -53,6 +53,12 @@ describe('explicit selected publication download', () => {
     expect(f.read).toHaveBeenCalledWith(id);
     expect(f.sqlite.importIfMissing).not.toHaveBeenCalled();
   });
+  it('forwards a catalog-bound request through the migration-aware gate', async () => {
+    const f = fixture();
+    const selection = {bookId:id,revision:7,operationId:'remote-op'};
+    expect(await f.materializer.download(id,selection)).toEqual({status:'projected',projection:downloaded});
+    expect(f.journal.downloadBook).toHaveBeenCalledWith(id,f.read,selection);
+  });
   it('propagates migration failure without contacting the provider', async () => {
     const f = fixture(record);
     f.sqlite.importIfMissing.mockRejectedValueOnce(new Error('disk full'));

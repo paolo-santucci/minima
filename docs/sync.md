@@ -81,3 +81,8 @@ The persistent journal repository exposes one revision of the last merged catalo
 ### Advisory local availability
 
 Native catalog presentation joins the last merged journal revision with canonical native metadata and legacy IndexedDB keys, without reading EPUB bytes, migrating records or contacting a provider. Native rows take precedence; a legacy key is a possible local copy, not verified availability. Only a sole live, unobserved entry absent from both catalogs is eligible for an explicit download request. Conflicts, tombstones and previously observed absences remain visible and cannot authorize download. Pending outbox capture defers listing; storage errors propagate. Separate local and journal reads are advisory rather than an atomic snapshot, so the selected-download path must recheck all guards. No production UI or traffic is enabled. Regression tests are pending CI.
+
+
+### Revision-bound selection
+
+A selectable live catalog row can produce an explicit request containing the publication identity, displayed journal revision and causal head. The migration-aware materializer forwards the request to the persistent repository, which defers stale or mismatched selections before fetching bytes. A concurrent change during transfer is still rejected by native CAS. Existing direct guarded calls remain supported; future catalog UI callers must supply the selection. Conflicts and tombstones remain visible but not selectable. No provider or UI is enabled by this contract.

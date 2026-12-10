@@ -234,6 +234,12 @@ describe('persistent local journal',()=>{
     await repo.merge(appendChange(emptyJournal(),{kind:'book',bookId:id,value:metadata},uuid(199),[]));
     const before=storage.document, revision=storage.revision;
     const read=vi.fn(async (_id:string):Promise<ArrayBuffer|null>=>bytes);
+    expect(await repo.downloadBook(id,read,{bookId:id,revision:revision-1,operationId:uuid(199)})).toBeNull();
+    expect(await repo.downloadBook(id,read,{bookId:id,revision,operationId:uuid(198)})).toBeNull();
+    expect(await repo.downloadBook(id,read,{bookId,revision,operationId:uuid(199)})).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    expect(storage.document).toBe(before);
+    expect(storage.revision).toBe(revision);
     storage.stage(state([]));
     expect(await repo.downloadBook(id,read)).toBeNull();
     expect(read).not.toHaveBeenCalled();
@@ -247,7 +253,7 @@ describe('persistent local journal',()=>{
     expect(storage.document).toBe(before);
     expect(storage.revision).toBe(revision);
     storage.rejectNext=false;
-    expect(await repo.downloadBook(id,read)).toEqual({kind:'download',book:{id,...metadata},observedOperation:uuid(199)});
+    expect(await repo.downloadBook(id,read,{bookId:id,revision,operationId:uuid(199)})).toEqual({kind:'download',book:{id,...metadata},observedOperation:uuid(199)});
     expect(storage.appliedBook).toEqual({id,...metadata});
     expect(storage.revision).toBe(revision+1);
     read.mockClear();

@@ -2,7 +2,7 @@ FROM docker.io/library/node:22-bookworm
 LABEL org.opencontainers.image.source="https://github.com/paolo-santucci/minima"
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    sudo ca-certificates curl git openssh-client unzip zip build-essential pkg-config \
+    sudo ca-certificates curl git gh git-filter-repo vim ripgrep openssh-client unzip zip build-essential pkg-config \
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev \
     openjdk-17-jdk-headless libgl1 libpulse0 libnss3 libx11-xcb1 libxcb-cursor0 libxkbcommon-x11-0 \
     libvulkan1 mesa-vulkan-drivers xvfb xauth \

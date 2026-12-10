@@ -24,7 +24,7 @@ jobs:
         run: docker build --platform linux/amd64 -t minima-dev:ci .devcontainer
       - name: Smoke test toolchain and scripts
         run: |
-          docker run --rm minima-dev:ci bash -ec '
+          docker run --rm minima-dev:ci bash -exc '
             node --version
             npm --version
             rustc --version
@@ -35,7 +35,9 @@ jobs:
             bash -n /usr/local/bin/minima-setup-android
             bash -n /usr/local/bin/minima-emulator
             bash -n /usr/local/bin/minima-setup-project
+            test -d "$ANDROID_HOME"
             test -w "$ANDROID_HOME"
+            test -d "$ANDROID_AVD_HOME"
             test -w "$ANDROID_AVD_HOME"
           '
       - name: Publish verified image

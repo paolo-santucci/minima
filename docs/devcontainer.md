@@ -1,6 +1,6 @@
 # Minima development container
 
-The development image targets Linux x86_64 (amd64). GitHub Actions builds and smoke-tests it, then publishes it to GitHub Container Registry (GHCR) on main. It includes Node.js 22, Rust/Cargo and Android Rust targets, JDK 17, native Tauri libraries, Playwright system libraries, and setup scripts. Docker and Podman use the same image.
+The development image targets Linux x86_64 (amd64). GitHub Actions builds and smoke-tests it, then publishes it to GitHub Container Registry (GHCR) on main. It includes Node.js 22, Rust/Cargo and Android Rust targets, JDK 17, native Tauri libraries, Playwright system libraries, and setup scripts. It also includes Vim, GitHub CLI (gh), Git, git-filter-repo, and ripgrep (rg). Docker and Podman use the same image.
 
 ## Prerequisites
 

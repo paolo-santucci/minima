@@ -160,6 +160,9 @@ section "Command-line tools"
 for tool in git gh git-filter-repo vim rg curl jq shellcheck python3 node npm npx cargo rustc gcc pkg-config patchelf xvfb-run dbus-run-session bash; do
     if command -v "$tool" >/dev/null 2>&1; then
         ok "$tool on PATH: $(tool_version "$tool")"
+    elif [[ "$tool" == git-filter-repo ]] && git filter-repo --version >/dev/null 2>&1; then
+        # Fedora installs it in git's exec path, not on PATH.
+        ok "git-filter-repo in git's exec path: $(git filter-repo --version 2>&1)"
     else
         bad "$tool installed" "$tool not found on PATH"
     fi

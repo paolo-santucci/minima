@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libvulkan1 mesa-vulkan-drivers xvfb xauth \
     && rm -rf /var/lib/apt/lists/*
 RUN echo 'node ALL=(root) NOPASSWD:ALL' > /etc/sudoers.d/node && chmod 0440 /etc/sudoers.d/node \
-    && mkdir -p /opt/android-sdk /home/node/.android \
+    && mkdir -p /opt/android-sdk /home/node/.android/avd \
     && chown -R node:node /opt/android-sdk /home/node/.android
 RUN npx --yes playwright@1.51.1 install-deps chromium webkit && rm -rf /var/lib/apt/lists/* /root/.npm/_npx
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \

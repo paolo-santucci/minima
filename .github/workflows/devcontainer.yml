@@ -25,6 +25,11 @@ jobs:
       - name: Smoke test toolchain and scripts
         run: |
           docker run --rm minima-dev:ci bash -exc '
+            vim --version
+            gh --version
+            git --version
+            git filter-repo --version
+            rg --version
             node --version
             npm --version
             rustc --version

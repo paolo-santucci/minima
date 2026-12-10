@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { planBookConflict, type BookConflictPlan, type BookConflictSelection } from './book-conflict';
 import type { CatalogDownloadSelection } from './catalog-availability';
 import { emptyState, type BookMetadata, type ReadingState } from '../model';
 import type { JournalRepository } from './engine';
@@ -133,6 +134,16 @@ export class PersistentJournalRepository implements JournalRepository {
     if (snapshot.pending) return null;
     const doc = decode(snapshot.document,this.createId);
     return {revision:snapshot.revision,entries:remoteCatalog(doc.journal,doc.observed)};
+  }
+
+  /** Read-only conflict resolution plan, bound to the reviewed catalog revision.
+   * Pending edits and changed heads require another explicit review. No journal,
+   * observation or local publication is modified by this method. */
+  async planBookConflictResolution(selection: BookConflictSelection): Promise<BookConflictPlan | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending || snapshot.revision !== selection.revision) return null;
+    const doc = decode(snapshot.document,this.createId);
+    return planBookConflict(doc.journal,selection);
   }
 
   /** Read-only plan for a selected publication. Pending local snapshots defer

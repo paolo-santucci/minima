@@ -90,3 +90,8 @@ A selectable live catalog row can produce an explicit request containing the pub
 ### Native read-only catalog panel
 
 The library exposes an explicitly opened native-only panel for the last merged local catalog. It distinguishes local availability from causal status, displays every competing version and deletion record, and clears stale rows on refresh, including pending and failed reads. No network request, EPUB transfer or conflict resolution is initiated; downloads remain disabled until an authorized provider is configured. Browser preview remains unchanged. Regression tests cover the pure presentation mapping; native runtime validation remains open.
+
+
+### Explicit book conflict resolution planning
+
+An explicit choice is bound to the displayed journal revision, publication identity, complete reviewed causal head set and selected head. The read-only repository rejects pending local capture and stale revisions; the pure planner rejects incomplete, duplicated, superseded or excessive head sets. A valid plan proposes a single causal book change with all reviewed heads as parents, preserving the selected metadata or tombstone. No journal operation is appended, observation changed, or local file deleted by planning. Atomic native persistence, local catalog coordination, confirmation UI and provider authorization remain required. Regression coverage is pending CI.

@@ -47,6 +47,26 @@ function setup() {
   return {storage,repository};
 }
 describe('persistent local journal',()=>{
+  it('plans only a revision-bound explicitly reviewed conflict without persistence',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const metadata={title:'Title',author:'Author',filename:'a.epub'};
+    const live=appendChange(emptyJournal(),{kind:'book',bookId,value:metadata},uuid(199),[]);
+    await repo.merge(appendChange(live,{kind:'book',bookId,value:null},uuid(200),[]));
+    const document=storage.document, revision=storage.revision;
+    const selection={revision,bookId,headIds:[uuid(199),uuid(200)],selectedId:uuid(199)};
+    expect(await repo.planBookConflictResolution(selection)).toEqual({
+      change:{kind:'book',bookId,value:metadata},parents:selection.headIds,
+    });
+    expect(await repo.planBookConflictResolution({...selection,revision:revision-1})).toBeNull();
+    expect(await repo.planBookConflictResolution({...selection,headIds:[uuid(199)]})).toBeNull();
+    storage.stage(state([]));
+    expect(await repo.planBookConflictResolution(selection)).toBeNull();
+    expect(storage.pending).not.toBeNull();
+    expect(storage.document).toBe(document);
+    expect(storage.revision).toBe(revision);
+    expect(storage.appliedBook).toBeNull();
+  });
+
   it('lists the merged remote catalog without writing observations or reading publications',async()=>{
     const {storage,repository}=setup(); const repo=repository();
     const local={id:bookId,title:'Local',author:'Author',filename:'a.epub'};

@@ -36,6 +36,6 @@ For VS Code, add equivalent runArgs locally (do not require KVM for browser-only
 
 Run `minima-emulator` in one terminal, and `adb wait-for-device` and `adb shell getprop sys.boot_completed` in another; wait for 1. The emulator is headless; use adb for tests, screenshots and logs. A graphical desktop/emulator requires separate display forwarding. The application does not yet have a validated Android project; initialize it with `npm run tauri -- android init` when ready, then `npm run tauri -- android dev`. Do not treat toolchain availability as a successful mobile build.
 
-Native Linux headless checks: `npm run build && cargo test --manifest-path src-tauri/Cargo.toml --lib`. Browser E2E: `npm run test:e2e`. Native iOS builds require macOS/Xcode and are not supported by this image.
+Native Linux headless checks: `npm run build && cargo test --manifest-path src-tauri/Cargo.toml --lib`. Browser E2E: `npm run test:e2e`. Native iOS builds require macOS/Xcode and are not supported by this image. Minima will use GitHub Actions macOS runners for iOS compilation and simulator tests; that workflow is not yet implemented.
 
 Image tags include the source commit and latest; base Node and stable Rust are floating, so this is not yet a bit-for-bit reproducible toolchain. The Android download is versioned, but SDK package updates and npm resolution without a lockfile can vary.

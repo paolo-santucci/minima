@@ -10,6 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN echo 'node ALL=(root) NOPASSWD:ALL' > /etc/sudoers.d/node && chmod 0440 /etc/sudoers.d/node \
     && mkdir -p /opt/android-sdk /home/node/.android \
     && chown -R node:node /opt/android-sdk /home/node/.android
+RUN npx --yes playwright@1.51.1 install-deps chromium webkit && rm -rf /var/lib/apt/lists/* /root/.npm/_npx
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
     ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk \
     NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 \

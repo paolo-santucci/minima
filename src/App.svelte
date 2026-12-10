@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { isTauri } from '@tauri-apps/api/core';
+  import RemoteCatalog from './RemoteCatalog.svelte';
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
-  import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate } from './lib/storage';
+  import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability } from './lib/storage';
   import { type BookMetadata, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
@@ -226,6 +228,7 @@
       {#each books as book (book.id)}
         <button class="book" onclick={() => openExisting(book)} disabled={busy || closingReader}><strong>{book.title}</strong><span>{book.author}</span></button>
       {/each}
+      {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} />{/if}
     </section>
   {:else}
     <section class="reader" aria-label="Reader">

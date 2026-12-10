@@ -86,3 +86,7 @@ Native catalog presentation joins the last merged journal revision with canonica
 ### Revision-bound selection
 
 A selectable live catalog row can produce an explicit request containing the publication identity, displayed journal revision and causal head. The migration-aware materializer forwards the request to the persistent repository, which defers stale or mismatched selections before fetching bytes. A concurrent change during transfer is still rejected by native CAS. Existing direct guarded calls remain supported; future catalog UI callers must supply the selection. Conflicts and tombstones remain visible but not selectable. No provider or UI is enabled by this contract.
+
+### Native read-only catalog panel
+
+The library exposes an explicitly opened native-only panel for the last merged local catalog. It distinguishes local availability from causal status, displays every competing version and deletion record, and clears stale rows on refresh, including pending and failed reads. No network request, EPUB transfer or conflict resolution is initiated; downloads remain disabled until an authorized provider is configured. Browser preview remains unchanged. Regression tests cover the pure presentation mapping; native runtime validation remains open.

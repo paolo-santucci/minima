@@ -8,4 +8,4 @@ Mobile initialization requires Android SDK/NDK or macOS with Xcode respectively.
 
 ## Dev container
 
-See [the development container guide](../.devcontainer/README.md) for the GHCR image, project bootstrap, Android SDK/AVD installation, and host KVM requirements. Android application initialization and real-device validation are still separate milestones.
+See [the development container guide](devcontainer.md) for Docker, Podman, the GHCR image, project bootstrap, Android SDK/AVD installation, and host KVM requirements. Android application initialization and real-device validation are still separate milestones.

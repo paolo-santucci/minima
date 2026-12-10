@@ -76,3 +76,8 @@ The selected-download composition now checks canonical native catalog metadata a
 ### Read-only remote catalog
 
 The persistent journal repository exposes one revision of the last merged catalog, without fetching provider data or EPUB bytes. Each publication retains every current causal head (including tombstones) and the last locally observed operation ID; entries are sorted by fingerprint. A pending local snapshot defers the listing. Neither a live head nor an observation establishes local byte availability or permission to download: selection must still use the migration-aware guarded download path. No catalog writes, conflict resolution, production network or UI are enabled. Regression tests are pending CI.
+
+
+### Advisory local availability
+
+Native catalog presentation joins the last merged journal revision with canonical native metadata and legacy IndexedDB keys, without reading EPUB bytes, migrating records or contacting a provider. Native rows take precedence; a legacy key is a possible local copy, not verified availability. Only a sole live, unobserved entry absent from both catalogs is eligible for an explicit download request. Conflicts, tombstones and previously observed absences remain visible and cannot authorize download. Pending outbox capture defers listing; storage errors propagate. Separate local and journal reads are advisory rather than an atomic snapshot, so the selected-download path must recheck all guards. No production UI or traffic is enabled. Regression tests are pending CI.

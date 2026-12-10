@@ -7,6 +7,7 @@ import { nativeLibrary } from './native-library';
 import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactive-highlights';
 import { nativeJournalRepository } from './sync/native-repository';
 import { SelectedBookMaterializer } from './sync/selected-book';
+import { listCatalogAvailability } from './sync/catalog-availability';
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -75,6 +76,13 @@ export function nativeInactiveHighlightMaterializer() {
 export function nativeSelectedBookMaterializer(read: (id: string) => Promise<ArrayBuffer | null>) {
   const journal = nativeJournalRepository();
   return journal ? new SelectedBookMaterializer(readerSessionGate, library, journal, read) : undefined;
+}
+/** Native-only advisory catalog; does not migrate legacy rows or start sync. */
+export function nativeCatalogAvailability() {
+  const journal = nativeJournalRepository();
+  const native = nativeLibrary();
+  if (!journal || !native) return undefined;
+  return listCatalogAvailability(journal,native,{ids:bookIds});
 }
 export const saveState = (state: ReadingState) => states.save(state);
 export const getState = (id: string) => states.get(id);

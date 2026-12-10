@@ -1,0 +1,13 @@
+# Build context for container/Containerfile is the repository root, but the
+# image only needs the dependency manifests and the container scripts.
+# Sources, node_modules, vendor/, build output and .git stay out.
+**
+!package.json
+!src-tauri/
+src-tauri/**
+!src-tauri/Cargo.toml
+!container/
+container/**
+!container/profile.sh
+!container/bootstrap.sh
+!container/smoke-test.sh

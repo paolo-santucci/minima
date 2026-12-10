@@ -25,6 +25,17 @@ EPUB proof of concept passed browser and Linux CI; Reading Core is in developmen
 
 Native development requires Rust and the Tauri platform prerequisites. Git is required for the pinned Foliate engine. Use trusted EPUBs during the PoC.
 
+### Development container
+
+The image `ghcr.io/paolo-santucci/minima` has Node.js 22, stable Rust, the Tauri 2 Linux prerequisites, the Playwright system libraries, `git`, `gh`, `git-filter-repo`, `vim` and `ripgrep`. It runs with rootless Podman (SELinux on), [airtight-box](https://github.com/paolo-santucci/airtight-box) or Docker:
+
+    podman run -it --rm --userns=keep-id:uid=1000,gid=1000 \
+        -v "$PWD":/workspace:Z -v minima-home:/home/dev \
+        ghcr.io/paolo-santucci/minima:latest
+    minima-bootstrap
+
+`minima-bootstrap` sets up git, GitHub CLI, caches, dependencies and the Playwright browsers; `minima-smoke-test` checks the environment. Details: [CONTAINER.md](CONTAINER.md).
+
 ## License
 
 Minima is licensed under the [Mozilla Public License 2.0](LICENSE) (MPL-2.0). Third-party dependencies retain their respective licenses. Future DRM integrations are subject to separate compatibility and distribution reviews.

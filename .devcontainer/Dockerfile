@@ -1,4 +1,4 @@
-FROM node:22-bookworm
+FROM docker.io/library/node:22-bookworm
 LABEL org.opencontainers.image.source="https://github.com/paolo-santucci/minima"
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \

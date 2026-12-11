@@ -9,6 +9,7 @@ import { nativeJournalRepository } from './sync/native-repository';
 import { SelectedBookMaterializer } from './sync/selected-book';
 import { listCatalogAvailability } from './sync/catalog-availability';
 import { LocalBookConflictResolver } from './sync/local-book-conflict';
+import { RemoteBookConflictResolver } from './sync/remote-book-conflict';
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -84,6 +85,13 @@ export function nativeLocalBookConflictResolver() {
   const native = nativeLibrary();
   if (!journal || !native) return undefined;
   return new LocalBookConflictResolver(readerSessionGate,native,journal);
+}
+/** Native-only remote conflict coordination. Call only after explicit confirmation. */
+export function nativeRemoteBookConflictResolver() {
+  const journal = nativeJournalRepository();
+  const native = nativeLibrary();
+  if (!journal || !native) return undefined;
+  return new RemoteBookConflictResolver(readerSessionGate,native,{ids:bookIds},journal);
 }
 /** Native-only advisory catalog; does not migrate legacy rows or start sync. */
 export function nativeCatalogAvailability() {

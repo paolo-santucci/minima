@@ -4,9 +4,10 @@
   import { isTauri } from '@tauri-apps/api/core';
   import RemoteCatalog from './RemoteCatalog.svelte';
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
-  import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability, nativeLocalBookConflictResolver } from './lib/storage';
+  import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
+  import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
   import { type BookMetadata, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
@@ -159,6 +160,14 @@
       return result;
     } finally { busy = false; }
   }
+  async function resolveRemoteCatalogConflict(selection: BookConflictSelection): Promise<RemoteBookConflictResult> {
+    if (busy || closingReader || destroyed) return {status:'deferred',reason:'book-busy'};
+    const resolver = nativeRemoteBookConflictResolver();
+    if (!resolver) return {status:'deferred',reason:'review-required'};
+    busy = true;
+    try { return await resolver.resolve(selection); }
+    finally { busy = false; }
+  }
   async function openExisting(book: BookMetadata) {
     if (busy || closingReader) return;
     busy = true;
@@ -246,7 +255,7 @@
       {#each books as book (book.id)}
         <button class="book" onclick={() => openExisting(book)} disabled={busy || closingReader}><strong>{book.title}</strong><span>{book.author}</span></button>
       {/each}
-      {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} resolve={resolveCatalogConflict} disabled={busy || closingReader} />{/if}
+      {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} disabled={busy || closingReader} />{/if}
     </section>
   {:else}
     <section class="reader" aria-label="Reader">

@@ -63,14 +63,17 @@ export function selectCatalogDownload(catalog: CatalogAvailability, bookId: stri
 }
 
 /** Bind an explicit live-version choice to the complete displayed conflict.
- * Only previously observed native rows are eligible for the current resolver.
- * This is advisory: the native transaction revalidates the full review.
- * Tombstone, remote-only and legacy-only choices are not mutation requests. */
+ * Eligible scopes are observed native rows and unobserved remote-only rows.
+ * This is advisory: the corresponding native transaction revalidates the full review.
+ * Tombstone, possible legacy copies and previously observed absences cannot authorize resolution. */
 export function selectCatalogConflict(catalog: CatalogAvailability, bookId: string,
   selectedId: string): BookConflictSelection | null {
   const entry = catalog.entries.find(candidate => candidate.bookId === bookId);
-  if (!entry || entry.local !== 'native' || entry.status !== 'conflict' ||
-      entry.observedOperation === null || entry.versions.length < 2 || entry.versions.length > 128) return null;
+  if (!entry || entry.status !== 'conflict' ||
+      entry.versions.length < 2 || entry.versions.length > 128) return null;
+  const eligible = entry.local === 'native' ? entry.observedOperation !== null
+    : entry.local === 'absent' && entry.observedOperation === null;
+  if (!eligible) return null;
   const selected = entry.versions.find(version => version.operationId === selectedId);
   if (!selected || selected.metadata === null) return null;
   return {bookId,revision:catalog.revision,headIds:entry.versions.map(version=>version.operationId),selectedId};

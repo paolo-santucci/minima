@@ -3,11 +3,13 @@
   import { selectCatalogConflict, type CatalogAvailability } from './lib/sync/catalog-availability';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
+  import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
   import { presentCatalogEntry } from './lib/sync/catalog-presentation';
 
-  let { load, resolve, disabled = false }: {
+  let { load, resolve, resolveRemote, disabled = false }: {
     load: () => Promise<CatalogAvailability | null> | undefined;
     resolve: (selection: BookConflictSelection) => Promise<LocalBookConflictResult>;
+    resolveRemote: (selection: BookConflictSelection) => Promise<RemoteBookConflictResult>;
     disabled?: boolean;
   } = $props();
   let catalog = $state<CatalogAvailability | null>(null);
@@ -15,7 +17,7 @@
   let busy = $state(false);
   let message = $state('');
   let outcome = $state('');
-  let review = $state.raw<BookConflictSelection | null>(null);
+  let review = $state.raw<{selection:BookConflictSelection; scope:'local' | 'remote'} | null>(null);
 
   async function readCatalog() {
     catalog = null;
@@ -42,12 +44,12 @@
 
   async function confirmReview() {
     if (busy || disabled || !review) return;
-    const selection = review;
+    const {selection,scope} = review;
     review = null;
     busy = true;
     outcome = '';
     try {
-      const result = await resolve(selection);
+      const result = scope === 'local' ? await resolve(selection) : await resolveRemote(selection);
       if (result.status === 'resolved') outcome = 'Conflict resolved on this device.';
       else if (result.reason === 'book-busy') outcome = 'Book is busy. Review again when available.';
       else outcome = 'Review no longer applicable. Review the refreshed catalog.';
@@ -65,7 +67,7 @@
     <button onclick={refresh} disabled={disabled}>Remote catalog</button>
   {:else}
     <h2>Remote catalog</h2>
-    <p>Last merged catalog on this device. Only reviewed live versions of existing local books can be resolved. Downloads and deletion are not enabled.</p>
+    <p>Last merged catalog on this device. Reviewed live versions of existing local books or unobserved remote-only books can be resolved. Downloads and deletion are not enabled.</p>
     <button onclick={refresh} disabled={busy || disabled}>Refresh catalog</button>
     <button onclick={() => { open = false; catalog = null; review = null; outcome = ''; }} disabled={busy}>Close catalog</button>
     {#if outcome}<p role="status">{outcome}</p>{/if}
@@ -95,12 +97,12 @@
                   {/if}
                   <small>Version {version.operationId}</small>
                   {#if choice}
-                    {#if review?.bookId === entry.bookId && review.selectedId === version.operationId}
-                      <p>Keep this version and resolve all displayed competing versions? Local EPUB bytes will be kept.</p>
+                    {#if review?.selection.bookId === entry.bookId && review.selection.selectedId === version.operationId}
+                      <p>Keep this version and resolve all displayed competing versions? {review.scope === 'local' ? 'Local EPUB bytes will be kept.' : 'The book will remain undownloaded.'}</p>
                       <button onclick={confirmReview} disabled={disabled}>Confirm selected version</button>
                       <button onclick={() => { review = null; }} disabled={disabled}>Cancel review</button>
                     {:else}
-                      <button onclick={() => { review = choice; }} disabled={disabled}>Review this version</button>
+                      <button onclick={() => { review = {selection:choice,scope:entry.local === 'native' ? 'local' : 'remote'}; }} disabled={disabled}>Review this version</button>
                     {/if}
                   {/if}
                 </li>

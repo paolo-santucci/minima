@@ -118,3 +118,7 @@ The persistent repository and native IPC now support a separate journal-only tra
 ### Remote-only conflict coordination
 
 A separate native composition accepts an explicitly reviewed remote-only live conflict selection. It acquires the shared per-book reader lease, checks current canonical catalog metadata and legacy IndexedDB keys without migrating or loading EPUBs, and forwards the unchanged review only when both catalogs lack the selected identity. A possible local copy, active reader or rejected atomic review defers; storage errors propagate and the lease is released on every outcome. The legacy check is advisory across storage systems; native CAS still enforces catalog absence, revision and outbox across processes. This commits no local observation or bytes and does not activate the UI, provider or deletion. Regression tests pending CI.
+
+### Explicit remote-only conflict confirmation
+
+The native catalog now offers the same two-step review for a live version of an unobserved remote-only conflict. The reviewed scope, revision and complete head set are retained through confirmation: a remote review cannot fall back to local mutation if availability changes. A successful remote resolution refreshes only the catalog, leaving the book undownloaded. Rejection or failure clears the review; no automatic retry, deletion, download or provider access occurs. Observed absent entries, possible legacy copies and deletion choices remain ineligible. Unit and simulated native IPC browser regression coverage added; runtime validation remains open.

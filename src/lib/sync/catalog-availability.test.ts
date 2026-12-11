@@ -90,3 +90,20 @@ describe('explicit live conflict selection', () => {
     expect(selectCatalogConflict({...catalog,entries:[{...local,status:'live'}]},'native','live')).toBeNull();
   });
 });
+
+describe('explicit remote-only conflict selection', () => {
+  const remote = {...entry('remote','conflict'),local:'absent' as const,canRequestDownload:false};
+  const catalog = {revision:12,entries:[remote]};
+  it('binds an unobserved remote-only live selection to all heads', () => {
+    expect(selectCatalogConflict(catalog,'remote','live')).toEqual({
+      bookId:'remote',revision:12,headIds:['live','delete'],selectedId:'live',
+    });
+  });
+  it('refuses deletion, prior observations, possible legacy copies and unobserved native rows', () => {
+    expect(selectCatalogConflict(catalog,'remote','delete')).toBeNull();
+    for (const candidate of [{...remote,observedOperation:'old'},
+      {...remote,local:'legacy-candidate' as const},{...remote,local:'native' as const}]) {
+      expect(selectCatalogConflict({...catalog,entries:[candidate]},'remote','live')).toBeNull();
+    }
+  });
+});

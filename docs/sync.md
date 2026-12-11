@@ -105,3 +105,7 @@ A revision-bound explicit review of all current book heads may resolve to a chos
 ### Local conflict coordination
 
 A catalog review can select a live version only for a conflicting, previously observed native publication. Its request retains the displayed revision and every displayed head. The local resolver acquires the shared per-book reader lease, reads canonical metadata without legacy migration or EPUB bytes and forwards the reviewed selection to the guarded native transaction. Active readers, missing native rows and stale or rejected reviews defer without authorizing any alternate mutation. The lease is released on success, deferral or failure; storage errors propagate. Explicit confirmation and library refresh must be supplied by the UI before use. No provider request, deletion, or download is initiated. Regression tests are pending CI.
+
+### Explicit local conflict confirmation
+
+The native catalog offers a two-step review and confirmation only for an eligible live version of a previously observed local book. The displayed revision and complete head set travel unchanged to the guarded resolver. On success the library uses committed metadata and the panel reloads the merged snapshot. Rejected or failed requests clear the confirmation and refresh the view; there is no automatic retry. Deletion and remote-only entries remain informational. No production provider access or byte mutation is enabled. Browser tests simulate native IPC; real-device validation remains open.

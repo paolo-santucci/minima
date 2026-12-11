@@ -4,7 +4,9 @@
   import { isTauri } from '@tauri-apps/api/core';
   import RemoteCatalog from './RemoteCatalog.svelte';
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
-  import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability } from './lib/storage';
+  import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability, nativeLocalBookConflictResolver } from './lib/storage';
+  import type { BookConflictSelection } from './lib/sync/book-conflict';
+  import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import { type BookMetadata, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
@@ -141,6 +143,22 @@
       if (destroyed) await stopReader();
     }
   }
+  async function resolveCatalogConflict(selection: BookConflictSelection): Promise<LocalBookConflictResult> {
+    if (busy || closingReader || destroyed) return {status:'deferred',reason:'book-busy'};
+    const resolver = nativeLocalBookConflictResolver();
+    if (!resolver) return {status:'deferred',reason:'review-required'};
+    busy = true;
+    try {
+      const result = await resolver.resolve(selection);
+      if (result.status === 'resolved' && !destroyed) {
+        const updated = result.book;
+        books = books.some(book => book.id === updated.id)
+          ? books.map(book => book.id === updated.id ? updated : book)
+          : [...books,updated];
+      }
+      return result;
+    } finally { busy = false; }
+  }
   async function openExisting(book: BookMetadata) {
     if (busy || closingReader) return;
     busy = true;
@@ -228,7 +246,7 @@
       {#each books as book (book.id)}
         <button class="book" onclick={() => openExisting(book)} disabled={busy || closingReader}><strong>{book.title}</strong><span>{book.author}</span></button>
       {/each}
-      {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} />{/if}
+      {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} resolve={resolveCatalogConflict} disabled={busy || closingReader} />{/if}
     </section>
   {:else}
     <section class="reader" aria-label="Reader">

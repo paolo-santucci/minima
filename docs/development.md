@@ -1,6 +1,6 @@
 # Development
 
-Reference environment: Fedora with Git, Node.js 22+, npm and stable Rust. Install Tauri 2 platform prerequisites using https://v2.tauri.app/start/prerequisites/ before building the native shell.
+Reference environment: Fedora with Git, Node.js 22+, npm and stable Rust. Install Tauri 2 platform prerequisites using https://v2.tauri.app/start/prerequisites/ before building the native shell. Alternatively, the development container (Ubuntu 24.04, like CI) has all of it: see [CONTAINER.md](../CONTAINER.md).
 
 Run npm install (fetches the pinned Foliate engine), npm run check, npm test, npm run build. Start browser with npm run dev; desktop with npm run tauri -- dev. Run npx playwright install --with-deps chromium webkit and npx playwright test for browser tests.
 

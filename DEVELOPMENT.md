@@ -26,6 +26,8 @@ Native SQLite sync outbox now captures actual book/state writes transactionally,
 
 Immutable EPUB object transfer added: content-addressed flat filenames, 50 MiB bound, SHA-256 and DRM/ZIP preflight on send/download, create-only Dropbox/WebDAV binary adapter contracts, verification after creation conflict, journal prepublication hook. Binary native transport, authorized scope, credential storage, remote materialization and live tests remain open. No cloud traffic enabled; new tests pending CI.
 
+Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md, container.yml) provides Node.js 22, stable Rust, the Tauri 2 Linux prerequisites, Playwright system libraries and the developer CLI tools for rootless Podman, airtight-box or Docker; `minima-bootstrap` installs dependencies, Foliate and the Playwright browsers per checkout, `minima-smoke-test` checks image, project (check, unit tests, build, cargo lib tests) and full (Playwright) levels. Checked at authoring only with `bash -n` and runs outside the image; the image build and smoke tests run in the new workflow.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

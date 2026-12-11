@@ -1,0 +1,200 @@
+name: Container image
+
+# Purpose
+# -------
+# Build the development image from container/Containerfile, prove it is
+# healthy, and publish it to GitHub Container Registry:
+#
+#   ghcr.io/<owner>/minima:latest         default branch
+#   ghcr.io/<owner>/minima:sha-<short>    every published build
+#   ghcr.io/<owner>/minima:YYYYMMDD       weekly scheduled rebuild
+#
+# Nothing is pushed unless every smoke test passes. Pull requests build and
+# test the image but never push it. The weekly rebuild also picks up the
+# latest Node.js 22 and stable Rust, which CI uses too.
+#
+# The common parts come from the container/common submodule
+# (paolo-santucci/common-container); Dependabot updates it with a pull request,
+# which this workflow tests like any other change.
+#
+# This workflow verifies the ENVIRONMENT; ci.yml verifies the code.
+# Guide: CONTAINER.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'container/**'
+      - '.dockerignore'
+      - '.gitmodules'
+      - 'package.json'
+      - 'src-tauri/Cargo.toml'
+      - '.github/workflows/container.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'container/**'
+      - '.dockerignore'
+      - '.gitmodules'
+      - 'package.json'
+      - 'src-tauri/Cargo.toml'
+      - '.github/workflows/container.yml'
+  schedule:
+    # Weekly rebuild: Ubuntu security fixes, Node.js 22 and Rust releases.
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      full_check:
+        description: 'Also run the Playwright end-to-end tests (Chromium, WebKit) inside the image.'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      # Only main (push, schedule, dispatch) publishes. Scheduled events carry
+      # no repository payload, so the branch is compared directly.
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      TEST_TAG: minima:test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Lint container scripts
+        run: shellcheck -x --source-path=container/common container/*.sh
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      # GHCR image names must be lowercase; repository owners need not be.
+      - name: Resolve image name
+        id: image
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          name="ghcr.io/${OWNER,,}/minima"
+          echo "Image: $name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # Third-party actions are pinned to full commit SHAs.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=schedule,pattern={{date 'YYYYMMDD'}}
+          labels: |
+            org.opencontainers.image.title=minima
+            org.opencontainers.image.description=Development environment for Minima (Tauri 2, Svelte, Playwright)
+
+      # Build once into the local Docker engine so the smoke tests run against
+      # the exact image that is pushed afterwards (the push reuses the cache).
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: container/Containerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.TEST_TAG }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=container
+          cache-to: type=gha,scope=container,mode=max
+
+      - name: Report image size
+        run: |
+          docker image ls "$TEST_TAG" --format 'Image size: {{.Size}}'
+
+      # Level 1: the image alone. No display, GPU or session bus is passed
+      # in: those only warn.
+      - name: Smoke test (image)
+        run: docker run --rm "$TEST_TAG" minima-smoke-test
+
+      # Level 2: the image against this checkout, the way a developer uses it:
+      # bootstrap (non-interactive; npm install, Playwright browsers, crates),
+      # then svelte-check, the unit tests, the build and the native tests. The checkout is handed to uid
+      # 1000 (the image's user) first; on a developer machine
+      # --userns=keep-id or airtight-box does that.
+      - name: Smoke test (bootstrap + project build)
+        env:
+          FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.full_check }}
+        run: |
+          set -euo pipefail
+          sudo chown -R 1000:1000 "$GITHUB_WORKSPACE"
+          level=project
+          [ "$FULL_CHECK" = "true" ] && level=full
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            "$TEST_TAG" \
+            minima-bootstrap --non-interactive --smoke-level "$level"
+
+      - name: Return checkout ownership to the runner
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish image
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: container/Containerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=container
+
+      - name: Summary
+        if: always()
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "### Container image"
+            if [ "$PUBLISH" = "true" ]; then
+              echo "Published (only if every step above passed):"
+            else
+              echo "Built and tested, not published (pull request or non-default branch)."
+              echo "Tags it would get:"
+            fi
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

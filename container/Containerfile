@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# container/Containerfile — the Minima development image.
+#
+# Published by .github/workflows/container.yml as
+#   ghcr.io/paolo-santucci/minima
+# and documented in CONTAINER.md. Rules: container/common/RULES.md.
+#
+# Everything needed to develop and test Minima on Linux is installed here:
+#   - the common developer tools (vim, gh, git, git-filter-repo, ripgrep,
+#     just, shellcheck, jq, python3, ...) from container/common/install
+#   - Node.js 22 (the CI major), npm
+#   - stable Rust through rustup, with rustfmt and Clippy
+#   - the Tauri 2 Linux prerequisites: WebKitGTK 4.1, libayatana-appindicator,
+#     librsvg, libxdo, OpenSSL, build-essential, patchelf
+#   - the system libraries Playwright's Chromium and WebKit need
+#   - Xvfb and D-Bus for headless runs, wayland-info
+#   - seeds the bootstrap copies into the user's home: the npm cache for
+#     package.json and the crate cache for src-tauri/Cargo.toml
+#   - a non-root user `dev` (uid/gid 1000), without sudo
+#
+# The repository commits no lockfiles yet, so Node 22 and Rust follow the
+# latest release, as CI does; the weekly rebuild picks them up. Playwright's
+# browsers depend on the @playwright/test version npm resolves, so
+# minima-bootstrap installs them per checkout. Android and iOS are not
+# initialised in the project yet and have no toolchain here.
+#
+# Build context is the REPOSITORY ROOT, with the container/common submodule
+# checked out; .dockerignore lets only the manifests, the container scripts
+# and the common parts through:
+#   git submodule update --init
+#   podman build -f container/Containerfile -t minima .
+
+FROM docker.io/library/ubuntu:24.04
+
+ARG NODE_MAJOR=22
+
+LABEL org.opencontainers.image.title="minima" \
+      org.opencontainers.image.description="Development environment for Minima (Tauri 2, Svelte, Playwright)" \
+      org.opencontainers.image.source="https://github.com/paolo-santucci/minima" \
+      org.opencontainers.image.licenses="MPL-2.0"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TZ=Etc/UTC
+
+# ---------------------------------------------------------------------------
+# System packages: the common set (container/common/install/base-ubuntu.sh)
+# plus
+#   Tauri 2:   build-essential, WebKitGTK 4.1, libayatana-appindicator,
+#              librsvg, libssl, libxdo, patchelf, pkg-config
+#   headless:  D-Bus, Xvfb, xauth, fonts, wayland-utils
+#   scripts:   wget
+# then the user and the directories Rust and the seeds go into.
+# ---------------------------------------------------------------------------
+COPY container/common/install/ /usr/local/lib/common-container/install/
+RUN /usr/local/lib/common-container/install/base-ubuntu.sh \
+        wget \
+        build-essential libayatana-appindicator3-dev librsvg2-dev libssl-dev \
+        libwebkit2gtk-4.1-dev libxdo-dev patchelf pkg-config \
+        dbus dbus-x11 fonts-dejavu-core wayland-utils xauth xvfb \
+ && /usr/local/lib/common-container/install/user.sh \
+        --dir /opt/rustup --dir /opt/cargo --dir /opt/cargo-seed --dir /opt/npm-cache-seed
+
+# ---------------------------------------------------------------------------
+# Node.js: the latest release of NODE_MAJOR, verified against its
+# SHASUMS256.txt (container/common/stacks/node/install.sh), then the system
+# libraries Playwright's Chromium and WebKit need. The browsers themselves
+# are installed per checkout by minima-bootstrap.
+# ---------------------------------------------------------------------------
+COPY container/common/stacks/node/install.sh /tmp/node-install.sh
+RUN /tmp/node-install.sh "${NODE_MAJOR}" \
+ && rm /tmp/node-install.sh
+ENV PATH=/opt/node/bin:${PATH}
+RUN npx --yes playwright@1 install-deps chromium webkit \
+ && rm -rf /var/lib/apt/lists/* /root/.npm
+
+ENV RUSTUP_HOME=/opt/rustup \
+    PATH=/opt/cargo/bin:${PATH}
+
+COPY container/profile.sh /tmp/profile.sh
+RUN /usr/local/lib/common-container/install/profile.sh minima /tmp/profile.sh \
+ && rm /tmp/profile.sh
+
+USER dev
+
+# ---------------------------------------------------------------------------
+# Rust: stable, with rustfmt and Clippy, in /opt (see
+# container/common/stacks/rust/install.sh).
+# ---------------------------------------------------------------------------
+COPY --chown=1000:1000 container/common/stacks/rust/install.sh /tmp/rust-install.sh
+RUN /tmp/rust-install.sh --toolchain stable --component rustfmt --component clippy \
+ && rm /tmp/rust-install.sh
+
+# ---------------------------------------------------------------------------
+# Seeds, copied into the user's home by minima-bootstrap:
+#   npm:    the packages package.json resolves to (--ignore-scripts: no
+#           project code runs here)
+#   crates: what src-tauri/Cargo.toml needs, fetched against stub targets
+# ---------------------------------------------------------------------------
+COPY --chown=1000:1000 package.json /tmp/npm-warmup/package.json
+RUN cd /tmp/npm-warmup \
+ && npm install --ignore-scripts --no-audit --no-fund --cache /opt/npm-cache-seed \
+ && cd / \
+ && rm -rf /tmp/npm-warmup /opt/npm-cache-seed/_logs
+
+COPY --chown=1000:1000 container/common/stacks/rust/cargo-seed.sh /tmp/cargo-seed.sh
+COPY --chown=1000:1000 src-tauri/Cargo.toml /tmp/cargo-warmup/Cargo.toml
+RUN mkdir /tmp/cargo-warmup/src \
+ && touch /tmp/cargo-warmup/src/lib.rs \
+ && printf 'fn main() {}\n' > /tmp/cargo-warmup/src/main.rs \
+ && /tmp/cargo-seed.sh /tmp/cargo-warmup \
+ && rm -rf /tmp/cargo-warmup /tmp/cargo-seed.sh
+
+# ---------------------------------------------------------------------------
+# The common library and the project's scripts, last: editing them never
+# rebuilds the layers above.
+#   minima-bootstrap    per-user, per-checkout set-up
+#   minima-smoke-test   environment health checks
+# ---------------------------------------------------------------------------
+COPY container/common/lib/ /usr/local/lib/common-container/lib/
+COPY container/common/stacks/ /usr/local/lib/common-container/stacks/
+COPY container/bootstrap.sh  /usr/local/bin/minima-bootstrap
+COPY container/smoke-test.sh /usr/local/bin/minima-smoke-test
+
+WORKDIR /workspace
+CMD ["bash", "-l"]

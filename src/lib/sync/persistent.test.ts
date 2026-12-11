@@ -21,7 +21,7 @@ class Storage implements SyncStorage {
   async resolveBookConflict(revision:number, document:string, expected:BookMetadata, next:BookMetadata, _selectedId:string) {
     return this.applyBookMetadata(revision,document,expected,next);
   }
-  async resolveRemoteBookConflict(revision:number, document:string, _bookId:string, _candidateId:string, _selectedId:string) {
+  async resolveRemoteBookConflict(revision:number, document:string, _bookId:string, _candidateId:string, _selectedId:string, _choice:'live' | 'deletion') {
     if (this.rejectNext || this.pending || this.revision!==revision || this.appliedBook) return false;
     this.document=document; this.revision++; return true;
   }
@@ -136,6 +136,36 @@ describe('persistent local journal',()=>{
     });
     expect((await repo.planBook(bookId,null))?.projection.kind).toBe('download');
     expect(await repo.resolveRemoteBookConflict(selection)).toBe(false);
+  });
+
+  it('requires explicit deletion intent for a remote-only tombstone and preserves observations',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const metadata={title:'Remote',author:'Author',filename:'a.epub'};
+    const fork=appendChange(emptyJournal(),{kind:'book',bookId,value:metadata},uuid(199),[]);
+    await repo.merge(appendChange(fork,{kind:'book',bookId,value:null},uuid(200),[]));
+    const revision=storage.revision, before=storage.document;
+    const selection={revision,bookId,headIds:[uuid(199),uuid(200)],selectedId:uuid(200)};
+    const commit=vi.spyOn(storage,'resolveRemoteBookConflict');
+    expect(await repo.resolveRemoteBookConflict(selection)).toBe(false);
+    expect(await repo.resolveRemoteBookConflict({...selection,selectedId:uuid(199)},'deletion')).toBe(false);
+    expect(await repo.resolveRemoteBookConflict({...selection,revision:revision-1},'deletion')).toBe(false);
+    expect(await repo.resolveRemoteBookConflict({...selection,headIds:[uuid(200)]},'deletion')).toBe(false);
+    storage.stage(state([]));
+    expect(await repo.resolveRemoteBookConflict(selection,'deletion')).toBe(false);
+    storage.pending=null;
+    expect(commit).not.toHaveBeenCalled();
+    storage.rejectNext=true;
+    expect(await repo.resolveRemoteBookConflict(selection,'deletion')).toBe(false);
+    expect(storage.document).toBe(before);
+    storage.rejectNext=false;
+    expect(await repo.resolveRemoteBookConflict(selection,'deletion')).toBe(true);
+    expect(commit).toHaveBeenLastCalledWith(revision,expect.any(String),bookId,expect.any(String),uuid(200),'deletion');
+    expect((await repo.listRemoteCatalog())?.entries[0]).toMatchObject({
+      status:'tombstone',observedOperation:null,versions:[{metadata:null}],
+    });
+    expect(storage.appliedBook).toBeNull();
+    expect((await repo.planBook(bookId,null))?.projection).toEqual({kind:'deferred',reason:'tombstone'});
+    expect(await repo.resolveRemoteBookConflict(selection,'deletion')).toBe(false);
   });
 
   it('does not resolve a previously observed book through the remote-only path',async()=>{

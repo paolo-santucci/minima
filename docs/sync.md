@@ -122,3 +122,8 @@ A separate native composition accepts an explicitly reviewed remote-only live co
 ### Explicit remote-only conflict confirmation
 
 The native catalog now offers the same two-step review for a live version of an unobserved remote-only conflict. The reviewed scope, revision and complete head set are retained through confirmation: a remote review cannot fall back to local mutation if availability changes. A successful remote resolution refreshes only the catalog, leaving the book undownloaded. Rejection or failure clears the review; no automatic retry, deletion, download or provider access occurs. Observed absent entries, possible legacy copies and deletion choices remain ineligible. Unit and simulated native IPC browser regression coverage added; runtime validation remains open.
+
+
+### Remote-only tombstone resolution boundary
+
+The remote-only journal transaction accepts explicit live or deletion intent. A deletion review can append only the exact selected tombstone with all current competing heads as parents, preserving observations and checking catalog absence, revision and outbox atomically. The live path still rejects tombstones and the local conflict transaction remains live-only. No EPUB bytes, annotations, reading state or provider objects are deleted; cache eviction is a separate policy. The existing UI and reader/legacy coordinator remain live-only until a separate deletion confirmation is wired. Regression tests pending CI.

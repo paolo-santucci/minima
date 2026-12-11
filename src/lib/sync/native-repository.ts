@@ -13,8 +13,8 @@ export function nativeJournalRepository(): PersistentJournalRepository | undefin
     resolveBookConflict: (revision,document,expected,next,selectedId) => invoke<boolean>('resolve_sync_book_conflict',{
       revision,document,expected,next,selectedId,
     }),
-    resolveRemoteBookConflict: (revision,document,bookId,candidateId,selectedId) => invoke<boolean>('resolve_sync_remote_book_conflict',{
-      revision,document,bookId,candidateId,selectedId,
+    resolveRemoteBookConflict: (revision,document,bookId,candidateId,selectedId,choice) => invoke<boolean>('resolve_sync_remote_book_conflict',{
+      revision,document,bookId,candidateId,selectedId,choice,
     }),
     applyBookMetadata: (revision,document,expected,next) => invoke<boolean>('apply_sync_book_metadata',{
       revision,document,expected,next,

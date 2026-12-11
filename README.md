@@ -27,7 +27,7 @@ Native development requires Rust and the Tauri platform prerequisites. Git is re
 
 ### Development container
 
-The image `ghcr.io/paolo-santucci/minima` has Node.js 22, stable Rust, the Tauri 2 Linux prerequisites, the Playwright system libraries, `git`, `gh`, `git-filter-repo`, `vim` and `ripgrep`. It runs with rootless Podman (SELinux on), [airtight-box](https://github.com/paolo-santucci/airtight-box) or Docker:
+The image `ghcr.io/paolo-santucci/minima` has Node.js 22, stable Rust, the Tauri 2 Linux prerequisites, the Playwright system libraries, `git`, `gh`, `git-filter-repo`, `vim`, `ripgrep` and `just`; its common parts come from the `container/common` submodule ([common-container](https://github.com/paolo-santucci/common-container)). It runs with rootless Podman (SELinux on), [airtight-box](https://github.com/paolo-santucci/airtight-box) or Docker:
 
     podman run -it --rm --userns=keep-id:uid=1000,gid=1000 \
         -v "$PWD":/workspace:Z -v minima-home:/home/dev \

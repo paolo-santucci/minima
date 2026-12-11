@@ -7,8 +7,9 @@ D-Bus for headless runs, and the command-line tools. Your personal state (git
 identity, GitHub login, caches, Playwright browsers) lives in your home
 directory, not in the image, and a bootstrap script sets it up.
 
-The image is published as **`ghcr.io/paolo-santucci/minima`** and built from
-[`container/Containerfile`](container/Containerfile). Android and iOS are not
+The image is published as **`ghcr.io/paolo-santucci/minima`**, built from
+[`container/Containerfile`](container/Containerfile) following the
+[common container rules](container/common/RULES.md). Android and iOS are not
 initialised in the project yet, so the image has no mobile toolchain.
 
 - [What is in the image](#what-is-in-the-image)
@@ -24,6 +25,7 @@ initialised in the project yet, so the image has no mobile toolchain.
 - [How CI builds and publishes the image](#how-ci-builds-and-publishes-the-image)
 - [What the image does not contain](#what-the-image-does-not-contain)
 - [Troubleshooting](#troubleshooting)
+- [Changes: common container parts](#changes-common-container-parts)
 
 ## What is in the image
 
@@ -35,7 +37,7 @@ initialised in the project yet, so the image has no mobile toolchain.
 | Tauri 2 | `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev`, `libssl-dev`, `build-essential`, `patchelf`, `pkg-config` (the list in `ci.yml`) |
 | Playwright | The system libraries Chromium and WebKit need, installed by `playwright install-deps`. The browsers themselves match the `@playwright/test` version npm resolves, so the bootstrap installs them per checkout |
 | Headless | Xvfb (`xvfb-run`), D-Bus (`dbus-run-session`), `wayland-info`, DejaVu fonts |
-| Tools | `git`, `git-filter-repo`, `gh` (from GitHub's apt repository), `vim`, `ripgrep` (`rg`), `shellcheck`, `jq`, `python3` (for `scripts/sync-probe.py`), `curl`, `wget`, `openssh-client`, `bash-completion` |
+| Tools | `git`, `git-filter-repo`, `gh` (from GitHub's apt repository), `vim`, `ripgrep` (`rg`), `just`, `shellcheck`, `jq`, `python3` (for `scripts/sync-probe.py`), `curl`, `wget`, `openssh-client`, `bash-completion` |
 | Seeds | An npm cache for `package.json` (`/opt/npm-cache-seed`) and a crate cache for `src-tauri/Cargo.toml` (`/opt/cargo-seed`); the bootstrap copies them into `~/.npm` and `~/.cargo` |
 | User | `dev`, uid/gid 1000, **no sudo** |
 | Helpers | `minima-bootstrap`, `minima-smoke-test` |
@@ -81,9 +83,10 @@ npm test
 npm run tauri -- dev             # the desktop shell, on your desktop
 ```
 
-- **Home:** `/home/minima` inside the container, `~/podman-home/minima` on
+- **Home:** `/home/minima` inside the container, `~/airtight-home/minima` on
   the host. With `--home-mode shared` you can open the checkout from the host
-  as your own files. The image's `dev` account becomes your login name.
+  as your own files. The image's `dev` account is renamed after the box
+  (`minima`), like its home.
 - **GUI:** `--gui wayland` lets the Tauri window open on your desktop. It
   needs the airtight-box SELinux domain, installed once (see the airtight-box
   README). Without it, use `--gui none`: the browser preview, the unit tests
@@ -162,7 +165,6 @@ it changes anything, so you can run it again at any time.
 | safe.directory | Marks the checkout safe only if git refuses it (owned by another uid) |
 | Caches | Copies the image's npm and crate seeds into `~/.npm` and `~/.cargo` |
 | Project | `npm install --prefer-offline` (its postinstall fetches the pinned Foliate engine into `vendor/`), `npx playwright install chromium webkit` (into `~/.cache/ms-playwright`), `cargo fetch` for `src-tauri` |
-| Host integration | Reports whether a display, a GPU render node and a session D-Bus are available |
 | Smoke test | Runs `minima-smoke-test` at the level you choose |
 
 ```text
@@ -171,8 +173,8 @@ minima-bootstrap [options]
   --interactive        prompt even when stdin does not look like a terminal
   --repo DIR           the checkout
   --clone[=DIR]        clone the repository into DIR (default ~/minima)
-  --skip-project-setup do not run npm install, install the Playwright browsers
-                       or fetch crates
+  --skip-project-setup skip Minima's steps (caches, npm install, the
+                       Playwright browsers, the crates)
   --skip-smoke-test    do not run the smoke test at the end
   --smoke-level LEVEL  image | project | full  (default: image)
 ```
@@ -187,7 +189,7 @@ check and reports all problems at once; warnings do not fail the run.
 
 | Level | Checks |
 | --- | --- |
-| *(default)* image | Non-root user, writable home, image environment, UTF-8 locale. `git`, `gh`, `git-filter-repo`, `vim`, `rg`, `curl`, `jq`, `shellcheck`, `python3`, `node`, `npm`, `npx`, `cargo`, `rustc`, `gcc`, `pkg-config`, `patchelf`, `xvfb-run`, `dbus-run-session`, each one found and the main ones exercised (commit, history rewrite, search, headless edit, lint). Node.js is 22 and runs an ES module; rustfmt and Clippy are installed and `cargo` builds and runs a crate offline. `pkg-config` finds WebKitGTK 4.1, JavaScriptCore, libsoup 3, GTK 3, ayatana-appindicator, librsvg and OpenSSL, the libxdo headers are there, and `cc` compiles and links a WebKitGTK program. Xvfb and a private D-Bus start. The npm and crate seeds and their copies in your home. Host: display, GPU render node, session bus (warnings when missing) |
+| *(default)* image | Non-root user, writable home, image environment, UTF-8 locale. `git`, `gh`, `git-filter-repo`, `vim`, `rg`, `just`, `curl`, `jq`, `shellcheck`, `python3`, `node`, `npm`, `npx`, `cargo`, `rustc`, `gcc`, `pkg-config`, `patchelf`, `xvfb-run`, `dbus-run-session`, each one found and the main ones exercised (commit, history rewrite, search, headless edit, a recipe, lint). Node.js is 22 and runs an ES module; rustfmt and Clippy are installed and `cargo` builds and runs a crate offline. `pkg-config` finds WebKitGTK 4.1, JavaScriptCore, libsoup 3, GTK 3, ayatana-appindicator, librsvg and OpenSSL, the libxdo headers are there, and `cc` compiles and links a WebKitGTK program. Xvfb and a private D-Bus start. The npm and crate seeds and their copies in your home. Host: display, GPU render node, session bus (warnings when missing) |
 | `--project` | Also: the checkout is readable by git and writable, `node_modules` and `vendor/foliate-js` are in place, then `npm run check`, `npm test`, `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml --lib` (the `ci.yml` jobs except Playwright and the audit) |
 | `--full` | Also: the Playwright browsers for the installed `@playwright/test` are present and `npx playwright test` passes on Chromium and WebKit |
 
@@ -235,9 +237,11 @@ devices and mobile builds remain outside the container (see
 
 ## Build the image locally
 
-The build context is the repository root:
+The build context is the repository root, and the common parts come from the
+`container/common` submodule:
 
 ```bash
+git submodule update --init
 podman build -f container/Containerfile -t minima .
 ```
 
@@ -247,10 +251,9 @@ in the commands above. Build arguments:
 | Argument | Default |
 | --- | --- |
 | `NODE_MAJOR` | `22` (the `node-version` of `ci.yml`) |
-| `USERNAME`, `USER_UID`, `USER_GID` | `dev`, `1000`, `1000` |
 
-Only `package.json`, `src-tauri/Cargo.toml` and the three scripts in
-`container/` are sent to the build (`.dockerignore`, which Podman reads too).
+Only `package.json`, `src-tauri/Cargo.toml`, the files in `container/` and
+the common parts are sent to the build (`.dockerignore`, which Podman reads too).
 
 ## How CI builds and publishes the image
 
@@ -258,15 +261,17 @@ Only `package.json`, `src-tauri/Cargo.toml` and the three scripts in
 
 | Trigger | Builds and tests | Publishes |
 | --- | --- | --- |
-| Push to `main` touching `container/**`, `.dockerignore`, `package.json`, `src-tauri/Cargo.toml` or the workflow | yes | `latest`, `sha-<commit>` |
+| Push to `main` touching `container/**`, `.dockerignore`, `.gitmodules`, `package.json`, `src-tauri/Cargo.toml` or the workflow | yes | `latest`, `sha-<commit>` |
 | Pull request to `main` touching the same paths | yes | no |
 | Weekly schedule (Monday 05:17 UTC): Ubuntu security fixes, new Node.js 22 and Rust releases | yes | `latest`, `sha-<commit>`, `YYYYMMDD` |
 | Manual run (**Actions → Container image → Run workflow**) | yes | when run on `main` |
 
-Every run lints the scripts in `container/` with shellcheck, executes the
-image smoke test, then the bootstrap and the `--project` smoke test against
-the checkout. A manual run can also tick *full_check* (the Playwright tests).
-Nothing is published unless every step passes.
+Every run lints the scripts in `container/` with shellcheck (following the
+common frameworks), executes the image smoke test, then the bootstrap and the
+`--project` smoke test against the checkout. A manual run can also tick
+*full_check* (the Playwright tests). Nothing is published unless every step
+passes. Dependabot (`.github/dependabot.yml`) opens a pull request when
+`container/common` changes; the same workflow tests it.
 
 ## What the image does not contain
 
@@ -294,3 +299,19 @@ Nothing is published unless every step passes.
 | `npm run tauri -- dev` fails with `cannot open display` | No display in the container: use airtight-box `--gui wayland`, or the browser preview |
 | `Wayland display reachable` fails | airtight-box: `airtight-box --gui-status minima`; after a new login, `airtight-box --restart minima` |
 | `this shell lacked RUSTUP_HOME ...` | You entered without the image environment; open a login shell (`bash -l`) |
+| `podman build` fails on `container/common/...` | The submodule is not checked out: `git submodule update --init` |
+
+## Changes: common container parts
+
+The scripts are now built on
+[common-container](https://github.com/paolo-santucci/common-container),
+included as the `container/common` submodule: the common packages (now with
+`just`), the user, the profile installation, the bootstrap and smoke-test
+frameworks and the Node.js and Rust stacks are shared by every project.
+
+- `--skip-project-setup` now skips all of Minima's steps, the copy of the
+  seeded caches included.
+- The bootstrap no longer reports the display, the GPU and the session bus:
+  the smoke test does, as warnings.
+- The `USERNAME`, `USER_UID` and `USER_GID` build arguments are gone: the
+  user is always `dev`, uid/gid 1000.

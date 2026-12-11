@@ -13,6 +13,10 @@ name: Container image
 # test the image but never push it. The weekly rebuild also picks up the
 # latest Node.js 22 and stable Rust, which CI uses too.
 #
+# The common parts come from the container/common submodule
+# (paolo-santucci/common-container); Dependabot updates it with a pull request,
+# which this workflow tests like any other change.
+#
 # This workflow verifies the ENVIRONMENT; ci.yml verifies the code.
 # Guide: CONTAINER.md.
 
@@ -22,6 +26,7 @@ on:
     paths:
       - 'container/**'
       - '.dockerignore'
+      - '.gitmodules'
       - 'package.json'
       - 'src-tauri/Cargo.toml'
       - '.github/workflows/container.yml'
@@ -30,6 +35,7 @@ on:
     paths:
       - 'container/**'
       - '.dockerignore'
+      - '.gitmodules'
       - 'package.json'
       - 'src-tauri/Cargo.toml'
       - '.github/workflows/container.yml'
@@ -69,10 +75,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          submodules: true
           persist-credentials: false
 
       - name: Lint container scripts
-        run: shellcheck container/*.sh
+        run: shellcheck -x --source-path=container/common container/*.sh
 
       - name: Free disk space
         run: |

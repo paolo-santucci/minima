@@ -4,9 +4,11 @@
 #
 # Published by .github/workflows/container.yml as
 #   ghcr.io/paolo-santucci/minima
-# and documented in CONTAINER.md.
+# and documented in CONTAINER.md. Rules: container/common/RULES.md.
 #
 # Everything needed to develop and test Minima on Linux is installed here:
+#   - the common developer tools (vim, gh, git, git-filter-repo, ripgrep,
+#     just, shellcheck, jq, python3, ...) from container/common/install
 #   - Node.js 22 (the CI major), npm
 #   - stable Rust through rustup, with rustfmt and Clippy
 #   - the Tauri 2 Linux prerequisites: WebKitGTK 4.1, libayatana-appindicator,
@@ -15,7 +17,6 @@
 #   - Xvfb and D-Bus for headless runs, wayland-info
 #   - seeds the bootstrap copies into the user's home: the npm cache for
 #     package.json and the crate cache for src-tauri/Cargo.toml
-#   - git, git-filter-repo, gh, vim, ripgrep, shellcheck, jq, python3
 #   - a non-root user `dev` (uid/gid 1000), without sudo
 #
 # The repository commits no lockfiles yet, so Node 22 and Rust follow the
@@ -24,16 +25,15 @@
 # minima-bootstrap installs them per checkout. Android and iOS are not
 # initialised in the project yet and have no toolchain here.
 #
-# Build context is the REPOSITORY ROOT (package.json and src-tauri/Cargo.toml
-# are copied in; .dockerignore lets nothing else through):
+# Build context is the REPOSITORY ROOT, with the container/common submodule
+# checked out; .dockerignore lets only the manifests, the container scripts
+# and the common parts through:
+#   git submodule update --init
 #   podman build -f container/Containerfile -t minima .
 
 FROM docker.io/library/ubuntu:24.04
 
 ARG NODE_MAJOR=22
-ARG USERNAME=dev
-ARG USER_UID=1000
-ARG USER_GID=1000
 
 LABEL org.opencontainers.image.title="minima" \
       org.opencontainers.image.description="Development environment for Minima (Tauri 2, Svelte, Playwright)" \
@@ -46,125 +46,81 @@ ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Etc/UTC
 
 # ---------------------------------------------------------------------------
-# System packages.
-#   tools:     the required git, git-filter-repo, vim, ripgrep (gh below)
-#   Tauri:     the Linux prerequisites of Tauri 2 (as in ci.yml)
-#   headless:  xvfb, xauth, dbus, dbus-x11, wayland-utils, fonts
+# System packages: the common set (container/common/install/base-ubuntu.sh)
+# plus
+#   Tauri 2:   build-essential, WebKitGTK 4.1, libayatana-appindicator,
+#              librsvg, libssl, libxdo, patchelf, pkg-config
+#   headless:  D-Bus, Xvfb, xauth, fonts, wayland-utils
+#   scripts:   wget
+# then the user and the directories Rust and the seeds go into.
 # ---------------------------------------------------------------------------
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-        bash-completion ca-certificates curl file git git-filter-repo gnupg \
-        jq less openssh-client procps python3 ripgrep shellcheck unzip vim \
-        wget xz-utils \
+COPY container/common/install/ /usr/local/lib/common-container/install/
+RUN /usr/local/lib/common-container/install/base-ubuntu.sh \
+        wget \
         build-essential libayatana-appindicator3-dev librsvg2-dev libssl-dev \
         libwebkit2gtk-4.1-dev libxdo-dev patchelf pkg-config \
         dbus dbus-x11 fonts-dejavu-core wayland-utils xauth xvfb \
- && rm -rf /var/lib/apt/lists/*
+ && /usr/local/lib/common-container/install/user.sh \
+        --dir /opt/rustup --dir /opt/cargo --dir /opt/cargo-seed --dir /opt/npm-cache-seed
 
 # ---------------------------------------------------------------------------
-# GitHub CLI from GitHub's own apt repository (Ubuntu's package lags behind).
+# Node.js: the latest release of NODE_MAJOR, verified against its
+# SHASUMS256.txt (container/common/stacks/node/install.sh), then the system
+# libraries Playwright's Chromium and WebKit need. The browsers themselves
+# are installed per checkout by minima-bootstrap.
 # ---------------------------------------------------------------------------
-RUN install -d -m 0755 /etc/apt/keyrings \
- && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-        -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
- && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
- && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-        > /etc/apt/sources.list.d/github-cli.list \
- && apt-get update \
- && apt-get install -y --no-install-recommends gh \
- && rm -rf /var/lib/apt/lists/*
-
-# ---------------------------------------------------------------------------
-# Node.js: the latest release of the CI major, from nodejs.org, verified
-# against the release's SHASUMS256.txt.
-# ---------------------------------------------------------------------------
-RUN base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x" \
- && curl -fsSL --retry 3 -o /tmp/SHASUMS256.txt "${base}/SHASUMS256.txt" \
- && tarball=$(awk '/ node-v[0-9.]+-linux-x64\.tar\.xz$/ { print $2 }' /tmp/SHASUMS256.txt) \
- && test -n "${tarball}" \
- && curl -fsSL --retry 3 -o "/tmp/${tarball}" "${base}/${tarball}" \
- && (cd /tmp && grep " ${tarball}\$" SHASUMS256.txt | sha256sum -c -) \
- && install -d /opt/node \
- && tar -xJf "/tmp/${tarball}" -C /opt/node --strip-components=1 \
- && rm -f "/tmp/${tarball}" /tmp/SHASUMS256.txt \
- && /opt/node/bin/node --version
+COPY container/common/stacks/node/install.sh /tmp/node-install.sh
+RUN /tmp/node-install.sh "${NODE_MAJOR}" \
+ && rm /tmp/node-install.sh
 ENV PATH=/opt/node/bin:${PATH}
-
-# ---------------------------------------------------------------------------
-# The system libraries Playwright's Chromium and WebKit need, installed by
-# Playwright itself (the browsers come later, per checkout).
-# ---------------------------------------------------------------------------
 RUN npx --yes playwright@1 install-deps chromium webkit \
  && rm -rf /var/lib/apt/lists/* /root/.npm
 
-# ---------------------------------------------------------------------------
-# Non-root user. ubuntu:24.04 ships a user `ubuntu` on uid 1000; it is removed
-# so `dev` can take uid/gid 1000 (what `podman --userns=keep-id` and
-# airtight-box expect). No sudo: root work goes through `podman exec --user
-# root` or `airtight-box --root-run`, never through the development user.
-# The toolchain and seed directories are created for `dev`, so the layers
-# below are written by `dev` directly.
-# ---------------------------------------------------------------------------
-RUN if id -u ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi \
- && groupadd --gid "${USER_GID}" "${USERNAME}" \
- && useradd --uid "${USER_UID}" --gid "${USER_GID}" --create-home --shell /bin/bash "${USERNAME}" \
- && install -d -o "${USER_UID}" -g "${USER_GID}" -m 0755 \
-        /opt/rustup /opt/cargo /opt/cargo-seed /opt/npm-cache-seed /workspace
-
-# rustup and the toolchain live in /opt; CARGO_HOME is left to its default,
-# ~/.cargo, so the crate cache and `cargo install` land in the user's home.
 ENV RUSTUP_HOME=/opt/rustup \
     PATH=/opt/cargo/bin:${PATH}
 
-# ---------------------------------------------------------------------------
-# The same environment for shells that do not inherit the ENV above (su -,
-# SSH, terminal integrations): login shells read /etc/profile.d,
-# interactive non-login bash shells read /etc/bash.bashrc.
-# ---------------------------------------------------------------------------
-COPY container/profile.sh /etc/profile.d/10-minima.sh
-RUN chmod 0644 /etc/profile.d/10-minima.sh \
- && printf '\n# Minima development defaults (see /etc/profile.d/10-minima.sh)\n. /etc/profile.d/10-minima.sh\n' \
-        >> /etc/bash.bashrc
+COPY container/profile.sh /tmp/profile.sh
+RUN /usr/local/lib/common-container/install/profile.sh minima /tmp/profile.sh \
+ && rm /tmp/profile.sh
 
-USER ${USERNAME}
+USER dev
 
 # ---------------------------------------------------------------------------
-# Rust: stable, as CI (dtolnay/rust-toolchain@stable), with rustfmt and
-# Clippy.
+# Rust: stable, with rustfmt and Clippy, in /opt (see
+# container/common/stacks/rust/install.sh).
 # ---------------------------------------------------------------------------
-RUN curl --proto '=https' --tlsv1.2 -fsSL --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh \
- && CARGO_HOME=/opt/cargo sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
-        --default-toolchain stable --component rustfmt --component clippy \
- && rm /tmp/rustup-init.sh \
- && rustc --version
+COPY --chown=1000:1000 container/common/stacks/rust/install.sh /tmp/rust-install.sh
+RUN /tmp/rust-install.sh --toolchain stable --component rustfmt --component clippy \
+ && rm /tmp/rust-install.sh
 
 # ---------------------------------------------------------------------------
-# Seeds. minima-bootstrap copies them into the user's home (~/.npm,
-# ~/.cargo), which persists with airtight-box or a home volume.
-#   npm:    every package package.json resolves to today, without running
-#           the postinstall script (it clones Foliate, per checkout).
-#   crates: the dependencies of src-tauri/Cargo.toml, from the manifest and
-#           empty stub targets (no sources).
+# Seeds, copied into the user's home by minima-bootstrap:
+#   npm:    the packages package.json resolves to (--ignore-scripts: no
+#           project code runs here)
+#   crates: what src-tauri/Cargo.toml needs, fetched against stub targets
 # ---------------------------------------------------------------------------
-COPY --chown=${USER_UID}:${USER_GID} package.json /tmp/npm-warmup/package.json
+COPY --chown=1000:1000 package.json /tmp/npm-warmup/package.json
 RUN cd /tmp/npm-warmup \
  && npm install --ignore-scripts --no-audit --no-fund --cache /opt/npm-cache-seed \
  && cd / \
  && rm -rf /tmp/npm-warmup /opt/npm-cache-seed/_logs
 
-COPY --chown=${USER_UID}:${USER_GID} src-tauri/Cargo.toml /tmp/cargo-warmup/Cargo.toml
-RUN cd /tmp/cargo-warmup \
- && mkdir src \
- && touch src/lib.rs \
- && printf 'fn main() {}\n' > src/main.rs \
- && CARGO_HOME=/opt/cargo-seed cargo fetch \
- && rm -rf /opt/cargo-seed/.package-cache /opt/cargo-seed/.global-cache \
- && cd / \
- && rm -rf /tmp/cargo-warmup
+COPY --chown=1000:1000 container/common/stacks/rust/cargo-seed.sh /tmp/cargo-seed.sh
+COPY --chown=1000:1000 src-tauri/Cargo.toml /tmp/cargo-warmup/Cargo.toml
+RUN mkdir /tmp/cargo-warmup/src \
+ && touch /tmp/cargo-warmup/src/lib.rs \
+ && printf 'fn main() {}\n' > /tmp/cargo-warmup/src/main.rs \
+ && /tmp/cargo-seed.sh /tmp/cargo-warmup \
+ && rm -rf /tmp/cargo-warmup /tmp/cargo-seed.sh
 
-# Helper scripts last: editing them does not rebuild the layers above.
+# ---------------------------------------------------------------------------
+# The common library and the project's scripts, last: editing them never
+# rebuilds the layers above.
 #   minima-bootstrap    per-user, per-checkout set-up
 #   minima-smoke-test   environment health checks
+# ---------------------------------------------------------------------------
+COPY container/common/lib/ /usr/local/lib/common-container/lib/
+COPY container/common/stacks/ /usr/local/lib/common-container/stacks/
 COPY container/bootstrap.sh  /usr/local/bin/minima-bootstrap
 COPY container/smoke-test.sh /usr/local/bin/minima-smoke-test
 

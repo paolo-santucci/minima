@@ -109,3 +109,8 @@ A catalog review can select a live version only for a conflicting, previously ob
 ### Explicit local conflict confirmation
 
 The native catalog offers a two-step review and confirmation only for an eligible live version of a previously observed local book. The displayed revision and complete head set travel unchanged to the guarded resolver. On success the library uses committed metadata and the panel reloads the merged snapshot. Rejected or failed requests clear the confirmation and refresh the view; there is no automatic retry. Deletion and remote-only entries remain informational. No production provider access or byte mutation is enabled. Browser tests simulate native IPC; real-device validation remains open.
+
+
+### Remote-only live conflict resolution
+
+The persistent repository and native IPC now support a separate journal-only transaction for an explicitly reviewed live version of a remote-only, previously unobserved book. The native transaction requires an unchanged revision, an empty outbox, absent catalog row and absent prior book observation; it validates the exact single causal append and preserves the entire observed mapping. Resolving a remote conflict does not make the book downloaded or authorize physical deletion. A subsequent selective download requires its own explicit selection and existing guarded transfer. Callers must exclude legacy copies and active readers before use; no UI or provider activation. Regression tests pending CI.

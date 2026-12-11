@@ -150,6 +150,42 @@ impl SyncStore {
         tx.commit().map_err(db_error)?;
         Ok(true)
     }
+    /// Resolve a live conflict for an unobserved remote-only publication.
+    /// No local catalog or observation changes are permitted. The caller must
+    /// exclude active readers and legacy copies before invoking this boundary.
+    fn resolve_remote_book(&mut self, revision: i64, document: &str, book_id: &str,
+        candidate_id: &str, selected_id: &str) -> Result<bool, String> {
+        if revision < 0 || revision >= 9_007_199_254_740_991 ||
+            document.len() > MAX_DOCUMENT_BYTES || book_id.len() != 64 ||
+            !book_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err("Invalid remote book resolution".into());
+        }
+        let proposed: serde_json::Value = serde_json::from_str(document)
+            .map_err(|_| "Invalid sync JSON".to_string())?;
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
+        let (actual_revision, original): (i64, Option<String>) = tx.query_row(
+            "SELECT revision, document FROM sync_document WHERE singleton=1", [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).map_err(db_error)?;
+        let blocked: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_outbox) OR EXISTS(SELECT 1 FROM books WHERE id=?1)",
+            [book_id], |row| row.get(0)).map_err(db_error)?;
+        if actual_revision != revision || blocked { return Ok(false); }
+        let Some(original) = original else { return Ok(false); };
+        let original: serde_json::Value = serde_json::from_str(&original)
+            .map_err(|_| "Invalid stored sync JSON".to_string())?;
+        let observed = original["observed"].as_object().ok_or("Missing stored observed versions")?;
+        if observed.contains_key(&format!("{}/book", book_id)) { return Ok(false); }
+        if original["version"].as_u64() != Some(1) ||
+            !valid_resolution(&original, &proposed, book_id, &serde_json::json!(candidate_id), selected_id) {
+            return Err("Invalid remote book history resolution".into());
+        }
+        tx.execute("UPDATE sync_document SET revision=revision+1, document=?1 WHERE singleton=1",
+            [document]).map_err(db_error)?;
+        tx.commit().map_err(db_error)?;
+        Ok(true)
+    }
+
     /// Apply a causal book head to an existing row or insert a selected,
     /// previously unobserved publication. The caller must preflight EPUB format
     /// and rights before passing downloaded bytes; native storage rechecks identity.
@@ -284,6 +320,14 @@ pub fn resolve_sync_book_conflict(revision: i64, document: String, expected: Boo
     next: BookMetadata, selected_id: String, store: State<'_, ManagedSyncStore>) -> Result<bool, String> {
     store.lock().map_err(|_| "Sync store unavailable".to_string())?
         .apply_book(revision, &document, Some(&expected), &next, None, Some(&selected_id))
+}
+
+/// Journal-only resolution; never inserts or changes a local catalog row.
+#[tauri::command]
+pub fn resolve_sync_remote_book_conflict(revision: i64, document: String, book_id: String,
+    candidate_id: String, selected_id: String, store: State<'_, ManagedSyncStore>) -> Result<bool, String> {
+    store.lock().map_err(|_| "Sync store unavailable".to_string())?
+        .resolve_remote_book(revision, &document, &book_id, &candidate_id, &selected_id)
 }
 
 /// Accept only bounded binary IPC; the shared transaction verifies the digest
@@ -545,6 +589,55 @@ mod tests {
         assert_eq!(after.revision, revision+1);
         assert_eq!(after.document.as_deref(), Some(proposed.to_string().as_str()));
         assert!(after.pending.is_none());
+    }
+
+    #[test]
+    fn remote_only_resolution_preserves_absence_and_observations() {
+        let mut store = store();
+        let initial = store.read(true).unwrap();
+        let id = "d".repeat(64);
+        let new_id = "00000000-0000-4000-8000-000000000003";
+        let base = serde_json::json!({"version":1,"deviceId":"device","journal":{"version":1,"operations":[
+            {"id":"remote","kind":"book","bookId":id,"parents":[],"value":{"title":"Remote","author":"Author","filename":"a.epub"}},
+            {"id":"deleted","kind":"book","bookId":id,"parents":[],"value":null}
+        ]},"observed":{}});
+        let mut proposed = base.clone();
+        proposed["journal"]["operations"].as_array_mut().unwrap().push(serde_json::json!({
+            "id":new_id,"kind":"book","bookId":id,"parents":["deleted","remote"],
+            "value":{"title":"Remote","author":"Author","filename":"a.epub"}
+        }));
+        let document = proposed.to_string();
+        assert!(!store.resolve_remote_book(initial.revision, &document, &id, new_id, "remote").unwrap());
+        assert!(store.commit(initial.revision, &base.to_string(), Some(initial.pending.unwrap().sequence)).unwrap());
+        let revision = store.read(true).unwrap().revision;
+        assert!(!store.resolve_remote_book(revision-1, &document, &id, new_id, "remote").unwrap());
+        assert!(store.resolve_remote_book(revision, &document, &id, new_id, "deleted").is_err());
+        let mut incomplete = proposed.clone();
+        incomplete["journal"]["operations"][2]["parents"] = serde_json::json!(["remote"]);
+        assert!(store.resolve_remote_book(revision, &incomplete.to_string(), &id, new_id, "remote").is_err());
+        let mut observed = proposed.clone();
+        observed["observed"][format!("{}/book", id)] = serde_json::json!(new_id);
+        assert!(store.resolve_remote_book(revision, &observed.to_string(), &id, new_id, "remote").is_err());
+        store.0.execute_batch("CREATE TRIGGER reject_sync_document BEFORE UPDATE ON sync_document BEGIN SELECT RAISE(ABORT, 'test rollback'); END;").unwrap();
+        assert!(store.resolve_remote_book(revision, &document, &id, new_id, "remote").is_err());
+        assert_eq!(store.read(true).unwrap().revision, revision);
+        store.0.execute_batch("DROP TRIGGER reject_sync_document").unwrap();
+        assert!(store.resolve_remote_book(revision, &document, &id, new_id, "remote").unwrap());
+        let exists: bool = store.0.query_row("SELECT EXISTS(SELECT 1 FROM books WHERE id=?1)", [&id], |r| r.get(0)).unwrap();
+        assert!(!exists);
+        let after = store.read(true).unwrap();
+        assert_eq!(after.revision, revision+1);
+        assert_eq!(after.document.as_deref(), Some(document.as_str()));
+        assert!(after.pending.is_none());
+        assert!(!store.resolve_remote_book(revision, &document, &id, new_id, "remote").unwrap());
+
+        // A concurrent import may have been captured already; absence is still mandatory.
+        store.0.execute("INSERT INTO books VALUES (?1,'Local','Author','a.epub',X'00')", [&id]).unwrap();
+        let pending = store.read(true).unwrap();
+        assert!(store.commit(pending.revision, &base.to_string(), Some(pending.pending.unwrap().sequence)).unwrap());
+        let current = store.read(true).unwrap();
+        assert!(!store.resolve_remote_book(current.revision, &document, &id, new_id, "remote").unwrap());
+        assert_eq!(store.read(true).unwrap().revision, current.revision);
     }
 
     #[test]

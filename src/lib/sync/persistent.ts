@@ -26,6 +26,7 @@ export interface SyncStorage {
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
   insertBook?(revision: number, document: string, next: BookMetadata, bytes: ArrayBuffer): Promise<boolean>;
   resolveBookConflict?(revision: number, document: string, expected: BookMetadata, next: BookMetadata, selectedId: string): Promise<boolean>;
+  resolveRemoteBookConflict?(revision: number, document: string, bookId: string, candidateId: string, selectedId: string): Promise<boolean>;
   applyBookMetadata?(revision: number, document: string, expected: BookMetadata, next: BookMetadata): Promise<boolean>;
   applyHighlights?(revision: number, document: string, expected: ReadingState | null, next: ReadingState): Promise<boolean>;
 }
@@ -162,6 +163,25 @@ export class PersistentJournalRepository implements JournalRepository {
     if (projection.kind !== 'update') return null;
     const document = encode({...doc,journal,observed:{...doc.observed,[local.id+'/book']:projection.observedOperation}});
     return await this.storage.resolveBookConflict(snapshot.revision,document,local,projection.book,selection.selectedId) ? projection : null;
+  }
+
+  /** Resolve a reviewed live conflict for an unobserved remote-only book.
+   * Keep observations unchanged: resolution is not a download. The caller must
+   * exclude active readers and legacy copies; native storage atomically checks
+   * revision, empty outbox, catalog absence and the exact causal append.
+   * False requires fresh review; no automatic retry is permitted. */
+  async resolveRemoteBookConflict(selection: BookConflictSelection): Promise<boolean> {
+    if (!this.storage.resolveRemoteBookConflict || !fingerprint.test(selection.bookId)) return false;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending || snapshot.revision !== selection.revision) return false;
+    const doc = decode(snapshot.document,this.createId);
+    if (doc.observed[selection.bookId+'/book'] !== undefined) return false;
+    const plan = planBookConflict(doc.journal,selection);
+    if (!plan || plan.change.value === null) return false;
+    const candidateId = this.createId();
+    const journal = appendChange(doc.journal,plan.change,candidateId,plan.parents);
+    return this.storage.resolveRemoteBookConflict(snapshot.revision,encode({...doc,journal}),
+      selection.bookId,candidateId,selection.selectedId);
   }
 
   /** Read-only plan for a selected publication. Pending local snapshots defer

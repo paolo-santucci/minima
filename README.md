@@ -17,6 +17,12 @@ EPUB proof of concept passed browser and Linux CI; Reading Core is in developmen
 
 ## Development
 
+### Dev container (recommended)
+
+Use the [development container guide](docs/devcontainer.md) for Docker, rootless Podman, VS Code, local image builds, and Android emulator setup. The guide also covers the planned iOS GitHub Actions environment.
+
+### Manual setup
+
     npm install
     npm run check
     npm test

@@ -1,0 +1,23 @@
+{
+  "name": "Minima",
+  "image": "ghcr.io/paolo-santucci/minima-dev:latest",
+  "remoteUser": "node",
+  "forwardPorts": [
+    1420,
+    5173
+  ],
+  "mounts": [
+    "source=minima-android-sdk,target=/opt/android-sdk,type=volume",
+    "source=minima-android-avd,target=/home/node/.android,type=volume"
+  ],
+  "postCreateCommand": "minima-setup-project",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "svelte.svelte-vscode",
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml"
+      ]
+    }
+  }
+}

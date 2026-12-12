@@ -1,0 +1,58 @@
+name: Dev container
+on:
+  pull_request:
+    paths:
+      - '.devcontainer/**'
+      - '.github/workflows/devcontainer.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.devcontainer/**'
+      - '.github/workflows/devcontainer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build development image
+        run: docker build --platform linux/amd64 -t minima-dev:ci .devcontainer
+      - name: Smoke test toolchain and scripts
+        run: |
+          docker run --rm minima-dev:ci bash -exc '
+            vim --version
+            gh --version
+            git --version
+            git filter-repo --version
+            rg --version
+            node --version
+            npm --version
+            rustc --version
+            cargo --version
+            java -version
+            rustup target list --installed | grep -Fx x86_64-linux-android
+            pkg-config --exists webkit2gtk-4.1
+            bash -n /usr/local/bin/minima-setup-android
+            bash -n /usr/local/bin/minima-emulator
+            bash -n /usr/local/bin/minima-setup-project
+            test -d "$ANDROID_HOME"
+            test -w "$ANDROID_HOME"
+            test -d "$ANDROID_AVD_HOME"
+            test -w "$ANDROID_AVD_HOME"
+          '
+      - name: Publish verified image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image=ghcr.io/paolo-santucci/minima-dev
+          docker tag minima-dev:ci "$image:${{ github.sha }}"
+          docker tag minima-dev:ci "$image:latest"
+          docker push "$image:${{ github.sha }}"
+          docker push "$image:latest"

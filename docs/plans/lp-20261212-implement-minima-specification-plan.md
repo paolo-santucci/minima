@@ -105,7 +105,7 @@ gantt
 
 **Phase transition criteria**
 - [x] MC-01 — Evidence register records assessed revision, automated CI scope, reached workflows and unverified gates, with AC-01–16 and G1–G7 traceable.
-- [ ] MC-02 — Clean-checkout frontend and Cargo builds use reviewed locks in CI, container and release paths and prepare Foliate from a pinned source.
+- [x] MC-02 — Clean-checkout frontend and Cargo builds use reviewed locks in CI, container and release paths and prepare Foliate from a pinned source.
 - [ ] MC-03 — Android and iOS scaffolds and the Flatpak build have recorded smoke results for launch, local library and real IPC on Android emulator, iOS simulator and installed Flatpak; signed physical-device and final package acceptance remain at M6.
 
 See the [M1 handoff](../evidence/reports/m1-handoff.md) for verified groundwork and outstanding host requirements.
@@ -262,4 +262,4 @@ input_from_previous: "M3–M5 product flows and native evidence; M1 build locks;
 ## 8. Plan Changes
 
 - 2026-12-12 — Initial six-milestone plan based on the approved specification and current assessment. No milestone acceptance or release authorization recorded.
-- 2026-12-12 — SP-locked-baseline-native-bring-up — Evidence inventory verified and locked tooling verified locally; image validation and all installed smoke remain open — impact: M1 remains active; no downstream phase is marked complete.
+- 2026-12-12 — SP-locked-baseline-native-bring-up — Evidence inventory checked (MC-01) and locked tooling checked in CI and the container image (MC-02). Installed Android, iOS and Flatpak smoke remain open (MC-03) — impact: M1 remains active; M2 may start on its own prerequisites because the build/smoke inputs exist, while MC-03 stays with M6/M1 follow-up.

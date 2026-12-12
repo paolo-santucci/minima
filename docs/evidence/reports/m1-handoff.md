@@ -8,14 +8,16 @@
 - [x] The shared `container/common` submodule is unchanged at `0d76d46ce40773790769c8c3f95123bd2c941305`.
 - [x] Local builds, baseline CI and installed-runtime limits are recorded separately.
 
-The boundary review found a missing Foliate source in Flatpak staging. The adapter now copies the explicit local archive read-only into the manifest's expected location and stops before the builder if the copy fails. The fake builder verifies the staged bytes. All 174 tooling tests, the evidence validator, Bash syntax and source-following ShellCheck passed after the repair.
+The boundary review found a missing Foliate source in Flatpak staging. The adapter now copies the explicit local archive read-only into the manifest's expected location and stops before the builder if the copy fails. The fake builder verifies the staged bytes. All 175 tooling tests, the evidence validator, Bash syntax and source-following ShellCheck passed after the repair.
+
+The first published commit reproduced two host assumptions locally invisible: a documentation link into an uninitialised submodule and a `/bin/java` fallback. Both are fixed. [CI run 48993754574](https://github.com/paolo-santucci/minima/actions/runs/48993754574) passed on `a2b134fa88e03d8c4a27aa478067afcdaa320fd5`, including the locked frontend install, evidence validation, tooling tests and the locked Linux Rust library job.
 
 ## Transition criteria
 
 | Criterion | Status | Evidence and remaining work |
 |---|---|---|
 | MC-01 — Evidence register | Met | The [register](../register.json) records the assessed revision, automated job scopes, reached catalog wiring and unverified gates, with `AC-01`–`AC-16` and `G1`–`G7` traceable. |
-| MC-02 — Reviewed locks and pinned source | Implemented and locally verified; CI proof pending | [Local verification](m1-local-verification.md) covers locked clean dependency install and builds, including explicit Foliate preparation. The development-image run and actual mobile child-Cargo lock proof still need their own evidence. |
+| MC-02 — Reviewed locks and pinned source | Met | [Local verification](m1-local-verification.md) covers the locked clean install and builds. [CI run 48993754574](https://github.com/paolo-santucci/minima/actions/runs/48993754574) proves the clean-checkout locked frontend and Linux Rust paths, and [Container image run 48992069830](https://github.com/paolo-santucci/minima/actions/runs/48992069830) proves the image build plus bootstrap with the verified archive and locked crates. The container inputs are unchanged since that run; the documented release command was verified locally. Mobile child-Cargo lock propagation remains source-traced only, which is an FR-07 item, not this criterion. |
 | MC-03 — Android, iOS and Flatpak installed smoke | Open | The adapters and provisional Flatpak manifest exist. The mobile scaffolds are not generated or committed. No installed lane has completed launch, local library and real IPC smoke on its intended runtime. |
 
 ## Prepared-host prerequisites

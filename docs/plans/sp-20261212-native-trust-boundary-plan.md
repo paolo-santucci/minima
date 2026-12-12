@@ -118,6 +118,7 @@ Wave 1 lands as one atomic commit but runs in three ordered batches, because a t
 |------|-------------|----------|------------|
 | TASK-17 | `sync_auth.rs`: bounded token-exchange client, 401/403 mapping, in-memory access-token cache and refresh | ✓ | TASK-11, TASK-03 |
 | TASK-18 | `sync_provider.rs` lifecycle commands: connect (Dropbox + WebDAV), reauthorize, cancel, disconnect, session generation, request gating; registered in the handler list | ✓ | TASK-01, TASK-02, TASK-11, TASK-12 |
+| TASK-18B | Resolve the Dropbox access token in the request gate (cache consumer; never inject the refresh token) | — | TASK-17, TASK-18 |
 | TASK-19 | `src/SyncSettings.svelte` + always-rendered library entry, shared form base rule, and its Playwright acceptance spec | ✓ | TASK-08, TASK-13 |
 | TASK-20 | `src-tauri/capabilities/default.json` (`core:default`, `main` window) + `scripts/native-config.test.mjs` consistency tooling | ✓ | TASK-05, TASK-14 |
 
@@ -682,7 +683,7 @@ Add `read_sync_settings` returning `SyncSettingsSnapshot` (`{secureStorage:'avai
 ### TASK-17 — Bounded token exchange, 401/403 mapping and in-memory access-token cache
 
 **Wave**: 3
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-11, TASK-03
 **Spec refs**: FR-18, FR-04 (access token in memory only), FR-15 (exchange half), NFR-03, EC-12, EC-20
@@ -715,7 +716,7 @@ Add the token-exchange client: one POST to the fixed token endpoint with `code`,
 ### TASK-18 — Provider lifecycle commands: connect, reauthorize, cancel, disconnect, session generation, request gating
 
 **Wave**: 3
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-01, TASK-02, TASK-11, TASK-12
 **Spec refs**: FR-08 (resolution half), FR-10, FR-12, FR-14, FR-21, FR-22, FR-23, FR-26, NFR-02, NFR-04, EC-05, EC-06, EC-09, EC-13, EC-14, EC-15, EC-17, EC-18, EC-26
@@ -754,10 +755,44 @@ Implement `connect_sync_provider`, `reauthorize_sync_provider`, `cancel_sync_con
 
 ---
 
+### TASK-18B — Resolve the Dropbox access token in the request gate
+
+**Wave**: 3
+**Status**: [x]
+**Parallel**: no
+**Depends on**: TASK-17, TASK-18
+**Spec refs**: FR-04, FR-06, FR-08, EC-20
+**Files in scope**: `src-tauri/src/sync_http.rs` (credential resolution in the request gate only; the caller validator/allowlist stay byte-for-byte), `src-tauri/src/lib.rs` (construction and wiring)
+**Agent**: rust-engineer
+**Tech context**: Async token resolution between credential load and header injection; in-memory cache with injected clock; no guard across `await`.
+
+**Description**:
+TASK-18 showed that `SyncRequestState::prepare` injects the loaded Dropbox credential — the stored refresh token — as the `Bearer` value. Dropbox requires a short-lived access token, so Dropbox journal and publication requests would authenticate with the wrong credential and the TASK-17 cache has no consumer. Wire the cache into the request gate: after the policy check and the credential load (refresh token), resolve the access token through `AccessTokenCache::access_token(sender, app_key, refresh_token)`, map `ExchangeError::ReauthorizationRequired` to `reauthorization-required` and every other variant to `provider-request-failed`, inject exactly one `Bearer <access_token>`, and re-check the session generation after the resolution as well as after the load. WebDAV keeps using its stored Basic/Bearer credential unchanged. The refresh token itself must never be used as a bearer value.
+
+**Test to write first** (TDD):
+```
+- A Dropbox journal request with a fake token sender: the injected Authorization equals Bearer <access token from the fixture exchange>, never the stored refresh token.
+- Two consecutive requests within expiry perform one exchange (cache reuse); after the injected clock passes expiry a second exchange occurs.
+- A refresh answered 400/401 → reauthorization-required with zero provider sends; a transport failure → provider-request-failed with zero sends.
+- A generation change while the token resolves → stale-session with zero sends and zero header injection.
+- A WebDAV basic and a WebDAV bearer request still inject their stored credential byte-identically (no exchange occurs).
+- The stored refresh token string appears in no Authorization value, error or Debug output.
+```
+
+**Acceptance criteria**:
+- [ ] Test written and failing before implementation starts
+- [ ] Implementation makes the test pass
+- [ ] No regressions in existing tests (`cargo test --manifest-path src-tauri/Cargo.toml --lib`)
+- [ ] The caller validator, allowlist and the five original validator tests are unchanged
+- [ ] No guard is held across the token resolution; the generation is re-checked after it
+- [ ] No refresh token is ever injected as a bearer value
+
+---
+
 ### TASK-19 — `SyncSettings` panel, always-rendered library entry and Playwright acceptance spec
 
 **Wave**: 3
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-08, TASK-13
 **Spec refs**: FR-27, FR-28, FR-29 (UI import half), FR-31, NFR-09, NFR-10, EC-02, EC-25
@@ -791,7 +826,7 @@ Build the transient library-level panel: provider choice (Dropbox/WebDAV), Dropb
 ### TASK-20 — Tauri capability file and native configuration consistency tooling
 
 **Wave**: 3
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-05, TASK-14
 **Spec refs**: FR-33, FR-35, EC-23, S10
@@ -942,3 +977,5 @@ TASK-15 added `--share=network`, `--socket=session-bus` and `--talk-name=org.fre
 - 2026-12-12 | TASK-04 | changed | `sync_provider::ProviderKind` is reused with its serde impls housed in `sync_http.rs`; WebDAV duplicate slashes are collapsed only in the leading run and empty interior segments are rejected; Dropbox additionally rejects `?`, `#` and whitespace. The spec's "24 codes" was a typo — the contract is 25 and §7.1/§7.3 were corrected.
 - 2026-12-12 | TASK-23 | added | TASK-15 exposed that `packaging/flatpak/README.md` and its policy assertion still claimed "no network". Added a Wave 4 task so the documentation and the test follow the owner-approved seven-grant sandbox instead of keeping a false statement green.
 - 2026-12-12 | TASK-12B | added | TASK-12 showed the native builder could not express a Dropbox revision update, so FR-24's conditional-update/stale phases would be skipped while the provider was still marked verified. Added a follow-up task; the probe never builds requests outside the builder, and the Dropbox provider is not verifiable until this lands.
+- 2026-12-12 | TASK-14 | changed | TASK-20 caught that the Android fragment declared only `android:scheme="minima"` while the spec and the callback URI are `minima://oauth`. Added `android:host="oauth"` and extended the Android/config assertions, so the app does not capture every `minima://` link.
+- 2026-12-12 | TASK-18B | added | TASK-18 found the request gate still injecting the stored Dropbox refresh token as `Bearer` while the TASK-17 access-token cache had no consumer. Added the cache-resolution task; Dropbox requests are not correct until it lands. A failed WebDAV connect deletes the credential it staged, which satisfies "nothing persisted on failure" and needs no owner decision.

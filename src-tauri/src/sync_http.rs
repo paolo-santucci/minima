@@ -20,10 +20,16 @@
 //! `SyncRequestState::prepare` applies the normative order: caller
 //! authorization, session generation, provider state, destination policy and
 //! exact match, request policy with no credential present, one credential load
-//! on the blocking pool, generation re-check, then one synthesised header. No
-//! mutex guard is held across an `await`, a `spawn_blocking` call, a credential
-//! load or a network send, and an invalid request performs zero credential
-//! loads.
+//! on the blocking pool, generation re-check, Dropbox access-token resolution,
+//! generation re-check again, then one synthesised header. No mutex guard is
+//! held across an `await`, a `spawn_blocking` call, a credential load, a token
+//! refresh or a network send, and an invalid request performs zero credential
+//! loads and zero token exchanges.
+//!
+//! The stored Dropbox credential is a refresh token, so it is never injected as
+//! a bearer value: the request gate resolves a short-lived access token through
+//! the shared [`AccessTokenCache`] (EC-20) and injects only that. WebDAV keeps
+//! its stored Basic/Bearer credential unchanged.
 //!
 //! # Wiring (TASK-05)
 //!
@@ -32,7 +38,15 @@
 //! ```text
 //! let session = SyncSessionCounter::new(1);
 //! let secrets = Arc::new(SecretStore::platform());
-//! let requests = SyncRequestState::new(provider_store, Arc::clone(&secrets), session.clone())?;
+//! let tokens = Arc::clone(&seams.tokens);
+//! let sender = Arc::new(NativeTokenSender::new()?);
+//! let requests = SyncRequestState::new(
+//!     provider_store,
+//!     Arc::clone(&secrets),
+//!     session.clone(),
+//!     tokens,
+//!     sender,
+//! )?;
 //! app.manage(session.clone());
 //! app.manage(Arc::clone(&secrets));
 //! app.manage(requests);
@@ -41,6 +55,7 @@
 //! and registers `sync_provider_request` and `sync_provider_binary` in
 //! `generate_handler!`. The former `sync_http_request`/`sync_binary_request`
 //! names must not remain.
+use crate::sync_auth::{AccessTokenCache, ExchangeError, NativeTokenSender, TokenSender};
 use crate::sync_provider::{ProviderKind, SyncProviderRow, SyncProviderStore, Verification};
 use crate::sync_secret::{ProviderKey, SecretCredential, SecretOutcome, SecretStore};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -532,36 +547,50 @@ fn validate_for(
 /// shape does not belong to the kind is `InvalidCredential` without echoing the
 /// value. The header is marked sensitive so it never appears in a log.
 ///
-/// This is the only scheme mapping in the crate: the request gate and the
-/// verification probe both consume it, so the two paths cannot drift.
+/// This is the only scheme mapping in the crate: the verification probe and the
+/// WebDAV request gate consume it, so those paths cannot drift.
 ///
-/// The Dropbox bearer value is resolved by the native token layer: TASK-17
-/// exchanges or refreshes the stored refresh token and supplies the short-lived
-/// access token for this header. The scheme contract is fixed here.
+/// The Dropbox value passed here is a short-lived access token supplied by the
+/// token layer: the request gate resolves the stored refresh token through
+/// [`AccessTokenCache`] and uses [`bearer_header`] directly, so the refresh
+/// token is never injected as a bearer value.
 pub(crate) fn authorization_header(
     kind: ProviderKind,
     credential: &SecretCredential,
 ) -> Result<HeaderValue, SyncError> {
-    let value = match (kind, credential) {
+    match (kind, credential) {
         (ProviderKind::Dropbox, SecretCredential::DropboxRefreshToken(token))
             if !token.is_empty() =>
         {
-            format!("Bearer {token}")
+            bearer_header(token)
         }
         (ProviderKind::Webdav, SecretCredential::WebdavBearer(token)) if !token.is_empty() => {
-            format!("Bearer {token}")
+            bearer_header(token)
         }
         (ProviderKind::Webdav, SecretCredential::WebdavBasic { username, password })
             if !username.is_empty() && !username.contains(':') =>
         {
-            format!(
+            let value = format!(
                 "Basic {}",
                 STANDARD.encode(format!("{username}:{password}"))
-            )
+            );
+            let mut header = HeaderValue::from_str(&value)
+                .map_err(|_| SyncError::new(SyncErrorCode::InvalidCredential))?;
+            header.set_sensitive(true);
+            Ok(header)
         }
-        _ => return Err(SyncError::new(SyncErrorCode::InvalidCredential)),
-    };
-    let mut header = HeaderValue::from_str(&value)
+        _ => Err(SyncError::new(SyncErrorCode::InvalidCredential)),
+    }
+}
+
+/// Synthesise the single sensitive `Bearer` header for a resolved token.
+///
+/// An empty value is `InvalidCredential` without echoing it.
+fn bearer_header(token: &str) -> Result<HeaderValue, SyncError> {
+    if token.is_empty() {
+        return Err(SyncError::new(SyncErrorCode::InvalidCredential));
+    }
+    let mut header = HeaderValue::from_str(&format!("Bearer {token}"))
         .map_err(|_| SyncError::new(SyncErrorCode::InvalidCredential))?;
     header.set_sensitive(true);
     Ok(header)
@@ -833,15 +862,25 @@ fn normalize_generation(value: u64) -> u64 {
     }
 }
 
-pub(crate) struct SyncRequestState {
+pub(crate) struct SyncRequestState<S = NativeTokenSender> {
     provider: Mutex<SyncProviderStore>,
     secrets: Arc<SecretStore>,
     session: SyncSessionCounter,
+    tokens: Arc<AccessTokenCache>,
+    sender: Arc<S>,
     client: SyncHttp,
 }
 
-impl SyncRequestState {
+impl<S> SyncRequestState<S>
+where
+    S: TokenSender + Send + Sync + 'static,
+{
     /// Build the managed request state from explicit dependencies.
+    ///
+    /// `tokens` is the access-token cache shared with the provider lifecycle,
+    /// so a connect or reauthorize seeds it and a disconnect or reauthorize
+    /// clears it for this path too. `sender` is the bounded token transport
+    /// used only when the cache is empty or expired.
     ///
     /// # Errors
     ///
@@ -852,11 +891,15 @@ impl SyncRequestState {
         store: SyncProviderStore,
         secrets: Arc<SecretStore>,
         session: SyncSessionCounter,
+        tokens: Arc<AccessTokenCache>,
+        sender: Arc<S>,
     ) -> Result<Self, reqwest::Error> {
         Ok(Self {
             provider: Mutex::new(store),
             secrets,
             session,
+            tokens,
+            sender,
             client: SyncHttp::new()?,
         })
     }
@@ -921,21 +964,53 @@ impl SyncRequestState {
         }
     }
 
+    /// Resolve the short-lived Dropbox access token for `refresh_token`.
+    ///
+    /// The cache shared with the provider lifecycle is consulted first; only a
+    /// miss or an expired entry runs one refresh grant through the bounded
+    /// token sender. No guard is held across the `await`. A rejected grant means
+    /// the stored refresh token was revoked (EC-20); every other bounded
+    /// failure is a provider-request failure. Neither carries a token.
+    ///
+    /// # Errors
+    ///
+    /// `ReauthorizationRequired` for a 400/401/403 refresh and
+    /// `ProviderRequestFailed` for a redirect, transport, oversized or
+    /// malformed reply.
+    async fn access_token(&self, app_key: &str, refresh_token: &str) -> Result<String, SyncError> {
+        self.tokens
+            .access_token(self.sender.as_ref(), app_key, refresh_token)
+            .await
+            .map_err(|error| {
+                let code = match error {
+                    ExchangeError::ReauthorizationRequired => {
+                        SyncErrorCode::ReauthorizationRequired
+                    }
+                    _ => SyncErrorCode::ProviderRequestFailed,
+                };
+                SyncError::new(code)
+            })
+    }
+
     /// Resolve one provider-scoped request up to the point of sending.
     ///
     /// The order is normative (spec §5.1): caller authorization, session
     /// generation, provider row state, destination policy and exact match,
     /// request policy with no credential present, credential load, generation
-    /// re-check, then exactly one synthesised header. No guard is held across
-    /// an `await`, and policy failure performs zero credential loads.
+    /// re-check, Dropbox access-token resolution, generation re-check again,
+    /// then exactly one synthesised header. No guard is held across an
+    /// `await`, and policy failure performs zero credential loads and zero
+    /// token exchanges.
     ///
     /// # Errors
     ///
     /// Returns the first failing gate in that order: `CallerAuthorizationRejected`,
     /// `StaleSession`, the provider state code, `InvalidDestination`,
     /// `DestinationMismatch`, `InvalidRequest`, the credential-load code,
-    /// `StaleSession` again after the load, or `InvalidCredential` when the
-    /// stored shape does not belong to the kind.
+    /// `StaleSession` again after the load or after token resolution, the
+    /// token-resolution code (`ReauthorizationRequired` or
+    /// `ProviderRequestFailed`), or `InvalidCredential` when the stored shape
+    /// does not belong to the kind.
     async fn prepare(
         &self,
         kind: ProviderKind,
@@ -964,7 +1039,28 @@ impl SyncRequestState {
             return Err(SyncError::new(SyncErrorCode::StaleSession));
         }
         let mut headers = headers;
-        headers.insert(AUTHORIZATION, authorization_header(kind, &credential)?);
+        let authorization = match (kind, &credential) {
+            (ProviderKind::Dropbox, SecretCredential::DropboxRefreshToken(refresh_token))
+                if !refresh_token.is_empty() =>
+            {
+                // The schema guarantees an app key for a Dropbox row; fail
+                // closed rather than refresh an unaddressable grant.
+                let app_key = row
+                    .app_key
+                    .as_deref()
+                    .ok_or_else(|| SyncError::new(SyncErrorCode::ReauthorizationRequired))?;
+                let access_token = self.access_token(app_key, refresh_token).await;
+                // A reauthorization or disconnect during the refresh must not
+                // inject a token minted for the previous grant, whether or not
+                // the refresh itself succeeded.
+                if session != self.session.current() {
+                    return Err(SyncError::new(SyncErrorCode::StaleSession));
+                }
+                bearer_header(&access_token?)?
+            }
+            _ => authorization_header(kind, &credential)?,
+        };
+        headers.insert(AUTHORIZATION, authorization);
         Ok(PreparedRequest {
             method,
             url,
@@ -1164,14 +1260,97 @@ pub(crate) async fn sync_provider_binary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync_auth::{
+        AccessTokenCache, ExchangeError, MonotonicClock, TokenReply, TokenSender,
+    };
     use crate::sync_secret::{BackendError, SecretBackend};
     use std::collections::HashMap;
     use std::path::Path;
     use std::sync::atomic::AtomicUsize;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const DAV: &str = "https://dav.example.test/books";
     const DROPBOX: &str = "/Books";
+
+    /// Manual monotonic clock for the access-token cache expiry.
+    struct TestClock {
+        now: Mutex<Instant>,
+    }
+
+    impl TestClock {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                now: Mutex::new(Instant::now()),
+            })
+        }
+
+        fn advance(&self, amount: Duration) {
+            *self.now.lock().unwrap() += amount;
+        }
+    }
+
+    impl MonotonicClock for TestClock {
+        fn now(&self) -> Instant {
+            *self.now.lock().unwrap()
+        }
+    }
+
+    /// Token-endpoint fixture.
+    ///
+    /// A successful reply requires a `TokenReply`, whose fields are private to
+    /// [`crate::sync_auth`], so the gate tests seed the shared cache with a
+    /// parsed fixture response (the same value a completed exchange stores) and
+    /// use this sender to observe and fail a refresh attempt.
+    struct TestTokenSender {
+        calls: AtomicUsize,
+        forms: Mutex<Vec<String>>,
+        reply: Mutex<ExchangeError>,
+        delay_ms: AtomicU64,
+    }
+
+    impl TestTokenSender {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                calls: AtomicUsize::new(0),
+                forms: Mutex::new(Vec::new()),
+                reply: Mutex::new(ExchangeError::Transport),
+                delay_ms: AtomicU64::new(0),
+            })
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::Relaxed)
+        }
+
+        fn form(&self, index: usize) -> String {
+            self.forms.lock().unwrap()[index].clone()
+        }
+
+        fn set_reply(&self, reply: ExchangeError) {
+            *self.reply.lock().unwrap() = reply;
+        }
+
+        fn set_delay(&self, millis: u64) {
+            self.delay_ms.store(millis, Ordering::Relaxed);
+        }
+    }
+
+    impl TokenSender for TestTokenSender {
+        fn post(
+            &self,
+            _endpoint: &str,
+            form: String,
+        ) -> impl std::future::Future<Output = Result<TokenReply, ExchangeError>> + Send {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            self.forms.lock().unwrap().push(form);
+            let millis = self.delay_ms.load(Ordering::Relaxed);
+            if millis > 0 {
+                std::thread::sleep(Duration::from_millis(millis));
+            }
+            let reply = *self.reply.lock().unwrap();
+            std::future::ready(Err(reply))
+        }
+    }
 
     struct TestBackend {
         reads: AtomicUsize,
@@ -1230,9 +1409,12 @@ mod tests {
     }
 
     struct Harness {
-        state: SyncRequestState,
+        state: SyncRequestState<TestTokenSender>,
         backend: Arc<TestBackend>,
         session: SyncSessionCounter,
+        tokens: Arc<AccessTokenCache>,
+        sender: Arc<TestTokenSender>,
+        clock: Arc<TestClock>,
     }
 
     fn basic() -> SecretCredential {
@@ -1266,6 +1448,34 @@ mod tests {
         (backend, secrets)
     }
 
+    /// Build the request state with the injected cache clock and token sender.
+    fn request_state(
+        store: SyncProviderStore,
+        secrets: SecretStore,
+        session: SyncSessionCounter,
+    ) -> (
+        SyncRequestState<TestTokenSender>,
+        Arc<AccessTokenCache>,
+        Arc<TestTokenSender>,
+        Arc<TestClock>,
+    ) {
+        let clock = TestClock::new();
+        let tokens = Arc::new(AccessTokenCache::new({
+            let trait_clock: Arc<dyn MonotonicClock> = clock.clone();
+            trait_clock
+        }));
+        let sender = TestTokenSender::new();
+        let state = SyncRequestState::new(
+            store,
+            Arc::new(secrets),
+            session.clone(),
+            Arc::clone(&tokens),
+            Arc::clone(&sender),
+        )
+        .unwrap();
+        (state, tokens, sender, clock)
+    }
+
     fn harness(
         kind: ProviderKind,
         destination: &str,
@@ -1296,11 +1506,14 @@ mod tests {
             );
         }
         let session = SyncSessionCounter::new(generation);
-        let state = SyncRequestState::new(store, Arc::new(secrets), session.clone()).unwrap();
+        let (state, tokens, sender, clock) = request_state(store, secrets, session.clone());
         Harness {
             state,
             backend,
             session,
+            tokens,
+            sender,
+            clock,
         }
     }
 
@@ -1309,11 +1522,14 @@ mod tests {
         let (backend, secrets) = backend_and_secrets();
         secrets.store(kind.into(), &credential(kind));
         let session = SyncSessionCounter::new(generation);
-        let state = SyncRequestState::new(store, Arc::new(secrets), session.clone()).unwrap();
+        let (state, tokens, sender, clock) = request_state(store, secrets, session.clone());
         Harness {
             state,
             backend,
             session,
+            tokens,
+            sender,
+            clock,
         }
     }
 
@@ -1332,11 +1548,14 @@ mod tests {
         let (backend, secrets) = backend_and_secrets();
         secrets.store(kind.into(), &credential(kind));
         let session = SyncSessionCounter::new(generation);
-        let state = SyncRequestState::new(store, Arc::new(secrets), session.clone()).unwrap();
+        let (state, tokens, sender, clock) = request_state(store, secrets, session.clone());
         Harness {
             state,
             backend,
             session,
+            tokens,
+            sender,
+            clock,
         }
     }
 
@@ -1388,6 +1607,26 @@ mod tests {
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
         tauri::async_runtime::block_on(future)
+    }
+
+    /// A token response parsed from a fixture reply body, i.e. exactly the value
+    /// a completed authorization-code exchange stores in the shared cache.
+    fn fixture_token(
+        access_token: &str,
+        expires_in: Option<u64>,
+    ) -> crate::sync_auth::core::TokenResponse {
+        let lifetime = expires_in
+            .map(|seconds| format!(r#","expires_in":{seconds}"#))
+            .unwrap_or_default();
+        let body = format!(
+            r#"{{"access_token":"{access_token}","refresh_token":"sentinel-refresh","token_type":"bearer"{lifetime}}}"#
+        );
+        crate::sync_auth::core::parse_token_response(
+            200,
+            crate::sync_auth::core::TOKEN_ENDPOINT,
+            body.as_bytes(),
+        )
+        .unwrap()
     }
 
     // ------------------------------------------------------------------
@@ -2353,6 +2592,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(harness_basic.backend.reads(), 1);
+        assert_eq!(harness_basic.sender.calls(), 0);
         let values: Vec<&HeaderValue> = prepared.headers.get_all(AUTHORIZATION).iter().collect();
         assert_eq!(values.len(), 1);
         assert!(values[0].is_sensitive());
@@ -2377,6 +2617,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(harness_bearer.backend.reads(), 1);
+        assert_eq!(harness_bearer.sender.calls(), 0);
         assert_eq!(
             prepared
                 .headers
@@ -2394,6 +2635,9 @@ mod tests {
             1,
             Some(&refresh()),
         );
+        harness_dropbox
+            .tokens
+            .store(&fixture_token("sl.FIXTURE-ACCESS", Some(14_400)));
         let prepared = block_on(harness_dropbox.state.prepare(
             ProviderKind::Dropbox,
             1,
@@ -2403,9 +2647,211 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(harness_dropbox.backend.reads(), 1);
+        assert_eq!(harness_dropbox.sender.calls(), 0);
         let header = prepared.headers.get(AUTHORIZATION).unwrap();
         assert!(header.is_sensitive());
-        assert!(header.to_str().unwrap().starts_with("Bearer "));
+        assert_eq!(header.to_str().unwrap(), "Bearer sl.FIXTURE-ACCESS");
+    }
+
+    #[test]
+    fn dropbox_request_injects_the_resolved_access_token_never_the_refresh_token() {
+        let harness = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        harness
+            .tokens
+            .store(&fixture_token("sl.FIXTURE-ACCESS", Some(14_400)));
+        let prepared = block_on(harness.state.prepare(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(harness.sender.calls(), 0);
+        let header = prepared.headers.get(AUTHORIZATION).unwrap();
+        assert!(header.is_sensitive());
+        assert_eq!(header.to_str().unwrap(), "Bearer sl.FIXTURE-ACCESS");
+        assert!(!header.to_str().unwrap().contains("sentinel-refresh"));
+    }
+
+    #[test]
+    fn dropbox_access_token_is_reused_until_expiry_then_refreshed_once() {
+        let harness = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        harness
+            .tokens
+            .store(&fixture_token("sl.FIXTURE-ACCESS", Some(10)));
+        for _ in 0..2 {
+            let prepared = block_on(harness.state.prepare(
+                ProviderKind::Dropbox,
+                1,
+                DROPBOX,
+                &dropbox_download(DROPBOX, JOURNAL),
+                false,
+            ))
+            .unwrap();
+            assert_eq!(
+                prepared
+                    .headers
+                    .get(AUTHORIZATION)
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                "Bearer sl.FIXTURE-ACCESS"
+            );
+        }
+        assert_eq!(harness.sender.calls(), 0);
+
+        harness.clock.advance(Duration::from_secs(11));
+        harness.sender.set_reply(ExchangeError::Transport);
+        let error = block_on(harness.state.provider_request(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+        ))
+        .err()
+        .expect("the expired token forces a failed refresh");
+        assert_eq!(error.code, SyncErrorCode::ProviderRequestFailed);
+        assert_eq!(harness.sender.calls(), 1);
+        assert_eq!(harness.state.client.sent(), 0);
+        let form = harness.sender.form(0);
+        assert!(form.contains("grant_type=refresh_token"));
+        assert!(form.contains("refresh_token=sentinel-refresh"));
+        assert!(form.contains("client_id=public-client-key"));
+    }
+
+    #[test]
+    fn dropbox_refresh_failures_map_to_reauthorization_or_provider_failure() {
+        let reauthorization = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        reauthorization
+            .sender
+            .set_reply(ExchangeError::ReauthorizationRequired);
+        let error = block_on(reauthorization.state.provider_request(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+        ))
+        .err()
+        .expect("a revoked grant fails the refresh");
+        assert_eq!(error.code, SyncErrorCode::ReauthorizationRequired);
+        assert_eq!(reauthorization.sender.calls(), 1);
+        assert_eq!(reauthorization.state.client.sent(), 0);
+
+        let transport = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        transport.sender.set_reply(ExchangeError::Transport);
+        let error = block_on(transport.state.provider_request(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+        ))
+        .err()
+        .expect("a transport failure fails the refresh");
+        assert_eq!(error.code, SyncErrorCode::ProviderRequestFailed);
+        assert_eq!(transport.sender.calls(), 1);
+        assert_eq!(transport.state.client.sent(), 0);
+    }
+
+    #[test]
+    fn session_change_during_token_resolution_is_stale_without_sending() {
+        let harness = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        harness.sender.set_delay(60);
+        let session = harness.session.clone();
+        let advanced = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            session.advance()
+        });
+        let error = block_on(harness.state.prepare(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+            false,
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::StaleSession);
+        assert_eq!(harness.sender.calls(), 1);
+        assert_eq!(harness.state.client.sent(), 0);
+        assert_eq!(advanced.join().unwrap(), 2);
+    }
+
+    #[test]
+    fn the_refresh_token_is_never_rendered_or_injected() {
+        let harness = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        harness
+            .sender
+            .set_reply(ExchangeError::ReauthorizationRequired);
+        let error = block_on(harness.state.prepare(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+            false,
+        ))
+        .unwrap_err();
+        assert!(!format!("{error:?}").contains("sentinel-refresh"));
+        assert!(!error.message.contains("sentinel-refresh"));
+        // The refresh token leaves the process only in the refresh-grant form.
+        assert!(harness
+            .sender
+            .form(0)
+            .contains("refresh_token=sentinel-refresh"));
+
+        harness.tokens.store(&fixture_token("sl.ACCESS", Some(60)));
+        let prepared = block_on(harness.state.prepare(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+            false,
+        ))
+        .unwrap();
+        let header = prepared
+            .headers
+            .get(AUTHORIZATION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(header, "Bearer sl.ACCESS");
+        assert!(!header.contains("sentinel-refresh"));
+        assert!(!format!("{:?}", harness.tokens).contains("sl.ACCESS"));
     }
 
     #[test]

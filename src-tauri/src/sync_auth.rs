@@ -13,11 +13,24 @@
 //! external browser launch and cancellation. The mobile `minima://oauth`
 //! adapter is compiled only for mobile targets; desktop registers no deep-link
 //! scheme or plugin.
+//!
+//! It also owns the two native-only halves of the token lifecycle. The
+//! [`TokenSender`] port carries one POST to the fixed
+//! [`core::TOKEN_ENDPOINT`] with no client secret, HTTPS only, redirects
+//! disabled, a [`core::MAX_TOKEN_REPLY`] reply bound and 10 s connect / 60 s
+//! total timeouts. [`AccessTokenCache`] keeps the Dropbox access token in
+//! native process memory only: it is never serialized, logged or persisted,
+//! and a failed refresh leaves it empty.
 
 pub(crate) mod core;
 
-use crate::sync_auth::core::{parse_callback, PendingFlow};
+use crate::sync_auth::core::{
+    exchange_form, parse_callback, parse_token_response, PendingFlow, TokenError, TokenResponse,
+    MAX_TOKEN_REPLY, TOKEN_ENDPOINT,
+};
+use serde::Deserialize;
 use std::fmt;
+use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +70,400 @@ pub(crate) struct SystemClock;
 impl MonotonicClock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
+    }
+}
+
+/// Connect timeout for the token endpoint.
+const TOKEN_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Total budget for one token-endpoint request and its reply.
+const TOKEN_BUDGET: Duration = Duration::from_secs(60);
+
+/// Bounded reply produced by a [`TokenSender`].
+///
+/// The body may contain a token, so it is deliberately redacted from `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct TokenReply {
+    status: u16,
+    body: Vec<u8>,
+}
+
+impl fmt::Debug for TokenReply {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TokenReply")
+            .field("status", &self.status)
+            .field("body", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Bounded transport for the fixed token endpoint.
+///
+/// This is deliberately narrower than the provider transport in
+/// [`crate::sync_http`]: an implementation sends exactly one POST to the given
+/// endpoint with the given form body, never follows a redirect, never bounds
+/// less than [`MAX_TOKEN_REPLY`] bytes, and maps a connection, TLS, timeout or
+/// reply-read failure to [`ExchangeError::Transport`]. It never adds a client
+/// secret or any other parameter.
+pub(crate) trait TokenSender {
+    fn post(
+        &self,
+        endpoint: &str,
+        form: String,
+    ) -> impl Future<Output = Result<TokenReply, ExchangeError>> + Send;
+}
+
+/// Sanitized outcome of a token-endpoint call. No variant carries reply text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExchangeError {
+    /// 400/401/403 on refresh, 401/403 on exchange, or a missing token.
+    ReauthorizationRequired,
+    /// The endpoint answered with a redirect status.
+    Redirected,
+    /// The endpoint URL was not HTTPS; nothing was sent.
+    NonHttpsEndpoint,
+    /// The reply body exceeded [`MAX_TOKEN_REPLY`].
+    ReplyTooLarge,
+    /// The reply was not the expected JSON object.
+    Malformed,
+    /// The endpoint answered with an unexpected status.
+    UnexpectedStatus,
+    /// Connection, TLS, timeout or reply-read failure before a status existed.
+    Transport,
+}
+
+impl From<TokenError> for ExchangeError {
+    fn from(error: TokenError) -> Self {
+        match error {
+            TokenError::ReauthorizationRequired => Self::ReauthorizationRequired,
+            TokenError::Redirected => Self::Redirected,
+            TokenError::NonHttpsEndpoint => Self::NonHttpsEndpoint,
+            TokenError::ReplyTooLarge => Self::ReplyTooLarge,
+            TokenError::Malformed => Self::Malformed,
+            TokenError::UnexpectedStatus => Self::UnexpectedStatus,
+        }
+    }
+}
+
+/// Production token-endpoint sender.
+///
+/// One `reqwest` client with redirects disabled, HTTPS only, a 10 s connect
+/// timeout, a 60 s total budget and a [`MAX_TOKEN_REPLY`] body bound. It holds
+/// no credential or token and keeps nothing across requests.
+pub(crate) struct NativeTokenSender {
+    client: reqwest::Client,
+}
+
+impl NativeTokenSender {
+    /// Build the bounded client.
+    ///
+    /// No network I/O happens here; the client is constructed once and reused
+    /// for the exchange and every later refresh.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExchangeError::Transport`] when the HTTP client cannot be
+    /// constructed.
+    pub(crate) fn new() -> Result<Self, ExchangeError> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(TOKEN_CONNECT_TIMEOUT)
+            .timeout(TOKEN_BUDGET)
+            .https_only(true)
+            .build()
+            .map_err(|_| ExchangeError::Transport)?;
+        Ok(Self { client })
+    }
+}
+
+impl fmt::Debug for NativeTokenSender {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("NativeTokenSender(<redacted>)")
+    }
+}
+
+impl TokenSender for NativeTokenSender {
+    async fn post(&self, endpoint: &str, form: String) -> Result<TokenReply, ExchangeError> {
+        let mut response = self
+            .client
+            .post(endpoint)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form)
+            .send()
+            .await
+            .map_err(|_| ExchangeError::Transport)?;
+        let status = response.status().as_u16();
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_TOKEN_REPLY as u64)
+        {
+            return Err(ExchangeError::ReplyTooLarge);
+        }
+
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| ExchangeError::Transport)?
+        {
+            if chunk.len() > MAX_TOKEN_REPLY.saturating_sub(body.len()) {
+                return Err(ExchangeError::ReplyTooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(TokenReply { status, body })
+    }
+}
+
+/// POST one form body to a token endpoint after enforcing HTTPS.
+///
+/// Kept separate from [`exchange`] so the shared guard also covers the refresh
+/// grant and is testable with a deliberately non-HTTPS endpoint.
+async fn post_token_form<S: TokenSender + Sync>(
+    sender: &S,
+    endpoint: &str,
+    form: String,
+) -> Result<TokenReply, ExchangeError> {
+    if !endpoint.starts_with("https://") {
+        return Err(ExchangeError::NonHttpsEndpoint);
+    }
+    sender.post(endpoint, form).await
+}
+
+/// Exchange one authorization code for a token pair.
+///
+/// Exactly one POST goes to the fixed [`TOKEN_ENDPOINT`] with the code, the
+/// pending code verifier and the shared redirect URI from
+/// [`core::exchange_form`]; no client secret is sent. The reply is parsed by
+/// [`parse_token_response`], so 401/403 map to
+/// [`ExchangeError::ReauthorizationRequired`], redirects, oversized and
+/// malformed replies map to their sanitized variants, and no reply text is
+/// returned.
+///
+/// # Errors
+///
+/// Returns the bounded [`ExchangeError`] for a rejected reply, a non-HTTPS
+/// endpoint or a transport failure.
+pub(crate) async fn exchange<S: TokenSender + Sync>(
+    sender: &S,
+    app_key: &str,
+    code: &str,
+    verifier: &str,
+) -> Result<TokenResponse, ExchangeError> {
+    let form = exchange_form(app_key, code, verifier);
+    let reply = post_token_form(sender, TOKEN_ENDPOINT, form).await?;
+    parse_token_response(reply.status, TOKEN_ENDPOINT, &reply.body).map_err(ExchangeError::from)
+}
+
+/// Access token and lifetime obtained from a refresh grant.
+///
+/// Never `Debug`; the fields leave the type only into the cache or one caller.
+struct RefreshedAccessToken {
+    access_token: String,
+    expires_in: Option<u64>,
+}
+
+/// A refresh grant reply. Dropbox omits the refresh token because the stored
+/// one is not rotated.
+#[derive(Deserialize)]
+struct RawRefreshedAccessToken {
+    access_token: Option<String>,
+    expires_in: Option<u64>,
+}
+
+/// Refresh the access token from the stored refresh token.
+async fn refresh<S: TokenSender + Sync>(
+    sender: &S,
+    app_key: &str,
+    refresh_token: &str,
+) -> Result<RefreshedAccessToken, ExchangeError> {
+    let form = refresh_form(app_key, refresh_token);
+    let reply = post_token_form(sender, TOKEN_ENDPOINT, form).await?;
+    parse_refresh_response(reply.status, &reply.body)
+}
+
+/// Build the `application/x-www-form-urlencoded` refresh-grant body.
+///
+/// It carries the stored refresh token and the public app key only; no client
+/// secret exists on any path.
+fn refresh_form(app_key: &str, refresh_token: &str) -> String {
+    format!(
+        "grant_type=refresh_token&refresh_token={}&client_id={}",
+        form_encode(refresh_token),
+        form_encode(app_key)
+    )
+}
+
+/// Percent-encode one form value.
+///
+/// Mirrors the private encoder in [`core`] (unreserved bytes plus `:` and `/`
+/// stay literal) because that helper is not exported and this task may not
+/// change the core module.
+fn form_encode(value: &str) -> String {
+    const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b':' | b'/' => {
+                encoded.push(char::from(byte));
+            }
+            _ => {
+                encoded.push('%');
+                encoded.push(char::from(HEX_UPPER[usize::from(byte >> 4)]));
+                encoded.push(char::from(HEX_UPPER[usize::from(byte & 0x0f)]));
+            }
+        }
+    }
+    encoded
+}
+
+/// Parse one bounded refresh-grant reply.
+///
+/// A 400 answer means the refresh token was revoked or is invalid, which
+/// requires a new authorization; 401/403 are already mapped by
+/// [`parse_token_response`]. A 2xx reply without `refresh_token` is the normal
+/// Dropbox refresh shape, so the shared parser's missing-refresh rejection is
+/// reinterpreted for that one branch and a missing access token still fails.
+fn parse_refresh_response(status: u16, body: &[u8]) -> Result<RefreshedAccessToken, ExchangeError> {
+    if status == 400 {
+        return Err(ExchangeError::ReauthorizationRequired);
+    }
+    match parse_token_response(status, TOKEN_ENDPOINT, body) {
+        Ok(response) => Ok(RefreshedAccessToken {
+            access_token: response.access_token().to_owned(),
+            expires_in: response.expires_in(),
+        }),
+        Err(TokenError::ReauthorizationRequired) if (200..=299).contains(&status) => {
+            let raw: RawRefreshedAccessToken =
+                serde_json::from_slice(body).map_err(|_| ExchangeError::Malformed)?;
+            let access_token = raw
+                .access_token
+                .filter(|value| !value.is_empty())
+                .ok_or(ExchangeError::ReauthorizationRequired)?;
+            Ok(RefreshedAccessToken {
+                access_token,
+                expires_in: raw.expires_in,
+            })
+        }
+        Err(error) => Err(ExchangeError::from(error)),
+    }
+}
+
+/// In-memory Dropbox access-token cache with an injected clock.
+///
+/// The token lives in native process memory only. The cache has no
+/// serialization, file, SQLite or IPC path, and [`fmt::Debug`] is redacted. A
+/// live token is reused; an absent or expired token is refreshed exactly once
+/// per call from the stored refresh token. A failed refresh clears the slot
+/// and propagates the sanitized error.
+///
+/// The mutex guards the slot only and is never held across an `.await`. Two
+/// concurrent resolutions can therefore each refresh; the last result wins and
+/// both callers receive a valid token.
+pub(crate) struct AccessTokenCache {
+    clock: Arc<dyn MonotonicClock>,
+    entry: Mutex<Option<CachedAccessToken>>,
+}
+
+struct CachedAccessToken {
+    token: String,
+    expires_at: Instant,
+}
+
+impl AccessTokenCache {
+    /// Build an empty cache with an explicit clock.
+    pub(crate) fn new(clock: Arc<dyn MonotonicClock>) -> Self {
+        Self {
+            clock,
+            entry: Mutex::new(None),
+        }
+    }
+
+    /// Cache the token produced by a completed authorization-code exchange.
+    ///
+    /// A token without a known lifetime is not retained.
+    pub(crate) fn store(&self, response: &TokenResponse) {
+        self.store_access_token(response.access_token().to_owned(), response.expires_in());
+    }
+
+    /// Return a live access token, refreshing once when absent or expired.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExchangeError::ReauthorizationRequired`] when the refresh
+    /// grant answers 400/401/403 and the other bounded [`ExchangeError`]
+    /// variants for redirects, oversized or malformed replies and transport
+    /// failures. The cache is empty after every failure.
+    pub(crate) async fn access_token<S: TokenSender + Sync>(
+        &self,
+        sender: &S,
+        app_key: &str,
+        refresh_token: &str,
+    ) -> Result<String, ExchangeError> {
+        if let Some(token) = self.live_token() {
+            return Ok(token);
+        }
+        let refreshed = match refresh(sender, app_key, refresh_token).await {
+            Ok(refreshed) => refreshed,
+            Err(error) => {
+                self.clear();
+                return Err(error);
+            }
+        };
+        self.store_access_token(refreshed.access_token.clone(), refreshed.expires_in);
+        Ok(refreshed.access_token)
+    }
+
+    /// Drop the cached token.
+    ///
+    /// Reauthorize and disconnect call this so a credential change can never
+    /// reuse a token minted for the previous grant.
+    pub(crate) fn clear(&self) {
+        let mut guard = match self.entry.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = None;
+    }
+
+    /// Clone the cached token only while it is still live.
+    fn live_token(&self) -> Option<String> {
+        let guard = match self.entry.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let entry = guard.as_ref()?;
+        (entry.expires_at > self.clock.now()).then(|| entry.token.clone())
+    }
+
+    /// Store the token when the provider reported a usable lifetime.
+    fn store_access_token(&self, access_token: String, expires_in: Option<u64>) {
+        let expires_at = expires_in
+            .and_then(|seconds| self.clock.now().checked_add(Duration::from_secs(seconds)));
+        match expires_at {
+            Some(expires_at) => {
+                let mut guard = match self.entry.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                *guard = Some(CachedAccessToken {
+                    token: access_token,
+                    expires_at,
+                });
+            }
+            // Without a reported lifetime the token cannot be reused safely.
+            None => self.clear(),
+        }
+    }
+}
+
+impl fmt::Debug for AccessTokenCache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AccessTokenCache(<redacted>)")
     }
 }
 
@@ -454,15 +861,21 @@ pub(crate) mod mobile {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthOutcome, BeginError, FlowRegistry, MonotonicClock};
+    use super::core::{exchange_form, MAX_TOKEN_REPLY, REDIRECT_URI, TOKEN_ENDPOINT};
+    use super::{
+        exchange, post_token_form, AccessTokenCache, AuthOutcome, BeginError, ExchangeError,
+        FlowRegistry, MonotonicClock, NativeTokenSender, TokenReply, TokenSender, CALLBACK_TIMEOUT,
+        LOOPBACK_ADDR, TOKEN_BUDGET, TOKEN_CONNECT_TIMEOUT,
+    };
+    use std::collections::VecDeque;
+    use std::future::Future;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard};
     use std::thread;
     use std::time::{Duration, Instant};
-
-    use super::{CALLBACK_TIMEOUT, LOOPBACK_ADDR};
+    use tauri::async_runtime::block_on;
 
     const APP_KEY: &str = "test-app-key";
 
@@ -760,5 +1173,344 @@ mod tests {
             );
         }
         assert!(!cfg!(any(target_os = "android", target_os = "ios")));
+    }
+
+    // -----------------------------------------------------------------
+    // TASK-17: bounded token exchange and in-memory access-token cache
+    // -----------------------------------------------------------------
+
+    const ACCESS_SENTINEL: &str = "sl.ACCESS_SENTINEL";
+    const REFRESH_SENTINEL: &str = "REFRESH_SENTINEL";
+
+    fn code_exchange_body(expires_in: u64) -> Vec<u8> {
+        format!(
+            concat!(
+                r#"{{"access_token":"{}","refresh_token":"{}","#,
+                r#""expires_in":{},"token_type":"bearer"}}"#
+            ),
+            ACCESS_SENTINEL, REFRESH_SENTINEL, expires_in
+        )
+        .into_bytes()
+    }
+
+    /// Dropbox omits the refresh token from a refresh reply, so the helper can
+    /// reproduce both the real shape and a reply carrying a new refresh token.
+    fn refresh_body(access_token: &str, expires_in: Option<u64>) -> Vec<u8> {
+        let lifetime = expires_in
+            .map(|seconds| format!(r#","expires_in":{seconds}"#))
+            .unwrap_or_default();
+        format!(r#"{{"access_token":"{access_token}"{lifetime},"token_type":"bearer"}}"#)
+            .into_bytes()
+    }
+
+    fn ok_reply(status: u16, body: Vec<u8>) -> Result<TokenReply, ExchangeError> {
+        Ok(TokenReply { status, body })
+    }
+
+    /// Recording token-endpoint fixture. Each call records the endpoint and
+    /// form body and yields the next scripted reply.
+    struct FixtureTokenSender {
+        requests: Mutex<Vec<(String, String)>>,
+        replies: Mutex<VecDeque<Result<TokenReply, ExchangeError>>>,
+    }
+
+    impl FixtureTokenSender {
+        fn new(replies: Vec<Result<TokenReply, ExchangeError>>) -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+                replies: Mutex::new(replies.into()),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.requests.lock().unwrap().len()
+        }
+
+        fn request(&self, index: usize) -> (String, String) {
+            self.requests.lock().unwrap()[index].clone()
+        }
+    }
+
+    impl TokenSender for FixtureTokenSender {
+        fn post(
+            &self,
+            endpoint: &str,
+            form: String,
+        ) -> impl Future<Output = Result<TokenReply, ExchangeError>> + Send {
+            let reply = {
+                let mut requests = self.requests.lock().unwrap();
+                requests.push((endpoint.to_owned(), form));
+                self.replies
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(Err(ExchangeError::Transport))
+            };
+            std::future::ready(reply)
+        }
+    }
+
+    #[test]
+    fn exchange_posts_code_and_verifier_once_to_the_fixed_endpoint() {
+        let sender = FixtureTokenSender::new(vec![ok_reply(200, code_exchange_body(14_400))]);
+
+        let response = match block_on(exchange(&sender, "app-key", "the-code", "the-verifier")) {
+            Ok(response) => response,
+            Err(error) => panic!("valid exchange rejected: {error:?}"),
+        };
+
+        assert_eq!(sender.calls(), 1, "exactly one POST per exchange");
+        let (endpoint, form) = sender.request(0);
+        assert_eq!(endpoint, TOKEN_ENDPOINT);
+        assert_eq!(TOKEN_ENDPOINT, "https://api.dropboxapi.com/oauth2/token");
+        assert!(form.contains("grant_type=authorization_code"));
+        assert!(form.contains("code=the-code"));
+        assert!(form.contains("code_verifier=the-verifier"));
+        assert!(form.contains("client_id=app-key"));
+        assert!(form.contains(&format!("redirect_uri={REDIRECT_URI}")));
+        assert!(!form.contains("client_secret"));
+        assert_eq!(response.access_token(), ACCESS_SENTINEL);
+        assert_eq!(response.refresh_token(), REFRESH_SENTINEL);
+        assert_eq!(response.expires_in(), Some(14_400));
+    }
+
+    #[test]
+    fn exchange_maps_401_and_403_to_reauthorization_required() {
+        for status in [401u16, 403] {
+            let sender = FixtureTokenSender::new(vec![ok_reply(status, code_exchange_body(60))]);
+            let error = match block_on(exchange(&sender, "app-key", "code", "verifier")) {
+                Ok(_) => panic!("status {status} must be rejected"),
+                Err(error) => error,
+            };
+            assert_eq!(error, ExchangeError::ReauthorizationRequired);
+            assert!(
+                !format!("{error:?}").contains(ACCESS_SENTINEL),
+                "the sanitized error must not echo the reply body"
+            );
+        }
+    }
+
+    #[test]
+    fn exchange_bounds_redirects_oversized_and_malformed_replies() {
+        let redirected = FixtureTokenSender::new(vec![ok_reply(302, code_exchange_body(60))]);
+        assert_eq!(
+            block_on(exchange(&redirected, "app-key", "code", "verifier")).err(),
+            Some(ExchangeError::Redirected)
+        );
+
+        let oversized =
+            FixtureTokenSender::new(vec![ok_reply(200, vec![b'a'; MAX_TOKEN_REPLY + 1])]);
+        let error = match block_on(exchange(&oversized, "app-key", "code", "verifier")) {
+            Ok(_) => panic!("an oversized reply must be rejected"),
+            Err(error) => error,
+        };
+        assert_eq!(error, ExchangeError::ReplyTooLarge);
+        assert!(!format!("{error:?}").contains("aaaa"));
+
+        let malformed = FixtureTokenSender::new(vec![ok_reply(
+            200,
+            format!("not-json {ACCESS_SENTINEL}").into_bytes(),
+        )]);
+        let error = match block_on(exchange(&malformed, "app-key", "code", "verifier")) {
+            Ok(_) => panic!("a malformed reply must be rejected"),
+            Err(error) => error,
+        };
+        assert_eq!(error, ExchangeError::Malformed);
+        assert!(!format!("{error:?}").contains(ACCESS_SENTINEL));
+    }
+
+    #[test]
+    fn exchange_maps_transport_failure_and_refuses_a_non_https_endpoint() {
+        let failing = FixtureTokenSender::new(vec![Err(ExchangeError::Transport)]);
+        assert_eq!(
+            block_on(exchange(&failing, "app-key", "code", "verifier")).err(),
+            Some(ExchangeError::Transport)
+        );
+        assert_eq!(format!("{:?}", ExchangeError::Transport), "Transport");
+
+        let sender = FixtureTokenSender::new(vec![ok_reply(200, code_exchange_body(60))]);
+        let form = exchange_form("app-key", "code", "verifier");
+        assert_eq!(
+            block_on(post_token_form(
+                &sender,
+                "http://api.dropboxapi.com/oauth2/token",
+                form,
+            )),
+            Err(ExchangeError::NonHttpsEndpoint)
+        );
+        assert_eq!(
+            sender.calls(),
+            0,
+            "a non-HTTPS endpoint is rejected before any send"
+        );
+    }
+
+    #[test]
+    fn token_client_bounds_match_the_requirement() {
+        assert_eq!(TOKEN_CONNECT_TIMEOUT, Duration::from_secs(10));
+        assert_eq!(TOKEN_BUDGET, Duration::from_secs(60));
+        assert!(
+            NativeTokenSender::new().is_ok(),
+            "the production client accepts the bounded policy"
+        );
+    }
+
+    #[test]
+    fn cache_reuses_a_live_token_and_refreshes_once_after_expiry() {
+        let clock = Arc::new(ManualClock::default());
+        let sender = FixtureTokenSender::new(vec![
+            ok_reply(200, refresh_body("sl.first", Some(60))),
+            ok_reply(200, refresh_body("sl.second", Some(60))),
+        ]);
+        let cache = AccessTokenCache::new(clock.clone());
+
+        assert_eq!(
+            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            Ok("sl.first".to_owned())
+        );
+        assert_eq!(sender.calls(), 1);
+        let (endpoint, form) = sender.request(0);
+        assert_eq!(endpoint, TOKEN_ENDPOINT);
+        assert!(form.contains("grant_type=refresh_token"));
+        assert!(form.contains(&format!("refresh_token={REFRESH_SENTINEL}")));
+        assert!(form.contains("client_id=app-key"));
+        assert!(!form.contains("client_secret"));
+
+        assert_eq!(
+            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            Ok("sl.first".to_owned())
+        );
+        assert_eq!(sender.calls(), 1, "a live token is reused");
+
+        clock.advance(Duration::from_secs(61));
+        assert_eq!(
+            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            Ok("sl.second".to_owned())
+        );
+        assert_eq!(sender.calls(), 2, "an expired token refreshes exactly once");
+    }
+
+    #[test]
+    fn refresh_failure_requires_reauthorization_and_leaves_the_cache_empty() {
+        for status in [400u16, 401] {
+            let clock = Arc::new(ManualClock::default());
+            let sender = FixtureTokenSender::new(vec![
+                ok_reply(status, refresh_body("sl.revoked", Some(60))),
+                ok_reply(200, refresh_body("sl.fresh", Some(60))),
+            ]);
+            let cache = AccessTokenCache::new(clock);
+
+            let error = match block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)) {
+                Ok(_) => panic!("status {status} must require reauthorization"),
+                Err(error) => error,
+            };
+            assert_eq!(error, ExchangeError::ReauthorizationRequired);
+
+            // A failed refresh caches nothing: the next resolution posts again.
+            assert_eq!(
+                block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+                Ok("sl.fresh".to_owned())
+            );
+            assert_eq!(sender.calls(), 2);
+        }
+    }
+
+    #[test]
+    fn cache_accepts_the_exchanged_token_and_clear_forces_a_refresh() {
+        let clock = Arc::new(ManualClock::default());
+        let sender = FixtureTokenSender::new(vec![
+            ok_reply(200, code_exchange_body(14_400)),
+            ok_reply(200, refresh_body("sl.after-clear", Some(60))),
+        ]);
+        let cache = AccessTokenCache::new(clock);
+
+        let response = match block_on(exchange(&sender, "app-key", "code", "verifier")) {
+            Ok(response) => response,
+            Err(error) => panic!("valid exchange rejected: {error:?}"),
+        };
+        cache.store(&response);
+        assert_eq!(
+            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            Ok(ACCESS_SENTINEL.to_owned())
+        );
+        assert_eq!(sender.calls(), 1, "the exchanged token is reused");
+
+        cache.clear();
+        assert_eq!(
+            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            Ok("sl.after-clear".to_owned())
+        );
+        assert_eq!(sender.calls(), 2, "a cleared cache refreshes again");
+    }
+
+    #[test]
+    fn a_token_without_a_reported_lifetime_is_used_once_and_not_cached() {
+        let clock = Arc::new(ManualClock::default());
+        let sender = FixtureTokenSender::new(vec![
+            ok_reply(200, refresh_body("sl.no-lifetime", None)),
+            ok_reply(200, refresh_body("sl.next", Some(60))),
+        ]);
+        let cache = AccessTokenCache::new(clock);
+
+        assert_eq!(
+            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            Ok("sl.no-lifetime".to_owned())
+        );
+        assert_eq!(
+            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            Ok("sl.next".to_owned())
+        );
+        assert_eq!(sender.calls(), 2, "an unbound token is never retained");
+    }
+
+    #[test]
+    fn token_reply_and_cache_never_render_a_token_in_debug() {
+        let body = refresh_body("sl.debug-sentinel", Some(60));
+        let reply = TokenReply {
+            status: 200,
+            body: body.clone(),
+        };
+        assert!(!format!("{reply:?}").contains("sl.debug-sentinel"));
+
+        let clock = Arc::new(ManualClock::default());
+        let sender = FixtureTokenSender::new(vec![ok_reply(200, body)]);
+        let cache = AccessTokenCache::new(clock);
+        assert!(block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)).is_ok());
+        assert!(!format!("{cache:?}").contains("sl.debug-sentinel"));
+    }
+
+    #[test]
+    fn access_token_cache_has_no_persistence_or_serialization_path() {
+        let source = include_str!("sync_auth.rs");
+        let production = source
+            .split_once("\n#[cfg(test)]\nmod tests")
+            .map(|(production, _)| production)
+            .unwrap_or(source);
+
+        assert!(production.contains("struct AccessTokenCache"));
+        assert!(
+            production.contains("fn access_token"),
+            "the cache exposes the resolve entry point"
+        );
+        for forbidden in [
+            "std::fs",
+            "std::path",
+            "File::",
+            "rusqlite",
+            "serde_json::to_",
+            "derive(Serialize",
+            "impl Serialize",
+            "tauri::ipc",
+            "println!",
+            "eprintln!",
+            "dbg!",
+            "tracing::",
+            "log::",
+        ] {
+            assert!(
+                !production.contains(forbidden),
+                "the access token must not gain a persistence, serialization or logging path: {forbidden}"
+            );
+        }
     }
 }

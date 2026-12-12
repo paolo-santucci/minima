@@ -544,6 +544,7 @@ test('authored-not-compiled Android fragment declares one VIEW/BROWSABLE/DEFAULT
   );
   assert.equal(data.length, 1);
   assert.equal(data[0].attributes.scheme, 'minima');
+  assert.equal(data[0].attributes.host, 'oauth');
   assert.equal((raw.match(/minima/g) ?? []).length, 1, 'one minima occurrence');
   assert.doesNotMatch(raw, /client[_-]?secret/i);
 });
@@ -558,13 +559,17 @@ test('authored-not-compiled Android merge applied twice keeps exactly one fragme
 
   const merged = readFileSync(manifest, 'utf8');
   assert.equal((merged.match(/android:scheme="minima"/g) ?? []).length, 1);
+  assert.equal((merged.match(/android:host="oauth"/g) ?? []).length, 1);
   assert.equal((merged.match(/android\.intent\.action\.VIEW/g) ?? []).length, 1);
   const tree = pythonJson(XML_DUMP, manifest);
   assert.equal(countTag(tree, 'intent-filter'), 2, 'launcher filter plus one deep link');
   const deepLink = [];
   const collect = (node) => {
     if (node.tag === 'intent-filter' &&
-      node.children.some((child) => child.tag === 'data' && child.attributes.scheme === 'minima')) {
+      node.children.some((child) =>
+        child.tag === 'data' &&
+        child.attributes.scheme === 'minima' &&
+        child.attributes.host === 'oauth')) {
       deepLink.push(node);
     }
     node.children.forEach(collect);
@@ -587,6 +592,29 @@ test('authored-not-compiled Android merge leaves an already-merged manifest byte
   );
 });
 
+test('authored-not-compiled Android merge rejects a stale scheme-only registration', (t) => {
+  const stale = GENERATED_MANIFEST.replace(
+    '        </activity>',
+    `            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="minima" />
+            </intent-filter>
+        </activity>`,
+  );
+  const manifest = manifestFixture(t, stale);
+  const before = createHash('sha256').update(readFileSync(manifest)).digest('hex');
+
+  const result = mergeFragment(manifest);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(
+    createHash('sha256').update(readFileSync(manifest)).digest('hex'),
+    before,
+    'a stale over-broad filter is not silently duplicated',
+  );
+});
+
 test('generate merges the reviewed fragment after android init', (t) => {
   const harness = setup(t, { localCli: false });
   const result = runAndroid(harness, 'generate');
@@ -594,6 +622,7 @@ test('generate merges the reviewed fragment after android init', (t) => {
   assert.equal(result.status, 0, result.stderr);
   const manifest = readFileSync(join(harness.repo, GENERATED_MANIFEST_REL), 'utf8');
   assert.equal((manifest.match(/android:scheme="minima"/g) ?? []).length, 1);
+  assert.equal((manifest.match(/android:host="oauth"/g) ?? []).length, 1);
   assert.match(argv(harness), /local-tauri android init/);
 });
 

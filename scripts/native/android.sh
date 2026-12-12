@@ -53,6 +53,7 @@ FIXTURE_REL=tests/fixtures/native-smoke/minima-smoke.epub
 ANDROID_MANIFEST_REL=src-tauri/gen/android/app/src/main/AndroidManifest.xml
 ANDROID_INTENT_FILTER_REL=src-tauri/mobile/android-intent-filter.xml
 DEEP_LINK_SCHEME=minima
+DEEP_LINK_HOST=oauth
 DEVICE_LABEL="disposable x86_64 emulator (emulator-N, ro.kernel.qemu=1, sys.boot_completed=1)"
 
 ANDROID_DEVICE_READY=0
@@ -216,16 +217,31 @@ verify_apk_identity() {
 #
 # The generated project is untracked, so the filter is injected after
 # `android init` instead of being committed. Idempotency is detected by the
-# scheme attribute itself: a second merge (or a re-generate over an already
-# merged manifest) leaves the file byte-identical and never adds a duplicate.
+# complete data element (scheme minima + host oauth): a second merge, or a
+# regenerate over an already merged manifest, leaves the file byte-identical.
+# A data element that registers the scheme without host is a stale, over-broad
+# registration from an older fragment; it is rejected (status 2) instead of
+# silently appending a duplicate or leaving every minima:// link captured.
 # The fragment is appended inside the last activity element; a manifest with no
 # closing activity tag cannot host the filter and is reported as a failure.
 merge_android_intent_filter() {
-  local manifest=$1 fragment=$2 temp
+  local manifest=$1 fragment=$2 temp registration
   [[ -f $manifest && -f $fragment ]] || return 1
-  if grep -qE "android:scheme[[:space:]]*=[[:space:]]*\"$DEEP_LINK_SCHEME\"" "$manifest"; then
-    return 0
-  fi
+  registration=$(awk -v scheme="$DEEP_LINK_SCHEME" -v host="$DEEP_LINK_HOST" '
+    BEGIN { state = "absent" }
+    /<data[^>]*>/ {
+      element = $0
+      if (element ~ ("android:scheme[[:space:]]*=[[:space:]]*\"" scheme "\"")) {
+        if (element ~ ("android:host[[:space:]]*=[[:space:]]*\"" host "\"")) state = "complete"
+        else if (state != "complete") state = "stale"
+      }
+    }
+    END { print state }
+  ' "$manifest")
+  case $registration in
+    complete) return 0 ;;
+    stale) return 2 ;;
+  esac
   temp=$(mktemp "${manifest}.XXXXXX") || return 1
   if ! awk -v fragment="$fragment" '
     { lines[NR] = $0; if ($0 ~ /<\/activity>/) last = NR }
@@ -454,9 +470,15 @@ main() {
       display=$(redact_command "$local_cli" android init --ci --skip-targets-install)
       native_set_generation "$display"
       run_action "$ROOT" "$display" "$local_cli" android init --ci --skip-targets-install
-      if ! merge_android_intent_filter \
+      local merge_status=0
+      merge_android_intent_filter \
         "$ROOT/$ANDROID_MANIFEST_REL" \
-        "$ROOT/$ANDROID_INTENT_FILTER_REL"; then
+        "$ROOT/$ANDROID_INTENT_FILTER_REL" || merge_status=$?
+      if (( merge_status == 2 )); then
+        native_fail "a minima:// intent-filter without host '$DEEP_LINK_HOST' is already present in $ANDROID_MANIFEST_REL; remove the generated Android project and rerun generate"
+        native_finish
+      fi
+      if (( merge_status != 0 )); then
         native_fail "cannot merge $ANDROID_INTENT_FILTER_REL into the generated $ANDROID_MANIFEST_REL"
         native_finish
       fi

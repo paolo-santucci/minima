@@ -2,7 +2,7 @@
 /**
  * Deterministic evidence-register validator for the M1 locked-baseline spec.
  *
- * Contract (docs/specs/sp-20261212-locked-baseline-native-bring-up-spec.md §5.1):
+ * Contract (docs/specs/archive/sp-20261212-locked-baseline-native-bring-up-spec.md §5.1):
  *   node scripts/check-evidence.mjs [register-path]
  *   stdout: { valid, counts, errors }
  *   exit 0 = valid content, 1 = invalid content, 2 = invocation/read/JSON failure.

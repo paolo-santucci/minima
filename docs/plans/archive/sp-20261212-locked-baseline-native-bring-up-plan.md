@@ -1,3 +1,5 @@
+> **⚠ ARCHIVED — NOT current truth.** This document captured state at planning time. Current behavior may have diverged. Consult the current codebase or active spec docs.
+
 # [SP-PLAN] Locked baseline and native bring-up
 
 ```yaml
@@ -11,7 +13,8 @@ parent_milestone: 1
 
 **Date**: 2026-12-12
 **Author**: sp-planner
-**Status**: active
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Spec ref**: `docs/specs/sp-20261212-locked-baseline-native-bring-up-spec.md`
 
 ---

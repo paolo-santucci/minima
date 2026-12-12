@@ -3,7 +3,7 @@
 `register.json` is the versioned, machine-checkable record of what the M1
 locked-baseline work has actually observed and what it has not. It is governed by
 the contract in
-[`docs/specs/sp-20261212-locked-baseline-native-bring-up-spec.md` §5.1](../specs/sp-20261212-locked-baseline-native-bring-up-spec.md#51-new-or-changed-api-endpoints)
+[`docs/specs/archive/sp-20261212-locked-baseline-native-bring-up-spec.md` §5.1](../specs/archive/sp-20261212-locked-baseline-native-bring-up-spec.md#51-new-or-changed-api-endpoints)
 and is validated by [`scripts/check-evidence.mjs`](../../scripts/check-evidence.mjs).
 
 The register is a structural record, not a certification: the validator proves

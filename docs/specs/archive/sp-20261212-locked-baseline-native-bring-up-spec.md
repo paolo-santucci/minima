@@ -1,3 +1,5 @@
+> **⚠ ARCHIVED — NOT current truth.** This document captured state at planning time. Current behavior may have diverged. Consult the current codebase or active spec docs.
+
 # [SP-SPEC] Locked baseline and native bring-up
 
 ```yaml
@@ -12,7 +14,8 @@ milestone: 1
 **Date**: 2026-12-12
 **Authors**: sp-pm · sp-architect · sp-qa
 **Approved by**: Short-plan `--auto` gate
-**Status**: approved
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Plan ref**: `${docs-root}/plans/sp-20261212-locked-baseline-native-bring-up-plan.md`
 
 ---

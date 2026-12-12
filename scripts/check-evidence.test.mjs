@@ -9,7 +9,9 @@ import path from 'node:path';
 
 const SCRIPT = fileURLToPath(new URL('./check-evidence.mjs', import.meta.url));
 const ROOT = path.resolve(path.dirname(SCRIPT), '..');
-const SPEC_PATH = 'docs/specs/sp-20261212-locked-baseline-native-bring-up-spec.md';
+// The governing spec moved to the archive when the short plan closed; the
+// fixture only needs some existing repository source document.
+const SPEC_PATH = 'docs/specs/archive/sp-20261212-locked-baseline-native-bring-up-spec.md';
 const COMMIT = '60eca289b480d88ba0f8c3fdc6ca11f464786148';
 const SHA = '4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38';
 const RUN_URL = 'https://github.com/paolo-santucci/minima/actions/runs/48957737097';

@@ -389,8 +389,80 @@ test('README documents commit-bound inputs, caches, outputs and isolation', () =
   ]) {
     assert.ok(text.includes(required), `missing ${required}`);
   }
-  assert.match(text, /no network/i);
   assert.match(text, /personal/i);
+});
+
+// The documented sandbox must match the manifest exactly. The seven granted
+// arguments are listed, the desktop sync rationale is stated, and every denied
+// family stays described as denied: a sentence that names a forbidden grant
+// without a negating word would document a permission the manifest refuses.
+const GRANTED_SANDBOX_ARGS = [
+  '--share=ipc',
+  '--socket=wayland',
+  '--socket=fallback-x11',
+  '--device=dri',
+  '--share=network',
+  '--socket=session-bus',
+  '--talk-name=org.freedesktop.secrets',
+];
+
+const DENIED_SANDBOX_PATTERNS = [
+  /--filesystem=/,
+  /--socket=system-bus/,
+  /--device=(?:all|input|kvm|usb)/,
+  /--usb\b/,
+  /--own-name/,
+  /--allow=/,
+  /--persist=/,
+  /--talk-name=(?!org\.freedesktop\.secrets)/,
+];
+
+const NEGATION = /\b(?:no|not|never|nor|without|denied|denies|refus\w*|reject\w*|disallow\w*)\b/i;
+
+test('README sandbox section matches the amended seven-grant finish-args', () => {
+  const text = readFileSync(README, 'utf8');
+  const start = text.indexOf('\n## Sandbox\n');
+  assert.ok(start >= 0, 'README has a Sandbox section');
+  const rest = text.slice(start + 1);
+  const end = rest.indexOf('\n## ', 1);
+  const section = end === -1 ? rest : rest.slice(0, end);
+
+  assert.doesNotMatch(text, /no network/i);
+  assert.doesNotMatch(section, /only display and GPU access/i);
+
+  for (const grant of GRANTED_SANDBOX_ARGS) {
+    assert.ok(section.includes(grant), `Sandbox section missing granted ${grant}`);
+  }
+  // Listed in manifest order, so the documentation reads as the same set.
+  const positions = GRANTED_SANDBOX_ARGS.map((grant) => section.indexOf(grant));
+  assert.deepEqual(
+    positions,
+    [...positions].sort((a, b) => a - b),
+    'grants listed out of manifest order',
+  );
+
+  for (const rationale of [
+    '127.0.0.1:53682',
+    'loopback',
+    'Secret Service',
+    'manual sync',
+  ]) {
+    assert.ok(section.includes(rationale), `Sandbox section missing rationale: ${rationale}`);
+  }
+
+  const sentences = section.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+  for (const pattern of DENIED_SANDBOX_PATTERNS) {
+    const occurrences = new RegExp(pattern.source, 'gi');
+    for (const sentence of sentences) {
+      for (const match of sentence.matchAll(occurrences)) {
+        assert.match(
+          sentence.slice(0, match.index),
+          NEGATION,
+          `Sandbox sentence names ${pattern} as permitted: ${sentence}`,
+        );
+      }
+    }
+  }
 });
 
 test('manifest validator rejects over-broad grants and unpinned sources', () => {

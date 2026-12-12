@@ -133,6 +133,61 @@ test('docs/sync.md does not reclaim caller-scoped authorization', () => {
   );
 });
 
+test('docs/sync.md documents the native provider session and trust boundary', () => {
+  // One token per fact, so the prose can be rewritten without pinning a
+  // sentence: the provider store, the credential port, the authorization
+  // exchange, the verification gate and the closed error contract must each
+  // remain documented.
+  const text = read('docs/sync.md');
+  assert.match(text, /\bsync_provider\b/, 'docs/sync.md names the provider table');
+  assert.match(
+    text,
+    /compare-and-swap|sync_provider_one_active|one active provider/i,
+    'docs/sync.md states the compare-and-swap or one-active-provider rule',
+  );
+  assert.match(text, /\bSecretStore\b/, 'docs/sync.md names the credential port');
+  assert.match(text, /\bPKCE\b/, 'docs/sync.md documents PKCE');
+  assert.match(text, /127\.0\.0\.1:53682/, 'docs/sync.md documents the desktop loopback redirect');
+  assert.match(text, /\bverification gate\b/i, 'docs/sync.md names the verification gate');
+  assert.match(text, /\bSyncErrorCode\b/, 'docs/sync.md names the error-code contract');
+  assert.match(text, /\b25-code\b/, 'docs/sync.md states the closed 25-code taxonomy');
+});
+
+test('docs/sync-probes.md separates the in-app gate from the manual probe', () => {
+  const text = read('docs/sync-probes.md');
+  assert.match(text, /\bin-app\b/i, 'docs/sync-probes.md names the in-app gate');
+  assert.match(text, /\bmanual\b/i, 'docs/sync-probes.md marks the probe script manual');
+  assert.match(
+    text,
+    /no live|not (?:executed|run)/i,
+    'docs/sync-probes.md states that no live provider probe was executed',
+  );
+});
+
+test('docs/architecture.md maps the native trust-boundary modules', () => {
+  const text = read('docs/architecture.md');
+  for (const module of [
+    'sync_provider',
+    'sync_secret',
+    'sync_auth',
+    'sync_verify',
+    'provider-session.ts',
+  ]) {
+    assert.ok(text.includes(module), `docs/architecture.md omits the ${module} module`);
+  }
+});
+
+test('docs/development.md separates runnable validation from pending lanes', () => {
+  const text = read('docs/development.md');
+  assert.match(text, /\bpending\b/i, 'docs/development.md marks the pending lanes');
+  assert.match(text, /Secret Service/, 'docs/development.md names the Secret Service round trip');
+  assert.match(text, /session D-Bus/i, 'docs/development.md gives the Secret Service blocker');
+  assert.match(text, /\bFlatpak\b/, 'docs/development.md names the Flatpak sandbox lane');
+  assert.match(text, /Android SDK/, 'docs/development.md names the mobile toolchain gap');
+  assert.match(text, /owner-gated/i, 'docs/development.md marks live providers owner-gated');
+  assert.match(text, /npm run test:tooling/, 'docs/development.md lists the runnable tooling check');
+});
+
 test('the documents pass the Foliate archive safely', () => {
   const container = read('CONTAINER.md');
   assert.match(container, /MISSING_FOLIATE_SOURCE/, 'CONTAINER.md names the fail-closed error');

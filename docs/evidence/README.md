@@ -1,7 +1,8 @@
 # Evidence register
 
 `register.json` is the versioned, machine-checkable record of what the M1
-locked-baseline work has actually observed and what it has not. It is governed by
+locked-baseline work and the M2 native trust-boundary milestone have actually
+observed and what they have not. It is governed by
 the contract in
 [`docs/specs/archive/sp-20261212-locked-baseline-native-bring-up-spec.md` §5.1](../specs/archive/sp-20261212-locked-baseline-native-bring-up-spec.md#51-new-or-changed-api-endpoints)
 and is validated by [`scripts/check-evidence.mjs`](../../scripts/check-evidence.mjs).
@@ -102,7 +103,7 @@ evidence and point at the approved exclusion reason (parent spec §3.2).
 
 ## Initial records
 
-All rows are bound to `60eca289b480d88ba0f8c3fdc6ca11f464786148`. Every provider
+The initial M1 rows are bound to `60eca289b480d88ba0f8c3fdc6ca11f464786148`. Every provider
 field is `n/a` because no live provider was exercised.
 
 | Evidence ID | Environment | Tier | Disposition | Artifact |
@@ -166,6 +167,118 @@ A preflight report proves only that the host is blocked and names why. It never
 proves a build, install, launch or smoke, and it cannot close an obligation or a
 gate.
 
+## Native trust-boundary milestone rows
+
+TASK-22 records the `feature/m2-native-trust-boundary` milestone as three local,
+**unpushed** commits: `dc0dc104073ef14f7cc5813996a6cf83257b57d4` (wave 1),
+`a65cdb292655d27f00f18d78502a51b07acba34e` (wave 2) and
+`5e41b456d1db1e680a385e6d9cb6b47f41bc2a25` (wave 3). No CI run exists for them,
+so no milestone row cites GitHub Actions.
+
+Every milestone row is `tier: "landed-component"` with
+`environment: "source-review"` and `provider: "n/a"`. The tier vocabulary is
+unchanged: `source-review` is an *environment*, never a tier, so the plan's
+"`landed-component` or `source-review` rows" is read as that tier/environment
+pair. Each `sha256` is the digest of the named file at the row's commit,
+reproducible with `git show <commit>:<path> | sha256sum`; for files a later wave
+did not touch it is also the working-tree digest.
+
+| Evidence ID | Commit | Tier | Environment | Disposition | Artifact |
+| --- | --- | --- | --- | --- | --- |
+| `native-provider-transport-scope` | `dc0dc10` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_http.rs` |
+| `native-provider-table-cas` | `dc0dc10` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_provider.rs` |
+| `native-credential-port` | `dc0dc10` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_secret.rs` |
+| `native-pkce-core` | `dc0dc10` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_auth/core.rs` |
+| `native-loopback-authorization-shell` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_auth.rs` |
+| `native-webdav-consent-check` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_verify.rs` |
+| `native-verification-gate` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_verify.rs` |
+| `native-settings-surface` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_provider.rs` |
+| `native-flatpak-three-grants` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `packaging/flatpak/com.paolosantucci.minima.yml` |
+| `native-capability-file` | `5e41b45` | `landed-component` | `source-review` | `pass` | `src-tauri/capabilities/default.json` |
+| `native-platform-wiring` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/Info.ios.plist` |
+| `native-config-tooling-test` | `5e41b45` | `landed-component` | `source-review` | `pass` | `scripts/native-config.test.mjs` |
+| `native-lifecycle-session-gating` | `5e41b45` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_http.rs` |
+| `native-dropbox-token-cache` | `5e41b45` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_auth.rs` |
+
+What each milestone row does and does not prove:
+
+- **`native-provider-transport-scope`** records that wave 1 removed
+  `sync_http_request`/`sync_binary_request` from the handler list and deleted the
+  caller-supplied scope/authorization surface. `validate_destination` is the
+  single approval policy, and the injected test
+  `caller_authorization_is_rejected_before_any_other_check` proves a caller
+  header is refused before credential work; the typed 25-code error contract
+  lives in the same module. This is source review plus in-repo unit tests; no
+  provider request was sent.
+- **`native-provider-table-cas`** records the additive `sync_provider` table
+  (`sync_provider_schema.sql`) with full-row CAS transitions, the one-active
+  rule (`rejects_a_second_active_provider`) and the verification/disconnect CAS
+  (`verification_and_disconnect_are_compare_and_swap`). The database was not
+  migrated on a device.
+- **`native-credential-port`** records the `SecretStore` port with its three
+  branches: Linux Secret Service, Apple Keychain behind `cfg`, and fail-closed
+  typed `Unavailable` on other targets with no plaintext fallback
+  (`targets_without_an_implementation_fail_closed`,
+  `credential_kind_must_match_the_provider_key`,
+  `module_has_no_plaintext_credential_fallback`). The live round trip did not
+  run; only typed-unavailable and error-mapping paths executed.
+- **`native-pkce-core`** records PKCE generation, the authorization URL, the
+  single-use `state`/`code` callback validation and bounded token-response
+  parsing. No browser authorization flow was completed.
+- **`native-loopback-authorization-shell`** records the desktop loopback shell
+  that binds before launching the browser, denies a wrong or repeated state
+  without an exchange, and refuses an oversized request line. The shell was not
+  launched against a real Dropbox app.
+- **`native-webdav-consent-check`** records the HTTPS-only, 207-only PROPFIND
+  folder consent check, which runs before any credential is loaded.
+- **`native-verification-gate`** records both providers' phase scripts —
+  `webdav_probe_runs_create_read_validate_update_stale_delete_in_order` and
+  `dropbox_probe_uploads_reads_updates_rejects_the_stale_revision_and_deletes`,
+  including cleanup bounds and disable-on-failure state. It is a scripted probe,
+  not a live provider result.
+- **`native-settings-surface`** records the native `read_sync_settings` command
+  and its TypeScript adapter (`src/lib/sync/settings.ts`). The returned snapshot
+  carries no secret material (`read_reports_the_dropbox_app_key_but_no_credential`,
+  `snapshot_carries_no_secret_material`).
+- **`native-flatpak-three-grants`** records the exact seven finish-args in the
+  manifest, including `--share=network`, `--socket=session-bus` and
+  `--talk-name=org.freedesktop.secrets`, with the retained denials. Only the
+  manifest source was reviewed; no sandbox was built or launched.
+- **`native-capability-file`** records `capabilities/default.json` granting
+  `core:default` scoped to the `main` window, with no app-level `permissions/`
+  directory.
+- **`native-platform-wiring`** records exactly one `minima` scheme/host entry in
+  `Info.ios.plist` and the Android intent filter. Both files were reviewed as
+  source; neither platform was compiled.
+- **`native-config-tooling-test`** records the tooling test that parses
+  `tauri.conf.json`, the plist, the Android fragment, `Cargo.toml`, the
+  capability file and the handler list, and names the inconsistency it detects
+  (`npm run test:tooling` executes it). The row records the landed component,
+  not a CI result.
+- **`native-lifecycle-session-gating`** records request gating on the session
+  generation and that a session change during token resolution is stale without
+  sending (`session_change_during_token_resolution_is_stale_without_sending`).
+- **`native-dropbox-token-cache`** records access-token-only resolution, caching
+  until expiry, a single refresh, and the absence of a persistence or
+  serialization path (`cache_reuses_a_live_token_and_refreshes_once_after_expiry`,
+  `access_token_cache_has_no_persistence_or_serialization_path`).
+
+## Pending checks (not evidence)
+
+These checks were not run and have no row. They are recorded here so the
+register's silence is not read as a pass:
+
+| Check | Environment reason |
+| --- | --- |
+| Secret Service live round trip | This container has no session D-Bus and no Secret Service daemon; only the typed-unavailable and error-mapping paths executed. |
+| Flatpak sandbox behaviour | No `flatpak` or `flatpak-builder` is installed on this host; no bundle was built or launched. |
+| iOS and Android compilation and devices | No Xcode, iOS simulator, Android SDK/NDK, emulator or device is available here; the plist and the Android fragment were reviewed as source only. |
+| Live Dropbox and WebDAV validation | Requires owner-gated provider credentials and an owned test folder; no live provider request was made. |
+| CI for the three milestone commits | The branch `feature/m2-native-trust-boundary` is unpushed, so no GitHub Actions run exists for `dc0dc10`, `a65cdb2` or `5e41b45`. |
+
+No installed smoke has passed on any lane. `MC-03` remains unsatisfied and
+`G1`–`G7` stay open with empty `closing`.
+
 ## Adding a reviewed artifact
 
 1. Choose a stable evidence ID (`<what>-<platform/run>`), never an index.
@@ -200,6 +313,13 @@ references, directly or by declared digest:
 - `tests/fixtures/native-smoke/minima-smoke.epub` (the declared
   `native.fixtureSha256`; regenerating it changes that digest)
 - `scripts/check-evidence.mjs` (the validator this register is checked with)
+
+The milestone rows additionally reference these committed sources:
+`src-tauri/src/sync_http.rs`, `src-tauri/src/sync_provider.rs`,
+`src-tauri/src/sync_secret.rs`, `src-tauri/src/sync_auth/core.rs`,
+`src-tauri/src/sync_auth.rs`, `src-tauri/src/sync_verify.rs`,
+`packaging/flatpak/com.paolosantucci.minima.yml`, `src-tauri/Info.ios.plist`,
+`src-tauri/capabilities/default.json` and `scripts/native-config.test.mjs`.
 
 The CI run reference is an immutable GitHub Actions run URL and needs no local
 file.

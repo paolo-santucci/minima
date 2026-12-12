@@ -857,7 +857,7 @@ Add `src-tauri/capabilities/default.json` granting `core:default` scoped to the 
 ### TASK-21 — Documentation: native-owned provider session, PKCE/WebDAV setup, verification gate, validation levels
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-10, TASK-17, TASK-18, TASK-19, TASK-20
 **Spec refs**: FR-37, NFR-05, NFR-10, OQ-14, OQ-22
@@ -886,7 +886,7 @@ Describe the landed trust boundary in all four documents, in the same commit as 
 ### TASK-22 — Evidence register rows for this milestone
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-18
 **Spec refs**: FR-38, NFR-05, OQ-04, OQ-14
@@ -915,7 +915,7 @@ Record this milestone only as `landed-component` or `source-review` rows bound t
 ### TASK-23 — Flatpak README follows the amended sandbox
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-15
 **Spec refs**: FR-33, FR-37, EC-22

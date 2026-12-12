@@ -29,6 +29,85 @@ const APK_REL =
   'src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk';
 const DEVICE_LABEL =
   'disposable x86_64 emulator (emulator-N, ro.kernel.qemu=1, sys.boot_completed=1)';
+const MOBILE_IOS_PLIST = fileURLToPath(
+  new URL('../../src-tauri/Info.ios.plist', import.meta.url),
+);
+const MOBILE_ANDROID_FRAGMENT = fileURLToPath(
+  new URL('../../src-tauri/mobile/android-intent-filter.xml', import.meta.url),
+);
+const TAURI_CONFIG = fileURLToPath(new URL('../../src-tauri/tauri.conf.json', import.meta.url));
+const GENERATED_MANIFEST_REL = 'src-tauri/gen/android/app/src/main/AndroidManifest.xml';
+const DEEP_LINK_FRAGMENT_REL = 'src-tauri/mobile/android-intent-filter.xml';
+
+// Tauri's generated AndroidManifest shape: the deep-link filter must land
+// inside this activity, not beside it.
+const GENERATED_MANIFEST = `<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+`;
+
+// The platform files are authored here but compiled by no lane in this
+// container. Parsing them with a real plist/XML reader keeps the assertion
+// honest without pretending a mobile build ran.
+const PLIST_DUMP = `
+import json, plistlib, sys
+with open(sys.argv[1], "rb") as handle:
+    data = plistlib.load(handle)
+print(json.dumps(data))
+`;
+
+const XML_DUMP = `
+import json, sys, xml.etree.ElementTree as ET
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+def walk(element):
+    attributes = {
+        (key[len(ANDROID):] if key.startswith(ANDROID) else key): value
+        for key, value in element.attrib.items()
+    }
+    return {
+        "tag": element.tag,
+        "attributes": attributes,
+        "children": [walk(child) for child in element],
+    }
+print(json.dumps(walk(ET.parse(sys.argv[1]).getroot())))
+`;
+
+function pythonJson(source, path) {
+  const result = spawnSync('python3', ['-c', source, path], { encoding: 'utf8' });
+  assert.equal(result.status, 0, `python3 could not read ${path}: ${result.stderr}`);
+  return JSON.parse(result.stdout);
+}
+
+function countTag(node, tag) {
+  return (
+    (node.tag === tag ? 1 : 0) +
+    node.children.reduce((total, child) => total + countTag(child, tag), 0)
+  );
+}
+
+function manifestFixture(t, body = GENERATED_MANIFEST) {
+  const root = mkdtempSync(join(tmpdir(), 'minima-android-manifest-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const manifest = join(root, 'AndroidManifest.xml');
+  writeFileSync(manifest, body);
+  return manifest;
+}
+
+function mergeFragment(manifest, fragment = MOBILE_ANDROID_FRAGMENT) {
+  return spawnSync(
+    '/bin/bash',
+    ['-c', 'source "$1"; merge_android_intent_filter "$2" "$3"', 'merge', SCRIPT, manifest, fragment],
+    { encoding: 'utf8' },
+  );
+}
 
 function writeExecutable(path, body) {
   writeFileSync(path, `#!/usr/bin/env bash\nset -u\n${body}\n`, { mode: 0o755 });
@@ -42,6 +121,22 @@ fi
 if [[ "\${MINIMA_TEST_CREATE_APK:-}" == 1 && "\${1:-}" == android && "\${2:-}" == build ]]; then
   mkdir -p src-tauri/gen/android/app/build/outputs/apk/universal/debug
   printf 'fixture apk bytes\\n' > src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+fi
+if [[ "\${1:-}" == android && "\${2:-}" == init ]]; then
+  mkdir -p src-tauri/gen/android/app/src/main
+  cat > src-tauri/gen/android/app/src/main/AndroidManifest.xml <<'MINIMA_MANIFEST'
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+MINIMA_MANIFEST
 fi
 if [[ "\${1:-}" == --version ]]; then echo 'tauri-cli 2.13.0'; fi
 echo "cwd=$PWD"
@@ -158,6 +253,8 @@ function setup(t, options = {}) {
   writeFileSync(join(repo, 'src-tauri', 'Cargo.lock'), '# fixture lock\n');
   mkdirSync(join(repo, 'tests', 'fixtures', 'native-smoke'), { recursive: true });
   copyFileSync(FIXTURE, join(repo, 'tests', 'fixtures', 'native-smoke', 'minima-smoke.epub'));
+  mkdirSync(join(repo, 'src-tauri', 'mobile'), { recursive: true });
+  copyFileSync(MOBILE_ANDROID_FRAGMENT, join(repo, DEEP_LINK_FRAGMENT_REL));
 
   const template = join(root, 'local-tauri-template');
   writeExecutable(template, LOCAL_CLI_BODY);
@@ -417,6 +514,94 @@ test('generate without MINIMA_FOLIATE_SOURCE is blocked before npm ci', (t) => {
     ),
   );
   assert.doesNotMatch(argv(harness), /npm ci/);
+});
+
+test('authored-not-compiled iOS plist declares exactly one minima URL scheme', () => {
+  const raw = readFileSync(MOBILE_IOS_PLIST, 'utf8');
+  const plist = pythonJson(PLIST_DUMP, MOBILE_IOS_PLIST);
+
+  assert.ok(Array.isArray(plist.CFBundleURLTypes), 'CFBundleURLTypes is an array');
+  assert.equal(plist.CFBundleURLTypes.length, 1, 'exactly one CFBundleURLTypes entry');
+  assert.deepEqual(plist.CFBundleURLTypes[0].CFBundleURLSchemes, ['minima']);
+  assert.equal((raw.match(/CFBundleURLTypes/g) ?? []).length, 1);
+  assert.doesNotMatch(raw, /client[_-]?secret/i);
+  assert.doesNotMatch(raw, /api[_-]?key|password|token/i);
+});
+
+test('authored-not-compiled Android fragment declares one VIEW/BROWSABLE/DEFAULT minima filter', () => {
+  const raw = readFileSync(MOBILE_ANDROID_FRAGMENT, 'utf8');
+  const fragment = pythonJson(XML_DUMP, MOBILE_ANDROID_FRAGMENT);
+
+  assert.equal(countTag(fragment, 'intent-filter'), 1, 'exactly one intent-filter');
+  const actions = fragment.children.filter((child) => child.tag === 'action');
+  const categories = fragment.children.filter((child) => child.tag === 'category');
+  const data = fragment.children.filter((child) => child.tag === 'data');
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].attributes.name, 'android.intent.action.VIEW');
+  assert.deepEqual(
+    categories.map((category) => category.attributes.name).sort(),
+    ['android.intent.category.BROWSABLE', 'android.intent.category.DEFAULT'],
+  );
+  assert.equal(data.length, 1);
+  assert.equal(data[0].attributes.scheme, 'minima');
+  assert.equal((raw.match(/minima/g) ?? []).length, 1, 'one minima occurrence');
+  assert.doesNotMatch(raw, /client[_-]?secret/i);
+});
+
+test('authored-not-compiled Android merge applied twice keeps exactly one fragment', (t) => {
+  const manifest = manifestFixture(t);
+
+  for (let run = 1; run <= 2; run += 1) {
+    const result = mergeFragment(manifest);
+    assert.equal(result.status, 0, `merge run ${run}: ${result.stderr}`);
+  }
+
+  const merged = readFileSync(manifest, 'utf8');
+  assert.equal((merged.match(/android:scheme="minima"/g) ?? []).length, 1);
+  assert.equal((merged.match(/android\.intent\.action\.VIEW/g) ?? []).length, 1);
+  const tree = pythonJson(XML_DUMP, manifest);
+  assert.equal(countTag(tree, 'intent-filter'), 2, 'launcher filter plus one deep link');
+  const deepLink = [];
+  const collect = (node) => {
+    if (node.tag === 'intent-filter' &&
+      node.children.some((child) => child.tag === 'data' && child.attributes.scheme === 'minima')) {
+      deepLink.push(node);
+    }
+    node.children.forEach(collect);
+  };
+  collect(tree);
+  assert.equal(deepLink.length, 1);
+});
+
+test('authored-not-compiled Android merge leaves an already-merged manifest byte-identical', (t) => {
+  const manifest = manifestFixture(t);
+  const first = mergeFragment(manifest);
+  assert.equal(first.status, 0, first.stderr);
+
+  const before = createHash('sha256').update(readFileSync(manifest)).digest('hex');
+  const second = mergeFragment(manifest);
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(
+    createHash('sha256').update(readFileSync(manifest)).digest('hex'),
+    before,
+  );
+});
+
+test('generate merges the reviewed fragment after android init', (t) => {
+  const harness = setup(t, { localCli: false });
+  const result = runAndroid(harness, 'generate');
+
+  assert.equal(result.status, 0, result.stderr);
+  const manifest = readFileSync(join(harness.repo, GENERATED_MANIFEST_REL), 'utf8');
+  assert.equal((manifest.match(/android:scheme="minima"/g) ?? []).length, 1);
+  assert.match(argv(harness), /local-tauri android init/);
+});
+
+test('desktop tauri.conf.json registers no mobile deep-link scheme', () => {
+  const raw = readFileSync(TAURI_CONFIG, 'utf8');
+  assert.doesNotMatch(raw, /deep[-_]?link/i);
+  assert.doesNotMatch(raw, /minima:\/\//i);
+  assert.doesNotMatch(raw, /CFBundleURLTypes/);
 });
 
 test('build validates the APK and digest before marking the step passed', (t) => {

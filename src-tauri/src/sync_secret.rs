@@ -162,15 +162,58 @@ pub(crate) trait SecretBackend: Send + Sync {
     fn write(&self, account: &str, secret: &[u8]) -> Result<(), BackendError>;
     /// Remove the envelope stored under `account`; absence is success.
     fn erase(&self, account: &str) -> Result<(), BackendError>;
+    /// Whether the backend can currently serve a request.
+    ///
+    /// The default fails closed, so a backend that does not implement a
+    /// reachability check is never reported available. Implementations that
+    /// can detect a missing session or daemon override it.
+    fn probe(&self) -> Result<(), BackendError> {
+        Err(BackendError::Unavailable)
+    }
     /// Stable backend identifier used only for diagnostics and tests. It
     /// describes the backend, never a stored credential.
     fn label(&self) -> &'static str;
+}
+
+/// Whether the credential backend can currently serve a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SecretAvailability {
+    Available,
+    Unavailable,
+}
+
+/// Non-secret shape of a stored credential.
+///
+/// It is read from the envelope version and tag only, so answering a settings
+/// query never decodes a credential value. It identifies the authentication
+/// mode; it is not a secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SecretShape {
+    DropboxRefreshToken,
+    WebdavBasic,
+    WebdavBearer,
+}
+
+/// Result of checking whether an entry exists for a key, without decoding it.
+///
+/// `Present(None)` means an entry exists whose envelope metadata is not a
+/// recognised shape; the entry is present but unusable and a later `load`
+/// reports `Malformed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SecretPresence {
+    Present(Option<SecretShape>),
+    Absent,
+    Unavailable,
+    Denied,
+    BackendFailure,
 }
 
 /// Fail-closed credential port.
 pub(crate) struct SecretStore {
     backend: Arc<dyn SecretBackend>,
     wait_bound: Duration,
+    #[cfg(test)]
+    loads: std::sync::atomic::AtomicUsize,
 }
 
 impl SecretStore {
@@ -201,6 +244,8 @@ impl SecretStore {
         Self {
             backend,
             wait_bound,
+            #[cfg(test)]
+            loads: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -246,6 +291,9 @@ impl SecretStore {
     /// Blocks the calling thread for at most the store's wait bound. Call it
     /// from a blocking pool and never while holding a provider-store guard.
     pub(crate) fn load(&self, key: ProviderKey) -> SecretOutcome {
+        #[cfg(test)]
+        self.loads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let backend = Arc::clone(&self.backend);
         let account = key.account();
         match bounded(self.wait_bound, move || backend.read(account)) {
@@ -278,6 +326,46 @@ impl SecretStore {
             Some(Ok(())) => SecretOutcome::Deleted,
             Some(Err(error)) => error.outcome(),
             None => SecretOutcome::BackendFailure,
+        }
+    }
+
+    /// Report whether the credential backend can currently serve a request.
+    ///
+    /// This is a reachability check, not a credential read: no entry and no
+    /// value is touched. A missing or timed-out backend is `Unavailable`.
+    ///
+    /// # Blocking
+    ///
+    /// Blocks the calling thread for at most the store's wait bound. Call it
+    /// from a blocking pool and never while holding a provider-store guard.
+    pub(crate) fn availability(&self) -> SecretAvailability {
+        let backend = Arc::clone(&self.backend);
+        match bounded(self.wait_bound, move || backend.probe()) {
+            Some(Ok(())) => SecretAvailability::Available,
+            Some(Err(_)) | None => SecretAvailability::Unavailable,
+        }
+    }
+
+    /// Report whether `key` has an entry and, if so, its non-secret shape.
+    ///
+    /// No credential value is decoded: the presence answer comes from the
+    /// envelope version and tag, and the bytes are dropped. A malformed
+    /// envelope is reported as present without a shape; a later [`Self::load`]
+    /// reports it as `Malformed`.
+    ///
+    /// # Blocking
+    ///
+    /// Blocks the calling thread for at most the store's wait bound. Call it
+    /// from a blocking pool and never while holding a provider-store guard.
+    pub(crate) fn presence(&self, key: ProviderKey) -> SecretPresence {
+        let backend = Arc::clone(&self.backend);
+        let account = key.account();
+        match bounded(self.wait_bound, move || backend.read(account)) {
+            Some(Ok(Some(payload))) => SecretPresence::Present(shape(key, &payload)),
+            Some(Ok(None)) => SecretPresence::Absent,
+            Some(Err(BackendError::Unavailable)) => SecretPresence::Unavailable,
+            Some(Err(BackendError::Denied)) => SecretPresence::Denied,
+            Some(Err(BackendError::Failure)) | None => SecretPresence::BackendFailure,
         }
     }
 }
@@ -398,6 +486,29 @@ fn take_field<'a>(rest: &mut &'a [u8]) -> Option<&'a str> {
     std::str::from_utf8(field).ok()
 }
 
+/// Read only the envelope version and tag for `key`.
+///
+/// This is the metadata half of [`decode`]: it never copies or validates the
+/// credential fields, so a settings query can answer presence and auth mode
+/// without decoding a credential. Version, tag and key must agree with
+/// [`encode`]; anything else is `None`.
+fn shape(key: ProviderKey, payload: &[u8]) -> Option<SecretShape> {
+    if payload.len() >= MAX_ENVELOPE_LEN {
+        return None;
+    }
+    let (version, rest) = payload.split_first()?;
+    if *version != ENVELOPE_VERSION {
+        return None;
+    }
+    let tag = *rest.first()?;
+    match (key, tag) {
+        (ProviderKey::Dropbox, TAG_DROPBOX_REFRESH) => Some(SecretShape::DropboxRefreshToken),
+        (ProviderKey::Webdav, TAG_WEBDAV_BASIC) => Some(SecretShape::WebdavBasic),
+        (ProviderKey::Webdav, TAG_WEBDAV_BEARER) => Some(SecretShape::WebdavBearer),
+        _ => None,
+    }
+}
+
 /// Linux Secret Service backend.
 #[cfg(target_os = "linux")]
 mod linux {
@@ -482,6 +593,12 @@ mod linux {
             Ok(())
         }
 
+        fn probe(&self) -> Result<(), BackendError> {
+            // Opening a session is the reachability check: no item is searched
+            // and no secret is read.
+            connect().map(|_| ())
+        }
+
         fn label(&self) -> &'static str {
             "secret-service"
         }
@@ -534,6 +651,12 @@ mod apple {
             }
         }
 
+        fn probe(&self) -> Result<(), BackendError> {
+            // The system Keychain is present on every Apple target; a locked
+            // or refused item surfaces on the item operation, not here.
+            Ok(())
+        }
+
         fn label(&self) -> &'static str {
             "apple-keychain"
         }
@@ -563,6 +686,10 @@ mod unavailable {
             Err(BackendError::Unavailable)
         }
 
+        fn probe(&self) -> Result<(), BackendError> {
+            Err(BackendError::Unavailable)
+        }
+
         fn label(&self) -> &'static str {
             "unavailable"
         }
@@ -575,6 +702,12 @@ impl SecretStore {
     pub(crate) fn fake() -> Self {
         Self::with_backend(fake::FakeBackend::new(), Duration::from_millis(100))
     }
+
+    /// Number of credential loads attempted. A settings read must never bump
+    /// this; presence and availability do not decode a credential.
+    pub(crate) fn loads(&self) -> usize {
+        self.loads.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// In-memory backend for tests; never compiled into a production binary.
@@ -582,6 +715,7 @@ impl SecretStore {
 pub(crate) mod fake {
     use super::{BackendError, SecretBackend};
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
     use std::time::Duration;
 
@@ -589,6 +723,10 @@ pub(crate) mod fake {
         entries: Mutex<HashMap<String, Vec<u8>>>,
         failure: Mutex<Option<BackendError>>,
         delay: Mutex<Option<Duration>>,
+        reads: AtomicUsize,
+        writes: AtomicUsize,
+        erases: AtomicUsize,
+        probes: AtomicUsize,
     }
 
     impl FakeBackend {
@@ -597,6 +735,10 @@ pub(crate) mod fake {
                 entries: Mutex::new(HashMap::new()),
                 failure: Mutex::new(None),
                 delay: Mutex::new(None),
+                reads: AtomicUsize::new(0),
+                writes: AtomicUsize::new(0),
+                erases: AtomicUsize::new(0),
+                probes: AtomicUsize::new(0),
             })
         }
 
@@ -623,6 +765,25 @@ pub(crate) mod fake {
                 .unwrap_or_default()
         }
 
+        /// Number of `read` calls, each of which is what a credential load
+        /// performs before decoding.
+        pub(crate) fn reads(&self) -> usize {
+            self.reads.load(Ordering::Relaxed)
+        }
+
+        pub(crate) fn writes(&self) -> usize {
+            self.writes.load(Ordering::Relaxed)
+        }
+
+        pub(crate) fn erases(&self) -> usize {
+            self.erases.load(Ordering::Relaxed)
+        }
+
+        /// Number of reachability probes; a probe never reads an entry.
+        pub(crate) fn probes(&self) -> usize {
+            self.probes.load(Ordering::Relaxed)
+        }
+
         fn stalled(&self) {
             if let Some(delay) = *lock(&self.delay) {
                 std::thread::sleep(delay);
@@ -636,6 +797,7 @@ pub(crate) mod fake {
 
     impl SecretBackend for FakeBackend {
         fn read(&self, account: &str) -> Result<Option<Vec<u8>>, BackendError> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
             self.stalled();
             if let Some(error) = *lock(&self.failure) {
                 return Err(error);
@@ -644,6 +806,7 @@ pub(crate) mod fake {
         }
 
         fn write(&self, account: &str, secret: &[u8]) -> Result<(), BackendError> {
+            self.writes.fetch_add(1, Ordering::Relaxed);
             self.stalled();
             if let Some(error) = *lock(&self.failure) {
                 return Err(error);
@@ -653,12 +816,24 @@ pub(crate) mod fake {
         }
 
         fn erase(&self, account: &str) -> Result<(), BackendError> {
+            self.erases.fetch_add(1, Ordering::Relaxed);
             self.stalled();
             if let Some(error) = *lock(&self.failure) {
                 return Err(error);
             }
             lock(&self.entries).remove(account);
             Ok(())
+        }
+
+        fn probe(&self) -> Result<(), BackendError> {
+            // Availability is a reachability answer, so it never waits on the
+            // simulated stalled operation: a blocked load must not block an
+            // unrelated status read.
+            self.probes.fetch_add(1, Ordering::Relaxed);
+            match *lock(&self.failure) {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
         }
 
         fn label(&self) -> &'static str {
@@ -752,6 +927,73 @@ mod tests {
         assert_eq!(store.load(ProviderKey::Webdav), SecretOutcome::Absent);
         // Deleting an absent entry is success, not an error.
         assert_eq!(store.delete(ProviderKey::Webdav), SecretOutcome::Deleted);
+    }
+
+    #[test]
+    fn availability_and_presence_never_decode_a_credential() {
+        let backend = FakeBackend::new();
+        let store = store(Arc::clone(&backend));
+
+        assert_eq!(store.availability(), SecretAvailability::Available);
+        assert_eq!(store.presence(ProviderKey::Dropbox), SecretPresence::Absent);
+        assert_eq!(backend.reads(), 1, "presence reads the entry, no decode");
+        assert_eq!(backend.probes(), 1, "availability probes reachability only");
+
+        let refresh = SecretCredential::DropboxRefreshToken(REFRESH.to_string());
+        assert_eq!(
+            store.store(ProviderKey::Dropbox, &refresh),
+            SecretOutcome::Stored
+        );
+        assert_eq!(
+            store.presence(ProviderKey::Dropbox),
+            SecretPresence::Present(Some(SecretShape::DropboxRefreshToken))
+        );
+        assert_eq!(store.presence(ProviderKey::Webdav), SecretPresence::Absent);
+
+        let bearer = SecretCredential::WebdavBearer(BEARER.to_string());
+        assert_eq!(
+            store.store(ProviderKey::Webdav, &bearer),
+            SecretOutcome::Stored
+        );
+        assert_eq!(
+            store.presence(ProviderKey::Webdav),
+            SecretPresence::Present(Some(SecretShape::WebdavBearer))
+        );
+
+        let basic = SecretCredential::WebdavBasic {
+            username: USER.to_string(),
+            password: PASSWORD.to_string(),
+        };
+        assert_eq!(
+            store.store(ProviderKey::Webdav, &basic),
+            SecretOutcome::Stored
+        );
+        assert_eq!(
+            store.presence(ProviderKey::Webdav),
+            SecretPresence::Present(Some(SecretShape::WebdavBasic))
+        );
+        assert_eq!(store.loads(), 0, "presence never decodes a credential");
+    }
+
+    #[test]
+    fn unavailable_backend_reports_unavailable_presence_and_availability() {
+        let store = store(FakeBackend::failing(BackendError::Unavailable));
+        assert_eq!(store.availability(), SecretAvailability::Unavailable);
+        assert_eq!(
+            store.presence(ProviderKey::Dropbox),
+            SecretPresence::Unavailable
+        );
+    }
+
+    #[test]
+    fn malformed_envelope_is_present_without_a_shape_or_value() {
+        let backend = FakeBackend::new();
+        backend.insert_raw(ProviderKey::Dropbox.account(), vec![ENVELOPE_VERSION, 0x09]);
+        let store = store(backend);
+        assert_eq!(
+            store.presence(ProviderKey::Dropbox),
+            SecretPresence::Present(None)
+        );
     }
 
     #[test]
@@ -987,7 +1229,10 @@ mod tests {
     #[test]
     fn module_has_no_plaintext_credential_fallback() {
         const SOURCE: &str = include_str!("sync_secret.rs");
-        let production = match SOURCE.split_once("#[cfg(test)]") {
+        // The production module now contains cfg(test) items (the load
+        // counter), so split at the test module itself, not at the first
+        // cfg(test) attribute.
+        let production = match SOURCE.split_once("\n#[cfg(test)]\nmod tests") {
             Some((production, _)) => production,
             None => SOURCE,
         };

@@ -50,6 +50,9 @@ SDK_BUILD_TOOLS=36.0.0
 SDK_NDK=29.0.13846066
 RUST_TARGET=x86_64-linux-android
 FIXTURE_REL=tests/fixtures/native-smoke/minima-smoke.epub
+ANDROID_MANIFEST_REL=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+ANDROID_INTENT_FILTER_REL=src-tauri/mobile/android-intent-filter.xml
+DEEP_LINK_SCHEME=minima
 DEVICE_LABEL="disposable x86_64 emulator (emulator-N, ro.kernel.qemu=1, sys.boot_completed=1)"
 
 ANDROID_DEVICE_READY=0
@@ -207,6 +210,44 @@ verify_apk_identity() {
     native_fail "debug APK declares package '$package', expected $APP_ID"
     native_finish
   fi
+}
+
+# Merges the reviewed deep-link fragment into the generated app manifest.
+#
+# The generated project is untracked, so the filter is injected after
+# `android init` instead of being committed. Idempotency is detected by the
+# scheme attribute itself: a second merge (or a re-generate over an already
+# merged manifest) leaves the file byte-identical and never adds a duplicate.
+# The fragment is appended inside the last activity element; a manifest with no
+# closing activity tag cannot host the filter and is reported as a failure.
+merge_android_intent_filter() {
+  local manifest=$1 fragment=$2 temp
+  [[ -f $manifest && -f $fragment ]] || return 1
+  if grep -qE "android:scheme[[:space:]]*=[[:space:]]*\"$DEEP_LINK_SCHEME\"" "$manifest"; then
+    return 0
+  fi
+  temp=$(mktemp "${manifest}.XXXXXX") || return 1
+  if ! awk -v fragment="$fragment" '
+    { lines[NR] = $0; if ($0 ~ /<\/activity>/) last = NR }
+    END {
+      if (last == 0) exit 3
+      for (i = 1; i <= NR; i++) {
+        if (i == last) {
+          while ((getline line < fragment) > 0) print line
+          close(fragment)
+        }
+        print lines[i]
+      }
+    }
+  ' "$manifest" >"$temp"; then
+    rm -f "$temp"
+    return 1
+  fi
+  if ! mv -- "$temp" "$manifest"; then
+    rm -f "$temp"
+    return 1
+  fi
+  return 0
 }
 
 probe_device() {
@@ -413,6 +454,13 @@ main() {
       display=$(redact_command "$local_cli" android init --ci --skip-targets-install)
       native_set_generation "$display"
       run_action "$ROOT" "$display" "$local_cli" android init --ci --skip-targets-install
+      if ! merge_android_intent_filter \
+        "$ROOT/$ANDROID_MANIFEST_REL" \
+        "$ROOT/$ANDROID_INTENT_FILTER_REL"; then
+        native_fail "cannot merge $ANDROID_INTENT_FILTER_REL into the generated $ANDROID_MANIFEST_REL"
+        native_finish
+      fi
+      native_add_command "merged $ANDROID_INTENT_FILTER_REL into $ANDROID_MANIFEST_REL"
       native_action_complete
       ;;
     build)
@@ -449,4 +497,8 @@ main() {
   native_finish
 }
 
-main "$@"
+# Sourced by scripts/native/android.test.mjs to exercise the merge in
+# isolation; executing the file keeps the original single-entry behaviour.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  main "$@"
+fi

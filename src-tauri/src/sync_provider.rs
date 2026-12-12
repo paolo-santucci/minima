@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+use crate::sync_http::{SyncError, SyncErrorCode};
+use crate::sync_secret::{
+    ProviderKey, SecretAvailability, SecretPresence, SecretShape, SecretStore,
+};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, TransactionBehavior};
+use serde::{Serialize, Serializer};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -36,7 +42,8 @@ impl FromSql for ProviderKind {
 
 /// Persisted verification state. `Verified` and `active` are coupled by the
 /// table CHECK: an active provider is always verified.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Verification {
     Unverified,
     Verified,
@@ -256,14 +263,219 @@ impl SyncProviderStore {
     }
 }
 
+/// Availability of the platform credential backend as the settings surface
+/// reports it. No backend failure is ever raised as a command error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SecureStorage {
+    Available,
+    Unavailable,
+}
+
+/// WebDAV authentication mode derived from stored envelope metadata. It names
+/// the mode only; no credential value is represented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WebdavAuthMode {
+    Basic,
+    Bearer,
+}
+
+/// Credential-free provider configuration for the transient settings surface.
+///
+/// The field names and camelCase serialization match `ProviderRecord` in
+/// `src/lib/sync/provider-session.ts`. `app_key` is the non-secret Dropbox
+/// public-client identifier, and `credential_present` is a boolean: no
+/// credential value crosses IPC.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderRecord {
+    #[serde(serialize_with = "serialize_kind")]
+    kind: ProviderKind,
+    destination: String,
+    verification: Verification,
+    active: bool,
+    app_key: Option<String>,
+    webdav_auth_mode: Option<WebdavAuthMode>,
+    credential_present: bool,
+}
+
+/// Credential-free settings snapshot returned by `read_sync_settings`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SyncSettingsSnapshot {
+    secure_storage: SecureStorage,
+    provider: Option<ProviderRecord>,
+}
+
+/// Serialize the provider kind with the same lowercase strings the schema and
+/// the frontend contract use.
+fn serialize_kind<S: Serializer>(kind: &ProviderKind, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(kind.as_str())
+}
+
+/// Native state behind `read_sync_settings`.
+///
+/// It owns the provider store connection and the credential-port handle. It
+/// holds no credential and performs no provider I/O.
+pub(crate) struct SyncSettingsState {
+    provider: Mutex<SyncProviderStore>,
+    secrets: Arc<SecretStore>,
+}
+
+impl SyncSettingsState {
+    /// Build the settings state from explicit dependencies. Construction does
+    /// no provider, credential or network I/O.
+    pub(crate) fn new(provider: SyncProviderStore, secrets: Arc<SecretStore>) -> Self {
+        Self {
+            provider: Mutex::new(provider),
+            secrets,
+        }
+    }
+
+    /// Read the provider row under one short lock, release it, then answer
+    /// credential availability and presence outside the guard.
+    ///
+    /// The provider read happens first so a storage failure returns
+    /// `storage-error` without touching the credential backend. The backend is
+    /// probed, never loaded: presence and WebDAV auth mode come from envelope
+    /// metadata, and a missing backend reports `secureStorage: unavailable`
+    /// instead of failing the command.
+    ///
+    /// # Errors
+    ///
+    /// Returns `storage-error` when the provider row cannot be read.
+    pub(crate) fn snapshot(&self) -> Result<SyncSettingsSnapshot, SyncError> {
+        let rows = {
+            let guard = self.provider.lock().map_err(|_| storage_error())?;
+            guard.snapshot().map_err(|_| storage_error())?
+        };
+        let selected = selected_row(rows);
+        match selected {
+            Some(row) => {
+                let presence = self.secrets.presence(secret_key(row.kind));
+                let provider = provider_record(&row, presence);
+                let storage = if reachable(presence) {
+                    SecureStorage::Available
+                } else {
+                    SecureStorage::Unavailable
+                };
+                Ok(SyncSettingsSnapshot {
+                    secure_storage: storage,
+                    provider: Some(provider),
+                })
+            }
+            None => {
+                let storage = match self.secrets.availability() {
+                    SecretAvailability::Available => SecureStorage::Available,
+                    SecretAvailability::Unavailable => SecureStorage::Unavailable,
+                };
+                Ok(SyncSettingsSnapshot {
+                    secure_storage: storage,
+                    provider: None,
+                })
+            }
+        }
+    }
+}
+
+/// Read the credential-free synchronization settings snapshot.
+#[tauri::command]
+pub(crate) async fn read_sync_settings(
+    state: tauri::State<'_, Arc<SyncSettingsState>>,
+) -> Result<SyncSettingsSnapshot, SyncError> {
+    // The port and a locked SQLite read both block, so the whole snapshot runs
+    // on the blocking pool. No guard is held across the await.
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.snapshot())
+        .await
+        .map_err(|_| storage_error())?
+}
+
+/// The provider the panel represents: the active row when one exists,
+/// otherwise the most recently approved row.
+///
+/// M2 permits one active provider and no switch UX, so two inactive rows can
+/// only come from consecutive setups; the newer approval is the relevant one.
+fn selected_row(rows: Vec<SyncProviderRow>) -> Option<SyncProviderRow> {
+    rows.iter().find(|row| row.active).cloned().or_else(|| {
+        rows.into_iter().max_by(|left, right| {
+            left.approved_at
+                .cmp(&right.approved_at)
+                .then_with(|| left.kind.as_str().cmp(right.kind.as_str()))
+        })
+    })
+}
+
+fn secret_key(kind: ProviderKind) -> ProviderKey {
+    match kind {
+        ProviderKind::Dropbox => ProviderKey::Dropbox,
+        ProviderKind::Webdav => ProviderKey::Webdav,
+    }
+}
+
+/// Whether the credential backend answered at all. `Present` and `Absent` are
+/// successful answers; every failure outcome reports unavailable storage.
+fn reachable(presence: SecretPresence) -> bool {
+    matches!(
+        presence,
+        SecretPresence::Present(_) | SecretPresence::Absent
+    )
+}
+
+fn provider_record(row: &SyncProviderRow, presence: SecretPresence) -> ProviderRecord {
+    let (credential_present, auth_mode) = match presence {
+        SecretPresence::Present(shape) => (
+            true,
+            match (row.kind, shape) {
+                (ProviderKind::Webdav, Some(SecretShape::WebdavBasic)) => {
+                    Some(WebdavAuthMode::Basic)
+                }
+                (ProviderKind::Webdav, Some(SecretShape::WebdavBearer)) => {
+                    Some(WebdavAuthMode::Bearer)
+                }
+                _ => None,
+            },
+        ),
+        SecretPresence::Absent
+        | SecretPresence::Unavailable
+        | SecretPresence::Denied
+        | SecretPresence::BackendFailure => (false, None),
+    };
+    ProviderRecord {
+        kind: row.kind,
+        destination: row.destination.clone(),
+        verification: row.verification,
+        active: row.active,
+        app_key: row.app_key.clone(),
+        webdav_auth_mode: auth_mode,
+        credential_present,
+    }
+}
+
+/// Map any provider-store failure to the static storage error. The message is
+/// native-authored, so a path, provider name or keyring identifier is never
+/// interpolated.
+fn storage_error() -> SyncError {
+    SyncError::new(SyncErrorCode::StorageError)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync_http::SyncErrorCode;
+    use crate::sync_secret::{
+        fake::FakeBackend, BackendError, SecretCredential, SecretOutcome, SecretStore,
+    };
     use rusqlite::{params, Connection};
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::Duration;
 
     const DROPBOX_KEY: &str = "public-client-key";
     const OLD_APPROVAL: &str = "2000-01-01T00:00:00.000Z";
+    const SHORT_WAIT: Duration = Duration::from_millis(100);
+    const SENTINEL_TOKEN: &str = "SENTINEL-BEARER";
 
     fn store() -> SyncProviderStore {
         SyncProviderStore::initialize(Connection::open_in_memory().unwrap()).unwrap()
@@ -617,5 +829,172 @@ mod tests {
         for word in forbidden {
             assert!(!debug.contains(word), "snapshot debug leaks {word}");
         }
+    }
+
+    // --- TASK-16: read_sync_settings -------------------------------------
+
+    fn fake_secrets(backend: Arc<FakeBackend>) -> Arc<SecretStore> {
+        Arc::new(SecretStore::with_backend(backend, SHORT_WAIT))
+    }
+
+    fn settings(provider: SyncProviderStore, secrets: Arc<SecretStore>) -> SyncSettingsState {
+        SyncSettingsState::new(provider, secrets)
+    }
+
+    fn serialized(snapshot: &SyncSettingsSnapshot) -> serde_json::Value {
+        serde_json::to_value(snapshot).expect("snapshot serializes")
+    }
+
+    #[test]
+    fn read_on_a_fresh_database_returns_no_provider_and_loads_no_credential() {
+        let backend = FakeBackend::new();
+        let secrets = fake_secrets(Arc::clone(&backend));
+        let state = settings(store(), Arc::clone(&secrets));
+
+        let snapshot = state.snapshot().expect("empty snapshot");
+
+        assert_eq!(
+            serialized(&snapshot),
+            serde_json::json!({ "secureStorage": "available", "provider": null })
+        );
+        assert_eq!(secrets.loads(), 0, "no credential load");
+        assert_eq!(backend.reads(), 0, "no credential load or presence read");
+        assert_eq!(backend.writes(), 0);
+        assert_eq!(backend.erases(), 0);
+        assert_eq!(backend.probes(), 1, "one reachability probe");
+    }
+
+    #[test]
+    fn read_without_a_credential_backend_still_answers_ok() {
+        let secrets: Arc<SecretStore> = Arc::new(SecretStore::with_backend(
+            FakeBackend::failing(BackendError::Unavailable),
+            SHORT_WAIT,
+        ));
+        let state = settings(store(), secrets);
+
+        let snapshot = state.snapshot().expect("a missing backend is not an error");
+
+        let value = serialized(&snapshot);
+        assert_eq!(value["secureStorage"], "unavailable");
+        assert!(value["provider"].is_null());
+    }
+
+    #[test]
+    fn read_on_a_locked_database_reports_storage_error_without_credential_access() {
+        let path = temp_path("settings-locked");
+        let provider = SyncProviderStore::open(&path).unwrap();
+        // Fail fast instead of waiting the production five-second bound.
+        provider.0.busy_timeout(Duration::from_millis(50)).unwrap();
+        let backend = FakeBackend::new();
+        let state = settings(provider, fake_secrets(Arc::clone(&backend)));
+
+        let blocker = Connection::open(&path).unwrap();
+        blocker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let result = state.snapshot();
+        blocker.execute_batch("ROLLBACK").unwrap();
+        drop(blocker);
+        std::fs::remove_file(&path).unwrap();
+
+        let Err(error) = result else {
+            panic!("a locked database must not answer");
+        };
+        assert_eq!(error.code, SyncErrorCode::StorageError);
+        assert_eq!(backend.probes(), 0);
+        assert_eq!(backend.reads(), 0);
+        assert_eq!(backend.writes(), 0);
+    }
+
+    #[test]
+    fn read_reports_the_webdav_record_without_any_credential_value() {
+        let backend = FakeBackend::new();
+        let secrets = fake_secrets(Arc::clone(&backend));
+        let mut provider = store();
+        provider
+            .approve(ProviderKind::Webdav, "https://example.com/dav", None, None)
+            .unwrap();
+        assert_eq!(
+            secrets.store(
+                crate::sync_secret::ProviderKey::Webdav,
+                &SecretCredential::WebdavBearer(SENTINEL_TOKEN.to_string())
+            ),
+            SecretOutcome::Stored
+        );
+        let state = settings(provider, Arc::clone(&secrets));
+
+        let value = serialized(&state.snapshot().unwrap());
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "secureStorage": "available",
+                "provider": {
+                    "kind": "webdav",
+                    "destination": "https://example.com/dav",
+                    "verification": "unverified",
+                    "active": false,
+                    "appKey": null,
+                    "webdavAuthMode": "bearer",
+                    "credentialPresent": true
+                }
+            })
+        );
+        // Presence is decided from envelope metadata: one read, never a load.
+        assert_eq!(backend.reads(), 1);
+        assert_eq!(backend.probes(), 0);
+        assert_eq!(secrets.loads(), 0, "presence never loads the credential");
+        let text = value.to_string();
+        assert!(
+            !text.contains(SENTINEL_TOKEN),
+            "snapshot leaks the bearer token"
+        );
+        assert!(!text.contains("SENTINEL-PASSWORD"));
+    }
+
+    #[test]
+    fn read_reports_the_dropbox_app_key_but_no_credential() {
+        let backend = FakeBackend::new();
+        let secrets = fake_secrets(Arc::clone(&backend));
+        let mut provider = store();
+        provider
+            .approve(
+                ProviderKind::Dropbox,
+                "/Apps/minima",
+                Some(DROPBOX_KEY),
+                None,
+            )
+            .unwrap();
+        let state = settings(provider, Arc::clone(&secrets));
+
+        let value = serialized(&state.snapshot().unwrap());
+
+        assert_eq!(value["provider"]["kind"], "dropbox");
+        assert_eq!(value["provider"]["appKey"], DROPBOX_KEY);
+        assert!(value["provider"]["webdavAuthMode"].is_null());
+        assert_eq!(value["provider"]["credentialPresent"], false);
+        assert_eq!(backend.reads(), 1, "presence read, never a credential load");
+        assert_eq!(secrets.loads(), 0);
+    }
+
+    #[test]
+    fn read_prefers_the_active_row_over_an_inactive_sibling() {
+        let mut provider = store();
+        provider
+            .approve(ProviderKind::Webdav, "https://example.com/dav", None, None)
+            .unwrap();
+        insert_raw(
+            &provider,
+            "dropbox",
+            "/Apps/minima",
+            "verified",
+            1,
+            Some(DROPBOX_KEY),
+        )
+        .unwrap();
+        let state = settings(provider, fake_secrets(FakeBackend::new()));
+
+        let value = serialized(&state.snapshot().unwrap());
+
+        assert_eq!(value["provider"]["kind"], "dropbox");
+        assert_eq!(value["provider"]["active"], true);
     }
 }

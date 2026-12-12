@@ -106,6 +106,7 @@ Wave 1 lands as one atomic commit but runs in three ordered batches, because a t
 |------|-------------|----------|------------|
 | TASK-11 | `sync_auth.rs` desktop shell: pre-bound `127.0.0.1:53682` loopback, single accept, bounded parse, browser launch after bind, flow registry, cancel, cfg-gated mobile `minima://` adapter | ✓ | TASK-03 |
 | TASK-12 | `sync_verify.rs` conditional-semantics probe: create-only write, readback, strong validator, conditional update, stale rejection, cleanup on every path | ✓ | TASK-04 |
+| TASK-12B | Dropbox conditional-update and stale-revision phases in the native builder | ✓ | TASK-04, TASK-12 |
 | TASK-13 | Pure `src/lib/sync/settings.ts` validation + code→sanitized-message map | ✓ | TASK-08 |
 | TASK-14 | Mobile platform wiring: `Info.ios.plist`, Android intent-filter fragment, idempotent `android.sh` merge (authored-not-compiled) | ✓ | — |
 | TASK-15 | Flatpak: exactly three new grants, validator allows only those, one positive test per grant, all rejections retained | ✓ | — |
@@ -126,6 +127,7 @@ Wave 1 lands as one atomic commit but runs in three ordered batches, because a t
 |------|-------------|----------|------------|
 | TASK-21 | `docs/sync.md`, `docs/sync-probes.md`, `docs/architecture.md`, `docs/development.md` describe the landed trust boundary and validation levels | ✓ | TASK-10, TASK-17, TASK-18, TASK-19, TASK-20 |
 | TASK-22 | Evidence register rows for this milestone (`landed-component`/`source-review`, `provider: n/a`) + `npm run check:evidence` | ✓ | TASK-18 |
+| TASK-23 | Flatpak README and its policy assertion follow the amended seven-grant sandbox | ✓ | TASK-15 |
 
 ---
 
@@ -454,7 +456,7 @@ In the same change as the seam, rewrite the statements that the caller supplies 
 ### TASK-11 — Desktop authorization shell: loopback listener, flow registry, browser launch, cancel
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-03
 **Spec refs**: FR-17, FR-19 (shell half), FR-20 (adapter half), NFR-03, EC-09, EC-10, EC-11, EC-13
@@ -488,7 +490,7 @@ Implement the desktop shell around `sync_auth/core.rs`: bind the listener **befo
 ### TASK-12 — Conditional-semantics verification probe
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-04
 **Spec refs**: FR-24, FR-21 (PROPFIND check), FR-26 (probe half), NFR-03, EC-16, OQ-19
@@ -520,10 +522,44 @@ Implement the probe against an isolated object named `minima-probe-<32 lowercase
 
 ---
 
+### TASK-12B — Dropbox conditional-update and stale-revision phases in the native builder
+
+**Wave**: 2
+**Status**: [x]
+**Parallel**: yes
+**Depends on**: TASK-04, TASK-12
+**Spec refs**: FR-24, FR-09, FR-26, EC-16
+**Files in scope**: `src-tauri/src/sync_http.rs` (native-only builder only; the caller validator and allowlist stay byte-for-byte), `src-tauri/src/sync_verify.rs`
+**Agent**: rust-engineer
+**Tech context**: Dropbox `files/upload` with `mode:{".tag":"update","update":<rev>}` and `autorename:false`; revision read from the download result header; crate-private operation enum.
+
+**Description**:
+TASK-12 proved create-only conflict, readback, revision strength and cleanup for Dropbox, but the native builder exposes no revision-update operation, so the conditional-update and stale-revision phases of FR-24 cannot run and a Dropbox provider could be marked `verified` without ever exercising them. Add a crate-private `DropboxProbeUpdate { rev }` native operation (not deserialisable, not reachable from IPC), permit it only for the isolated `minima-probe-<32 lowercase hex>` path, and teach `sync_verify` to run the full Dropbox sequence: create-only upload → download readback → strong revision check → conditional update with the read revision → stale update with the superseded revision, which must be answered by a conflict (409 or `path/conflict`), not success → `delete_v2`. A stale acceptance is a verification failure. Also expose the single authorization-value helper from the transport as `pub(crate)` and use it from `sync_verify`, removing the duplicated scheme mapping.
+
+**Test to write first** (TDD):
+```
+- The caller allowlist still rejects a caller attempt to reach mode:update, delete_v2 and the probe path.
+- The native builder accepts DropboxProbeUpdate only with a non-empty rev and only for minima-probe-<32 lowercase hex>; missing rev, another path, another mode → rejected.
+- Recording sender: the ordered Dropbox calls are upload(add) → download → upload(update, rev) → upload(update, stale rev) → delete_v2, all on one probe path.
+- A stale update answered 200 or 409-with-path/not_found-shaped body → VerificationFailed; 409 path/conflict → success of the phase.
+- Cleanup still runs within two attempts when the update phase fails.
+- The shared authorization helper produces byte-identical values to the transport's previous mapping for both Bearer and Basic.
+```
+
+**Acceptance criteria**:
+- [ ] Test written and failing before implementation starts
+- [ ] Implementation makes the test pass
+- [ ] No regressions in existing tests (`cargo test --manifest-path src-tauri/Cargo.toml --lib`)
+- [ ] Caller-facing validation is unchanged; the new operation is crate-private and probe-path-only
+- [ ] No path records `verified` when the stale revision is accepted
+- [ ] `cargo fmt` run for the changed files only
+
+---
+
 ### TASK-13 — Pure `settings.ts`: setup-input validation and sanitized message map
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-08
 **Spec refs**: FR-30, FR-22 (client-side half), FR-09 (parity half), FR-05, NFR-07, EC-21
@@ -554,7 +590,7 @@ Implement destination and credential validation for the panel and the code→mes
 ### TASK-14 — Mobile platform wiring: iOS plist, Android intent-filter fragment, idempotent merge
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-34, FR-20 (wiring half), NFR-05, EC-23, OQ-06
@@ -584,7 +620,7 @@ Author `Info.ios.plist` with exactly one `CFBundleURLTypes` entry declaring the 
 ### TASK-15 — Flatpak: exactly three new grants with positive and retained negative validation
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-32, NFR-02 (desktop credential reachability), EC-22, OQ-05
@@ -614,7 +650,7 @@ Add exactly three finish-args to the existing four (`--share=ipc`, `--socket=way
 ### TASK-16 — `read_sync_settings`: availability and provider snapshot
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: [x]
 **Parallel**: yes
 **Depends on**: TASK-01, TASK-02
 **Spec refs**: FR-03, FR-11 (read side), FR-13, FR-27 (snapshot input), EC-01, EC-07, EC-24
@@ -841,6 +877,34 @@ Record this milestone only as `landed-component` or `source-review` rows bound t
 
 ---
 
+### TASK-23 — Flatpak README follows the amended sandbox
+
+**Wave**: 4
+**Status**: [ ]
+**Parallel**: yes
+**Depends on**: TASK-15
+**Spec refs**: FR-33, FR-37, EC-22
+**Files in scope**: `packaging/flatpak/README.md`, `scripts/native/flatpak.test.mjs` (the assertion that currently matches the stale "no network" wording)
+**Agent**: infra-ops
+**Tech context**: Flatpak packaging documentation plus the policy test that greps it.
+
+**Description**:
+TASK-15 added `--share=network`, `--socket=session-bus` and `--talk-name=org.freedesktop.secrets`, but `packaging/flatpak/README.md` still states that the sandbox grants only display/GPU access and that there is no network permission, and the policy test asserts that false sentence. Update the Sandbox section to the seven granted arguments, explain the loopback OAuth and Secret Service rationale, keep the retained denials explicit, and re-point the README assertion at the new text. Do not weaken the negative assertions.
+
+**Test to write first** (TDD):
+```
+- The policy test asserts the README lists all seven finish-args and no longer contains '/no network/i'.
+- It still fails if a forbidden grant is described as permitted.
+```
+
+**Acceptance criteria**:
+- [ ] Test written and failing before implementation starts
+- [ ] Implementation makes the test pass
+- [ ] `npm run test:tooling` passes with no regressions
+- [ ] README claims match the manifest exactly; no sandbox runtime result is claimed
+
+---
+
 ## 5. Conformance Rules
 
 <!-- Rules the orchestrator enforces after each wave. -->
@@ -876,3 +940,5 @@ Record this milestone only as `landed-component` or `source-review` rows bound t
 - 2026-12-12 | TASK-06 | changed | Dependency plumbing carries no source-level TDD test of its own; the per-crate target-scope assertion is folded into TASK-20's `scripts/native-config.test.mjs`, and the Linux build of `secret-service`/`tauri-plugin-opener` is the current proof. Apple/iOS/Android crate compilation remains unverified here and is recorded as pending.
 - 2026-12-12 | TASK-02 | changed | `sync_secret.rs` defines a local `ProviderKey` because `sync_provider` is not yet declared; TASK-05/TASK-18 map the provider store's kind onto it at the composition root. A live Secret Service round trip stays pending (no session bus here); the typed-unavailable and error-classification paths are executed.
 - 2026-12-12 | TASK-04 | changed | `sync_provider::ProviderKind` is reused with its serde impls housed in `sync_http.rs`; WebDAV duplicate slashes are collapsed only in the leading run and empty interior segments are rejected; Dropbox additionally rejects `?`, `#` and whitespace. The spec's "24 codes" was a typo — the contract is 25 and §7.1/§7.3 were corrected.
+- 2026-12-12 | TASK-23 | added | TASK-15 exposed that `packaging/flatpak/README.md` and its policy assertion still claimed "no network". Added a Wave 4 task so the documentation and the test follow the owner-approved seven-grant sandbox instead of keeping a false statement green.
+- 2026-12-12 | TASK-12B | added | TASK-12 showed the native builder could not express a Dropbox revision update, so FR-24's conditional-update/stale phases would be skipped while the provider was still marked verified. Added a follow-up task; the probe never builds requests outside the builder, and the Dropbox provider is not verifiable until this lands.

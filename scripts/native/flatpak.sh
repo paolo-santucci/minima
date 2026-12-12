@@ -157,16 +157,37 @@ flatpak_validate_manifest() {
 
   args=$(flatpak_manifest_section "$manifest" finish-args)
   [[ -n $args ]] || { flatpak_manifest_error "finish-args block is missing"; return 1; }
-  for value in --share=ipc --socket=wayland --socket=fallback-x11 --device=dri; do
+  # The sandbox policy is this exact set, in two parts: the M1 display/GPU
+  # grants, and the three grants the desktop sync trust boundary needs (network
+  # for the host loopback callback, session bus and the Secret Service name for
+  # credentials). A missing grant breaks a real flow; an extra grant widens the
+  # sandbox, so anything outside the set is rejected rather than tolerated.
+  local -a granted=(
+    "--share=ipc"
+    "--socket=wayland"
+    "--socket=fallback-x11"
+    "--device=dri"
+    "--share=network"
+    "--socket=session-bus"
+    "--talk-name=org.freedesktop.secrets"
+  )
+  for value in "${granted[@]}"; do
     flatpak_manifest_has_arg "$args" "$value" ||
       { flatpak_manifest_error "missing finish-arg: $value"; return 1; }
   done
   while IFS= read -r line; do
+    [[ -z $line ]] && continue
     case $line in
-      *--share=network* | *--filesystem=* | *--socket=session-bus* | *--socket=system-bus* | \
-        *--device=all* | *--device=input* | *--usb* | *--talk-name=* | *--own-name=* | \
-        *--allow=* | *--persist=*)
+      "  - --share=ipc" | "  - --socket=wayland" | "  - --socket=fallback-x11" | \
+        "  - --device=dri" | "  - --share=network" | "  - --socket=session-bus" | \
+        "  - --talk-name=org.freedesktop.secrets") ;;
+      *--filesystem=* | *--share=* | *--socket=* | *--device=* | *--usb* | \
+        *--talk-name=* | *--own-name=* | *--allow=* | *--persist=*)
         flatpak_manifest_error "forbidden finish-arg: $line"
+        return 1
+        ;;
+      *)
+        flatpak_manifest_error "unexpected finish-arg: $line"
         return 1
         ;;
     esac

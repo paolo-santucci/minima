@@ -8,6 +8,7 @@ mod sync_http;
 mod sync_provider;
 mod sync_secret;
 mod sync_store;
+mod sync_verify;
 use library_store::{import_publication, list_library, read_publication, LibraryStore};
 use obsidian_file::{
     choose_obsidian_note, supports_obsidian_file_export, write_obsidian_note, ExportSession,
@@ -18,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use sync_http::{
     sync_provider_binary, sync_provider_request, SyncRequestState, SyncSessionCounter,
 };
-use sync_provider::SyncProviderStore;
+use sync_provider::{read_sync_settings, SyncProviderStore, SyncSettingsState};
 use sync_secret::SecretStore;
 use sync_store::{
     apply_sync_book_metadata, apply_sync_highlights, commit_sync_snapshot, insert_sync_book,
@@ -36,6 +37,7 @@ struct NativeState {
     session: SyncSessionCounter,
     secrets: Arc<SecretStore>,
     requests: SyncRequestState,
+    settings: Arc<SyncSettingsState>,
 }
 
 /// Construct the provider-scoped state from the database path and an explicit
@@ -57,10 +59,17 @@ fn native_state(
         Arc::clone(&secrets),
         session.clone(),
     )?;
+    // The settings reader owns its own connection to the same database, so it
+    // never shares a guard with the request path.
+    let settings = Arc::new(SyncSettingsState::new(
+        SyncProviderStore::open(db)?,
+        Arc::clone(&secrets),
+    ));
     Ok(NativeState {
         session,
         secrets,
         requests,
+        settings,
     })
 }
 
@@ -84,6 +93,7 @@ pub fn run() {
             app.manage(state.session);
             app.manage(state.secrets);
             app.manage(state.requests);
+            app.manage(state.settings);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -103,6 +113,7 @@ pub fn run() {
             resolve_sync_book_conflict,
             resolve_sync_remote_book_conflict,
             insert_sync_book,
+            read_sync_settings,
             sync_provider_request,
             sync_provider_binary
         ])
@@ -197,6 +208,7 @@ mod tests {
 
         assert!(handlers.contains("sync_provider_request"));
         assert!(handlers.contains("sync_provider_binary"));
+        assert!(handlers.contains("read_sync_settings"));
         assert!(!handlers.contains("sync_http_request"));
         assert!(!handlers.contains("sync_binary_request"));
     }
@@ -223,6 +235,11 @@ mod tests {
             state.secrets.load(ProviderKey::Webdav),
             SecretOutcome::Unavailable
         );
+        let snapshot = serde_json::to_value(state.settings.snapshot().expect("settings snapshot"))
+            .expect("snapshot serializes");
+        assert_eq!(snapshot["secureStorage"], "unavailable");
+        assert_eq!(snapshot["provider"]["kind"], "webdav");
+        assert_eq!(snapshot["provider"]["credentialPresent"], false);
         let Err(error) = tauri::async_runtime::block_on(state.requests.provider_request(
             ProviderKind::Webdav,
             state.session.current(),

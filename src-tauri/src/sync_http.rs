@@ -532,10 +532,13 @@ fn validate_for(
 /// shape does not belong to the kind is `InvalidCredential` without echoing the
 /// value. The header is marked sensitive so it never appears in a log.
 ///
+/// This is the only scheme mapping in the crate: the request gate and the
+/// verification probe both consume it, so the two paths cannot drift.
+///
 /// The Dropbox bearer value is resolved by the native token layer: TASK-17
 /// exchanges or refreshes the stored refresh token and supplies the short-lived
 /// access token for this header. The scheme contract is fixed here.
-fn authorization_header(
+pub(crate) fn authorization_header(
     kind: ProviderKind,
     credential: &SecretCredential,
 ) -> Result<HeaderValue, SyncError> {
@@ -567,15 +570,19 @@ fn authorization_header(
 /// Operations the native verification path may perform.
 ///
 /// The enum is crate-private and is never deserialized from IPC, so a WebView
-/// cannot introduce an operation.
+/// cannot introduce an operation. `DropboxProbeUpdate` carries the revision a
+/// conditional `files/upload` must still match; it exists only so the probe
+/// can prove that a superseded revision is rejected, and it is valid only for
+/// the isolated probe object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NativeOperation {
+pub(crate) enum NativeOperation<'a> {
     ProbePut,
     ProbeGet,
     ProbeDelete,
     DropboxProbeUpload,
     DropboxProbeDownload,
     DropboxProbeDelete,
+    DropboxProbeUpdate { rev: &'a str },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -630,11 +637,12 @@ fn probe_object(name: &str) -> bool {
 ///
 /// Returns `InvalidDestination` for a non-canonical folder and `InvalidRequest`
 /// for an operation the kind does not permit, a non-probe object name, a wrong
-/// method/body/precondition combination or a body over [`MAX_PROBE_BODY`].
+/// method/body/precondition combination, an empty or malformed revision on
+/// [`NativeOperation::DropboxProbeUpdate`] or a body over [`MAX_PROBE_BODY`].
 pub(crate) fn native_probe(
     kind: ProviderKind,
     destination: &str,
-    operation: NativeOperation,
+    operation: NativeOperation<'_>,
     object: &str,
     body: Option<&str>,
     precondition: Precondition<'_>,
@@ -696,6 +704,33 @@ pub(crate) fn native_probe(
             let arg = serde_json::json!({
                 "path": format!("{}/{}", destination.trim_end_matches('/'), object),
                 "mode": "add",
+                "autorename": false,
+                "strict_conflict": true,
+            });
+            let mut headers = BTreeMap::new();
+            headers.insert(
+                "content-type".to_string(),
+                "application/octet-stream".to_string(),
+            );
+            headers.insert("dropbox-api-arg".to_string(), arg.to_string());
+            Ok(NativeRequest {
+                method: "POST".to_string(),
+                url: format!("{DROPBOX_HOST}upload"),
+                headers,
+                body: Some(body.to_string()),
+            })
+        }
+        (ProviderKind::Dropbox, NativeOperation::DropboxProbeUpdate { rev }) => {
+            let body = body.ok_or_else(invalid_request)?;
+            if !valid_revision(rev) || precondition != Precondition::None {
+                return Err(invalid_request());
+            }
+            // `update` plus `strict_conflict` makes the write strictly
+            // conditional: a superseded revision must be refused with a
+            // conflict instead of being written or silently accepted.
+            let arg = serde_json::json!({
+                "path": format!("{}/{}", destination.trim_end_matches('/'), object),
+                "mode": { ".tag": "update", "update": rev },
                 "autorename": false,
                 "strict_conflict": true,
             });
@@ -2104,6 +2139,147 @@ mod tests {
                 &name,
                 None,
                 Precondition::None,
+            )
+            .unwrap_err()
+            .code,
+            SyncErrorCode::InvalidRequest
+        );
+    }
+
+    #[test]
+    fn native_builder_accepts_a_probe_revision_update_only_for_the_probe_object() {
+        let name = probe_name();
+        let update = native_probe(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            NativeOperation::DropboxProbeUpdate { rev: "rev1" },
+            &name,
+            Some("probe-update"),
+            Precondition::None,
+        )
+        .unwrap();
+        assert_eq!(update.method, "POST");
+        assert_eq!(update.url, "https://content.dropboxapi.com/2/files/upload");
+        assert_eq!(
+            update.headers.get("content-type").map(String::as_str),
+            Some("application/octet-stream")
+        );
+        assert_eq!(update.body.as_deref(), Some("probe-update"));
+        let arg: serde_json::Value =
+            serde_json::from_str(update.headers.get("dropbox-api-arg").unwrap()).unwrap();
+        assert_eq!(arg["path"], format!("{DROPBOX}/{name}"));
+        assert_eq!(arg["mode"][".tag"], "update");
+        assert_eq!(arg["mode"]["update"], "rev1");
+        assert_eq!(arg["autorename"], false);
+        assert_eq!(arg["strict_conflict"], true);
+
+        for (rev, object, body, precondition) in [
+            ("", name.as_str(), Some("probe-update"), Precondition::None),
+            (
+                "rev with space",
+                name.as_str(),
+                Some("probe-update"),
+                Precondition::None,
+            ),
+            ("rev1", JOURNAL, Some("probe-update"), Precondition::None),
+            ("rev1", name.as_str(), None, Precondition::None),
+            (
+                "rev1",
+                name.as_str(),
+                Some("probe-update"),
+                Precondition::Match("\"rev1\""),
+            ),
+        ] {
+            assert_eq!(
+                native_probe(
+                    ProviderKind::Dropbox,
+                    DROPBOX,
+                    NativeOperation::DropboxProbeUpdate { rev },
+                    object,
+                    body,
+                    precondition,
+                )
+                .unwrap_err()
+                .code,
+                SyncErrorCode::InvalidRequest,
+                "{rev:?} {object:?}"
+            );
+        }
+
+        assert_eq!(
+            native_probe(
+                ProviderKind::Webdav,
+                DAV,
+                NativeOperation::DropboxProbeUpdate { rev: "rev1" },
+                &name,
+                Some("probe-update"),
+                Precondition::None,
+            )
+            .unwrap_err()
+            .code,
+            SyncErrorCode::InvalidRequest
+        );
+
+        // The create-only upload cannot be turned into a conditional update by
+        // attaching a precondition; that is a separate crate-private operation.
+        assert_eq!(
+            native_probe(
+                ProviderKind::Dropbox,
+                DROPBOX,
+                NativeOperation::DropboxProbeUpload,
+                &name,
+                Some("probe-update"),
+                Precondition::Match("\"rev1\""),
+            )
+            .unwrap_err()
+            .code,
+            SyncErrorCode::InvalidRequest
+        );
+    }
+
+    #[test]
+    fn caller_validation_cannot_reach_the_probe_object_or_native_delete() {
+        let content = ("Content-Type", "application/octet-stream");
+        let upload = "https://content.dropboxapi.com/2/files/upload";
+        let name = probe_name();
+        for mode in [
+            serde_json::json!("add"),
+            serde_json::json!({ ".tag": "update", "update": "rev1" }),
+        ] {
+            let arg = serde_json::json!({
+                "path": format!("{DROPBOX}/{name}"),
+                "mode": mode,
+                "autorename": false,
+                "strict_conflict": true,
+            })
+            .to_string();
+            assert_eq!(
+                validate(
+                    ProviderKind::Dropbox,
+                    DROPBOX,
+                    &request(
+                        "POST",
+                        upload,
+                        &[content, ("Dropbox-API-Arg", &arg)],
+                        Some("{}")
+                    )
+                )
+                .unwrap_err()
+                .code,
+                SyncErrorCode::InvalidRequest
+            );
+        }
+        let delete = serde_json::json!({"path": format!("{DROPBOX}/{name}")}).to_string();
+        assert_eq!(
+            validate(
+                ProviderKind::Dropbox,
+                DROPBOX,
+                &request(
+                    "POST",
+                    DROPBOX_API_DELETE,
+                    &[("Dropbox-API-Arg", &delete)],
+                    None
+                )
             )
             .unwrap_err()
             .code,

@@ -4,6 +4,12 @@ import { ReadingStateService } from './state-repository';
 import { nativeStateRepository } from './native-state';
 import { LibraryService } from './library-repository';
 import { nativeLibrary } from './native-library';
+import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactive-highlights';
+import { nativeJournalRepository } from './sync/native-repository';
+import { SelectedBookMaterializer } from './sync/selected-book';
+import { listCatalogAvailability } from './sync/catalog-availability';
+import { LocalBookConflictResolver } from './sync/local-book-conflict';
+import { RemoteBookConflictResolver } from './sync/remote-book-conflict';
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -61,6 +67,39 @@ const states = new ReadingStateService({
   get: id => read<ReadingState | undefined>('states', id),
   save: state => write('states', state),
 }, nativeStateRepository());
+// The reader and any future native projection must use the same gate and migration service.
+export const readerSessionGate = new ReaderSessionGate();
+export function nativeInactiveHighlightMaterializer() {
+  const journal = nativeJournalRepository();
+  return journal ? new InactiveHighlightMaterializer(readerSessionGate, states, journal) : undefined;
+}
+/** Internal composition boundary; no provider access is initiated here.
+ * The caller must supply a scoped, authorized reader before production use. */
+export function nativeSelectedBookMaterializer(read: (id: string) => Promise<ArrayBuffer | null>) {
+  const journal = nativeJournalRepository();
+  return journal ? new SelectedBookMaterializer(readerSessionGate, library, journal, read) : undefined;
+}
+/** Local-only conflict coordination. Call only after explicit user confirmation. */
+export function nativeLocalBookConflictResolver() {
+  const journal = nativeJournalRepository();
+  const native = nativeLibrary();
+  if (!journal || !native) return undefined;
+  return new LocalBookConflictResolver(readerSessionGate,native,journal);
+}
+/** Native-only remote conflict coordination. Call only after explicit confirmation. */
+export function nativeRemoteBookConflictResolver() {
+  const journal = nativeJournalRepository();
+  const native = nativeLibrary();
+  if (!journal || !native) return undefined;
+  return new RemoteBookConflictResolver(readerSessionGate,native,{ids:bookIds},journal);
+}
+/** Native-only advisory catalog; does not migrate legacy rows or start sync. */
+export function nativeCatalogAvailability() {
+  const journal = nativeJournalRepository();
+  const native = nativeLibrary();
+  if (!journal || !native) return undefined;
+  return listCatalogAvailability(journal,native,{ids:bookIds});
+}
 export const saveState = (state: ReadingState) => states.save(state);
 export const getState = (id: string) => states.get(id);
 export async function fingerprint(file: Blob): Promise<string> {

@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import type { BookMetadata, ReadingState } from '../model';
+import { planBookConflict, type BookConflictPlan, type BookConflictSelection } from './book-conflict';
+import type { CatalogDownloadSelection } from './catalog-availability';
+import { emptyState, type BookMetadata, type ReadingState } from '../model';
 import type { JournalRepository } from './engine';
-import { decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
+import { projectBook, type BookProjection } from './book-materialization';
+import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
+import { verifyPublication } from './publications';
+import { projectHighlights, type HighlightProjection } from './materialization';
+import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -18,6 +24,11 @@ export interface StorageSnapshot {
 export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
+  insertBook?(revision: number, document: string, next: BookMetadata, bytes: ArrayBuffer): Promise<boolean>;
+  resolveBookConflict?(revision: number, document: string, expected: BookMetadata, next: BookMetadata, selectedId: string): Promise<boolean>;
+  resolveRemoteBookConflict?(revision: number, document: string, bookId: string, candidateId: string, selectedId: string, choice: 'live' | 'deletion'): Promise<boolean>;
+  applyBookMetadata?(revision: number, document: string, expected: BookMetadata, next: BookMetadata): Promise<boolean>;
+  applyHighlights?(revision: number, document: string, expected: ReadingState | null, next: ReadingState): Promise<boolean>;
 }
 interface Document {
   version: 1;
@@ -114,6 +125,145 @@ export class PersistentJournalRepository implements JournalRepository {
       if (content === snapshot.document || await this.storage.commit(snapshot.revision,content)) return next.journal;
     }
     throw new Error('Local sync contention; changes retained');
+  }
+
+  /** Read a single merged journal revision for catalog presentation. Pending
+   * local snapshots defer the listing; no provider request or write occurs.
+   * Entries are advisory, not authority to replace or download a book.
+   */
+  async listRemoteCatalog(): Promise<{revision:number; entries:RemoteCatalogEntry[]} | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    return {revision:snapshot.revision,entries:remoteCatalog(doc.journal,doc.observed)};
+  }
+
+  /** Read-only conflict resolution plan, bound to the reviewed catalog revision.
+   * Pending edits and changed heads require another explicit review. No journal,
+   * observation or local publication is modified by this method. */
+  async planBookConflictResolution(selection: BookConflictSelection): Promise<BookConflictPlan | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending || snapshot.revision !== selection.revision) return null;
+    const doc = decode(snapshot.document,this.createId);
+    return planBookConflict(doc.journal,selection);
+  }
+
+  /** Resolve a reviewed live conflict only for an existing, previously observed
+   * catalog row. Stale reviews, local divergence, tombstones and storage
+   * contention defer; no bytes are deleted or downloaded. */
+  async resolveBookConflict(selection: BookConflictSelection, local: BookMetadata): Promise<BookProjection | null> {
+    if (!this.storage.resolveBookConflict || local.id !== selection.bookId) return null;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending || snapshot.revision !== selection.revision) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const plan = planBookConflict(doc.journal,selection);
+    if (!plan || plan.change.value === null) return null;
+    const journal = appendChange(doc.journal,plan.change,this.createId(),plan.parents);
+    const projection = projectBook(journal,local.id,local,doc.observed);
+    if (projection.kind !== 'update') return null;
+    const document = encode({...doc,journal,observed:{...doc.observed,[local.id+'/book']:projection.observedOperation}});
+    return await this.storage.resolveBookConflict(snapshot.revision,document,local,projection.book,selection.selectedId) ? projection : null;
+  }
+
+  /** Resolve a reviewed conflict for an unobserved remote-only book.
+   * Deletion requires explicit tombstone intent; live remains the default.
+   * Keep observations unchanged: resolution is not a download. The caller must
+   * exclude active readers and legacy copies; native storage atomically checks
+   * revision, empty outbox, catalog absence and the exact causal append.
+   * False requires fresh review; no automatic retry is permitted. */
+  async resolveRemoteBookConflict(selection: BookConflictSelection, choice: 'live' | 'deletion' = 'live'): Promise<boolean> {
+    if (!this.storage.resolveRemoteBookConflict || !fingerprint.test(selection.bookId)) return false;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending || snapshot.revision !== selection.revision) return false;
+    const doc = decode(snapshot.document,this.createId);
+    if (doc.observed[selection.bookId+'/book'] !== undefined) return false;
+    const plan = planBookConflict(doc.journal,selection);
+    if (!plan || (plan.change.value === null) !== (choice === 'deletion')) return false;
+    const candidateId = this.createId();
+    const journal = appendChange(doc.journal,plan.change,candidateId,plan.parents);
+    return this.storage.resolveRemoteBookConflict(snapshot.revision,encode({...doc,journal}),
+      selection.bookId,candidateId,selection.selectedId,choice);
+  }
+
+  /** Read-only plan for a selected publication. Pending local snapshots defer
+   * planning; a future apply transaction must compare the revision, original
+   * catalog row and outbox again. No observed operation is acknowledged here. */
+  async planBook(bookId: string, local: BookMetadata | null): Promise<{revision:number; projection:BookProjection} | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    return {revision:snapshot.revision,projection:projectBook(doc.journal,bookId,local,doc.observed)};
+  }
+
+  /** Apply only an existing catalog entry; downloads need a separate verified
+   * byte insertion path. Null indicates contention or unavailable storage.
+   * Deferred/unchanged projections never write observations. */
+  async applyBookMetadata(local: BookMetadata): Promise<BookProjection | null> {
+    if (!this.storage.applyBookMetadata) return null;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const projection = projectBook(doc.journal,local.id,local,doc.observed);
+    if (projection.kind !== 'update') return projection;
+    const document = encode({...doc,observed:{...doc.observed,[local.id+'/book']:projection.observedOperation}});
+    return await this.storage.applyBookMetadata(snapshot.revision,document,local,projection.book) ? projection : null;
+  }
+
+  /** Explicitly selected download only. Verify format, rights and identity
+   * before attempting a native transaction using the original journal revision.
+   * The storage guard must reject a concurrent import or newly staged edits.
+   * Null indicates contention; no observation is committed on failure. */
+  async downloadBook(bookId: string, read: (id: string) => Promise<ArrayBuffer | null>,
+    selection?: CatalogDownloadSelection): Promise<BookProjection | null> {
+    if (!this.storage.insertBook) return null;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const projection = projectBook(doc.journal,bookId,null,doc.observed);
+    if (selection && (selection.bookId !== bookId || selection.revision !== snapshot.revision
+      || projection.kind !== 'download' || selection.operationId !== projection.observedOperation)) return null;
+    if (projection.kind !== 'download') return projection;
+    const bytes = await read(bookId);
+    if (bytes === null) throw new Error('Remote publication missing');
+    await verifyPublication(bookId,bytes);
+    const document = encode({...doc,observed:{...doc.observed,[bookId+'/book']:projection.observedOperation}});
+    return await this.storage.insertBook(snapshot.revision,document,projection.book,bytes) ? projection : null;
+  }
+
+  /** Read-only plan: pending local snapshots must be captured first. A future
+   * native transaction must check the revision, original reader state and outbox
+   * again before applying the plan; this method does not mark remote heads seen. */
+  async planHighlights(state: ReadingState): Promise<{revision:number; projection:HighlightProjection} | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    return {revision:snapshot.revision,projection:projectHighlights(doc.journal,state,doc.observed)};
+  }
+
+  /** Apply only to a persisted state with no pending local edits. Null means
+   * deferred; callers must reload state before retrying a rejected projection.
+   * Do not invoke while the reader has unsaved in-memory edits. */
+  async applyHighlights(state: ReadingState): Promise<HighlightProjection | null> {
+    return this.applyProjection(state, state);
+  }
+
+  /** For a locally downloaded book with no reader row. Call only after checking
+   * legacy migration and excluding an active reader session. Storage must
+   * atomically verify the row is still absent; never replace a concurrent save. */
+  async applyHighlightsForMissingState(bookId: string): Promise<HighlightProjection | null> {
+    if (!fingerprint.test(bookId)) throw new Error('Invalid publication fingerprint');
+    return this.applyProjection(emptyState(bookId), null);
+  }
+
+  private async applyProjection(state: ReadingState, expected: ReadingState | null): Promise<HighlightProjection | null> {
+    if (!this.storage.applyHighlights) return null;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const projection = projectHighlights(doc.journal,state,doc.observed);
+    if (!Object.keys(projection.observedUpdates).length) return projection;
+    const next = encode({...doc,observed:{...doc.observed,...projection.observedUpdates}});
+    return await this.storage.applyHighlights(snapshot.revision,next,expected,projection.state) ? projection : null;
   }
 
   /** Materialize at most maxSnapshots coalesced local snapshots. Call before sync.

@@ -24,10 +24,187 @@ Sync v0.4 started: versioned causal operation journal, explicit observed parents
 
 Native SQLite sync outbox now captures actual book/state writes transactionally, seeds legacy records once, and coalesces pending snapshots. Persistent journal repository uses revision CAS and atomic acknowledgement, retains a local observed-version map and device ID, and generates highlight tombstones. Native HTTPS journal transport now implemented (endpoint/header validation, conditional writes, no redirects, byte/time bounds); not wired to production sync UI. Remote materialization, automatic capture orchestration, provider configuration and secure auth remain open. Full CI 48169807877 passed on 61b1ba9, including native Rust/outbox/transport and frontend E2E.
 
-Immutable EPUB object transfer added: content-addressed flat filenames, 50 MiB bound, SHA-256 and DRM/ZIP preflight on send/download, create-only Dropbox/WebDAV binary adapter contracts, verification after creation conflict, journal prepublication hook. Binary native transport, authorized scope, credential storage, remote materialization and live tests remain open. No cloud traffic enabled; new tests pending CI.
+Immutable EPUB object transfer added: content-addressed flat filenames, 50 MiB bound, SHA-256 and DRM/ZIP preflight on send/download, create-only Dropbox/WebDAV binary adapter contracts, verification after creation conflict, journal prepublication hook. Full CI 48173610330 passed on 0b866b2. Native binary transport now supports scoped content-addressed EPUB downloads and create-only uploads, with bounded Base64 IPC, raw HTTP bytes and strict provider reply limits. Validation and codec tests added; this new increment is pending CI. Authorized scope, credential storage, remote materialization and live tests remain open. No production cloud traffic enabled.
 
 Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md, container.yml) provides Node.js 22, stable Rust, the Tauri 2 Linux prerequisites, Playwright system libraries and the developer CLI tools for rootless Podman, airtight-box or Docker; `minima-bootstrap` installs dependencies, Foliate and the Playwright browsers per checkout, `minima-smoke-test` checks image, project (check, unit tests, build, cargo lib tests) and full (Playwright) levels. Checked at authoring only with `bash -n` and runs outside the image; the image build and smoke tests run in the new workflow.
 
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).
+
+## Status (2026-12-09)
+
+Previous HEAD `a9d0126` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48180818575) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48180830917), validating the native binary transport in automated tests. Added a bounded sync coordinator and native composition for journal, outbox, immutable publication preparation and provider transports. The coordinator defers remote access while capture is incomplete, rejects overlapping cycles on the same instance and releases the guard on failure. New regression tests are included, pending CI. No UI, scheduler or cloud traffic enabled; consent, secure credentials and remote materialization are still required.
+
+### Roadmap progress rubric v1 (estimates, not time estimates)
+
+Baseline: `a9d0126` with green CI. Current: coordinator increment in this commit, CI pending. Each phase has equal-weight acceptance criteria scored 0 (absent), 0.5 (implemented in part or not yet verified), 1 (criterion verified within its stated scope). Do not count unvalidated implementation as complete; physical-device/live checks are distinct criteria. Retain the same criteria and weights in future updates. MVP phase weights total 100%; overall roadmap weights MVP 85%, post-MVP DRM 15%. DRM feasibility from the spikes is tracked only in phase 6, not an MVP dependency.
+
+| Phase | MVP weight | Criteria (baseline → current) | Baseline | Current |
+| --- | ---: | --- | ---: | ---: |
+| 1 Spikes | 15% | EPUB/CFI/isolation automated checks 1→1; Dropbox probe & OAuth feasibility 0.5→0.5; WebDAV concurrency probe live 0.5→0.5; Obsidian export feasibility across OS 0.5→0.5 | 62.5% | 62.5% |
+| 2 Reading core | 20% | SQLite library/state automated checks 1→1; adaptive semantic chapter time incl. swipes 0.5→0.5; typography/navigation/resume on real EPUBs 0.5→0.5; native runtime migration validation 0→0 | 50% | 50% |
+| 3 Highlights/export | 15% | stable native highlights on device 0.5→0.5; managed Markdown merge automated checks 1→1; desktop vault runtime 0.5→0.5; mobile export 0→0 | 50% | 50% |
+| 4 Sync | 30% | causal journal/CAS tests 1→1; provider adapters/native journal transport tests 1→1; durable capture/repository tests 1→1; immutable transfer/native binary tests 1→1; bounded capture/transfer/reconcile composition 0→0.5; authorized configuration/secure auth 0→0; remote materialization/conflict UX 0→0; live providers/selective downloads 0→0 | 50% | 56.25% |
+| 5 MVP validation/packaging | 20% | Linux automated compile/tests 1→1; Linux runtime/package 0→0; Android runtime/package 0→0; iOS runtime/package 0→0; reproducible lockfiles/builds 0→0 | 20% | 20% |
+| 6 Post-MVP DRM | excluded | LCP feasibility/licensing 0→0; LCP integration/validation 0→0; Adobe feasibility/licensing 0→0; Adobe integration/validation 0→0 | 0% | 0% |
+
+Weighted MVP: 45.875% → 47.75% (+1.875 pp). Overall including DRM: 38.99375% → 40.5875% (+1.59375 pp). Rubric introduced here; historical values before baseline are not claimed. No device or live provider validation inferred from CI.
+
+### Increment: remote highlight projection (2026-12-09)
+
+Parent `064a79a` introduces the bounded coordinator; its CI is in progress (push 48235050430 and PR 48235055781). Added a pure highlight projection and read-only persistent repository plan. Applies only unambiguous causal heads for a live book, retains local divergence and conflicts, preserves local reading position/pace, and returns observed-version updates for a future atomic transaction. Pending outbox snapshots defer planning. Six regression tests added; new CI pending. No reader database writes or production sync enabled by this increment.
+
+Rubric v1 unchanged (previous snapshot `064a79a` → this commit). Only phase 4 remote materialization/conflict UX changes 0→0.5 for partial implementation; the coordinator remains 0.5 pending verification. Criteria and weights remain as above.
+
+| Phase | Previous | Current | Delta pp |
+| --- | ---: | ---: | ---: |
+| 1 Spikes | 62.5% | 62.5% | 0 |
+| 2 Reading core | 50% | 50% | 0 |
+| 3 Highlights/export | 50% | 50% | 0 |
+| 4 Sync | 56.25% | 62.5% | +6.25 |
+| 5 MVP validation/packaging | 20% | 20% | 0 |
+| 6 Post-MVP DRM | 0% | 0% | 0 |
+| MVP weighted | 47.75% | 49.625% | +1.875 |
+| Overall incl. DRM | 40.5875% | 42.18125% | +1.59375 |
+
+Next: implement the atomic native reader-state/journal transaction with outbox and state guards, suppressing echo operations; then materialize metadata/bytes, enable authorized provider configuration and validate on real providers/devices.
+
+
+### Increment: atomic native highlight application (2026-12-09)
+
+Parent `c4b443e` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48235303357) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48235308305); coordinator parent `064a79a` passed [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48235055781). Added a native transaction and typed repository bridge for already-persisted reading states: revision, empty outbox and reader snapshot guards; journal/device identity unchanged; observed versions and state persisted together; trigger echo removed within the transaction. Rust regression test covers rejection, atomic application, replay and subsequent local capture. New CI pending. No UI or network activation. Missing reader rows and stale in-memory reader sessions still require orchestration.
+
+Rubric v1 unchanged: bounded coordinator 0.5→1 (automated CI verified); remote materialization/conflict UX stays 0.5 (partial, new CI pending). Phase 4: 62.5%→68.75% (+6.25 pp); phases 1/2/3/5/6 unchanged at 62.5/50/50/20/0%. Weighted MVP 49.625%→51.5% (+1.875 pp); overall including DRM 42.18125%→43.775% (+1.59375 pp).
+
+Next: verify this CI, handle absent reader rows and reader-session coordination before enabling application; then book metadata/bytes and conflict UX.
+
+
+### Regression coverage: atomic highlight application (2026-12-09)
+
+Concurrent HEAD `1211f4b` already implemented the planned transaction. Retained it and added a forced SQLite journal-update failure to verify rollback of reader state, document revision and outbox echo; added TypeScript regression cases for rejected application, successful acknowledgement without duplicate highlight operations, and pending local edits. CI for the parent was in progress at start (48236536405 and 48236542711); new tests not yet executed. Rubric v1 and estimates unchanged from parent (MVP 51.5%, overall 43.775%; phase 4 68.75%). No production sync enabled. Next: verify CI, then missing reader rows and active-reader coordination.
+
+
+### Increment: guarded creation of missing reader states (2026-12-09)
+
+Parent `97f7830` passed [push/PR CI](https://github.com/paolo-santucci/minima/actions/runs/48236645404) and [second run](https://github.com/paolo-santucci/minima/actions/runs/48236639390). Native highlight application can now create a missing reader row for an existing local book with an explicit absence guard, default local position/pace, atomic observed-version update and echo suppression. It refuses missing books, concurrent row creation and pending outbox work. The TypeScript repository exposes an explicit missing-state path; callers must first check legacy migration and exclude active readers. Added Rust and TypeScript regression coverage; new CI pending. No UI or network activation. Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, MVP 51.5%, overall 43.775%; all deltas zero, remote materialization remains partial. Next: reader-session and legacy migration coordination, then metadata/bytes and conflict UX.
+
+
+### Increment: migration-aware inactive highlight materialization (2026-12-09)
+
+Parent `97a98a3` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48254081998) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48254094251). Added a persisted-state lookup that distinguishes genuine absence from a default state and performs conditional legacy migration before materialization. A per-book in-process lease excludes simultaneous reader sessions and projection; the materializer holds it across asynchronous lookup and atomic application, defers on contention and releases on failure. Eight regression tests added; new CI pending. This is a composition boundary: the App must acquire the same lease before loading a reader and release it only after pending saves settle; no UI or production sync is enabled. Cross-process safety remains with native CAS guards.
+
+Rubric v1 unchanged (previous → current): phases 1–6 62.5→62.5 / 50→50 / 50→50 / 68.75→68.75 / 20→20 / 0→0%; MVP 51.5→51.5%; overall including DRM 43.775→43.775%; all deltas 0 pp. Materialization/conflict UX remains partial. Next: integrate the shared lease into reader lifecycle and ensure queued saves settle before release; then book metadata/bytes and conflict UX.
+
+
+### Increment: reader lifecycle and save-drain lease (2026-12-09)
+
+Parent `9ff03e0` passed [CI run 48256192789](https://github.com/paolo-santucci/minima/actions/runs/48256192789) and [CI run 48256184864](https://github.com/paolo-santucci/minima/actions/runs/48256184864). App now acquires the shared per-book lease before loading/migrating state and retains it through queued saves, including failure and teardown paths. Stale callbacks cannot persist into a later session; deletion is captured before waiting for the renderer. Native inactive highlight composition uses the same gate and migration service without activating network or scheduling. Three regression tests added; new CI pending. Physical-device validation remains open.
+
+Rubric v1 unchanged (previous → current): phases 1–6 62.5→62.5 / 50→50 / 50→50 / 68.75→68.75 / 20→20 / 0→0%; MVP 51.5→51.5%; overall including DRM 43.775→43.775%; all deltas 0 pp. Materialization/conflict UX remains partial. Next: guarded remote book metadata/bytes materialization, followed by conflict UX and authorized provider configuration.
+
+
+### Increment: guarded remote book metadata projection (2026-12-09)
+
+Parent `0c08e3e` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48277272195) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48277284576). Added a pure per-book metadata projection and read-only persistent repository plan with journal revision and pending-outbox guard. New download and causal metadata update candidates are distinguished from conflicts, tombstones, local divergence and previously observed missing catalog rows (possible cache eviction). No observed version is committed, no bytes downloaded and no catalog rows written. Seven regression tests added; new CI pending.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, MVP 51.5%, overall 43.775%; all deltas 0 pp. Remote materialization/conflict UX remains partial. Next: atomic native catalog insertion/update with verified EPUB bytes, revision/catalog/outbox guards and echo suppression; then explicit selective-download and conflict UX. No production sync enabled.
+
+
+### Increment: atomic update of existing remote book metadata (2026-12-09)
+
+Parent `83e5ec7` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48279932835) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48279944120). Added the guarded native catalog metadata update and typed persistent repository/IPC bridge for already downloaded books. The transaction verifies journal revision, empty outbox, original catalog metadata and the sole live journal head; updates only metadata and its observation, preserves immutable bytes and suppresses its own trigger echo. Ordinary metadata changes now stage an outbox snapshot. Added native rollback/guard and repository regression coverage; new CI pending. No new download, eviction, conflict resolution or production network activation.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: guarded insertion of newly selected remote EPUBs with verified bytes, explicit selective-download policy and conflict UX.
+
+
+### Increment: guarded insertion of explicitly selected remote publications (2026-12-09)
+
+Parent `43898e0` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48301351846) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48301363475). Added an explicit selected-book download repository method, existing EPUB/DRM and SHA-256 preflight, bounded native binary IPC, and an atomic catalog insertion path sharing the metadata transaction guards. A stale revision, pending outbox, existing catalog row or prior observation cannot authorize a replacement; the verified BLOB and observed version commit together without an import echo. Added Rust rollback/identity/contention and TypeScript download/acknowledgement regression tests; new CI pending. No UI, automatic download, cloud traffic or credential storage activated.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, compose the selected-download path with native library/legacy migration and explicit selective-download/conflict UI; then authorized provider configuration and live validation.
+
+
+### Increment: migration-aware selected download composition (2026-12-09)
+
+Parent `a0a67f6` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48329408611) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48329425169). Added a targeted migration-aware catalog lookup and explicit selected-download materializer, sharing the reader gate with native highlight composition. Existing native/legacy books do not request remote bytes; a failed migration, contention or conflict does not authorize an overwrite. Native factory uses the scoped binary provider adapter; native CAS remains authoritative across processes. Nine regression tests added, not yet executed at commit creation. No UI, scheduler or production cloud access enabled.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, expose read-only remote catalog and explicit selection/conflict UX, then authorized provider configuration and live validation.
+
+### Increment: read-only merged remote catalog (2026-12-09)
+
+Parent `b245aa5` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48341931601) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48341945881). Added a revision-tagged, read-only remote catalog from the last merged journal, preserving every causal book head, tombstones, conflict status and locally observed version. Pending outbox work defers the listing; no publication bytes, provider request or durable write occurs. Two repository regression tests cover mixed catalog states, supersession, pending edits, unchanged storage and empty journals; new CI pending. No UI or network activation.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: compose catalog entries with local availability and explicit selection/conflict presentation, then authorized provider configuration and live validation.
+
+### Increment: read-only catalog availability (2026-12-10)
+
+Parent `003fc2e` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48417864468) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48417891337). Added an advisory native catalog composition joining the merged journal with native metadata and legacy IndexedDB keys without reading EPUB bytes or migrating data. Only unobserved live remote-only entries are offered for explicit selection; conflicts, tombstones and previously observed absences remain visible but ineligible. Storage failures propagate; pending capture defers the listing. Four regression cases added; new CI pending at commit creation. No UI, download, cloud traffic or credential activation.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, add explicit catalog selection/conflict presentation using this advisory model and guarded download, then authorized provider configuration and live validation.
+
+
+### Increment: revision-bound explicit catalog selection (2026-12-10)
+
+Parent `45dca81` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48477783818) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48477790596), frontend and linux-native jobs. Added a pure catalog selection contract that binds an eligible live publication to its displayed revision and causal head. The migration-aware materializer forwards this selection to the persistent repository; stale revisions, changed heads or mismatched identities defer before provider reads, while native CAS remains authoritative after transfer. Regression cases cover eligibility, forwarding, stale/mismatched requests, unchanged storage and valid selection. Existing direct guarded download remains compatible. New tests are pending CI; no local runner available through the connector. No production UI or provider activation.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: connect explicit selection and conflict presentation to the UI with authorized provider configuration and live validation.
+
+### Increment: native read-only remote catalog presentation (2026-12-10)
+
+Parent `f880074` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48485153954) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48485162236), including frontend checks, unit tests, build, browser E2E and Linux Rust tests. Added a native-only, explicitly opened read-only catalog panel in the library. It presents separate local availability and causal status, all conflicting versions and deletion records, and pending/empty/error states. Refresh reads the local merged snapshot only; no provider contact, download, conflict resolution or credential activation. Four regression cases cover presentation of remote eligibility, previous observation, legacy/native copies, conflicts and tombstones. New tests are pending CI; no local runner is available through the connector. Native runtime UI validation remains open.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: connect explicit revision-bound selection to authorized provider configuration and guarded download, and implement conflict resolution separately.
+
+
+### Increment: revision-bound explicit book conflict planning (2026-12-10)
+
+Parent `5e801b3` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48492133577) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48492140082), frontend checks, unit tests, build, browser E2E and Linux Rust tests. Added a pure explicit book conflict resolution plan and a read-only persistent repository entry point: only the selected current head and the complete reviewed head set at the displayed revision can form a causal change; pending local edits, stale selections and parent-limit overflow defer. Selecting a deletion produces only a tombstone proposal. No journal, observed mapping, local bytes or provider is modified. Four domain regression cases and one repository regression case added; CI pending at commit creation, no local repository runner through the connector. Native atomic resolution and explicit UI confirmation, secure provider configuration and live validation remain open.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: atomic native resolution with outbox and local catalog guards; authorized provider configuration and selective download activation remain gated.
+
+
+### Increment: atomic live conflict resolution for an existing catalog row (2026-12-10)
+
+Parent `89fc9c0` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48493036359) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48493041957): 129 frontend unit tests, 4 browser E2E and 19 Linux Rust tests. Added a guarded native transaction entry point and typed persistent repository operation for an explicitly reviewed live book conflict on an already observed local catalog row. The native validator requires an exact single-operation append with all current heads and the selected metadata; revision, empty outbox, expected catalog row and unchanged unrelated observations remain atomic guards. No physical deletion, remote-only resolution, download, UI activation or network access. Added TypeScript and Rust regression cases for stale and incomplete reviews, tombstones, divergence, pending changes, rollback and echo suppression. New tests not executed locally; CI pending. Complexity tooling unavailable through connector.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, add explicit confirmation and catalog coordination, handle remote-only and deletion decisions independently, then authorized provider configuration and selective download activation.
+
+
+### Increment: reader-safe local conflict coordination (2026-12-10)
+
+Parent `353e182` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48495036791) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48495043067), including frontend type checks, unit tests, build, browser E2E and Linux Rust tests. Added a displayed-revision conflict selection contract for previously observed native books and a local-only resolver that acquires the shared reader lease, reads current native metadata without migrating or loading EPUB bytes, and holds the lease through the guarded transaction. Absence, active readers and rejected reviews defer; storage failures propagate. Ten regression cases cover eligibility, selection completeness, metadata forwarding, reader exclusion, contention and failure cleanup. New tests are pending CI; no local repository runner or complexity measurement available through the connector. No confirmation UI, deletion, download or provider activation.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, wire explicit confirmation and refresh into the native catalog panel, then handle remote-only/deletion choices separately and authorized provider configuration.
+
+### Increment: explicit native catalog conflict confirmation (2026-12-11)
+
+Parent `20514b8` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48578996955) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48579018406), including frontend type checks, unit tests, build, browser E2E and Linux Rust tests. Added a separate review/confirmation step for eligible live versions, bound to the displayed revision and head set. Native resolution uses the existing reader lease and guarded transaction; library metadata is updated from the committed result, and the catalog is refreshed after success, deferral or failure without retrying the mutation. Deletion and remote-only choices remain read-only. Added two browser E2E scenarios with simulated native IPC covering cancellation, successful resolution and rejected review; they are not native-runtime tests. New checks pending CI; local dependency runner and complexity measurement unavailable through connector.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, then remote-only and deletion decisions independently, authorized provider configuration and selective download activation.
+
+
+### Increment: atomic remote-only live conflict resolution (2026-12-11)
+
+Parent `9289fb5` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48678053373) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48678064444); frontend checks, unit tests, build, browser E2E and Linux Rust tests succeeded. Added a separate journal-only native transaction and typed repository/IPC operation for explicitly reviewed live conflicts on unobserved remote-only publications. It preserves all observations, refuses a current native catalog row, pending outbox work, stale revision, incomplete head review and tombstone selection, and commits only the causal append. No EPUB download or deletion, local observation, UI or provider activation. Two TypeScript and one Rust regression tests added, not executed locally; new CI pending. Local runner and complexity measurement unavailable through connector. Caller must still exclude legacy copies and active readers before exposing this operation.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, add migration-aware remote-only conflict coordination and explicit UI review; handle deletion separately and authorize provider configuration.
+
+### Increment: reader-safe remote-only conflict coordination (2026-12-11)
+
+Parent `8389181` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48688699077) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48688706411); frontend type checks, unit tests, build, browser E2E and Linux Rust tests succeeded. Added a remote-only conflict resolver and native composition using the shared reader lease and read-only native metadata/legacy key checks. Possible local copies and active readers defer; rejected atomic reviews require fresh confirmation; errors propagate and leases are released. No migration, EPUB reads, local observation, UI or provider activation. Seven TypeScript regression cases added; not executed locally, new CI pending. Local runner and complexity measurement unavailable through connector. Legacy absence is advisory across storage systems; native CAS remains authoritative for native rows.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, add explicit remote-only conflict selection/confirmation UI with fresh review after deferral; handle deletion separately and authorize provider configuration.
+
+### Increment: explicit remote-only conflict confirmation (2026-12-11)
+
+Parent `b77d159` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48730602723) and [PR CI](https://github.com/paolo-santucci/minima/actions/runs/48730608644), including frontend checks, unit tests, build, Chromium/WebKit E2E and Linux Rust tests. Extended catalog selection to unobserved remote-only live conflicts and bound confirmation to the reviewed local/remote scope. The native remote resolver is invoked only after explicit confirmation; successful journal resolution refreshes the catalog without adding a local book. Rejected reviews refresh without retry; deletion and possible legacy copies remain ineligible. Two unit and two simulated native IPC E2E cases added, not executed locally; new CI pending. No network activation, download or deletion. Local test runner and complexity measurement not available through the connector.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, address explicit deletion/eviction policy and conflict UX, then authorize provider configuration and live validation.
+
+
+### Increment: explicit remote-only tombstone transaction (2026-12-11)
+
+Parent `f484d02` passed [push CI](https://github.com/paolo-santucci/minima/actions/runs/48762036120): frontend type checks, unit tests, build, Chromium/WebKit E2E and Linux Rust tests. Added explicit live/deletion intent to the remote-only repository, typed IPC and native causal append validator; local conflict resolution remains live-only. A reviewed tombstone can be recorded only for an unobserved absent publication at the same revision with an empty outbox and unchanged observations; no physical deletion, eviction, download or network request is performed. New TypeScript and Rust regression cases cover intent mismatch, stale/incomplete review, missing payload, contention and observation preservation. UI and reader/legacy coordination for deletion remain gated; existing UI defaults to live. Tests written before production changes but not executed locally; new CI pending, complexity measurement unavailable through connector.
+
+Rubric v1 unchanged: phases 1–6 62.5/50/50/68.75/20/0%, weighted MVP 51.5%, overall 43.775%; all deltas zero, remote materialization/conflict UX remains partial. Next: verify CI, add explicit deletion confirmation and separate cache eviction policy, then authorized provider configuration and live validation.

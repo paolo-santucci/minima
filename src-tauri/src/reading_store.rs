@@ -21,10 +21,10 @@ pub struct Highlight {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadingState {
-    id: String,
-    cfi: Option<String>,
+    pub(crate) id: String,
+    pub(crate) cfi: Option<String>,
     highlights: Vec<Highlight>,
-    words_per_minute: u32,
+    pub(crate) words_per_minute: u32,
 }
 
 pub(crate) fn validate_id(id: &str) -> Result<(), String> {
@@ -35,7 +35,7 @@ pub(crate) fn validate_id(id: &str) -> Result<(), String> {
     }
 }
 
-fn encode(state: &ReadingState) -> Result<String, String> {
+pub(crate) fn encode(state: &ReadingState) -> Result<String, String> {
     validate_id(&state.id)?;
     if !(60..=800).contains(&state.words_per_minute) {
         return Err("Invalid reading speed".into());

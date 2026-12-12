@@ -20,14 +20,19 @@ function normalize(state: ReadingState): ReadingState {
 export class ReadingStateService {
   constructor(private legacy: StateRepository, private native?: MigratableStateRepository) {}
 
-  async get(id: string): Promise<ReadingState> {
+  /** Resolve legacy migration without inventing a persisted default row. */
+  async getPersisted(id: string): Promise<ReadingState | undefined> {
     const current = await (this.native ?? this.legacy).get(id);
     if (current) return normalize(current);
     if (this.native) {
       const old = await this.legacy.get(id);
       if (old) return this.native.importIfMissing(normalize(old));
     }
-    return emptyState(id);
+    return undefined;
+  }
+
+  async get(id: string): Promise<ReadingState> {
+    return (await this.getPersisted(id)) ?? emptyState(id);
   }
 
   save(state: ReadingState) {

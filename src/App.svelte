@@ -1,11 +1,17 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { isTauri } from '@tauri-apps/api/core';
+  import RemoteCatalog from './RemoteCatalog.svelte';
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
-  import { fingerprint, getState, listBooks, readBook, saveBook, saveState } from './lib/storage';
+  import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
+  import type { BookConflictSelection } from './lib/sync/book-conflict';
+  import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
+  import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
   import { type BookMetadata, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
+  import { ReaderSession } from './lib/reader-session';
   import { ReadingPace } from './lib/reading-pace';
   import { ChapterIndex } from './lib/chapter-index';
   import { DEFAULT_TYPOGRAPHY, loadTypography, saveTypography, normalizeTypography, type Typography } from './lib/typography';
@@ -32,16 +38,18 @@
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
   let locationVersion = 0;
   let activeAnnotation = $state<string|null>(null);
-  let pending = Promise.resolve();
+  let readerSession: ReaderSession | undefined;
+  let openingReader = false;
+  let closingReader = $state(false);
   let destroyed = false;
   let pace = new ReadingPace();
   const resetPace = () => pace.reset();
 
   function fail(e: unknown) { console.error('Minima:', e); error = e instanceof Error ? e.message : String(e); }
   function persist() {
-    if (!reading) return;
+    if (!reading || !readerSession || destroyed) return;
     const snapshot = $state.snapshot(reading) as ReadingState;
-    pending = pending.catch(() => {}).then(() => saveState(snapshot)).catch(fail);
+    readerSession.enqueue(() => saveState(snapshot), fail);
   }
   onMount(() => {
     typography = loadTypography();
@@ -49,7 +57,13 @@
     listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
     document.addEventListener('visibilitychange', resetPace);
     window.addEventListener('blur', resetPace);
-    return () => { destroyed = true; engine?.dispose(); document.removeEventListener('visibilitychange', resetPace); window.removeEventListener('blur', resetPace); };
+    return () => {
+      destroyed = true;
+      // Opening may still be migrating a legacy row; its finally block owns cleanup.
+      if (!openingReader) void stopReader().catch(fail);
+      document.removeEventListener('visibilitychange', resetPace);
+      window.removeEventListener('blur', resetPace);
+    };
   });
   function toggle() { resetPace(); controls = !controls; if (!controls) panel = null; }
   function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
@@ -58,7 +72,7 @@
   async function importFile(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (input) input.value = '';
-    if (!file || busy) return;
+    if (!file || busy || closingReader) return;
     busy = true; error = '';
     try {
       const publication = await openPublication(file).catch(e => { throw new Error('EPUB preflight/open: ' + String(e), { cause: e }); });
@@ -76,54 +90,105 @@
   }
   async function showBook(book: BookMetadata) {
     error = '';
-    await pending;
-    engine?.dispose(); engine = undefined;
-    current = book;
-    reading = await getState(book.id);
-    pace = new ReadingPace(reading.wordsPerMinute);
-    selection = null; controls = false; panel = null; minutes = null;
-    await tick();
-    const publication = await openPublication(new File([await readBook(book.id)], book.filename, { type: 'application/epub+zip' }));
-    toc = publication.toc ?? [];
-    const chapterIndex = new ChapterIndex(publication);
-    if (!host) { publication.destroy?.(); throw new Error('Reader host unavailable'); }
-    engine = new ReaderEngine(host, publication, $state.snapshot(reading).highlights, {
-      relocate: location => {
-        if (!reading || reading.id !== book.id) return;
-        reading.cfi = location.cfi;
-        const version = ++locationVersion;
-        try {
-          const position = sectionPosition(location);
-          if (!position) { pace.reset(); minutes = null; }
-          else {
-            reading.wordsPerMinute = pace.observe({ section: position.section, word: position.word, at: performance.now() },
-              Boolean(location.forwardPageTurn) && !controls && !selection && !document.hidden);
-            minutes = remainingMinutes(position.remaining, reading.wordsPerMinute);
-            void chapterIndex.remaining(position).then(words => {
-              if (version === locationVersion && reading?.id === book.id) minutes = remainingMinutes(words, reading.wordsPerMinute);
-            });
-          }
-        } catch { pace.reset(); minutes = null; }
-        persist();
-      },
-      select: value => { selection = value; if (value) resetPace(); },
-      toggle,
-      error: fail,
-      annotation: cfi => { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; },
-    });
-    await engine.start(reading.cfi, dark, $state.snapshot(typography));
+    if (destroyed) return;
+    const session = ReaderSession.tryOpen(readerSessionGate, book.id);
+    if (!session) throw new Error('Book is being synchronized; please retry.');
+    readerSession = session;
+    openingReader = true;
+    try {
+      const state = await getState(book.id);
+      if (destroyed) return;
+      current = book;
+      reading = state;
+      pace = new ReadingPace(state.wordsPerMinute);
+      selection = null; controls = false; panel = null; minutes = null;
+      await tick();
+      if (destroyed) return;
+      const bytes = await readBook(book.id);
+      if (destroyed) return;
+      const publication = await openPublication(new File([bytes], book.filename, { type: 'application/epub+zip' }));
+      if (destroyed) { publication.destroy?.(); return; }
+      toc = publication.toc ?? [];
+      const chapterIndex = new ChapterIndex(publication);
+      if (!host) { publication.destroy?.(); throw new Error('Reader host unavailable'); }
+      engine = new ReaderEngine(host, publication, $state.snapshot(reading).highlights, {
+        relocate: location => {
+          if (destroyed || readerSession !== session || !reading || reading.id !== book.id) return;
+          reading.cfi = location.cfi;
+          const version = ++locationVersion;
+          try {
+            const position = sectionPosition(location);
+            if (!position) { pace.reset(); minutes = null; }
+            else {
+              reading.wordsPerMinute = pace.observe({ section: position.section, word: position.word, at: performance.now() },
+                Boolean(location.forwardPageTurn) && !controls && !selection && !document.hidden);
+              minutes = remainingMinutes(position.remaining, reading.wordsPerMinute);
+              void chapterIndex.remaining(position).then(words => {
+                if (!destroyed && readerSession === session && version === locationVersion && reading?.id === book.id) minutes = remainingMinutes(words, reading.wordsPerMinute);
+              });
+            }
+          } catch { pace.reset(); minutes = null; }
+          persist();
+        },
+        select: value => { if (!destroyed && readerSession === session) { selection = value; if (value) resetPace(); } },
+        toggle: () => { if (!destroyed && readerSession === session) toggle(); },
+        error: e => { if (!destroyed && readerSession === session) fail(e); },
+        annotation: cfi => { if (!destroyed && readerSession === session) { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; } },
+      });
+      await engine.start(state.cfi, dark, $state.snapshot(typography));
+    } catch (e) {
+      await stopReader();
+      throw e;
+    } finally {
+      openingReader = false;
+      if (destroyed) await stopReader();
+    }
+  }
+  async function resolveCatalogConflict(selection: BookConflictSelection): Promise<LocalBookConflictResult> {
+    if (busy || closingReader || destroyed) return {status:'deferred',reason:'book-busy'};
+    const resolver = nativeLocalBookConflictResolver();
+    if (!resolver) return {status:'deferred',reason:'review-required'};
+    busy = true;
+    try {
+      const result = await resolver.resolve(selection);
+      if (result.status === 'resolved' && !destroyed) {
+        const updated = result.book;
+        books = books.some(book => book.id === updated.id)
+          ? books.map(book => book.id === updated.id ? updated : book)
+          : [...books,updated];
+      }
+      return result;
+    } finally { busy = false; }
+  }
+  async function resolveRemoteCatalogConflict(selection: BookConflictSelection): Promise<RemoteBookConflictResult> {
+    if (busy || closingReader || destroyed) return {status:'deferred',reason:'book-busy'};
+    const resolver = nativeRemoteBookConflictResolver();
+    if (!resolver) return {status:'deferred',reason:'review-required'};
+    busy = true;
+    try { return await resolver.resolve(selection); }
+    finally { busy = false; }
   }
   async function openExisting(book: BookMetadata) {
-    if (busy) return;
+    if (busy || closingReader) return;
     busy = true;
     try { await showBook(book); } catch (e) { fail(e); }
     finally { busy = false; }
   }
-  async function closeBook() {
-    if (busy || exportBusy) return;
-    ++locationVersion; resetPace(); engine?.dispose(); engine = undefined;
-    await pending;
+  async function stopReader() {
+    const session = readerSession;
+    readerSession = undefined; // Reject callbacks from this session before draining.
+    ++locationVersion; resetPace();
+    const previousEngine = engine;
+    engine = undefined;
     current = null; reading = null; selection = null; panel = null; controls = false; activeAnnotation = null;
+    try { previousEngine?.dispose(); }
+    finally { await session?.close(); }
+  }
+  async function closeBook() {
+    if (busy || exportBusy || closingReader) return;
+    closingReader = true;
+    try { await stopReader(); } catch (e) { fail(e); }
+    finally { closingReader = false; }
   }
   function changeTypography(change: Partial<Typography>) {
     resetPace();
@@ -162,10 +227,14 @@
     selected.clear(); selection = null; persist();
   }
   async function deleteHighlight(item: Highlight) {
-    if (!reading) return;
-    try { await engine?.remove(item); } catch (e) { fail(e); }
+    const session = readerSession;
+    if (!reading || !session) return;
+    // Persist the user's deletion before waiting for the asynchronous renderer.
     reading.highlights = reading.highlights.filter(h => h.id !== item.id);
     persist();
+    try { await engine?.remove(item); } catch (e) {
+      if (!destroyed && readerSession === session) fail(e);
+    }
   }
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; controls = false; }).catch(fail); }
@@ -180,19 +249,20 @@
 <main class:dark>
   {#if !current}
     <section class="library">
-      <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy}>Import EPUB</button></header>
+      <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy || closingReader}>Import EPUB</button></header>
       <input type="file" accept=".epub,application/epub+zip" bind:this={input} onchange={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
       {#each books as book (book.id)}
-        <button class="book" onclick={() => openExisting(book)} disabled={busy}><strong>{book.title}</strong><span>{book.author}</span></button>
+        <button class="book" onclick={() => openExisting(book)} disabled={busy || closingReader}><strong>{book.title}</strong><span>{book.author}</span></button>
       {/each}
+      {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} disabled={busy || closingReader} />{/if}
     </section>
   {:else}
     <section class="reader" aria-label="Reader">
       <div class="publication" bind:this={host}></div>
       <button class="status" onclick={toggle} aria-label="Toggle reading controls">{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
       {#if controls}
-        <header class="reader-top"><button onclick={closeBook} disabled={busy || exportBusy}>Library</button><span>{current.title}</span><button onclick={toggle}>Hide</button></header>
+        <header class="reader-top"><button onclick={closeBook} disabled={busy || exportBusy || closingReader}>Library</button><span>{current.title}</span><button onclick={toggle}>Hide</button></header>
         <nav class="reader-tools" aria-label="Reading controls">
           <button onclick={() => nav(-1)}>Previous</button><button onclick={() => nav(1)}>Next</button>
           <button onclick={() => panel = panel === 'toc' ? null : 'toc'}>Contents</button>

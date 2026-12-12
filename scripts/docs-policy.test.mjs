@@ -33,6 +33,33 @@ function readRegister() {
   return JSON.parse(read(REGISTER));
 }
 
+/**
+ * Gitlink paths (mode 160000) recorded in the index. Their contents belong to
+ * another repository, so a link into one is only resolved when the submodule is
+ * checked out. CI's frontend job checks out this repository alone.
+ */
+function submodulePaths() {
+  const output = execFileSync('git', ['ls-files', '--stage', 'container'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  return output
+    .split('\n')
+    .filter((line) => line.startsWith('160000 '))
+    .map((line) => line.slice(line.indexOf('\t') + 1))
+    .filter(Boolean);
+}
+
+function isUninitialisedSubmoduleTarget(resolved) {
+  const relative = path.relative(ROOT, resolved);
+  return submodulePaths().some((submodule) => {
+    if (relative !== submodule && !relative.startsWith(`${submodule}${path.sep}`)) return false;
+    // `git submodule update --init` writes the submodule `.git` link; without it
+    // the directory is an empty placeholder and its files are not available.
+    return !existsSync(path.join(ROOT, submodule, '.git'));
+  });
+}
+
 test('every setup document describes the locked install and the Foliate pin', () => {
   for (const document of SETUP_DOCS) {
     const text = read(document);
@@ -187,6 +214,11 @@ test('every relative documentation link resolves in a clean checkout', () => {
       const relative = target.split('#')[0].split('?')[0];
       if (relative === '') continue;
       const resolved = path.resolve(base, relative);
+      if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+        // A link into an uninitialised submodule is environment-dependent, not a
+        // broken repository link; the gitlink check below still pins the revision.
+        if (isUninitialisedSubmoduleTarget(resolved)) continue;
+      }
       assert.ok(
         existsSync(resolved) && statSync(resolved).isFile(),
         `${document} links to a missing file: ${target}`,

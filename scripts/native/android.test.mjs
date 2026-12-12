@@ -125,7 +125,9 @@ exit 0`,
 function minimalPathBin(root) {
   const minimal = join(root, 'minimal-bin');
   mkdirSync(minimal);
-  for (const name of ['node', 'mkdir', 'mktemp', 'mv', 'rm', 'sha256sum', 'cat']) {
+  // `bash` runs the fake executables' `#!/usr/bin/env bash` shebangs; the rest
+  // are what the shared helper needs on a path otherwise free of host tools.
+  for (const name of ['node', 'mkdir', 'mktemp', 'mv', 'rm', 'sha256sum', 'cat', 'bash']) {
     const resolved = spawnSync('/bin/bash', ['--noprofile', '--norc', '-c', `command -v ${name}`], {
       encoding: 'utf8',
     }).stdout.trim();
@@ -330,6 +332,30 @@ test('blocked preflight still carries the exact app id and fixture when present'
   assert.deepEqual(report.result.blocker.affectedIds, ['AND', 'PLAT', 'NFR', 'G1']);
   assert.doesNotMatch(report.commands.join('\n'), / android (init|build|install) /);
   assert.equal(argv(harness), '');
+});
+
+test('an unset JAVA_HOME never resolves java from the filesystem root', (t) => {
+  // A host JDK outside the selected toolchain must not satisfy the prerequisite
+  // just because `/bin/java` happens to exist (GitHub's Ubuntu runners ship one).
+  const source = readFileSync(SCRIPT, 'utf8');
+  assert.doesNotMatch(source, /JAVA_HOME:-\}/);
+  assert.match(source, /resolve_tool java "\$\{JAVA_HOME:\+\$JAVA_HOME\/bin\/java\}"/);
+
+  const harness = setup(t, { tools: false, archive: false, serial: false });
+  const jdk = join(harness.root, 'jdk');
+  mkdirSync(join(jdk, 'bin'), { recursive: true });
+  writeExecutable(
+    join(jdk, 'bin', 'java'),
+    `echo 'openjdk version "21.0.2" 2025-01-21' >&2
+exit 0`,
+  );
+  harness.env.JAVA_HOME = jdk;
+  const result = runAndroid(harness, 'preflight');
+
+  assert.equal(result.status, 2, result.stderr);
+  const report = provenance(harness);
+  assert.ok(!report.result.blocker.missingTools.includes('java'), 'JAVA_HOME satisfies java');
+  assert.match(report.tools.java ?? '', /openjdk/);
 });
 
 test('preflight with a selected but not-running emulator keeps the device class unknown', (t) => {

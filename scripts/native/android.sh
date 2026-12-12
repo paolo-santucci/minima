@@ -269,7 +269,9 @@ main() {
   local java_cmd adb_cmd emulator_cmd sdkmanager_cmd npm_cmd rustup_cmd local_cli
   local device_class="unknown: no verified disposable emulator observed"
 
-  java_cmd=$(resolve_tool java "${JAVA_HOME:-}/bin/java")
+  # Only a set JAVA_HOME contributes a fallback; an unset one must not become
+  # /bin/java, which would report a host JDK as a satisfied prerequisite.
+  java_cmd=$(resolve_tool java "${JAVA_HOME:+$JAVA_HOME/bin/java}")
   adb_cmd=$(resolve_tool adb "${sdk:+$sdk/platform-tools/adb}")
   emulator_cmd=$(resolve_tool emulator "${sdk:+$sdk/emulator/emulator}")
   sdkmanager_cmd=$(resolve_tool sdkmanager "${sdk:+$sdk/cmdline-tools/latest/bin/sdkmanager}")

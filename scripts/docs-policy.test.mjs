@@ -114,6 +114,25 @@ test('the obsolete unlocked setup text is gone', () => {
   }
 });
 
+test('docs/sync.md does not reclaim caller-scoped authorization', () => {
+  // The transport is native-resolved; these exact sentences encoded the old
+  // caller-supplied folder, scope and credential. `sync_http_request` and
+  // `sync_binary_request` are intentionally named as removed, so they are not
+  // forbidden here.
+  const stale = [
+    'caller supplies the provider folder',
+    'authorization per request',
+    'secure credential storage remain open',
+    'Provider credentials remain supplied',
+    'authorized transport',
+  ];
+  assert.doesNotMatch(
+    read('docs/sync.md'),
+    new RegExp(stale.map(escapeRegExp).join('|')),
+    'docs/sync.md still claims the caller supplies provider scope or authorization',
+  );
+});
+
 test('the documents pass the Foliate archive safely', () => {
   const container = read('CONTAINER.md');
   assert.match(container, /MISSING_FOLIATE_SOURCE/, 'CONTAINER.md names the fail-closed error');

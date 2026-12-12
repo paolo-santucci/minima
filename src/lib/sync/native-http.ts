@@ -1,15 +1,24 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
 import type { HttpResponse, HttpTransport } from './http';
+import type { ProviderSession } from './provider-session';
 import type { BinaryTransport } from './publication-providers';
 import { MAX_PUBLICATION_BYTES } from './publications';
 
-export type SyncScope = {kind:'dropbox'|'webdav';folder:string};
-/** Credentials are supplied per request by the adapter. No storage or logging here. */
-export function nativeHttpTransport(scope: SyncScope): HttpTransport {
-  if (!isTauri()) throw new Error('Native sync HTTP is unavailable in browser preview');
+/**
+ * JSON transport for one approved provider session. Native resolves the
+ * authoritative kind, destination and credential; this module never holds or
+ * forwards a credential, so a request built here carries no authorization
+ * header. Availability is decided by the `provider-session` gate, not here.
+ */
+export function nativeHttpTransport(session: ProviderSession): HttpTransport {
   return {
-    request: request => invoke<HttpResponse>('sync_http_request',{scope,request}),
+    request: request => invoke<HttpResponse>('sync_provider_request', {
+      kind: session.kind,
+      session: session.session,
+      destination: session.destination,
+      request,
+    }),
   };
 }
 
@@ -40,12 +49,19 @@ export function decodeBinary(encoded: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-export function nativeBinaryTransport(scope: SyncScope): BinaryTransport {
-  if (!isTauri()) throw new Error('Native binary sync HTTP is unavailable in browser preview');
+/**
+ * Binary transport for one approved provider session. Only the body is
+ * encoded across IPC; native injects the credential, so the outbound request
+ * must never contain an authorization header.
+ */
+export function nativeBinaryTransport(session: ProviderSession): BinaryTransport {
   return {
     request: async ({body, ...request}) => {
-      const result = await invoke<{status:number;encoded:string}>('sync_binary_request', {
-        scope, request: {...request, body: body === undefined ? undefined : encodeBinary(body)},
+      const result = await invoke<{status:number;encoded:string}>('sync_provider_binary', {
+        kind: session.kind,
+        session: session.session,
+        destination: session.destination,
+        request: {...request, body: body === undefined ? undefined : encodeBinary(body)},
       });
       return {status:result.status, body:decodeBinary(result.encoded)};
     },

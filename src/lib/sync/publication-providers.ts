@@ -45,11 +45,13 @@ function pathError(response: BinaryResponse, tag: string): boolean {
   } catch { return false; }
 }
 
+/** WebDAV publication objects. Native injects the credential; the adapter
+ * holds none and adds no authorization header. */
 export class WebDavPublicationObjects implements PublicationObjects {
-  constructor(private transport: BinaryTransport, private folder: string, private authorization: string) {}
+  constructor(private transport: BinaryTransport, private folder: string) {}
   async read(id: string): Promise<ArrayBuffer | null> {
     const result = await this.transport.request({method:'GET',url:webdavUrl(this.folder,id),headers:{
-      Authorization:this.authorization,Accept:'application/epub+zip',
+      Accept:'application/epub+zip',
     }});
     if (result.status === 404) return null;
     if (result.status !== 200) throw httpFailure('WebDAV',result.status);
@@ -57,7 +59,7 @@ export class WebDavPublicationObjects implements PublicationObjects {
   }
   async create(id: string, bytes: ArrayBuffer): Promise<boolean> {
     const result = await this.transport.request({method:'PUT',url:webdavUrl(this.folder,id),headers:{
-      Authorization:this.authorization,'Content-Type':'application/epub+zip','If-None-Match':'*',
+      'Content-Type':'application/epub+zip','If-None-Match':'*',
     },body:bounded(bytes)});
     if (result.status === 412) return false;
     if (result.status !== 201) throw httpFailure('WebDAV create',result.status);
@@ -65,11 +67,13 @@ export class WebDavPublicationObjects implements PublicationObjects {
   }
 }
 const HOST = 'https://content.dropboxapi.com/2/files/';
+/** Dropbox publication objects. Native injects the credential; the adapter
+ * holds no token and adds no authorization header. */
 export class DropboxPublicationObjects implements PublicationObjects {
-  constructor(private transport: BinaryTransport, private folder: string, private token: string) {}
+  constructor(private transport: BinaryTransport, private folder: string) {}
   async read(id: string): Promise<ArrayBuffer | null> {
     const result = await this.transport.request({method:'POST',url:HOST+'download',headers:{
-      Authorization:'Bearer '+this.token,'Dropbox-API-Arg':apiArg({path:dropboxPath(this.folder,id)}),
+      'Dropbox-API-Arg':apiArg({path:dropboxPath(this.folder,id)}),
     }});
     if (pathError(result,'not_found')) return null;
     if (result.status !== 200) throw httpFailure('Dropbox',result.status);
@@ -77,7 +81,7 @@ export class DropboxPublicationObjects implements PublicationObjects {
   }
   async create(id: string, bytes: ArrayBuffer): Promise<boolean> {
     const result = await this.transport.request({method:'POST',url:HOST+'upload',headers:{
-      Authorization:'Bearer '+this.token,'Content-Type':'application/octet-stream',
+      'Content-Type':'application/octet-stream',
       'Dropbox-API-Arg':apiArg({path:dropboxPath(this.folder,id),mode:'add',autorename:false,strict_conflict:true}),
     },body:bounded(bytes)});
     if (pathError(result,'conflict')) return false;

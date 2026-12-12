@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 
-async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
+async function installNativeCatalogMock(page: Page, reject: boolean, remote = false) {
   await page.addInitScript(({reject,remote}) => {
     const id = 'a'.repeat(64);
     const uuid = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
@@ -32,11 +32,17 @@ async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
             documentText = String(args.document);
             revision++;
             return true;
+          // The provider-scoped seam removed `sync_http_request`/`sync_binary_request`;
+          // an unknown or stale command must fail loudly instead of silently succeeding.
           default: throw new Error('Unexpected native command: ' + command);
         }
       },
     }});
   },{reject,remote});
+}
+
+async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
+  await installNativeCatalogMock(page,reject,remote);
   await page.goto('/');
   if (!remote) await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
   await page.getByRole('button',{name:'Remote catalog',exact:true}).click();
@@ -94,4 +100,26 @@ test('remote-only rejected review requires fresh confirmation', async ({page}) =
   await expect(page.getByText('Review no longer applicable. Review the refreshed catalog.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByRole('button',{name:'Confirm selected version'})).toHaveCount(0);
+});
+
+test('native mock rejects the removed caller-scoped sync commands', async ({page}) => {
+  await installNativeCatalogMock(page,false);
+  await page.goto('/');
+  const outcome = await page.evaluate(async () => {
+    const {invoke} = (window as unknown as {
+      __TAURI_INTERNALS__: {invoke: (command: string, args: Record<string, unknown>) => Promise<unknown>};
+    }).__TAURI_INTERNALS__;
+    const observe = async (command: string, args: Record<string, unknown>) => {
+      try { await invoke(command,args); return 'resolved'; }
+      catch (error) { return error instanceof Error ? error.message : String(error); }
+    };
+    const removed = {scope:{kind:'webdav',folder:'/'},request:{url:'https://example.invalid/',method:'GET',headers:[]}};
+    return {
+      http: await observe('sync_http_request',removed),
+      binary: await observe('sync_binary_request',removed),
+    };
+  });
+  // The seam deleted both commands; a mock that still answered them would hide the break.
+  expect(outcome.http).toBe('Unexpected native command: sync_http_request');
+  expect(outcome.binary).toBe('Unexpected native command: sync_binary_request');
 });

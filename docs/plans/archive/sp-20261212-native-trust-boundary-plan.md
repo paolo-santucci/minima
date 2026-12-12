@@ -1,3 +1,5 @@
+> **⚠ ARCHIVED — NOT current truth.** This document captured state at planning time. Current behavior may have diverged. Consult the current codebase or active spec docs.
+
 # [SP-PLAN] Native trust boundary for synchronization (LP M2: FR-06, FR-07, FR-08, FR-09)
 
 ```yaml
@@ -11,7 +13,8 @@ parent_milestone: 2
 
 **Date**: 2026-12-12
 **Author**: sp-planner
-**Status**: draft
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Spec ref**: `docs/specs/sp-20261212-native-trust-boundary-spec.md`
 
 ---
@@ -137,7 +140,8 @@ Wave 1 lands as one atomic commit but runs in three ordered batches, because a t
 ### TASK-01 — Additive `sync_provider` table and compare-and-swap store
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-11, FR-12, NFR-04, NFR-02 (store lock scope), EC-15, EC-26
@@ -171,7 +175,8 @@ Create the additive schema file and a `SyncProviderStore` that owns its own conn
 ### TASK-02 — `SecretStore` port with platform backends, encoding and fake
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-01, FR-02, FR-03, FR-04 (storage side), FR-05, NFR-01, NFR-02, NFR-05, EC-07, EC-08
@@ -205,7 +210,8 @@ Define the `SecretStore` port with `store`/`load`/`delete` keyed by `ProviderKin
 ### TASK-03 — Host-independent PKCE, state, redirect and token-response core
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-15, FR-16, FR-18 (URL/parse half), FR-19 (core half), NFR-03, NFR-05, EC-11, EC-12
@@ -239,7 +245,8 @@ Implement the portable core: `pkce` (32 random bytes for verifier and state, unp
 ### TASK-04 — Transport seam: remove the caller scope, add destination policy, caller-auth rejection, native builder and provider-scoped commands
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-06, FR-07, FR-08 (resolution half), FR-09, FR-10, FR-13 (Rust enum), FR-14 (native rejection), FR-25, NFR-01, NFR-06, EC-03, EC-04, EC-06
@@ -276,7 +283,8 @@ Delete `sync_http_request`, `sync_binary_request` and the IPC-deserialized `Scop
 ### TASK-05 — `lib.rs`: handler swap, module declarations and native state
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-06, FR-07, FR-14, FR-05 (no secret in state responses), NFR-02, OQ-18
@@ -307,7 +315,8 @@ Declare the new modules (`sync_provider`, `sync_secret`, `sync_auth`, `sync_veri
 ### TASK-06 — Target-scoped dependencies and both lockfiles
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-36, NFR-08, NFR-05, OQ-07, OQ-20
@@ -337,7 +346,8 @@ Add exactly the dependencies the tasks need, target-scoped so mobile/Apple/deskt
 ### TASK-07 — Adapt the four adapters and the coordinator to the provider session
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-06, FR-07 (caller side), FR-01 (no credential parameter), NFR-01, assessment I1/I5
@@ -369,7 +379,8 @@ Delete `SyncScope` and `SyncSession`. `native-http.ts` exports transports that t
 ### TASK-08 — `provider-session.ts`: the single typed IPC gate and shared error union
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-13 (TS union), FR-29, FR-05, NFR-06, EC-02, EC-21, EC-27
@@ -400,7 +411,8 @@ Author the single typed gate: `ProviderKind`, `Verification`, `WebdavCredential`
 ### TASK-09 — e2e native mock recognises only the new command surface
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-06, assessment integration constraint "IPC break"
@@ -428,7 +440,8 @@ Rewrite the native mock switch so it recognises only the current command names a
 ### TASK-10 — `docs/sync.md`: remove the caller-authorization statements with the seam
 
 **Wave**: 1
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-37 (seam half), FR-06
@@ -457,7 +470,8 @@ In the same change as the seam, rewrite the statements that the caller supplies 
 ### TASK-11 — Desktop authorization shell: loopback listener, flow registry, browser launch, cancel
 
 **Wave**: 2
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-03
 **Spec refs**: FR-17, FR-19 (shell half), FR-20 (adapter half), NFR-03, EC-09, EC-10, EC-11, EC-13
@@ -491,7 +505,8 @@ Implement the desktop shell around `sync_auth/core.rs`: bind the listener **befo
 ### TASK-12 — Conditional-semantics verification probe
 
 **Wave**: 2
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-04
 **Spec refs**: FR-24, FR-21 (PROPFIND check), FR-26 (probe half), NFR-03, EC-16, OQ-19
@@ -526,7 +541,8 @@ Implement the probe against an isolated object named `minima-probe-<32 lowercase
 ### TASK-12B — Dropbox conditional-update and stale-revision phases in the native builder
 
 **Wave**: 2
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-04, TASK-12
 **Spec refs**: FR-24, FR-09, FR-26, EC-16
@@ -560,7 +576,8 @@ TASK-12 proved create-only conflict, readback, revision strength and cleanup for
 ### TASK-13 — Pure `settings.ts`: setup-input validation and sanitized message map
 
 **Wave**: 2
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-08
 **Spec refs**: FR-30, FR-22 (client-side half), FR-09 (parity half), FR-05, NFR-07, EC-21
@@ -591,7 +608,8 @@ Implement destination and credential validation for the panel and the code→mes
 ### TASK-14 — Mobile platform wiring: iOS plist, Android intent-filter fragment, idempotent merge
 
 **Wave**: 2
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-34, FR-20 (wiring half), NFR-05, EC-23, OQ-06
@@ -621,7 +639,8 @@ Author `Info.ios.plist` with exactly one `CFBundleURLTypes` entry declaring the 
 ### TASK-15 — Flatpak: exactly three new grants with positive and retained negative validation
 
 **Wave**: 2
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-32, NFR-02 (desktop credential reachability), EC-22, OQ-05
@@ -651,7 +670,8 @@ Add exactly three finish-args to the existing four (`--share=ipc`, `--socket=way
 ### TASK-16 — `read_sync_settings`: availability and provider snapshot
 
 **Wave**: 2
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-01, TASK-02
 **Spec refs**: FR-03, FR-11 (read side), FR-13, FR-27 (snapshot input), EC-01, EC-07, EC-24
@@ -683,7 +703,8 @@ Add `read_sync_settings` returning `SyncSettingsSnapshot` (`{secureStorage:'avai
 ### TASK-17 — Bounded token exchange, 401/403 mapping and in-memory access-token cache
 
 **Wave**: 3
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-11, TASK-03
 **Spec refs**: FR-18, FR-04 (access token in memory only), FR-15 (exchange half), NFR-03, EC-12, EC-20
@@ -716,7 +737,8 @@ Add the token-exchange client: one POST to the fixed token endpoint with `code`,
 ### TASK-18 — Provider lifecycle commands: connect, reauthorize, cancel, disconnect, session generation, request gating
 
 **Wave**: 3
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-01, TASK-02, TASK-11, TASK-12
 **Spec refs**: FR-08 (resolution half), FR-10, FR-12, FR-14, FR-21, FR-22, FR-23, FR-26, NFR-02, NFR-04, EC-05, EC-06, EC-09, EC-13, EC-14, EC-15, EC-17, EC-18, EC-26
@@ -758,7 +780,8 @@ Implement `connect_sync_provider`, `reauthorize_sync_provider`, `cancel_sync_con
 ### TASK-18B — Resolve the Dropbox access token in the request gate
 
 **Wave**: 3
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: no
 **Depends on**: TASK-17, TASK-18
 **Spec refs**: FR-04, FR-06, FR-08, EC-20
@@ -792,7 +815,8 @@ TASK-18 showed that `SyncRequestState::prepare` injects the loaded Dropbox crede
 ### TASK-19 — `SyncSettings` panel, always-rendered library entry and Playwright acceptance spec
 
 **Wave**: 3
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-08, TASK-13
 **Spec refs**: FR-27, FR-28, FR-29 (UI import half), FR-31, NFR-09, NFR-10, EC-02, EC-25
@@ -826,7 +850,8 @@ Build the transient library-level panel: provider choice (Dropbox/WebDAV), Dropb
 ### TASK-20 — Tauri capability file and native configuration consistency tooling
 
 **Wave**: 3
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-05, TASK-14
 **Spec refs**: FR-33, FR-35, EC-23, S10
@@ -857,7 +882,8 @@ Add `src-tauri/capabilities/default.json` granting `core:default` scoped to the 
 ### TASK-21 — Documentation: native-owned provider session, PKCE/WebDAV setup, verification gate, validation levels
 
 **Wave**: 4
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-10, TASK-17, TASK-18, TASK-19, TASK-20
 **Spec refs**: FR-37, NFR-05, NFR-10, OQ-14, OQ-22
@@ -886,7 +912,8 @@ Describe the landed trust boundary in all four documents, in the same commit as 
 ### TASK-22 — Evidence register rows for this milestone
 
 **Wave**: 4
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-18
 **Spec refs**: FR-38, NFR-05, OQ-04, OQ-14
@@ -915,7 +942,8 @@ Record this milestone only as `landed-component` or `source-review` rows bound t
 ### TASK-23 — Flatpak README follows the amended sandbox
 
 **Wave**: 4
-**Status**: [x]
+**Status**: archived
+**Archived-date**: 2026-12-12
 **Parallel**: yes
 **Depends on**: TASK-15
 **Spec refs**: FR-33, FR-37, EC-22

@@ -169,11 +169,18 @@ gate.
 
 ## Native trust-boundary milestone rows
 
-TASK-22 records the `feature/m2-native-trust-boundary` milestone as three local,
-**unpushed** commits: `dc0dc104073ef14f7cc5813996a6cf83257b57d4` (wave 1),
+TASK-22 recorded the `feature/m2-native-trust-boundary` milestone as three
+commits: `dc0dc104073ef14f7cc5813996a6cf83257b57d4` (wave 1),
 `a65cdb292655d27f00f18d78502a51b07acba34e` (wave 2) and
-`5e41b456d1db1e680a385e6d9cb6b47f41bc2a25` (wave 3). No CI run exists for them,
-so no milestone row cites GitHub Actions.
+`5e41b456d1db1e680a385e6d9cb6b47f41bc2a25` (wave 3). The branch has since been
+pushed at `95f24e734c72b8c4fe717ef3a25321d218e1db01` with draft PR #5, and three
+runs succeeded on that tip: CI run 49024789516 (`push`), CI run 49024810163
+(`pull_request`) and Container image run 49024810165 (`pull_request`), the last
+building the image and running both of its smoke tests with GHCR login and
+publish skipped off `main`, as expected. Those runs are automation evidence for
+the branch tip, not for any single milestone commit: each milestone row stays
+bound to its own commit and cites its source artifact, never a GitHub Actions
+run.
 
 Every milestone row is `tier: "landed-component"` with
 `environment: "source-review"` and `provider: "n/a"`. The tier vocabulary is
@@ -274,7 +281,7 @@ register's silence is not read as a pass:
 | Flatpak sandbox behaviour | No `flatpak` or `flatpak-builder` is installed on this host; no bundle was built or launched. |
 | iOS and Android compilation and devices | No Xcode, iOS simulator, Android SDK/NDK, emulator or device is available here; the plist and the Android fragment were reviewed as source only. |
 | Live Dropbox and WebDAV validation | Requires owner-gated provider credentials and an owned test folder; no live provider request was made. |
-| CI for the three milestone commits | The branch `feature/m2-native-trust-boundary` is unpushed, so no GitHub Actions run exists for `dc0dc10`, `a65cdb2` or `5e41b45`. |
+| Any check beyond hosted-runner automation | The branch is pushed at `95f24e7` and its runs succeeded there — CI [49024789516](https://github.com/paolo-santucci/minima/actions/runs/49024789516) (`push`), CI [49024810163](https://github.com/paolo-santucci/minima/actions/runs/49024810163) (`pull_request`) and Container image [49024810165](https://github.com/paolo-santucci/minima/actions/runs/49024810165) (`pull_request`) — but those exercise the hosted-runner containers only: no installed runtime, sandbox, credential-store, device or live-provider check ran. |
 
 No installed smoke has passed on any lane. `MC-03` remains unsatisfied and
 `G1`–`G7` stay open with empty `closing`.

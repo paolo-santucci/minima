@@ -1,0 +1,254 @@
+{
+  "schemaVersion": 1,
+  "kind": "minima-native-lane-preflight-evidence",
+  "target": "android",
+  "commitUnderTest": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+  "capturedAt": "2026-12-12T14:38:36Z",
+  "invocation": {
+    "command": "scripts/native/android.sh preflight <ephemeral-output-dir>",
+    "environment": {
+      "MINIMA_NATIVE_COMMIT": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "MINIMA_FOLIATE_SOURCE": "unset",
+      "MINIMA_ANDROID_SERIAL": "unset (not set for this run; no device id recorded)",
+      "MINIMA_IOS_UDID": "unset (not set for this run; no simulator id recorded)",
+      "ANDROID_SDK_ROOT": "unset",
+      "ANDROID_HOME": "unset"
+    },
+    "exitCode": 2,
+    "outputDirectory": "ephemeral temporary directory outside the repository, removed after capture; replaced by <output> in provenance",
+    "notes": "Requested action was preflight. Exit 2 means blocked prerequisite, not installed smoke."
+  },
+  "adapterSourceState": {
+    "note": "The lane adapter is uncommitted worktree code from the M1 build. It is NOT part of the tested commit and was not asserted to be in 60eca. git ls-files leaves it untracked and git cat-file confirms it is absent from the tested commit tree.",
+    "files": [
+      {
+        "ref": "scripts/native/android.sh",
+        "presentInTestedCommit": false,
+        "trackedInIndex": false,
+        "worktreeSha256": "997b2aa0a269821fb14706264030fe9c1ee0a9c6a45453e78d567f3d8a4f3b28"
+      },
+      {
+        "ref": "scripts/native/lib.sh",
+        "presentInTestedCommit": false,
+        "trackedInIndex": false,
+        "worktreeSha256": "7c7df0b2c7de744a253345b5616c62d97560feca56a51b6cc36cc58c54813868"
+      }
+    ]
+  },
+  "adapterProvenance": {
+    "schemaVersion": 1,
+    "target": "android",
+    "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+    "generation": {
+      "command": "unknown: not provided by adapter",
+      "tools": {
+        "rustup": "rustup 1.29.3 (edbc831ce 2026-11-02)",
+        "tauri-cli": "tauri-cli 2.13.0"
+      },
+      "inputs": [
+        {
+          "ref": "package-lock.json",
+          "sha256": "4dd4b7b02162db87a8194c3e2ac84fb0fdbc642f20cb088c8d477166c92f4dbe"
+        },
+        {
+          "ref": "src-tauri/Cargo.lock",
+          "sha256": "70e702a68d6baa0082053560156b02e6d7bf5e034734b55777385e7c710f88d8"
+        },
+        {
+          "ref": "tests/fixtures/native-smoke/minima-smoke.epub",
+          "sha256": "36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46"
+        }
+      ]
+    },
+    "hostPrerequisites": [
+      "prepared Android host with JDK, Android SDK platform android-37, build-tools 36.0.0, NDK 29.0.13846066, emulator, adb, accepted licences, tracked lockfiles and the native smoke fixture, npm and an explicit MINIMA_FOLIATE_SOURCE archive"
+    ],
+    "runtime": {
+      "os": "Android",
+      "version": "unknown: emulator version not observed",
+      "arch": "unknown: emulator ABI not observed",
+      "deviceClass": "unknown: no verified disposable emulator observed",
+      "webview": "unknown: WebView version observed during manual smoke"
+    },
+    "tools": {
+      "rustup": "rustup 1.29.3 (edbc831ce 2026-11-02)",
+      "tauri-cli": "tauri-cli 2.13.0"
+    },
+    "runnerImage": "unknown: not provided by adapter",
+    "commands": [],
+    "lockProof": null,
+    "result": {
+      "id": "native-android-preflight",
+      "artifact": {
+        "ref": "provenance.json",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Android",
+        "version": "unknown: emulator version not observed",
+        "arch": "unknown: emulator ABI not observed",
+        "deviceClass": "unknown: no verified disposable emulator observed",
+        "webview": "unknown: WebView version observed during manual smoke"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "java",
+          "sdkmanager",
+          "emulator",
+          "adb",
+          "ANDROID_SDK_ROOT or ANDROID_HOME",
+          "Android SDK build-tools 36.0.0 aapt2",
+          "MINIMA_FOLIATE_SOURCE (absolute readable archive)",
+          "Rust target x86_64-linux-android"
+        ],
+        "prerequisite": "prepared Android host with JDK, Android SDK platform android-37, build-tools 36.0.0, NDK 29.0.13846066, emulator, adb, accepted licences, tracked lockfiles and the native smoke fixture, npm and an explicit MINIMA_FOLIATE_SOURCE archive",
+        "affectedIds": [
+          "AND",
+          "PLAT",
+          "NFR",
+          "G1"
+        ]
+      },
+      "native": {
+        "target": "android",
+        "appId": "com.paolosantucci.minima",
+        "package": null,
+        "fixtureSha256": "36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46",
+        "steps": {
+          "build": "not-run",
+          "install": "not-run",
+          "launch": "not-run",
+          "import": "not-run",
+          "open": "not-run",
+          "navigate": "not-run",
+          "reopen": "not-run",
+          "sqlite": "not-run"
+        }
+      }
+    }
+  },
+  "independentObservations": {
+    "note": "Recorded separately by the operator on the same host. These probes are NOT adapter output and do not alter the adapter provenance above. The flatpak adapter stops at the missing tracked manifest at the tested commit before probing Flatpak tooling, so the actual Flatpak tool absence below is observed independently.",
+    "host": {
+      "kernel": "7.3.8-300.fc45.x86_64",
+      "sysname": "Linux",
+      "arch": "x86_64",
+      "osName": "Ubuntu",
+      "osVersion": "24.04",
+      "osPretty": "Ubuntu 24.04.5 LTS"
+    },
+    "toolAbsence": [
+      {
+        "tool": "java",
+        "probe": "command -v java",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "sdkmanager",
+        "probe": "command -v sdkmanager",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "adb",
+        "probe": "command -v adb",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "emulator",
+        "probe": "command -v emulator",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcodebuild",
+        "probe": "command -v xcodebuild",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcrun",
+        "probe": "command -v xcrun",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcodegen",
+        "probe": "command -v xcodegen",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "pod",
+        "probe": "command -v pod",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "flatpak",
+        "probe": "command -v flatpak",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "flatpak-builder",
+        "probe": "command -v flatpak-builder",
+        "exitCode": 1,
+        "present": false
+      }
+    ],
+    "toolPresence": [
+      {
+        "command": "node --version",
+        "exitCode": 0,
+        "output": "v22.24.0"
+      },
+      {
+        "command": "npm --version",
+        "exitCode": 0,
+        "output": "10.9.9"
+      },
+      {
+        "command": "git --version",
+        "exitCode": 0,
+        "output": "git version 2.43.0"
+      },
+      {
+        "command": "rustup --version",
+        "exitCode": 0,
+        "output": "rustup 1.29.3 (edbc831ce 2026-11-02)"
+      },
+      {
+        "command": "node_modules/.bin/tauri --version",
+        "exitCode": 0,
+        "output": "tauri-cli 2.13.0"
+      }
+    ]
+  },
+  "promotion": {
+    "disposition": "blocked",
+    "passClaimed": false,
+    "lockProof": null,
+    "nativeStepsPassed": 0,
+    "nativeStepsObserved": {
+      "build": "not-run",
+      "install": "not-run",
+      "launch": "not-run",
+      "import": "not-run",
+      "open": "not-run",
+      "navigate": "not-run",
+      "reopen": "not-run",
+      "sqlite": "not-run"
+    },
+    "mc03": "open (MC-03 needs all three installed smoke results; none exist)",
+    "gates": "G1-G7 stay open; no closing evidence added"
+  }
+}

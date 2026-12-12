@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 1,
+  "kind": "minima-native-lane-preflight-evidence",
+  "target": "ios",
+  "commitUnderTest": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+  "capturedAt": "2026-12-12T14:38:36Z",
+  "invocation": {
+    "command": "scripts/native/ios.sh preflight <ephemeral-output-dir>",
+    "environment": {
+      "MINIMA_NATIVE_COMMIT": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "MINIMA_FOLIATE_SOURCE": "unset",
+      "MINIMA_ANDROID_SERIAL": "unset (not set for this run; no device id recorded)",
+      "MINIMA_IOS_UDID": "unset (not set for this run; no simulator id recorded)",
+      "ANDROID_SDK_ROOT": "unset",
+      "ANDROID_HOME": "unset"
+    },
+    "exitCode": 2,
+    "outputDirectory": "ephemeral temporary directory outside the repository, removed after capture; replaced by <output> in provenance",
+    "notes": "Requested action was preflight. Exit 2 means blocked prerequisite, not installed smoke."
+  },
+  "adapterSourceState": {
+    "note": "The lane adapter is uncommitted worktree code from the M1 build. It is NOT part of the tested commit and was not asserted to be in 60eca. git ls-files leaves it untracked and git cat-file confirms it is absent from the tested commit tree.",
+    "files": [
+      {
+        "ref": "scripts/native/ios.sh",
+        "presentInTestedCommit": false,
+        "trackedInIndex": false,
+        "worktreeSha256": "4907404569dba5c316576b99396a8952c59b031e7677698374978230eaf63028"
+      },
+      {
+        "ref": "scripts/native/lib.sh",
+        "presentInTestedCommit": false,
+        "trackedInIndex": false,
+        "worktreeSha256": "7c7df0b2c7de744a253345b5616c62d97560feca56a51b6cc36cc58c54813868"
+      }
+    ]
+  },
+  "adapterProvenance": {
+    "schemaVersion": 1,
+    "target": "ios",
+    "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+    "generation": {
+      "command": "unknown: not provided by adapter",
+      "tools": {
+        "rustup": "rustup 1.29.3 (edbc831ce 2026-11-02)",
+        "tauri-cli": "tauri-cli 2.13.0"
+      },
+      "inputs": [
+        {
+          "ref": "package-lock.json",
+          "sha256": null
+        },
+        {
+          "ref": "src-tauri/Cargo.lock",
+          "sha256": null
+        },
+        {
+          "ref": "MINIMA_FOLIATE_SOURCE",
+          "sha256": null
+        }
+      ]
+    },
+    "hostPrerequisites": [
+      "macOS Apple Silicon host with Xcode and its licence accepted, XcodeGen, CocoaPods, an iOS simulator runtime, the aarch64-apple-ios-sim Rust target, the local locked Tauri CLI, both tracked lockfiles, an explicit Foliate archive and a booted simulator UDID"
+    ],
+    "runtime": {
+      "os": "Linux",
+      "version": "7.3.8-300.fc45.x86_64",
+      "arch": "x86_64",
+      "deviceClass": "unknown: no booted simulator UDID observed",
+      "webview": "unknown: the simulator WebView version is observed during the manual smoke"
+    },
+    "tools": {
+      "rustup": "rustup 1.29.3 (edbc831ce 2026-11-02)",
+      "tauri-cli": "tauri-cli 2.13.0"
+    },
+    "runnerImage": "unknown: Linux host (requires macOS with Xcode)",
+    "commands": [
+      "rustup --version",
+      "rustup target list --installed",
+      "node_modules/.bin/tauri --version"
+    ],
+    "lockProof": null,
+    "result": {
+      "id": "native-ios-preflight",
+      "artifact": {
+        "ref": "provenance.json",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "7.3.8-300.fc45.x86_64",
+        "arch": "x86_64",
+        "deviceClass": "unknown: no booted simulator UDID observed",
+        "webview": "unknown: the simulator WebView version is observed during the manual smoke"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "macOS (Darwin) host",
+          "Apple Silicon (arm64) host",
+          "xcodebuild",
+          "Xcode licence acceptance and first launch",
+          "xcodegen",
+          "pod",
+          "xcrun",
+          "iOS simulator runtime",
+          "Rust target aarch64-apple-ios-sim",
+          "booted simulator UDID (MINIMA_IOS_UDID)",
+          "explicit Foliate archive (MINIMA_FOLIATE_SOURCE)"
+        ],
+        "prerequisite": "macOS Apple Silicon host with Xcode and its licence accepted, XcodeGen, CocoaPods, an iOS simulator runtime, the aarch64-apple-ios-sim Rust target, the local locked Tauri CLI, both tracked lockfiles, an explicit Foliate archive and a booted simulator UDID",
+        "affectedIds": [
+          "IOS",
+          "PLAT",
+          "AC-01",
+          "G1"
+        ]
+      },
+      "native": {
+        "target": "ios",
+        "appId": "com.paolosantucci.minima",
+        "package": null,
+        "fixtureSha256": "36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46",
+        "steps": {
+          "build": "not-run",
+          "install": "not-run",
+          "launch": "not-run",
+          "import": "not-run",
+          "open": "not-run",
+          "navigate": "not-run",
+          "reopen": "not-run",
+          "sqlite": "not-run"
+        }
+      }
+    }
+  },
+  "independentObservations": {
+    "note": "Recorded separately by the operator on the same host. These probes are NOT adapter output and do not alter the adapter provenance above. The flatpak adapter stops at the missing tracked manifest at the tested commit before probing Flatpak tooling, so the actual Flatpak tool absence below is observed independently.",
+    "host": {
+      "kernel": "7.3.8-300.fc45.x86_64",
+      "sysname": "Linux",
+      "arch": "x86_64",
+      "osName": "Ubuntu",
+      "osVersion": "24.04",
+      "osPretty": "Ubuntu 24.04.5 LTS"
+    },
+    "toolAbsence": [
+      {
+        "tool": "java",
+        "probe": "command -v java",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "sdkmanager",
+        "probe": "command -v sdkmanager",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "adb",
+        "probe": "command -v adb",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "emulator",
+        "probe": "command -v emulator",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcodebuild",
+        "probe": "command -v xcodebuild",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcrun",
+        "probe": "command -v xcrun",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcodegen",
+        "probe": "command -v xcodegen",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "pod",
+        "probe": "command -v pod",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "flatpak",
+        "probe": "command -v flatpak",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "flatpak-builder",
+        "probe": "command -v flatpak-builder",
+        "exitCode": 1,
+        "present": false
+      }
+    ],
+    "toolPresence": [
+      {
+        "command": "node --version",
+        "exitCode": 0,
+        "output": "v22.24.0"
+      },
+      {
+        "command": "npm --version",
+        "exitCode": 0,
+        "output": "10.9.9"
+      },
+      {
+        "command": "git --version",
+        "exitCode": 0,
+        "output": "git version 2.43.0"
+      },
+      {
+        "command": "rustup --version",
+        "exitCode": 0,
+        "output": "rustup 1.29.3 (edbc831ce 2026-11-02)"
+      },
+      {
+        "command": "node_modules/.bin/tauri --version",
+        "exitCode": 0,
+        "output": "tauri-cli 2.13.0"
+      }
+    ]
+  },
+  "promotion": {
+    "disposition": "blocked",
+    "passClaimed": false,
+    "lockProof": null,
+    "nativeStepsPassed": 0,
+    "nativeStepsObserved": {
+      "build": "not-run",
+      "install": "not-run",
+      "launch": "not-run",
+      "import": "not-run",
+      "open": "not-run",
+      "navigate": "not-run",
+      "reopen": "not-run",
+      "sqlite": "not-run"
+    },
+    "mc03": "open (MC-03 needs all three installed smoke results; none exist)",
+    "gates": "G1-G7 stay open; no closing evidence added"
+  }
+}

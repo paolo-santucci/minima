@@ -8,6 +8,14 @@
 - MPL-2.0; Tauri 2, Svelte 5, TypeScript, Rust, foliate-js (pinned), SQLite target.
 - TDD, Clean Code, SOLID, SLAP. Keep pure domain logic independent of UI and persistence; add tests for changes. Never mark unexecuted tests as passed.
 
+## Status (2026-12-12) — M1 foundation
+
+The [evidence register](docs/evidence/register.json) traces the assessed revision, browser and Linux Rust CI, reached workflows, and open acceptance obligations. Locked npm/Cargo setup and explicit verified Foliate preparation now cover CI, the development container and the local package commands. Android, iOS and Flatpak lane inputs are available; the mobile scaffolds and the three installed-runtime smoke results remain open. See the [M1 handoff](docs/evidence/reports/m1-handoff.md).
+
+Local checks passed: 174 tooling tests, 152 frontend unit tests, 12 browser E2E tests, 22 Rust library tests and an unbundled locked Linux build. The image and installed target claims require their own execution evidence. Existing Rust formatting differences remain.
+
+Rubric v1: only phase 5's reproducible lockfiles/builds criterion advances from 0 to 0.5 while external verification remains open. Phase 5 rises from 20% to 30%, weighted MVP from 51.5% to 53.5%, and overall including DRM from 43.775% to 45.475%. The other criteria and weights are unchanged.
+
 ## Status (2026-12-08)
 
 PoC baseline `c835026` passed [CI](https://github.com/paolo-santucci/minima/actions/runs/48100994685) (audit, frontend checks/build, Chromium + WebKit E2E, Linux native job). No mobile device or live provider validation. Publication isolation is defense in depth, not a security audit. Use trusted books.

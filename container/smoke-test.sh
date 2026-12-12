@@ -15,7 +15,7 @@
 #               network.
 #   --project   also the checkout: dependencies and the Foliate engine are
 #               installed, then npm run check, the unit tests, the production
-#               build and the native library tests (cargo test --lib).
+#               build and the native library tests (cargo test --lib --locked).
 #   --full      also the Playwright end-to-end tests on Chromium and WebKit,
 #               i.e. everything ci.yml runs except the dependency audit.
 #
@@ -89,19 +89,19 @@ cc_smoke_project() {
     if [[ -d node_modules/.bin ]]; then
         cc_ok "node_modules installed"
     else
-        cc_bad "node_modules" "node_modules is missing: run 'minima-bootstrap' (or npm install)"
+        cc_bad "node_modules" "node_modules is missing: run 'minima-bootstrap' after setting MINIMA_FOLIATE_SOURCE"
     fi
     if [[ -f vendor/foliate-js/.minima-revision ]]; then
         cc_ok "Foliate engine prepared (vendor/foliate-js at $(cut -c1-12 vendor/foliate-js/.minima-revision))"
     else
-        cc_bad "Foliate" "vendor/foliate-js is missing: run 'minima-bootstrap' (npm install prepares it)"
+        cc_bad "Foliate" "vendor/foliate-js is missing: run 'minima-bootstrap' with MINIMA_FOLIATE_SOURCE (scripts/prepare-foliate.mjs prepares it)"
     fi
 
     cc_section "Checks, unit tests and builds"
     cc_check "npm run check (svelte-check)" npm run check
     cc_check "npm test (vitest)" npm test
     cc_check "npm run build (vite)" npm run build
-    cc_check "cargo test --lib (src-tauri)" cargo test --manifest-path src-tauri/Cargo.toml --lib
+    cc_check "cargo test --lib --locked (src-tauri)" cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
 
     if cc_level_at_least full; then
         cc_section "End-to-end tests (Playwright)"

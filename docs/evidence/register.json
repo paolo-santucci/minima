@@ -1,0 +1,737 @@
+{
+  "schemaVersion": 1,
+  "obligations": [
+    {
+      "id": "PRD",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#2.4 (PRD-001..PRD-006)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "UX",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#4 (UX-001..UX-016)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "PLAT",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#3 (PLAT-001..PLAT-005)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "linux-library-ci-48957737097",
+        "blocked-android-installed-smoke",
+        "blocked-ios-installed-smoke",
+        "blocked-flatpak-installed-smoke"
+      ],
+      "closing": []
+    },
+    {
+      "id": "LIB",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#5 (LIB-001..LIB-007)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "READ",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#6 (READ-001..READ-007)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "TIME",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#7 (TIME-001..TIME-004)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "ANN",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#8 (ANN-001..ANN-006)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "OBS",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#9 (OBS-001..OBS-009)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "SYN",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#10 (SYN-001..SYN-028)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "DBX",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#11.2 (DBX-001..DBX-004)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "DAV",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#11.3 (DAV-001..DAV-004)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "DAT",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#12 (DAT-001..DAT-005)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "linux-library-ci-48957737097"
+      ],
+      "closing": []
+    },
+    {
+      "id": "ARC",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#13 (ARC-001..ARC-005)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "linux-library-ci-48957737097"
+      ],
+      "closing": []
+    },
+    {
+      "id": "IOS",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#14.1 (IOS-001..IOS-008)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "blocked-ios-installed-smoke"
+      ],
+      "closing": []
+    },
+    {
+      "id": "AND",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#14.2 (AND-001..AND-008)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "blocked-android-installed-smoke"
+      ],
+      "closing": []
+    },
+    {
+      "id": "SEC",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#15 (SEC-001..SEC-008)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "NFR",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#16 (NFR-001..NFR-014)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "ERR",
+      "kind": "family",
+      "source": "docs/Minima-Specification.md#17 (ERR-001..ERR-002)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "LINUX-14.3",
+      "kind": "linux",
+      "source": "docs/Minima-Specification.md#14.3 (Linux secondary platform)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "linux-library-ci-48957737097",
+        "blocked-flatpak-installed-smoke"
+      ],
+      "closing": []
+    },
+    {
+      "id": "AC-01",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-01 first offline reading)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "blocked-android-installed-smoke",
+        "blocked-ios-installed-smoke",
+        "blocked-flatpak-installed-smoke"
+      ],
+      "closing": []
+    },
+    {
+      "id": "AC-02",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-02 duplicate import)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-03",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-03 adaptive pace)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-04",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-04 reflow)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-05",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-05 mobile lifecycle)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-06",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-06 Obsidian manual content)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-07",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-07 Obsidian conflict)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-08",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-08 mobile native export)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-09",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-09 two-device independent edits)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-10",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-10 concurrent edit/delete)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-11",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-11 interrupted upload)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-12",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-12 selective download)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-13",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-13 auth lifecycle)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-14",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-14 malicious EPUB)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-15",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-15 corrupt remote)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "AC-16",
+      "kind": "acceptance",
+      "source": "docs/Minima-Specification.md#18.2 (AC-16 migration and contention)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "G1",
+      "kind": "gate",
+      "source": "docs/Minima-Specification.md#19.2 (G1 build and installation)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "blocked-android-installed-smoke",
+        "blocked-ios-installed-smoke",
+        "blocked-flatpak-installed-smoke"
+      ],
+      "closing": []
+    },
+    {
+      "id": "G2",
+      "kind": "gate",
+      "source": "docs/Minima-Specification.md#19.2 (G2 reading and local data)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [
+        "blocked-android-installed-smoke",
+        "blocked-ios-installed-smoke",
+        "blocked-flatpak-installed-smoke"
+      ],
+      "closing": []
+    },
+    {
+      "id": "G3",
+      "kind": "gate",
+      "source": "docs/Minima-Specification.md#19.2 (G3 highlights and Obsidian)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "G4",
+      "kind": "gate",
+      "source": "docs/Minima-Specification.md#19.2 (G4 synchronization)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "G5",
+      "kind": "gate",
+      "source": "docs/Minima-Specification.md#19.2 (G5 security and privacy)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "G6",
+      "kind": "gate",
+      "source": "docs/Minima-Specification.md#19.2 (G6 reliability and accessibility)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "G7",
+      "kind": "gate",
+      "source": "docs/Minima-Specification.md#19.2 (G7 distribution)",
+      "scope": "in-scope",
+      "state": "open",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "DRM",
+      "kind": "exclusion",
+      "source": "docs/specs/lp-20261212-implement-minima-specification-spec.md#3.2 (DRM-001..DRM-003 out of scope; fail-closed preserved)",
+      "scope": "out-of-scope",
+      "state": "excluded",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "UX-016",
+      "kind": "exclusion",
+      "source": "docs/specs/lp-20261212-implement-minima-specification-spec.md#3.2 (UX-016 persistent theme out of scope)",
+      "scope": "out-of-scope",
+      "state": "excluded",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "LIB-007",
+      "kind": "exclusion",
+      "source": "docs/specs/lp-20261212-implement-minima-specification-spec.md#3.2 (LIB-007 library search and sorting out of scope)",
+      "scope": "out-of-scope",
+      "state": "excluded",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "ANN-006",
+      "kind": "exclusion",
+      "source": "docs/specs/lp-20261212-implement-minima-specification-spec.md#3.2 (ANN-006 annotation re-anchor out of scope)",
+      "scope": "out-of-scope",
+      "state": "excluded",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "OBS-009",
+      "kind": "exclusion",
+      "source": "docs/specs/lp-20261212-implement-minima-specification-spec.md#3.2 (OBS-009 remembered note destination out of scope)",
+      "scope": "out-of-scope",
+      "state": "excluded",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "DAT-005",
+      "kind": "exclusion",
+      "source": "docs/specs/lp-20261212-implement-minima-specification-spec.md#3.2 (DAT-005 backup tooling out of scope)",
+      "scope": "out-of-scope",
+      "state": "excluded",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "TIME-004",
+      "kind": "exclusion",
+      "source": "docs/specs/lp-20261212-implement-minima-specification-spec.md#3.2 (TIME-004 configurable pace out of scope)",
+      "scope": "out-of-scope",
+      "state": "excluded",
+      "supporting": [],
+      "closing": []
+    },
+    {
+      "id": "SYN-028",
+      "kind": "exclusion",
+      "source": "docs/specs/lp-20261212-implement-minima-specification-spec.md#3.2 (SYN-028 automatic scheduling out of scope)",
+      "scope": "out-of-scope",
+      "state": "excluded",
+      "supporting": [],
+      "closing": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "baseline-ci-48957737097",
+      "artifact": {
+        "ref": "https://github.com/paolo-santucci/minima/actions/runs/48957737097",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "browser-simulation",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04 (GitHub Actions runs-on ubuntu-24.04)",
+        "arch": "unknown: GitHub-hosted runner architecture not recorded in the run",
+        "deviceClass": "browser",
+        "webview": "Chromium and WebKit via Playwright (exact versions not recorded)"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "linux-library-ci-48957737097",
+      "artifact": {
+        "ref": "https://github.com/paolo-santucci/minima/actions/runs/48957737097",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "linux-library",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04 (GitHub Actions runs-on ubuntu-24.04)",
+        "arch": "unknown: GitHub-hosted runner architecture not recorded in the run",
+        "deviceClass": "ci-runner",
+        "webview": "unknown: Rust library tests ran headless without launching a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "source-reached-catalog-conflict-wiring",
+      "artifact": {
+        "ref": "docs/specs/sp-20261212-locked-baseline-native-bring-up-assessment/evidence-review.md",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "product-wiring",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src/App.svelte -> src/lib/storage.ts -> src/lib/sync/local-book-conflict.ts; src/App.svelte -> src/lib/storage.ts -> src/lib/sync/remote-book-conflict.ts",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "local-native-startup-xvfb",
+      "artifact": {
+        "ref": "docs/specs/sp-20261212-locked-baseline-native-bring-up-assessment/native-review.md",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "local-native-startup",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container (Xvfb/D-Bus, unbundled build)",
+        "webview": "unknown: WebKitGTK version not recorded during the bounded launch"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "blocked-android-installed-smoke",
+      "artifact": {
+        "ref": "docs/evidence/native/android-preflight.json",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "installed-native-smoke",
+      "runtime": {
+        "os": "unknown: no Android runtime on this Ubuntu 24.04.5 container",
+        "version": "unknown: no Android SDK or emulator installed",
+        "arch": "unknown: no Android device provisioned",
+        "deviceClass": "unknown: no emulator or device provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "java",
+          "sdkmanager",
+          "adb",
+          "emulator",
+          "ANDROID_SDK_ROOT or ANDROID_HOME",
+          "Android SDK build-tools 36.0.0 aapt2",
+          "MINIMA_FOLIATE_SOURCE (absolute readable archive)",
+          "Rust target x86_64-linux-android"
+        ],
+        "prerequisite": "prepared Android host with JDK, Android SDK platform android-37, build-tools 36.0.0, NDK 29.0.13846066, emulator, adb, accepted licences, tracked lockfiles and the native smoke fixture, npm and an explicit MINIMA_FOLIATE_SOURCE archive",
+        "affectedIds": [
+          "AND",
+          "AC-01",
+          "G1",
+          "G2"
+        ]
+      },
+      "native": {
+        "target": "android",
+        "appId": "com.paolosantucci.minima",
+        "package": null,
+        "fixtureSha256": "36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46",
+        "steps": {
+          "build": "not-run",
+          "install": "not-run",
+          "launch": "not-run",
+          "import": "not-run",
+          "open": "not-run",
+          "navigate": "not-run",
+          "reopen": "not-run",
+          "sqlite": "not-run"
+        }
+      }
+    },
+    {
+      "id": "blocked-ios-installed-smoke",
+      "artifact": {
+        "ref": "docs/evidence/native/ios-preflight.json",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "installed-native-smoke",
+      "runtime": {
+        "os": "unknown: Linux host cannot run an iOS simulator",
+        "version": "unknown: no Xcode or simulator runtime installed",
+        "arch": "unknown: no simulator device provisioned",
+        "deviceClass": "unknown: no simulator provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "macOS (Darwin) host",
+          "Apple Silicon (arm64) host",
+          "xcodebuild",
+          "Xcode licence acceptance and first launch",
+          "xcodegen",
+          "pod",
+          "xcrun",
+          "iOS simulator runtime",
+          "Rust target aarch64-apple-ios-sim",
+          "booted simulator UDID (MINIMA_IOS_UDID)",
+          "explicit Foliate archive (MINIMA_FOLIATE_SOURCE)"
+        ],
+        "prerequisite": "macOS Apple Silicon host with Xcode and its licence accepted, XcodeGen, CocoaPods, an iOS simulator runtime, the aarch64-apple-ios-sim Rust target, the local locked Tauri CLI, both tracked lockfiles, an explicit Foliate archive and a booted simulator UDID",
+        "affectedIds": [
+          "IOS",
+          "AC-01",
+          "G1",
+          "G2"
+        ]
+      },
+      "native": {
+        "target": "ios",
+        "appId": "com.paolosantucci.minima",
+        "package": null,
+        "fixtureSha256": "36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46",
+        "steps": {
+          "build": "not-run",
+          "install": "not-run",
+          "launch": "not-run",
+          "import": "not-run",
+          "open": "not-run",
+          "navigate": "not-run",
+          "reopen": "not-run",
+          "sqlite": "not-run"
+        }
+      }
+    },
+    {
+      "id": "blocked-flatpak-installed-smoke",
+      "artifact": {
+        "ref": "docs/evidence/native/flatpak-preflight.json",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "installed-native-smoke",
+      "runtime": {
+        "os": "unknown: no Flatpak runtime on this host",
+        "version": "unknown: no Flatpak or Flatpak Builder installed",
+        "arch": "unknown: no sandboxed runtime provisioned",
+        "deviceClass": "unknown: no Flatpak installation provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "flatpak",
+          "flatpak-builder",
+          "tracked Flatpak manifest at MINIMA_NATIVE_COMMIT (packaging/flatpak/com.paolosantucci.minima.yml)"
+        ],
+        "prerequisite": "Fedora x86_64 host with Flatpak, GNOME Platform/SDK 51, the required extensions and a disposable app profile; the tested commit must also contain the tracked Flatpak manifest, which the assessed HEAD predates",
+        "affectedIds": [
+          "LINUX-14.3",
+          "PLAT",
+          "AC-01",
+          "G1",
+          "G2"
+        ]
+      },
+      "native": {
+        "target": "flatpak",
+        "appId": "com.paolosantucci.minima",
+        "package": null,
+        "fixtureSha256": "36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46",
+        "steps": {
+          "build": "not-run",
+          "install": "not-run",
+          "launch": "not-run",
+          "import": "not-run",
+          "open": "not-run",
+          "navigate": "not-run",
+          "reopen": "not-run",
+          "sqlite": "not-run"
+        }
+      }
+    }
+  ]
+}

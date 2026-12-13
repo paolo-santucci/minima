@@ -1,12 +1,18 @@
 # Build context for container/Containerfile is the repository root, but the
-# image only needs the dependency manifests, the container scripts and the
-# common parts from the container/common submodule. Sources, node_modules,
-# vendor/, build output and .git stay out.
+# image only needs the dependency manifests and locks, the container scripts
+# and the common parts from the container/common submodule. Sources,
+# node_modules, vendor/, build output and .git stay out.
+#
+# Both lockfiles are tracked and must reach the builder: the npm and crate
+# seeds resolve from them (npm ci, cargo fetch --locked), never from the
+# manifest ranges alone.
 **
 !package.json
+!package-lock.json
 !src-tauri/
 src-tauri/**
 !src-tauri/Cargo.toml
+!src-tauri/Cargo.lock
 !container/
 container/**
 !container/Containerfile

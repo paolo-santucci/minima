@@ -1,0 +1,357 @@
+name: Native smoke
+
+# Purpose
+# -------
+# One manually dispatched workflow for the three installed native lanes in
+# docs/native-smoke.md: Android emulator, iOS simulator and Fedora x86_64
+# Flatpak. A single job selects the owner-prepared, dedicated self-hosted
+# runner labels for the dispatched target, calls the thin adapter in
+# scripts/native/<target>.sh once per action into a unique per-run output root,
+# and uploads only the allowlisted provenance and sanitized lane logs - even
+# when the lane fails or is blocked. ci.yml and container.yml are untouched:
+# they keep verifying the code and the image on hosted runners.
+#
+# Trust boundary
+# --------------
+# 1. Only `workflow_dispatch` is accepted. The job runs only when the dispatch
+#    came from the default branch and `inputs.commit` is exactly `github.sha`,
+#    the trusted default-branch tip. Any other ref or commit fails closed
+#    before a self-hosted runner is queued; no ancestry walk or arbitrary
+#    selected ancestor is executed.
+# 2. The checkout follows the dispatch ref with `persist-credentials: false` and
+#    depth 1, and a separate step proves HEAD is that same commit before any
+#    lane work. The token is read-only and no repository secret is referenced:
+#    the device serial, simulator UDID and profile/archive paths are
+#    non-sensitive inputs of an owner-prepared host.
+# 3. Every action gets its own fresh directory under one per-run output root
+#    (`native-smoke-<run>-<attempt>`). Only the per-action `provenance.json` and
+#    the adapter's sanitized `<target>-<action>.log` are uploaded: never the
+#    Flatpak staging tree, staged sources, dependency caches, a user profile or
+#    any other raw temporary file.
+#
+# Truthfulness
+# ------------
+# The adapter exit status is the job status (0 action succeeded, 1 execution
+# failure, 2 blocked prerequisite), so a skipped, queued or blocked host can
+# never produce a pass. Action success is not smoke: the operator-only
+# import/open/navigate/reopen/sqlite steps stay `not-run` until an operator
+# executes docs/native-smoke.md against the installed application. This
+# workflow never writes an operator observation, never edits the evidence
+# register and never removes an installed package or a user profile, so the
+# installed state stays available for the operator's manual smoke.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Installed lane to run'
+        required: true
+        type: choice
+        options:
+          - android
+          - ios
+          - flatpak
+      commit:
+        description: 'Exact full 40-hex SHA of the dispatched default-branch tip (github.sha)'
+        required: true
+        type: string
+      mode:
+        description: 'inspect runs the lane preflight only; automate also generates, builds, installs and launches'
+        required: true
+        type: choice
+        default: inspect
+        options:
+          - inspect
+          - automate
+      foliate_archive:
+        description: 'Absolute path on the runner to the pinned Foliate tar.gz (empty until an action needs it)'
+        required: false
+        type: string
+        default: ''
+      android_serial:
+        description: 'Android only: disposable emulator serial (emulator-N); required by automate'
+        required: false
+        type: string
+        default: ''
+      ios_udid:
+        description: 'iOS only: booted disposable simulator UDID; required by automate'
+        required: false
+        type: string
+        default: ''
+      flatpak_profile:
+        description: 'Flatpak only: prepared disposable user environment with the named runtime; required by automate'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  native:
+    name: Native lane
+    # Fail closed before queueing: the default branch only, the exact dispatched
+    # tip, and one of the three targets. A mismatch is skipped, never run.
+    if: github.ref == 'refs/heads/main' && inputs.commit == github.sha && contains(fromJSON('["android","ios","flatpak"]'), inputs.target)
+    # One pinned target map: each target keeps its explicit, owner-prepared
+    # self-hosted label list, and an unmapped target yields no runner at all.
+    runs-on: ${{ fromJSON('{"android":["self-hosted","linux","x64","minima-native-android"],"ios":["self-hosted","macOS","arm64","minima-native-ios"],"flatpak":["self-hosted","linux","x64","minima-native-flatpak"]}')[inputs.target] }}
+    timeout-minutes: 120
+    concurrency:
+      group: native-smoke-${{ inputs.target }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Validate dispatch inputs
+        env:
+          TARGET: ${{ inputs.target }}
+          COMMIT: ${{ inputs.commit }}
+          MODE: ${{ inputs.mode }}
+          FOLIATE_ARCHIVE: ${{ inputs.foliate_archive }}
+          DEVICE_SERIAL: ${{ inputs.android_serial }}
+          DEVICE_UDID: ${{ inputs.ios_udid }}
+          FLATPAK_PROFILE: ${{ inputs.flatpak_profile }}
+        run: |
+          set -eu
+          fail() {
+            printf 'native-smoke: %s\n' "$1" >&2
+            exit 1
+          }
+          case "$TARGET" in
+            android | ios | flatpak) ;;
+            *) fail 'the target is not one of android, ios, flatpak' ;;
+          esac
+          case "$MODE" in
+            inspect | automate) ;;
+            *) fail 'the mode is not inspect or automate' ;;
+          esac
+          if [[ ! $COMMIT =~ ^[0-9a-f]{40}$ ]]; then
+            fail 'the commit input must be the full 40-hex tested SHA'
+          fi
+          if [ "$COMMIT" != "$GITHUB_SHA" ]; then
+            fail 'the commit input must equal the dispatched default-branch tip (github.sha)'
+          fi
+          if [ -n "$FOLIATE_ARCHIVE" ]; then
+            case "$FOLIATE_ARCHIVE" in
+              /*) ;;
+              *) fail 'the Foliate archive input must be an absolute path' ;;
+            esac
+            if [ ! -r "$FOLIATE_ARCHIVE" ]; then
+              fail 'the Foliate archive input is not readable on this runner'
+            fi
+          fi
+          if [ -n "$DEVICE_SERIAL" ] && [[ ! $DEVICE_SERIAL =~ ^emulator-[0-9]+$ ]]; then
+            fail 'the Android serial input must be a disposable emulator-N serial'
+          fi
+          if [ -n "$DEVICE_UDID" ] && [[ ! $DEVICE_UDID =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
+            fail 'the iOS UDID input is not a simulator UDID'
+          fi
+          if [ -n "$FLATPAK_PROFILE" ]; then
+            case "$FLATPAK_PROFILE" in
+              /*) ;;
+              *) fail 'the Flatpak profile input must be an absolute path' ;;
+            esac
+            if [ -L "$FLATPAK_PROFILE" ] || [ ! -d "$FLATPAK_PROFILE" ]; then
+              fail 'the Flatpak profile input must be an existing, non-symlinked directory'
+            fi
+          fi
+          if [ "$TARGET" = 'flatpak' ] && [ "$MODE" = 'automate' ] && [ -z "$FLATPAK_PROFILE" ]; then
+            fail 'Flatpak automate install/launch require an explicit provisioned disposable profile'
+          fi
+          if [ "$TARGET" = 'android' ] && [ "$MODE" = 'automate' ] && [ -z "$DEVICE_SERIAL" ]; then
+            fail 'Android automate install/launch require the disposable emulator serial'
+          fi
+          if [ "$TARGET" = 'ios' ] && [ "$MODE" = 'automate' ] && [ -z "$DEVICE_UDID" ]; then
+            fail 'iOS automate install/launch require the booted simulator UDID'
+          fi
+
+      - name: Prepare the run output root
+        env:
+          OUT_ROOT: ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -eu
+          case "$OUT_ROOT" in
+            */native-smoke-[0-9]*-[0-9]*) ;;
+            *)
+              printf 'native-smoke: unexpected output root shape\n' >&2
+              exit 1
+              ;;
+          esac
+          if [ -e "$OUT_ROOT" ]; then
+            printf 'native-smoke: the run output root already exists; refusing to reuse it\n' >&2
+            exit 1
+          fi
+          mkdir -p "$OUT_ROOT"
+
+      - name: Checkout the dispatched commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+
+      - name: Verify the checkout is the dispatched commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -eu
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$GITHUB_SHA" ] || [ "$head" != "$COMMIT" ]; then
+            printf 'native-smoke: the checkout is not the dispatched commit\n' >&2
+            exit 1
+          fi
+          {
+            printf 'dispatch ref: %s\n' "$GITHUB_REF"
+            printf 'dispatched commit: %s\n' "$GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the native lane
+        env:
+          TARGET: ${{ inputs.target }}
+          MODE: ${{ inputs.mode }}
+          COMMIT: ${{ inputs.commit }}
+          FOLIATE_ARCHIVE: ${{ inputs.foliate_archive }}
+          DEVICE_SERIAL: ${{ inputs.android_serial }}
+          DEVICE_UDID: ${{ inputs.ios_udid }}
+          FLATPAK_PROFILE: ${{ inputs.flatpak_profile }}
+          OUT_ROOT: ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -u
+          script=''
+          case "$TARGET" in
+            android) script='scripts/native/android.sh' ;;
+            ios) script='scripts/native/ios.sh' ;;
+            flatpak) script='scripts/native/flatpak.sh' ;;
+            *)
+              printf 'native-smoke: no lane adapter for %s\n' "$TARGET" >&2
+              exit 1
+              ;;
+          esac
+          if [ ! -f "$script" ]; then
+            printf 'native-smoke: the lane adapter is missing from the checkout\n' >&2
+            exit 1
+          fi
+          export MINIMA_NATIVE_COMMIT="$COMMIT"
+          if [ -n "$FOLIATE_ARCHIVE" ]; then
+            export MINIMA_FOLIATE_SOURCE="$FOLIATE_ARCHIVE"
+          fi
+          if [ "$TARGET" = 'android' ] && [ -n "$DEVICE_SERIAL" ]; then
+            export MINIMA_ANDROID_SERIAL="$DEVICE_SERIAL"
+          fi
+          if [ "$TARGET" = 'ios' ] && [ -n "$DEVICE_UDID" ]; then
+            export MINIMA_IOS_UDID="$DEVICE_UDID"
+          fi
+          # The Flatpak adapter stages the bundle and its build inputs inside
+          # the per-action output directory; the upload allowlist below keeps
+          # every one of those files out of the artifact. The profile is only
+          # ever the operator's provisioned directory: it is not created here
+          # and is left installed for the manual smoke.
+          if [ "$TARGET" = 'flatpak' ]; then
+            export MINIMA_FLATPAK_REPO="$GITHUB_WORKSPACE"
+            export MINIMA_FLATPAK_BUNDLE="$OUT_ROOT/build/com.paolosantucci.minima.flatpak"
+            export MINIMA_NPM_CACHE="$HOME/.npm"
+            export MINIMA_CARGO_CACHE="${CARGO_HOME:-$HOME/.cargo}"
+            if [ -n "$FLATPAK_PROFILE" ]; then
+              export MINIMA_FLATPAK_PROFILE="$FLATPAK_PROFILE"
+            fi
+          fi
+          run_lane() {
+            action=$1
+            out="$OUT_ROOT/$action"
+            if [ -e "$out" ]; then
+              printf 'native-smoke: refusing to reuse the %s output directory\n' "$action" >&2
+              exit 2
+            fi
+            mkdir -p "$out"
+            printf 'native-smoke: %s %s\n' "$TARGET" "$action" >&2
+            "$script" "$action" "$out"
+          }
+          status=0
+          if [ "$MODE" = 'automate' ]; then
+            for stage in preflight generate build install launch; do
+              run_lane "$stage" || {
+                status=$?
+                break
+              }
+            done
+          else
+            run_lane preflight || status=$?
+          fi
+          if [ "$status" -ne 0 ]; then
+            printf 'native-smoke: the lane stopped with status %s; the uploaded provenance records the reason\n' "$status" >&2
+          fi
+          exit "$status"
+
+      - name: Summarize provenance
+        if: always()
+        env:
+          OUT_ROOT: ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -u
+          node --input-type=commonjs - <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const root = process.env.OUT_ROOT || '';
+          const actions = ['preflight', 'generate', 'build', 'install', 'launch'];
+          const lines = ['### Native smoke provenance', ''];
+          let found = 0;
+          for (const action of actions) {
+            if (root === '') continue;
+            const file = path.join(root, action, 'provenance.json');
+            if (!fs.existsSync(file)) continue;
+            let report = null;
+            try {
+              report = JSON.parse(fs.readFileSync(file, 'utf8'));
+            } catch (error) {
+              report = null;
+            }
+            if (report === null || typeof report !== 'object') {
+              lines.push('- ' + action + ': unreadable provenance.json');
+              continue;
+            }
+            found += 1;
+            lines.push('- ' + report.target + ' ' + action + ': disposition ' + report.result.disposition);
+            if (report.result.native && report.result.native.steps) {
+              const steps = report.result.native.steps;
+              const rendered = [];
+              for (const name of Object.keys(steps)) {
+                rendered.push(name + '=' + steps[name]);
+              }
+              lines.push('  - steps: ' + rendered.join(', '));
+            }
+            if (report.result.blocker) {
+              lines.push('  - missing: ' + (report.result.blocker.missingTools.join(', ') || 'none recorded'));
+              lines.push('  - prerequisite: ' + report.result.blocker.prerequisite);
+            }
+          }
+          if (found === 0) {
+            lines.push('No allowlisted provenance.json was written; the lane did not reach a recorded result.');
+          }
+          lines.push('');
+          lines.push('Manual smoke (import, open, navigate, reopen, sqlite) is not-run here: this workflow never synthesizes an operator observation and never edits `docs/evidence/register.json`. An operator executes `docs/native-smoke.md` against the installed application.');
+          console.log(lines.join('\n'));
+          JS
+
+      - name: Upload native evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-smoke-${{ inputs.target }}
+          path: |
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/preflight/provenance.json
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/preflight/${{ inputs.target }}-preflight.log
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/generate/provenance.json
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/generate/${{ inputs.target }}-generate.log
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/build/provenance.json
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/build/${{ inputs.target }}-build.log
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/install/provenance.json
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/install/${{ inputs.target }}-install.log
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/launch/provenance.json
+            ${{ runner.temp }}/native-smoke-${{ github.run_id }}-${{ github.run_attempt }}/launch/${{ inputs.target }}-launch.log
+          if-no-files-found: warn
+          retention-days: 14

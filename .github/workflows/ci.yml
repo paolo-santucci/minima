@@ -12,12 +12,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install
+      # The postinstall preparer refuses to fetch Foliate, so every job that
+      # runs `npm ci` must hand it one archive whose revision and SHA-256 are
+      # the constants of scripts/prepare-foliate.mjs. The digest is verified
+      # here before the postinstall sees the file.
+      - name: Provision pinned Foliate source
+        run: |
+          set -euo pipefail
+          revision=78914aef4466eb960965702401634c2cb348e9b1
+          sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
+          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
+            --output "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --strict
+          echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
+      - name: Install from the committed lockfile
+        run: npm ci
       - name: Report dependency audit
         run: npm audit
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - name: Validate the evidence register
+        run: npm run check:evidence
+      - name: Run repository tooling tests
+        run: npm run test:tooling
       - run: npx playwright install --with-deps chromium webkit
       - run: npx playwright test
       - uses: actions/upload-artifact@v4
@@ -35,6 +55,21 @@ jobs:
           node-version: '22'
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev build-essential
-      - run: npm install
+      - name: Provision pinned Foliate source
+        run: |
+          set -euo pipefail
+          revision=78914aef4466eb960965702401634c2cb348e9b1
+          sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
+          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
+            --output "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --strict
+          echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
+      - name: Install from the committed lockfile
+        run: npm ci
       - run: npm run build
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - name: Fetch Cargo dependencies from the tracked lock
+        run: cargo fetch --manifest-path src-tauri/Cargo.toml --locked
+      - name: Test the Linux library against the tracked lock
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked

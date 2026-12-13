@@ -5,7 +5,18 @@ coverage/
 .env
 .env.*
 src-tauri/target/
-src-tauri/gen/
+# Keep generated schemas ignored but allow reviewed Android/iOS sources to be
+# tracked; build output and local tooling state below stay ignored.
+src-tauri/gen/*
+!src-tauri/gen/android/
+!src-tauri/gen/apple/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/local.properties
+src-tauri/gen/apple/build/
+src-tauri/gen/apple/DerivedData/
+src-tauri/gen/apple/**/xcuserdata/
 .DS_Store
 .idea/
 vendor/

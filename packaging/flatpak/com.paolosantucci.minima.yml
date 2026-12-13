@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Provisional Fedora x86_64 Flatpak target for minima (OQ-06, OQ-13).
+#
+# This manifest is not built from its tracked location: scripts/native/flatpak.sh
+# copies it byte-for-byte into a staged build root next to `app/` and `inputs/`
+# so the build is offline and reproducible. See packaging/flatpak/README.md.
+# The owner confirms the final runtime baseline before M6; TASK-19 owns the
+# real sandbox build, install and installed smoke.
+#
+# Named provisional refs: org.gnome.Platform//51, org.gnome.Sdk//51,
+# org.freedesktop.Sdk.Extension.rust-stable//26.08 and
+# org.freedesktop.Sdk.Extension.node22//26.08. No implicit branch selection.
+id: com.paolosantucci.minima
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: minima
+
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin
+  env:
+    CARGO_HOME: /run/build/minima/inputs/cargo-home
+    CARGO_NET_OFFLINE: 'true'
+    npm_config_cache: /run/build/minima/inputs/npm-cache
+    npm_config_offline: 'true'
+
+modules:
+  - name: minima
+    buildsystem: simple
+    build-commands:
+      - install -d /app/bin /app/share/applications /app/share/icons/hicolor/512x512/apps
+      - MINIMA_FOLIATE_SOURCE=/run/build/minima/inputs/foliate.tar.gz npm ci --offline --no-audit --no-fund --cache /run/build/minima/inputs/npm-cache
+      - npm run tauri -- build --no-bundle -- --locked
+      - install -Dm755 src-tauri/target/release/minima /app/bin/minima
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.paolosantucci.minima.png
+      - printf '%s\n' '[Desktop Entry]' 'Name=Minima' 'Comment=Distraction-free EPUB reader' 'Exec=minima' 'Icon=com.paolosantucci.minima' 'Terminal=false' 'Type=Application' 'Categories=Office;Viewer;' > /app/share/applications/com.paolosantucci.minima.desktop
+    sources:
+      - type: dir
+        path: app
+        skip:
+          - .git
+          - .agents-experiences
+          - .agents-telemetry
+          - .agents-toolkit
+          - .obsidian
+          - .opencode
+          - STATUS.yaml
+          - docs/.drafts
+          - docs/.obsidian
+          - docs/sessions
+          - node_modules
+          - dist
+          - src-tauri/target
+          - vendor
+          - test-results
+          - playwright-report
+          - coverage
+      - type: file
+        path: inputs/foliate.tar.gz
+        dest: inputs
+      - type: dir
+        path: inputs/npm-cache
+        dest: inputs/npm-cache
+      - type: dir
+        path: inputs/cargo-home
+        dest: inputs/cargo-home
+
+# Document-portal access is implicit: GtkFileChooserNative routes the existing
+# picker through the XDG portal without a host filesystem grant. Network,
+# session/system bus and host filesystem access are deliberately absent.
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri

@@ -1,0 +1,257 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+//
+// L0 documentation policy for TASK-15: the public setup docs must describe the
+// implemented locked baseline, not the pre-lock instructions. Static checks
+// only: no build, no container and no native lane runs. A green test proves the
+// documents agree with each other and with the evidence register; it never
+// turns an unobserved installed smoke into a pass.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const SETUP_DOCS = ['README.md', 'CONTAINER.md', 'docs/development.md'];
+const EVIDENCE_README = 'docs/evidence/README.md';
+const REGISTER = 'docs/evidence/register.json';
+const TARGETS = ['android', 'ios', 'flatpak'];
+const FOLIATE_REVISION = '78914aef4466eb960965702401634c2cb348e9b1';
+const FOLIATE_SHA256 = '4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38';
+const RELEASE_COMMAND = 'npm run tauri -- build --no-bundle -- --locked';
+
+function read(relativePath) {
+  return readFileSync(path.join(ROOT, relativePath), 'utf8');
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function readRegister() {
+  return JSON.parse(read(REGISTER));
+}
+
+/**
+ * Gitlink paths (mode 160000) recorded in the index. Their contents belong to
+ * another repository, so a link into one is only resolved when the submodule is
+ * checked out. CI's frontend job checks out this repository alone.
+ */
+function submodulePaths() {
+  const output = execFileSync('git', ['ls-files', '--stage', 'container'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  return output
+    .split('\n')
+    .filter((line) => line.startsWith('160000 '))
+    .map((line) => line.slice(line.indexOf('\t') + 1))
+    .filter(Boolean);
+}
+
+function isUninitialisedSubmoduleTarget(resolved) {
+  const relative = path.relative(ROOT, resolved);
+  return submodulePaths().some((submodule) => {
+    if (relative !== submodule && !relative.startsWith(`${submodule}${path.sep}`)) return false;
+    // `git submodule update --init` writes the submodule `.git` link; without it
+    // the directory is an empty placeholder and its files are not available.
+    return !existsSync(path.join(ROOT, submodule, '.git'));
+  });
+}
+
+test('every setup document describes the locked install and the Foliate pin', () => {
+  for (const document of SETUP_DOCS) {
+    const text = read(document);
+    assert.match(text, /\bnpm ci\b/, `${document} installs with npm ci`);
+    assert.match(text, /MINIMA_FOLIATE_SOURCE/, `${document} names the Foliate archive variable`);
+    assert.match(text, /package-lock\.json/, `${document} names the npm lockfile`);
+    assert.match(text, /src-tauri\/Cargo\.lock/, `${document} names the Cargo lockfile`);
+    assert.ok(text.includes(FOLIATE_REVISION), `${document} pins the Foliate revision`);
+    assert.ok(text.includes(FOLIATE_SHA256), `${document} pins the Foliate digest`);
+    assert.ok(text.includes(RELEASE_COMMAND), `${document} documents the locked release build`);
+  }
+});
+
+test('every setup document mentions the lane adapters and the canonical commit', () => {
+  for (const document of SETUP_DOCS) {
+    const text = read(document);
+    for (const target of TARGETS) {
+      assert.ok(
+        text.includes(`scripts/native/${target}.sh`),
+        `${document} names the ${target} lane adapter`,
+      );
+    }
+    assert.match(text, /MINIMA_NATIVE_COMMIT/, `${document} names the canonical tested commit`);
+  }
+});
+
+test('every setup document states the lane and host blockers', () => {
+  for (const document of SETUP_DOCS) {
+    const text = read(document);
+    assert.match(text, /(?:JDK|Android SDK)/, `${document} names the Android toolchain gap`);
+    assert.match(text, /\badb\b/, `${document} names adb`);
+    assert.match(text, /\bemulator\b/i, `${document} names the emulator`);
+    assert.match(text, /Xcode/, `${document} names Xcode`);
+    assert.match(text, /flatpak-builder/i, `${document} names flatpak-builder`);
+    assert.match(text, /\bDocker\b/, `${document} mentions Docker`);
+    assert.match(text, /\bPodman\b/, `${document} mentions Podman`);
+    assert.match(text, /no installed (?:native )?smoke has\s+passed/i, `${document} claims no pass`);
+  }
+});
+
+test('the obsolete unlocked setup text is gone', () => {
+  for (const document of [...SETUP_DOCS, EVIDENCE_README]) {
+    const text = read(document);
+    assert.doesNotMatch(text, /\bnpm install\b/, `${document} still tells readers to npm install`);
+    assert.doesNotMatch(
+      text,
+      /(?:does not|not)\s+commit(?:ted)?[^\n]{0,60}lock/i,
+      `${document} still says the lockfiles are not committed`,
+    );
+    assert.doesNotMatch(text, /lockfiles must be generated/i, `${document} still defers the locks`);
+    assert.doesNotMatch(text, /not committed yet/i, `${document} still defers the locks`);
+  }
+});
+
+test('the documents pass the Foliate archive safely', () => {
+  const container = read('CONTAINER.md');
+  assert.match(container, /MISSING_FOLIATE_SOURCE/, 'CONTAINER.md names the fail-closed error');
+  assert.match(container, /:ro\b/, 'CONTAINER.md mounts the archive read-only');
+  assert.match(container, /-e MINIMA_FOLIATE_SOURCE=/, 'CONTAINER.md passes the variable to the container');
+  assert.match(container, /chmod 0444/, 'CONTAINER.md makes the archive readable to uid 1000');
+  for (const document of SETUP_DOCS) {
+    const text = read(document);
+    for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+      if (/--privileged|label=disable/.test(sentence)) {
+        assert.match(
+          sentence,
+          /\b(?:do not|never|must not|must never|no)\b/i,
+          `${document} suggests a privileged or unlabelled container: ${sentence.trim()}`,
+        );
+      }
+    }
+    assert.doesNotMatch(
+      text,
+      /\bsudo\s+(?:apt|dnf|podman|docker|install|chmod)/i,
+      `${document} must not route setup through sudo`,
+    );
+  }
+});
+
+test('native automation is distinct from manual installed smoke', () => {
+  const development = read('docs/development.md');
+  assert.match(development, /self-hosted/, 'prepared runners are named');
+  assert.match(development, /Native smoke/, 'the manual workflow is named');
+  assert.match(development, /docs\/native-smoke\.md/, 'the manual protocol is linked');
+  assert.match(
+    development,
+    /(?:not|never)[^\n]{0,40}(?:installed )?smoke/i,
+    'action success is distinguished from installed smoke',
+  );
+  assert.match(development, /check-evidence\.mjs/, 'the register checker is documented');
+  assert.match(development, /docs\/evidence\/register\.json/, 'the register is linked');
+});
+
+test('the evidence README cites the raw preflight reports and separates probe sources', () => {
+  const evidence = read(EVIDENCE_README);
+  for (const target of TARGETS) {
+    const row = evidence
+      .split('\n')
+      .find((line) => line.includes('|') && line.includes(`blocked-${target}-installed-smoke`));
+    assert.ok(row, `the evidence README lists the blocked ${target} row`);
+    assert.ok(
+      row.includes(`native/${target}-preflight.json`),
+      `the blocked ${target} row cites its preflight JSON`,
+    );
+    assert.ok(!row.includes('assessment'), `the blocked ${target} row is not an assessment note`);
+  }
+  assert.match(evidence, /adapterProvenance/, 'adapter output is named');
+  assert.match(evidence, /independentObservations/, 'independent probes are named separately');
+  assert.match(evidence, /passClaimed/, 'the no-pass promotion flag is described');
+  for (const target of TARGETS) {
+    assert.ok(
+      existsSync(path.join(ROOT, 'docs/evidence/native', `${target}-preflight.json`)),
+      `the cited ${target} preflight artifact exists`,
+    );
+  }
+});
+
+test('no document claims an installed lane pass that the register denies', () => {
+  const register = readRegister();
+  const blocked = register.evidence.filter(
+    (row) => row.disposition === 'blocked' && row.environment === 'installed-native-smoke',
+  );
+  assert.equal(blocked.length, TARGETS.length, 'the register still blocks all three lanes');
+  for (const document of [...SETUP_DOCS, EVIDENCE_README]) {
+    const text = read(document);
+    for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+      const mentionsLane = /\b(?:Android|iOS|Flatpak)\b/.test(sentence);
+      const mentionsSmoke = /\bsmoke\b/i.test(sentence);
+      const mentionsPass = /\bpass(?:ed)?\b/i.test(sentence);
+      if (!(mentionsLane && mentionsSmoke && mentionsPass)) continue;
+      assert.match(
+        sentence,
+        /\b(?:no|not|never|unverified|blocked)\b/i,
+        `${document} claims a lane pass: ${sentence.trim()}`,
+      );
+    }
+    assert.doesNotMatch(text, /\bMC-03\b[^\n]{0,40}\b(?:closed|satisfied|complete)\b/i);
+  }
+});
+
+test('every relative documentation link resolves in a clean checkout', () => {
+  const documents = [...SETUP_DOCS, EVIDENCE_README];
+  const link = /\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  for (const document of documents) {
+    const text = read(document);
+    const base = path.dirname(path.join(ROOT, document));
+    for (const match of text.matchAll(link)) {
+      const target = match[1];
+      if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('#') || target === '') {
+        continue;
+      }
+      const relative = target.split('#')[0].split('?')[0];
+      if (relative === '') continue;
+      const resolved = path.resolve(base, relative);
+      if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+        // A link into an uninitialised submodule is environment-dependent, not a
+        // broken repository link; the gitlink check below still pins the revision.
+        if (isUninitialisedSubmoduleTarget(resolved)) continue;
+      }
+      assert.ok(
+        existsSync(resolved) && statSync(resolved).isFile(),
+        `${document} links to a missing file: ${target}`,
+      );
+    }
+  }
+});
+
+test('the common container submodule gitlink is unchanged', () => {
+  const run = (args) =>
+    execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+  const index = run(['ls-files', '-s', 'container/common']);
+  assert.match(index, /^160000 [0-9a-f]{40} 0\tcontainer\/common$/, 'the submodule is a gitlink');
+  const indexedCommit = index.split(/\s+/)[1];
+  const head = run(['ls-tree', 'HEAD', 'container/common']);
+  const headCommit = head.split(/\s+/)[2];
+  assert.equal(indexedCommit, headCommit, 'container/common is not modified by this task');
+});
+
+test('the documented setup commands are not contradicted by CI', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const revision = /revision=([0-9a-f]{40})/.exec(ci);
+  const sha256 = /sha256=([0-9a-f]{64})/.exec(ci);
+  assert.ok(revision, 'ci.yml provisions the pinned revision');
+  assert.ok(sha256, 'ci.yml verifies the pinned digest');
+  assert.equal(revision[1], FOLIATE_REVISION, 'ci.yml pins the documented revision');
+  assert.equal(sha256[1], FOLIATE_SHA256, 'ci.yml pins the documented digest');
+  assert.match(ci, /npm ci/, 'ci.yml installs with npm ci');
+  assert.match(ci, /cargo test --manifest-path src-tauri\/Cargo\.toml --lib --locked/);
+  for (const document of SETUP_DOCS) {
+    assert.ok(
+      new RegExp(escapeRegExp(FOLIATE_SHA256)).test(read(document)),
+      `${document} digest matches CI`,
+    );
+  }
+});

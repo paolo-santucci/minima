@@ -270,6 +270,38 @@ What each milestone row does and does not prove:
   serialization path (`cache_reuses_a_live_token_and_refreshes_once_after_expiry`,
   `access_token_cache_has_no_persistence_or_serialization_path`).
 
+## M3 foreground synchronization milestone rows
+
+TASK-17 bound M3 foreground synchronization to the verified local code commit
+`1da5badd4fbdc204245cd3dda6d73126917e7a72` (40 files). Two rows record only
+what deterministic Linux library and browser-simulation execution observed.
+Both are `provider: "n/a"` and carry a reached path; the policy test in
+`scripts/check-evidence.test.mjs` rejects any `m3-` row outside
+`landed-component`/`product-wiring`, with a non-40-hex commit, a provider or a
+release/native-smoke substitution.
+
+| Evidence ID | Commit | Tier | Environment | Disposition | Artifact |
+| --- | --- | --- | --- | --- | --- |
+| `m3-native-foreground-ticket` | `1da5bad` | `landed-component` | `linux-library` | `pass` | `src-tauri/src/sync_foreground.rs` |
+| `m3-foreground-session-wiring` | `1da5bad` | `product-wiring` | `browser-simulation` | `pass` | `docs/evidence/reports/m3-foreground-sync.md` |
+
+The `linux-library` row records the locked Rust library suite (268 tests) that
+compiled and executed the native foreground ticket. It launched no WebView, did
+not unlock a live Secret Service session and made no provider request. The
+`browser-simulation` row records the frontend units, production build and 70
+Chromium/WebKit Playwright tests that reached the App-owned session and status
+surfaces in browser preview. It did not launch the Tauri application and sent
+no synchronization command.
+
+Neither row is installed, native-smoke or release evidence. `MC-03`, `G1`–`G7`
+and every live/installed prerequisite remain open. The full command log is in
+[the M3 verification report](reports/m3-foreground-sync.md).
+
+The M2 rows above keep the taxonomy observed at their own commits, including the
+historical 25-code `SyncErrorCode` wording. At `1da5bad` the closed union is 28
+codes (`SYNC_ERROR_CODES` in `src/lib/sync/provider-session.ts`, documented in
+the error section of `docs/sync.md`); the M3 rows do not rewrite M2 history.
+
 ## Pending checks (not evidence)
 
 These checks were not run and have no row. They are recorded here so the
@@ -327,6 +359,11 @@ The milestone rows additionally reference these committed sources:
 `src-tauri/src/sync_auth.rs`, `src-tauri/src/sync_verify.rs`,
 `packaging/flatpak/com.paolosantucci.minima.yml`, `src-tauri/Info.ios.plist`,
 `src-tauri/capabilities/default.json` and `scripts/native-config.test.mjs`.
+
+The M3 rows add `src-tauri/src/sync_foreground.rs`,
+`src/lib/sync/foreground-session.ts`, `src/lib/sync/foreground-status.ts`,
+`scripts/check-evidence.test.mjs` and the textual
+`docs/evidence/reports/m3-foreground-sync.md`.
 
 The CI run reference is an immutable GitHub Actions run URL and needs no local
 file.

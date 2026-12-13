@@ -12,7 +12,14 @@ const ROOT = path.resolve(path.dirname(SCRIPT), '..');
 // The governing spec moved to the archive when the short plan closed; the
 // fixture only needs some existing repository source document.
 const SPEC_PATH = 'docs/specs/archive/sp-20261212-locked-baseline-native-bring-up-spec.md';
+const REGISTER = 'docs/evidence/register.json';
 const COMMIT = '60eca289b480d88ba0f8c3fdc6ca11f464786148';
+// M3 foreground synchronization is bound to the verified local code commit and
+// may only be recorded at the deterministic tiers the repository exercised.
+const M3_COMMIT = '1da5badd4fbdc204245cd3dda6d73126917e7a72';
+const M3_TIERS = ['landed-component', 'product-wiring'];
+const M3_ENVIRONMENTS = ['linux-library', 'browser-simulation'];
+const HEX40 = /^[0-9a-f]{40}$/;
 const SHA = '4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38';
 const RUN_URL = 'https://github.com/paolo-santucci/minima/actions/runs/48957737097';
 const APP_ID = 'com.paolosantucci.minima';
@@ -255,6 +262,44 @@ function expectInvalid(register, code, id, label) {
   assert.equal(result.json.valid, false);
   assert.ok(hasError(result.json, code, id),
     `${label}: expected ${code}${id ? ` for ${id}` : ''}, got ${JSON.stringify(result.json.errors)}`);
+}
+
+/**
+ * M3 evidence policy: milestone rows are identified by the `m3-` prefix and
+ * must stay at the deterministic tiers actually exercised, with no provider
+ * claim and no release, installed or native-smoke substitution. The
+ * schema validator accepts `verified-release` in general; this policy keeps M3
+ * from using it.
+ */
+function m3PolicyViolations(evidence) {
+  const violations = [];
+  for (const record of evidence) {
+    if (typeof record.id !== 'string' || !record.id.startsWith('m3-')) {
+      continue;
+    }
+    if (!M3_TIERS.includes(record.tier)) {
+      violations.push(`${record.id}: tier ${record.tier}`);
+    }
+    if (record.provider !== 'n/a') {
+      violations.push(`${record.id}: provider ${record.provider}`);
+    }
+    if (!HEX40.test(record.commit)) {
+      violations.push(`${record.id}: commit ${record.commit}`);
+    }
+    if (typeof record.reachedPath !== 'string' || record.reachedPath.trim() === '') {
+      violations.push(`${record.id}: reachedPath`);
+    }
+    if (record.environment === 'release') {
+      violations.push(`${record.id}: release environment`);
+    }
+    if (!M3_ENVIRONMENTS.includes(record.environment)) {
+      violations.push(`${record.id}: environment ${record.environment}`);
+    }
+    if (record.native !== null) {
+      violations.push(`${record.id}: native-smoke object`);
+    }
+  }
+  return violations;
 }
 
 test('1: a complete valid register exits 0 with fixed inventory counts', () => {
@@ -595,4 +640,46 @@ test('8: invocation, read and JSON failures exit 2 without a success claim or st
   }
 
   unlinkSync(malformedFile);
+});
+
+test('9: M3 foreground evidence uses allowed tiers, real commit and reached paths', () => {
+  const register = JSON.parse(readFileSync(path.join(ROOT, REGISTER), 'utf8'));
+  const m3 = register.evidence.filter(
+    (record) => typeof record.id === 'string' && record.id.startsWith('m3-')
+  );
+
+  assert.ok(m3.length >= 1, 'the register must record at least one M3 observation');
+  assert.deepEqual(m3PolicyViolations(m3), []);
+  for (const record of m3) {
+    assert.equal(record.commit, M3_COMMIT, `${record.id}: only the verified code commit is bound`);
+    assert.equal(record.disposition, 'pass', `${record.id}: executed verification must pass`);
+  }
+
+  const environments = new Set(m3.map((record) => record.environment));
+  assert.ok(environments.has('linux-library'), 'native library execution must be recorded');
+  assert.ok(environments.has('browser-simulation'), 'browser execution must be recorded');
+  assert.ok(
+    m3.some((record) => /sync_foreground|foreground-session|foreground-status/.test(record.reachedPath)),
+    'at least one row must name the new foreground modules'
+  );
+});
+
+test('10: a synthetic M3 verified-release record fails the M3 policy', () => {
+  const synthetic = {
+    id: 'm3-synthetic-release',
+    artifact: { ref: RUN_URL, sha256: null },
+    commit: M3_COMMIT,
+    tier: 'verified-release',
+    environment: 'release',
+    runtime: runtime(),
+    provider: 'n/a',
+    disposition: 'pass',
+    reachedPath: 'src/lib/sync/foreground-session.ts',
+    blocker: null,
+    native: null
+  };
+
+  const violations = m3PolicyViolations([synthetic]);
+  assert.ok(violations.length > 0, 'verified-release must be rejected for M3');
+  assert.ok(violations.some((violation) => /verified-release|release environment/.test(violation)));
 });

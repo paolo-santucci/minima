@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it, vi } from 'vitest';
-import { SyncEngine, MemoryJournalRepository, type JournalProvider, type RemoteSnapshot } from './engine';
+import { SyncEngine, MemoryJournalRepository, JournalContentionError, type CycleControl, type JournalProvider, type PreparationOutcome, type RemoteSnapshot } from './engine';
 import { appendChange, emptyJournal, encodeJournal, decodeJournal, type Journal } from './journal';
 const op = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const journal = (n: number) => appendChange(emptyJournal(),{kind:'book',bookId:String(n).repeat(64),value:{title:'Book '+n,author:'Author',filename:'a.epub'}},op(n),[]);
@@ -80,5 +80,152 @@ describe('publication preparation', () => {
     await new SyncEngine(local,remote,4,publications).synchronize();
     expect(publications.beforePublish).toHaveBeenCalledWith(emptyJournal(),journal(1));
     expect(write).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('preparation outcome', () => {
+  it('reports the verified scope returned by preparation', async () => {
+    const remote = new Remote();
+    const local = new MemoryJournalRepository(journal(1));
+    const publications = {beforePublish:async (): Promise<PreparationOutcome> => ({verifiedObjects:2,scope:'new-references-only'})};
+    const result = await new SyncEngine(local,remote,4,publications).synchronize();
+    expect(result.preparation).toEqual({verifiedObjects:2,scope:'new-references-only'});
+  });
+  it('carries an explicit vacuous zero-object outcome when preparation reports it', async () => {
+    const remote = new Remote();
+    const local = new MemoryJournalRepository(journal(1));
+    const publications = {beforePublish:async (): Promise<PreparationOutcome> => ({verifiedObjects:0,scope:'new-references-only'})};
+    const result = await new SyncEngine(local,remote,4,publications).synchronize();
+    expect(result.preparation).toEqual({verifiedObjects:0,scope:'new-references-only'});
+  });
+  it('omits preparation when preparation reports no explicit evidence', async () => {
+    const remote = new Remote();
+    const local = new MemoryJournalRepository(journal(1));
+    const publications = {beforePublish:async (): Promise<void> => {}};
+    const result = await new SyncEngine(local,remote,4,publications).synchronize();
+    expect(Object.hasOwn(result,'preparation')).toBe(false);
+  });
+  it('omits preparation when no preparation evidence was produced', async () => {
+    const remote = new Remote();
+    const local = new MemoryJournalRepository(journal(1));
+    const result = await new SyncEngine(local,remote).synchronize();
+    expect(Object.hasOwn(result,'preparation')).toBe(false);
+  });
+});
+
+// Throws a caller-owned sentinel once `limit` checkpoints have been reached, so a
+// test can stop the engine right before any stage and prove that the next stage
+// never starts. The sentinel is private to the caller; the engine only propagates it.
+const sentinel = new Error('foreground cancelled');
+class StopAfter implements CycleControl {
+  private calls = 0;
+  constructor(private readonly limit: number) {}
+  checkpoint(): void { if (++this.calls >= this.limit) throw sentinel; }
+}
+
+describe('cooperative control', () => {
+  const diverged = () => {
+    const remote = new Remote();
+    remote.set(journal(2));
+    return { remote, local:new MemoryJournalRepository(journal(1)) };
+  };
+
+  it('stops before the first provider read', async () => {
+    const { remote, local } = diverged();
+    const read = vi.spyOn(remote,'read');
+    await expect(new SyncEngine(local,remote).synchronize(new StopAfter(1))).rejects.toBe(sentinel);
+    expect(read).not.toHaveBeenCalled();
+  });
+  it('stops before the local merge when cancelled after the read', async () => {
+    const { remote, local } = diverged();
+    const merge = vi.spyOn(local,'merge');
+    await expect(new SyncEngine(local,remote).synchronize(new StopAfter(2))).rejects.toBe(sentinel);
+    expect(merge).not.toHaveBeenCalled();
+  });
+  it('stops before the conditional write when cancelled after the merge', async () => {
+    const { remote, local } = diverged();
+    const write = vi.spyOn(remote,'compareAndSwap');
+    await expect(new SyncEngine(local,remote).synchronize(new StopAfter(3))).rejects.toBe(sentinel);
+    expect(write).not.toHaveBeenCalled();
+  });
+  it('starts no next stage before a retry read', async () => {
+    const { remote, local } = diverged();
+    const read = vi.spyOn(remote,'read');
+    const write = vi.spyOn(remote,'compareAndSwap').mockResolvedValue(false);
+    await expect(new SyncEngine(local,remote).synchronize(new StopAfter(5))).rejects.toBe(sentinel);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+  it('passes the same control to preparation and stops before the conditional write', async () => {
+    const { remote, local } = diverged();
+    const write = vi.spyOn(remote,'compareAndSwap');
+    const control = new StopAfter(4);
+    const beforePublish = vi.fn(async (_remote: Journal, _merged: Journal, received?: CycleControl): Promise<void> => { expect(received).toBe(control); });
+    await expect(new SyncEngine(local,remote,4,{beforePublish}).synchronize(control)).rejects.toBe(sentinel);
+    expect(beforePublish).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe('retry reconciliation', () => {
+  it('reconciles a committed write whose reply was lost without an unconditional replay', async () => {
+    const remote = new Remote();
+    remote.set(journal(2));
+    const local = new MemoryJournalRepository(journal(1));
+    const conditional = remote.compareAndSwap.bind(remote);
+    let first = true;
+    const write = vi.spyOn(remote,'compareAndSwap').mockImplementation(async (revision, content) => {
+      const committed = await conditional(revision, content);
+      if (first) { first = false; return false; } // The write landed; only the reply was lost.
+      return committed;
+    });
+    const read = vi.spyOn(remote,'read');
+    const result = await new SyncEngine(local,remote).synchronize();
+    expect(result).toEqual({attempts:2,uploaded:false,operationCount:2});
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenNthCalledWith(1,'1',expect.any(String));
+    const ids = decodeJournal(remote.snapshot!.content).operations.map(operation => operation.id).sort();
+    expect(ids).toEqual([op(1),op(2)].sort());
+  });
+  it('reads and merges before a conditional retry write with stable operation IDs', async () => {
+    const remote = new Remote();
+    remote.set(journal(2));
+    const local = new MemoryJournalRepository(journal(1));
+    const conditional = remote.compareAndSwap.bind(remote);
+    let first = true;
+    const write = vi.spyOn(remote,'compareAndSwap').mockImplementation(async (revision, content) => {
+      if (first) { first = false; return false; } // The reply was lost and nothing committed.
+      return conditional(revision, content);
+    });
+    const result = await new SyncEngine(local,remote).synchronize();
+    expect(result).toEqual({attempts:2,uploaded:true,operationCount:2});
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenNthCalledWith(2,'1',expect.any(String));
+    const ids = decodeJournal(remote.snapshot!.content).operations.map(operation => operation.id).sort();
+    expect(ids).toEqual([op(1),op(2)].sort());
+  });
+});
+
+describe('journal contention', () => {
+  it('rejects exhausted conditional writes as journal contention', async () => {
+    const remote = new Remote();
+    remote.set(journal(2));
+    const local = new MemoryJournalRepository(journal(1));
+    const write = vi.spyOn(remote,'compareAndSwap').mockResolvedValue(false);
+    const error = await new SyncEngine(local,remote).synchronize().catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(JournalContentionError);
+    expect(error).toMatchObject({code:'journal-contention'});
+    expect(write).toHaveBeenCalledTimes(4);
+    // Fetched operations are merged before publishing, so both survive a failed write.
+    expect((await local.load()).operations.map(operation => operation.id).sort()).toEqual([op(1),op(2)].sort());
+  });
+  it('does not relabel an unknown provider failure as contention', async () => {
+    const remote = new Remote();
+    remote.set(journal(2));
+    const local = new MemoryJournalRepository(journal(1));
+    const failure = new Error('provider request failed');
+    vi.spyOn(remote,'compareAndSwap').mockRejectedValue(failure);
+    await expect(new SyncEngine(local,remote).synchronize()).rejects.toBe(failure);
   });
 });

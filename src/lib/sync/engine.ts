@@ -12,31 +12,74 @@ export interface JournalRepository {
   /** Atomically union with local operations, never replace the local journal. */
   merge(incoming: Journal): Promise<Journal>;
 }
-export interface PublicationPreparation {
-  beforePublish(remote: Journal, merged: Journal): Promise<void>;
+/** Cooperative control for a foreground cycle. `checkpoint` throws the caller's
+ *  private cancellation sentinel; the engine only propagates it, so a cancelled run
+ *  starts no next stage while settled work is reconciled on the following attempt. */
+export interface CycleControl {
+  checkpoint(): void;
 }
-export interface SyncResult { attempts: number; uploaded: boolean; operationCount: number }
+/** Availability evidence for the immutable objects newly referenced by a journal.
+ *  Aggregate only: no object identifiers or personal text cross this boundary. */
+export interface PreparationOutcome { verifiedObjects: number; scope: 'new-references-only' }
+export interface PublicationPreparation {
+  beforePublish(remote: Journal, merged: Journal, control?: CycleControl): Promise<void | PreparationOutcome>;
+}
+export interface SyncResult {
+  attempts: number;
+  uploaded: boolean;
+  operationCount: number;
+  /** Present only when preparation returned explicit evidence. Absent means the
+   *  new references were not checked, which is not proof that content is available. */
+  preparation?: PreparationOutcome;
+}
+
+/** Conditional-write retry exhaustion, distinct from the settings `contention` code. */
+export class JournalContentionError extends Error {
+  readonly code = 'journal-contention' as const;
+  constructor() {
+    super('Sync journal contention: conditional-write retry limit exceeded; local changes retained');
+    this.name = 'JournalContentionError';
+  }
+}
 
 export class SyncEngine {
   constructor(private local: JournalRepository, private remote: JournalProvider, private maxAttempts = 4, private publications?: PublicationPreparation) {}
 
-  async synchronize(): Promise<SyncResult> {
+  async synchronize(control?: CycleControl): Promise<SyncResult> {
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+      control?.checkpoint();
       const snapshot = await this.remote.read();
+      control?.checkpoint();
       const remote = snapshot ? decodeJournal(snapshot.content) : emptyJournal();
       // Store fetched operations before publishing: interruption cannot discard a fetched edit.
       const merged = await this.local.merge(remote);
+      control?.checkpoint();
       const content = encodeJournal(merged);
       if (snapshot && content === encodeJournal(remote))
         return { attempts: attempt, uploaded: false, operationCount: merged.operations.length };
       if (!snapshot && merged.operations.length === 0)
         return { attempts: attempt, uploaded: false, operationCount: 0 };
       // Production orchestration must provide publication preparation before enabling sync.
-      await this.publications?.beforePublish(remote,merged);
-      if (await this.remote.compareAndSwap(snapshot?.revision ?? null, content))
-        return { attempts: attempt, uploaded: true, operationCount: merged.operations.length };
+      let preparation: PreparationOutcome | undefined;
+      if (this.publications) {
+        const verified = control
+          ? await this.publications.beforePublish(remote, merged, control)
+          : await this.publications.beforePublish(remote, merged);
+        // Report only explicit evidence. A void result carries no verified count, so the
+        // legacy result shape is preserved and content is not implied available.
+        if (verified) preparation = verified;
+        control?.checkpoint();
+      }
+      // Retry always reads and merges first: a possibly committed write is reconciled,
+      // never replayed as an unconditional overwrite.
+      const committed = await this.remote.compareAndSwap(snapshot?.revision ?? null, content);
+      control?.checkpoint();
+      if (committed)
+        return preparation
+          ? { attempts: attempt, uploaded: true, operationCount: merged.operations.length, preparation }
+          : { attempts: attempt, uploaded: true, operationCount: merged.operations.length };
     }
-    throw new Error('Sync conflict retry limit exceeded; local changes retained');
+    throw new JournalContentionError();
   }
 }
 

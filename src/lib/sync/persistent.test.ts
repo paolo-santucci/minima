@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { PersistentJournalRepository, type PendingSnapshot, type StorageSnapshot, type SyncStorage } from './persistent';
+import type { CycleControl } from './engine';
 import { appendChange, emptyJournal, heads, type Change } from './journal';
 import type { ReadingState, Highlight, BookMetadata } from '../model';
 const uuid = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
@@ -256,6 +257,19 @@ describe('persistent local journal',()=>{
     const {storage,repository}=setup();
     storage.stage({...state(),highlights:[highlight,highlight]});
     await expect(repository().capture()).rejects.toThrow('Duplicate');
+    expect(storage.pending).not.toBeNull();
+    expect((await repository().load()).operations).toHaveLength(0);
+  });
+  it('stops between a per-snapshot read and its commit when cancelled',async()=>{
+    const {storage,repository}=setup();
+    storage.stage(state());
+    const sentinel=new Error('foreground cancelled');
+    let calls=0;
+    // The second checkpoint is the one issued after the read and before the commit.
+    const control:CycleControl={checkpoint:()=>{ if(++calls>=2) throw sentinel; }};
+    await expect(repository().capture(128,control)).rejects.toBe(sentinel);
+    expect(calls).toBe(2);
+    // Nothing was acknowledged: the staged snapshot stays durable and no journal op was written.
     expect(storage.pending).not.toBeNull();
     expect((await repository().load()).operations).toHaveLength(0);
   });

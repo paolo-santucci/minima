@@ -1084,6 +1084,50 @@
       "reachedPath": null,
       "blocker": null,
       "native": null
+    },
+    {
+      "id": "m3-native-foreground-ticket",
+      "artifact": {
+        "ref": "src-tauri/src/sync_foreground.rs",
+        "sha256": "b827125a5459f0d2376d36d0f690e5b46d4681e835ee6d1ab4b1a6749d1ea239"
+      },
+      "commit": "1da5badd4fbdc204245cd3dda6d73126917e7a72",
+      "tier": "landed-component",
+      "environment": "linux-library",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: library tests do not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src-tauri/src/sync_foreground.rs -> src-tauri/src/lib.rs -> src/lib/sync/native-coordinator.ts",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m3-foreground-session-wiring",
+      "artifact": {
+        "ref": "docs/evidence/reports/m3-foreground-sync.md",
+        "sha256": null
+      },
+      "commit": "1da5badd4fbdc204245cd3dda6d73126917e7a72",
+      "tier": "product-wiring",
+      "environment": "browser-simulation",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "browser",
+        "webview": "Chromium revision 1259 and WebKit revision 2405 (Playwright 1.66.0)"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src/App.svelte -> src/lib/sync/foreground-session.ts -> src/lib/sync/foreground-status.ts",
+      "blocker": null,
+      "native": null
     }
   ]
 }

@@ -37,6 +37,8 @@ const MESSAGES: Record<SyncErrorCode, string> = {
     'The provider rejected the stored credential; reconnect the provider.',
   'webdav-folder-unusable': 'The WebDAV folder is missing or not a collection; check the address.',
   'provider-request-failed': 'The provider request failed; check the connection and retry.',
+  offline: 'The provider cannot be reached; check the connection and retry.',
+  'journal-contention': 'The journal changed concurrently; retry the synchronization.',
   'authorization-in-progress':
     'Another authorization is already running; finish or cancel it first.',
   'authorization-denied': 'The authorization was denied; nothing was saved.',
@@ -46,6 +48,8 @@ const MESSAGES: Record<SyncErrorCode, string> = {
     'The local callback port is in use; close the other authorization and retry.',
   contention: 'Another settings change is in progress; retry in a moment.',
   'storage-error': 'The local settings store reported a failure; retry the operation.',
+  'runtime-unavailable':
+    'Synchronization is unavailable on this system; no provider request was sent.',
 };
 
 /**

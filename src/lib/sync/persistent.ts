@@ -2,7 +2,7 @@
 import { planBookConflict, type BookConflictPlan, type BookConflictSelection } from './book-conflict';
 import type { CatalogDownloadSelection } from './catalog-availability';
 import { emptyState, type BookMetadata, type ReadingState } from '../model';
-import type { JournalRepository } from './engine';
+import type { CycleControl, JournalRepository } from './engine';
 import { projectBook, type BookProjection } from './book-materialization';
 import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { verifyPublication } from './publications';
@@ -267,16 +267,22 @@ export class PersistentJournalRepository implements JournalRepository {
   }
 
   /** Materialize at most maxSnapshots coalesced local snapshots. Call before sync.
-   * Bounded work avoids blocking normal reading on a large initial library. */
-  async capture(maxSnapshots = 128): Promise<{captured:number; pending:boolean}> {
+   * Bounded work avoids blocking normal reading on a large initial library. An
+   * optional control checkpointed around each per-snapshot read/commit lets a
+   * foreground cancellation stop between them; the pending snapshot (and every
+   * other staged snapshot) stays durable because nothing is acknowledged early. */
+  async capture(maxSnapshots = 128, control?: CycleControl): Promise<{captured:number; pending:boolean}> {
     let captured = 0, conflicts = 0;
     while (captured < maxSnapshots) {
+      control?.checkpoint();
       const snapshot = await this.storage.read(true);
+      control?.checkpoint();
       if (!snapshot.pending) return {captured,pending:false};
       const next = applyPending(decode(snapshot.document,this.createId),snapshot.pending,this.createId);
       if (await this.storage.commit(snapshot.revision,encode(next),snapshot.pending.sequence)) {
         captured++; conflicts=0;
       } else if (++conflicts >= 8) throw new Error('Local sync contention; pending changes retained');
+      control?.checkpoint();
     }
     return {captured,pending:Boolean((await this.storage.read(true)).pending)};
   }

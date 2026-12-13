@@ -10,8 +10,14 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
-import { nativeSelectedDownload, nativeSyncCoordinator } from './native-coordinator';
+import {
+  nativeForegroundPorts,
+  nativeSelectedDownload,
+  nativeSyncCoordinator,
+} from './native-coordinator';
+import { PreparationError } from './publications';
 import type { ProviderSession } from './provider-session';
+import { messageFor } from './settings';
 
 const dropbox: ProviderSession = { kind: 'dropbox', session: 4, destination: '/Apps/minima' };
 const webdav: ProviderSession = { kind: 'webdav', session: 9, destination: 'https://dav.example.test/books' };
@@ -99,5 +105,171 @@ describe('caller-scoped transport removal', () => {
       return removed.some(name => text.includes(name));
     });
     expect(offenders).toEqual([]);
+  });
+});
+
+/* --- TASK-12: inert foreground composition and typed store boundary ----- */
+
+const SCOPE = {
+  configurationId: 'f'.repeat(32),
+  kind: 'webdav' as const,
+  destination: 'https://dav.example.test/books',
+};
+
+/** Returns the rejection value, failing the test when the promise resolves. */
+async function rejection(promise: Promise<unknown>): Promise<Record<string, unknown>> {
+  try {
+    await promise;
+  } catch (error) {
+    if (typeof error === 'object' && error !== null) return error as Record<string, unknown>;
+    throw new Error('rejection is not a typed error');
+  }
+  throw new Error('expected a rejection');
+}
+
+describe('foreground port composition', () => {
+  beforeEach(() => {
+    host.invoke.mockReset();
+    host.isTauri.mockReset().mockReturnValue(true);
+  });
+
+  it('constructs inert ports and derives the exact correlation from the watermark', async () => {
+    const ports = nativeForegroundPorts('9007199254740993');
+    expect(host.invoke).not.toHaveBeenCalled();
+
+    host.invoke.mockResolvedValueOnce({
+      requestId: '9007199254740994',
+      runId: 'foreground-9007199254740994',
+      provider: webdav,
+      scope: SCOPE,
+      lastSuccess: null,
+    });
+
+    const ticket = await ports.acquisition.acquire(ports.nextRequestId());
+
+    expect(host.invoke).toHaveBeenCalledWith('acquire_sync_session', {
+      input: { requestId: '9007199254740994' },
+    });
+    expect(ticket.provider).toEqual(webdav);
+    expect(ticket.scope).toEqual(SCOPE);
+    expect(ports.nextRequestId()).toBe('9007199254740995');
+  });
+
+  it('drives the acquired session through the composed cycle with no settings read', async () => {
+    host.invoke.mockImplementation(offlineInvoke);
+    const ports = nativeForegroundPorts('0');
+
+    const cycle = await ports.cycle(webdav).run({ checkpoint: () => {}, onCapture: () => {} });
+
+    expect(cycle).toMatchObject({ status: 'reconciled', captured: 0 });
+    const commands = host.invoke.mock.calls.map(call => call[0]);
+    expect(commands).not.toContain('read_sync_settings');
+    expect(commands).not.toContain('acquire_sync_session');
+  });
+
+  it('performs no command in preview and fails with the fixed runtime reason', async () => {
+    host.isTauri.mockReturnValue(false);
+    const ports = nativeForegroundPorts('0');
+    expect(host.invoke).not.toHaveBeenCalled();
+
+    const error = await rejection(ports.acquisition.acquire('1'));
+    expect(error.code).toBe('runtime-unavailable');
+    expect(host.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('typed journal-store boundary', () => {
+  beforeEach(() => {
+    host.invoke.mockReset();
+    host.isTauri.mockReset().mockReturnValue(true);
+  });
+
+  it('normalises a raw rejection into the fixed storage error', async () => {
+    host.invoke.mockImplementation(command => {
+      if (command === 'sync_provider_request') return Promise.resolve({ status: 404, headers: {}, body: '' });
+      if (command === 'read_sync_snapshot') return Promise.reject('database is locked: RAW-DB-TEXT');
+      return Promise.resolve(true);
+    });
+
+    const error = await rejection(nativeSyncCoordinator(webdav).run());
+
+    expect(error.code).toBe('storage-error');
+    expect(error.message).toBe(messageFor('storage-error'));
+    expect(String(error.message)).not.toContain('RAW-DB-TEXT');
+  });
+
+  it('substitutes the fixed storage sentence for an untrusted native message', async () => {
+    host.invoke.mockImplementation(command => {
+      if (command === 'sync_provider_request') return Promise.resolve({ status: 404, headers: {}, body: '' });
+      if (command === 'read_sync_snapshot') {
+        return Promise.reject({ code: 'storage-error', message: 'SENTINEL-DB-TEXT' });
+      }
+      return Promise.resolve(true);
+    });
+
+    const error = await rejection(nativeSyncCoordinator(webdav).run());
+
+    expect(error.code).toBe('storage-error');
+    expect(error.message).toBe(messageFor('storage-error'));
+    expect(String(error.message)).not.toContain('SENTINEL-DB-TEXT');
+  });
+
+  it('passes a typed storage rejection through and rejects a malformed snapshot', async () => {
+    host.invoke.mockImplementation(command => {
+      if (command === 'sync_provider_request') return Promise.resolve({ status: 404, headers: {}, body: '' });
+      if (command === 'read_sync_snapshot') {
+        return Promise.reject({ code: 'storage-error', message: messageFor('storage-error') });
+      }
+      return Promise.resolve(true);
+    });
+    expect((await rejection(nativeSyncCoordinator(webdav).run())).code).toBe('storage-error');
+
+    host.invoke.mockReset();
+    host.invoke.mockImplementation(command => {
+      if (command === 'sync_provider_request') return Promise.resolve({ status: 404, headers: {}, body: '' });
+      if (command === 'read_sync_snapshot') return Promise.resolve({ revision: '0', document: null, pending: null });
+      return Promise.resolve(true);
+    });
+    const malformed = await rejection(nativeSyncCoordinator(webdav).run());
+    expect(malformed.code).toBe('storage-error');
+    expect(malformed.message).toBe(messageFor('storage-error'));
+  });
+
+  it('verifies a newly referenced publication before any journal write', async () => {
+    const bookId = 'a'.repeat(64);
+    const document = JSON.stringify({
+      version: 1,
+      deviceId: '00000000-0000-4000-8000-000000000000',
+      journal: {
+        version: 1,
+        operations: [
+          {
+            kind: 'book',
+            bookId,
+            id: '00000000-0000-4000-8000-000000000001',
+            parents: [],
+            value: { title: 'Book', author: 'Author', filename: 'book.epub' },
+          },
+        ],
+      },
+      observed: {},
+    });
+    host.invoke.mockImplementation(command => {
+      if (command === 'read_sync_snapshot') {
+        return Promise.resolve({ revision: 0, document, pending: null });
+      }
+      if (command === 'commit_sync_snapshot') return Promise.resolve(true);
+      if (command === 'read_publication') {
+        return Promise.reject({ code: 'provider-request-failed', message: 'fixed' });
+      }
+      return Promise.resolve({ status: 404, headers: {}, body: '' });
+    });
+
+    const error = await rejection(nativeSyncCoordinator(webdav).run({ checkpoint: () => {}, onCapture: () => {} }));
+
+    expect(error).toBeInstanceOf(PreparationError);
+    expect(error.code).toBe('provider-request-failed');
+    const commands = host.invoke.mock.calls.map(call => call[0]);
+    expect(commands).not.toContain('sync_provider_binary');
   });
 });

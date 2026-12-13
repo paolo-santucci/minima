@@ -135,6 +135,15 @@ this container:
   Android merge, Flatpak policy and documentation policy checks, and
   `npm run check:evidence` validates the evidence register.
 
+The M3 foreground session is reachable as manual product wiring. Its validation is deterministic, not installed or live:
+
+- `src/lib/sync/foreground-session.test.ts` and `src/lib/sync/foreground-status.test.ts` cover single-flight admission, cooperative cancellation, the nine-state derivation, the three separate outcomes and the configuration-scoped completion.
+- Colocated tests in `src-tauri/src/sync_foreground.rs` cover trusted-caller binding, the prompt-free eligibility gate, admission coalescing, cancellation intent and conditional completion. The three commands are `acquire_sync_session`, `cancel_sync_run` and `finish_sync_run`, registered once in `src-tauri/src/lib.rs`.
+- `e2e/foreground-sync.spec.ts` exercises the library-owned run, the restart watermark and the offline, conflict and error states against the simulated native mock in Chromium and WebKit; it is not a native run.
+- The locked Rust library command above compiles and drives the foreground module with injected credential backends and scripted providers.
+
+No timer, scheduler or startup synchronization exists: the action is the explicit "Synchronize now" control. Startup reads the credential-free settings snapshot without prompting or starting provider traffic. Prompt-free acquisition is implemented for the Linux Secret Service branch; the Apple Keychain branch and every other target, including Android, keep the foreground path disabled with `runtime-unavailable` or the descriptive `secure-storage-unavailable` instead of prompting. No installed application, real keyring session, mobile device or live provider has exercised the path, so M3 evidence stays `product-wiring`/`landed-component` with `provider: n/a`; installed smoke and live providers remain in the pending lanes below.
+
 The following are **pending**, with the environment reason:
 
 - **Secret Service round trip**: this container has no session D-Bus and no

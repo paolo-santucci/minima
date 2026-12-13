@@ -150,7 +150,7 @@ input_from_previous: "M1 native build/smoke and evidence baseline"
 ### Milestone 3 — Foreground orchestration and status
 
 **Target date**: After M2; unscheduled  
-**Status**: [ ] not started  
+**Status**: [x] completed  
 **Effort**: L  
 **Spec phase**: Phase 3  
 **FRs in scope**: FR-10, FR-11, FR-12, FR-25
@@ -158,9 +158,11 @@ input_from_previous: "M1 native build/smoke and evidence baseline"
 **Description**: Wire an application-owned manual sync session and truthful library-level status around current coordinator and transfer primitives.
 
 **Phase transition criteria**
-- [ ] MC-01 — Deterministic integration tests show bounded capture, one active session, mandatory immutable preparation, cancellation and retention of pending work across retry or restart.
-- [ ] MC-02 — The UI distinguishes journal convergence, content availability and applied state, reports last success accurately and sanitizes actionable failures.
-- [ ] MC-03 — Disconnect and switch invalidate stale work, preserve local data and require deliberate destination consent; incomplete production paths remain disabled.
+- [x] MC-01 — Deterministic integration tests show bounded capture, one active session, mandatory immutable preparation, cancellation and retention of pending work across retry or restart.
+- [x] MC-02 — The UI distinguishes journal convergence, content availability and applied state, reports last success accurately and sanitizes actionable failures.
+- [x] MC-03 — Disconnect and switch invalidate stale work, preserve local data and require deliberate destination consent; incomplete production paths remain disabled.
+
+See the [M3 verification report](../evidence/reports/m3-foreground-sync.md) for the mock and Linux library evidence and its limits.
 
 **SP generation brief**
 ```yaml

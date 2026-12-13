@@ -4,6 +4,7 @@ mod library_store;
 mod obsidian_file;
 mod reading_store;
 mod sync_auth;
+mod sync_foreground;
 mod sync_http;
 mod sync_provider;
 mod sync_secret;
@@ -17,6 +18,9 @@ use reading_store::{migrate_reading_state, read_reading_state, write_reading_sta
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use sync_auth::NativeTokenSender;
+use sync_foreground::{
+    acquire_sync_session, cancel_sync_run, finish_sync_run, SyncForegroundState,
+};
 use sync_http::{
     sync_provider_binary, sync_provider_request, SyncRequestState, SyncSessionCounter,
 };
@@ -36,15 +40,18 @@ use tauri::Manager;
 ///
 /// `secrets` is the credential port handle, not a credential: no token, refresh
 /// token or keyring identifier is stored here, and nothing in this bundle is
-/// serialized into a response. The request state, the settings reader and the
-/// lifecycle each own their own provider-store connection, so no guard is ever
-/// shared between them; all three share one session counter.
+/// serialized into a response. The request state, the settings reader, the
+/// lifecycle and the foreground ticket table each own their own provider-store
+/// connection, so no guard is ever shared between them; all four share one
+/// session counter, and the settings reader and foreground state share one
+/// admission watermark.
 struct NativeState<P: ProbeFactory, F: AuthorizationFlow> {
     session: SyncSessionCounter,
     secrets: Arc<SecretStore>,
     requests: SyncRequestState,
     settings: Arc<SyncSettingsState>,
     lifecycle: Arc<ProviderLifecycle<P, F>>,
+    foreground: Arc<SyncForegroundState>,
 }
 
 /// Construct the provider-scoped state from the database path, an explicit
@@ -90,12 +97,23 @@ where
         session.clone(),
         seams,
     ));
+    // The ticket table reads the same database, sees the same process
+    // generation and asks the same credential port for presence. It shares the
+    // settings reader's admission watermark, so a reservation and
+    // `read_sync_settings` cannot disagree about the next free correlation.
+    let foreground = Arc::new(SyncForegroundState::new(
+        SyncProviderStore::open(db)?,
+        Arc::clone(&secrets),
+        session.clone(),
+        settings.admission_watermark(),
+    ));
     Ok(NativeState {
         session,
         secrets,
         requests,
         settings,
         lifecycle,
+        foreground,
     })
 }
 
@@ -125,6 +143,7 @@ pub fn run() {
             app.manage(state.requests);
             app.manage(state.settings);
             app.manage(state.lifecycle);
+            app.manage(Arc::clone(&state.foreground));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -149,6 +168,9 @@ pub fn run() {
             reauthorize_sync_provider,
             cancel_sync_connect,
             disconnect_sync_provider,
+            acquire_sync_session,
+            cancel_sync_run,
+            finish_sync_run,
             sync_provider_request,
             sync_provider_binary
         ])
@@ -171,13 +193,35 @@ mod tests {
     use crate::sync_auth::{AccessTokenCache, SystemClock};
     use crate::sync_http::{Request, SyncErrorCode};
     use crate::sync_provider::fake::{self, ScriptedFlow, ScriptedProbes};
-    use crate::sync_provider::{ConnectInput, ProviderKind, ReauthorizeInput, WebdavCredential};
+    use crate::sync_provider::{
+        ConnectInput, DisclosureConsent, DisclosureInput, ProviderKind, ReauthorizeInput,
+        WebdavCredential, DISCLOSURE_CATEGORIES, DISCLOSURE_VERSION,
+    };
     use crate::sync_secret::fake::FakeBackend;
-    use crate::sync_secret::{BackendError, ProviderKey, SecretBackend, SecretOutcome};
+    use crate::sync_secret::{
+        BackendError, CredentialAddress, ProviderKey, SecretBackend, SecretOutcome,
+    };
     use std::time::Duration;
 
     const DAV: &str = "https://dav.example.test/books";
     const DAV_PASSWORD: &str = "SENTINEL-PASSWORD";
+
+    /// Resolve the credential address the current row publishes.
+    fn current_grant_address(db: &Path, kind: ProviderKind) -> CredentialAddress {
+        let store = SyncProviderStore::open(db).expect("provider store");
+        let row = store
+            .snapshot()
+            .expect("snapshot")
+            .into_iter()
+            .find(|row| row.kind == kind)
+            .expect("provider row");
+        let key = match kind {
+            ProviderKind::Dropbox => ProviderKey::Dropbox,
+            ProviderKind::Webdav => ProviderKey::Webdav,
+        };
+        CredentialAddress::new(key, row.grant_id.as_deref().expect("grant id"))
+            .expect("valid credential address")
+    }
 
     /// Build the managed bundle over injected setup seams.
     fn assembled<P, F>(
@@ -276,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn handler_list_contains_only_the_provider_scoped_transport() {
+    fn handler_list_registers_the_provider_and_foreground_commands_exactly_once() {
         const SOURCE: &str = include_str!("lib.rs");
         // Inspect only the production half: this test body also names the
         // macro and the removed commands, so the whole file would match
@@ -301,8 +345,71 @@ mod tests {
         ] {
             assert!(handlers.contains(command), "missing handler: {command}");
         }
+        for command in ["acquire_sync_session", "cancel_sync_run", "finish_sync_run"] {
+            assert_eq!(
+                handlers.matches(command).count(),
+                1,
+                "foreground handler must be registered exactly once: {command}"
+            );
+        }
         assert!(!handlers.contains("sync_http_request"));
         assert!(!handlers.contains("sync_binary_request"));
+        // The foreground ticket state is managed by the composition root; the
+        // same source scan proves the managed bundle carries it.
+        assert!(production.contains("app.manage(Arc::clone(&state.foreground))"));
+    }
+
+    #[test]
+    fn native_state_shares_the_generation_watermark_and_store_with_foreground() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let backend = FakeBackend::new();
+        let secrets: Arc<SecretStore> = Arc::new(SecretStore::with_backend(
+            Arc::clone(&backend) as Arc<dyn SecretBackend>,
+            Duration::from_millis(100),
+        ));
+        let state = assembled(
+            &db,
+            Arc::clone(&secrets),
+            ScriptedProbes::new(fake::webdav_connect_script()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let disclosure: DisclosureInput = serde_json::from_value(serde_json::json!({
+            "destination": DAV,
+            "disclosureVersion": 1,
+            "categories": [
+                "library-metadata",
+                "highlights-and-notes",
+                "per-device-progress",
+                "referenced-epub-files"
+            ]
+        }))
+        .expect("disclosure shape");
+        tauri::async_runtime::block_on(
+            state
+                .lifecycle
+                .connect_disclosed(webdav_connect(), Some(disclosure)),
+        )
+        .expect("a consented connect activates");
+
+        // Advance the shared generation so a foreground state holding its own
+        // counter would answer with a different number.
+        let advanced = state.session.advance();
+        let caller =
+            crate::sync_foreground::CallerIdentity::from_parts("main", Some("tauri://localhost"));
+        let run = state
+            .foreground
+            .acquire(&caller, "1")
+            .expect("the consented configuration admits one run");
+        let run = serde_json::to_value(run).expect("run serializes");
+        assert_eq!(run["provider"]["session"], serde_json::json!(advanced));
+        assert_eq!(run["scope"]["destination"], serde_json::json!(DAV));
+
+        // The reservation advanced the settings reader's own watermark: the
+        // two surfaces share one mark over the same native library.
+        let settings =
+            serde_json::to_value(state.settings.snapshot().expect("settings")).expect("snapshot");
+        assert_eq!(settings["admissionWatermark"], "1");
     }
 
     #[test]
@@ -311,9 +418,25 @@ mod tests {
         let db = dir.path().join("minima.sqlite3");
         {
             let mut store = SyncProviderStore::open(&db).expect("provider store");
+            // Publication approval (disclosure) is part of transport authority,
+            // so the row is approved, consented and verified like a real setup.
+            let grant = store.allocate_grant_id().expect("grant id");
+            let consent = DisclosureConsent {
+                destination: DAV.to_string(),
+                disclosure_version: DISCLOSURE_VERSION,
+                categories: DISCLOSURE_CATEGORIES,
+            };
             assert!(store
-                .approve(ProviderKind::Webdav, DAV, None, None)
-                .expect("approve"));
+                .approve_grant_disclosed_owned(
+                    ProviderKind::Webdav,
+                    DAV,
+                    None,
+                    &grant,
+                    Some(&consent),
+                    None,
+                )
+                .expect("approve")
+                .is_some());
             let approved = store.snapshot().expect("snapshot").remove(0);
             assert!(store
                 .record_verification_success(&approved)
@@ -449,8 +572,9 @@ mod tests {
         let session = tauri::async_runtime::block_on(state.lifecycle.connect(webdav_connect()))
             .expect("connect");
         assert_eq!(session.session, state.session.current());
+        let address = current_grant_address(&db, ProviderKind::Webdav);
         assert_eq!(
-            secrets.load(ProviderKey::Webdav),
+            secrets.load(&address),
             SecretOutcome::Loaded(crate::sync_secret::SecretCredential::WebdavBasic {
                 username: "reader".to_string(),
                 password: DAV_PASSWORD.to_string(),
@@ -461,7 +585,7 @@ mod tests {
             .expect("disconnect");
         assert_ne!(state.session.current(), session.session);
         assert_eq!(
-            secrets.load(ProviderKey::Webdav),
+            secrets.load(&address),
             SecretOutcome::Absent,
             "the credential is deleted"
         );

@@ -38,3 +38,14 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .typography label { display: grid; gap: .4rem; }
 /* The shared input rule must not restyle the native range control. */
 .typography input[type=range] { width: 100%; border: 0; padding: 0; background: transparent; color: initial; }
+
+/* Foreground synchronization status. It reuses the existing palette, border and
+   spacing values; no new token is introduced for this surface. */
+.sync-status { margin-top: 1.5rem; display: grid; gap: .5rem; }
+.sync-status p { margin: 0; }
+.sync-reason, .sync-detail, .sync-progress, .sync-retention, .sync-last-success { opacity: .75; font-size: .9rem; }
+.sync-outcomes { margin: 0; display: grid; gap: .3rem; }
+.sync-outcomes > div { display: flex; justify-content: space-between; gap: 1rem; }
+.sync-outcomes dt { opacity: .7; }
+.sync-outcomes dd { margin: 0; text-align: right; }
+.sync-actions { display: flex; flex-wrap: wrap; gap: .5rem; }

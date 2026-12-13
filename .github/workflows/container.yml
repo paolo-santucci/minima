@@ -27,8 +27,6 @@ on:
       - 'container/**'
       - '.dockerignore'
       - '.gitmodules'
-      - 'package.json'
-      - 'src-tauri/Cargo.toml'
       - '.github/workflows/container.yml'
   pull_request:
     branches: [main]
@@ -36,8 +34,6 @@ on:
       - 'container/**'
       - '.dockerignore'
       - '.gitmodules'
-      - 'package.json'
-      - 'src-tauri/Cargo.toml'
       - '.github/workflows/container.yml'
   schedule:
     # Weekly rebuild: Ubuntu security fixes, Node.js 22 and Rust releases.

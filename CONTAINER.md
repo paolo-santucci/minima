@@ -261,10 +261,15 @@ the common parts are sent to the build (`.dockerignore`, which Podman reads too)
 
 | Trigger | Builds and tests | Publishes |
 | --- | --- | --- |
-| Push to `main` touching `container/**`, `.dockerignore`, `.gitmodules`, `package.json`, `src-tauri/Cargo.toml` or the workflow | yes | `latest`, `sha-<commit>` |
+| Push to `main` touching `container/**`, `.dockerignore`, `.gitmodules` or the workflow | yes | `latest`, `sha-<commit>` |
 | Pull request to `main` touching the same paths | yes | no |
 | Weekly schedule (Monday 05:17 UTC): Ubuntu security fixes, new Node.js 22 and Rust releases | yes | `latest`, `sha-<commit>`, `YYYYMMDD` |
 | Manual run (**Actions → Container image → Run workflow**) | yes | when run on `main` |
+
+The image is the environment, not the application: a change to the sources,
+to `package.json` or `src-tauri/Cargo.toml`, or to any other file outside the paths above does not
+rebuild it. The seeds catch up at the weekly rebuild; until then the
+bootstrap and the package manager fetch what is missing.
 
 Every run lints the scripts in `container/` with shellcheck (following the
 common frameworks), executes the image smoke test, then the bootstrap and the

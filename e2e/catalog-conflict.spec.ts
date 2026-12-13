@@ -21,6 +21,9 @@ async function installNativeCatalogMock(page: Page, reject: boolean, remote = fa
         switch (command) {
           case 'supports_obsidian_file_export': return false;
           case 'list_library': return remote ? [] : [book];
+          // The library reads the credential-free settings snapshot at startup; the
+          // foreground surface stays disabled without a stored provider row.
+          case 'read_sync_settings': return {secureStorage:'available',provider:null};
           case 'read_sync_snapshot': return {revision,document:documentText,pending:null};
           case 'resolve_sync_book_conflict':
           case 'resolve_sync_remote_book_conflict':

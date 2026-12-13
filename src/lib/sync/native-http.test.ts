@@ -93,3 +93,54 @@ describe('native provider transports', () => {
     for (const name of removed) expect(source).not.toContain(name);
   });
 });
+
+describe('native response shape validation', () => {
+  beforeEach(() => host.invoke.mockReset());
+
+  it('forwards only the bounded JSON response fields', async () => {
+    host.invoke.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+      untrusted: 'RAW-PROVIDER-TEXT',
+    });
+
+    const response = await nativeHttpTransport(session).request({ method: 'GET', url: 'https://dav.example.test/books', headers: {} });
+
+    expect(response).toEqual({ status: 200, headers: { 'content-type': 'application/json' }, body: '{}' });
+    expect(JSON.stringify(response)).not.toContain('RAW-PROVIDER-TEXT');
+  });
+
+  it('rejects a malformed JSON response instead of forwarding it', async () => {
+    const cases: unknown[] = [
+      null,
+      'ok',
+      { status: 200, headers: {}, body: 1 },
+      { status: '200', headers: {}, body: '' },
+      { status: 200, headers: [], body: '' },
+      { status: 200, headers: { 'x-test': 1 }, body: '' },
+      { headers: {}, body: '' },
+    ];
+    for (const value of cases) {
+      host.invoke.mockResolvedValueOnce(value);
+      await expect(
+        nativeHttpTransport(session).request({ method: 'GET', url: 'https://dav.example.test/books', headers: {} }),
+      ).rejects.toThrow('Invalid native response');
+    }
+  });
+
+  it('rejects a malformed binary reply and keeps the publication bound', async () => {
+    host.invoke.mockResolvedValueOnce({ status: 200, encoded: 42 });
+    await expect(
+      nativeBinaryTransport(session).request({ method: 'GET', url: 'https://dav.example.test/books/a.epub', headers: {} }),
+    ).rejects.toThrow('Invalid native response');
+
+    host.invoke.mockResolvedValueOnce({ status: 200, encoded: 'AP+A'.repeat(MAX_OVER_BOUND_CHUNKS) });
+    await expect(
+      nativeBinaryTransport(session).request({ method: 'GET', url: 'https://dav.example.test/books/a.epub', headers: {} }),
+    ).rejects.toThrow('Invalid binary response size');
+  });
+});
+
+/** Enough four-byte groups to exceed the 50 MiB publication ceiling once decoded. */
+const MAX_OVER_BOUND_CHUNKS = Math.ceil((50 * 1024 * 1024) / 3) + 1;

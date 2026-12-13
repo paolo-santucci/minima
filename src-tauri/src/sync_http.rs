@@ -19,12 +19,18 @@
 //!
 //! `SyncRequestState::prepare` applies the normative order: caller
 //! authorization, session generation, provider state, destination policy and
-//! exact match, request policy with no credential present, one credential load
-//! on the blocking pool, generation re-check, Dropbox access-token resolution,
-//! generation re-check again, then one synthesised header. No mutex guard is
-//! held across an `await`, a `spawn_blocking` call, a credential load, a token
-//! refresh or a network send, and an invalid request performs zero credential
-//! loads and zero token exchanges.
+//! exact match, publication disclosure, request policy with no credential
+//! present, one credential load on the blocking pool, generation re-check,
+//! Dropbox access-token resolution, generation re-check again, then one
+//! synthesised header. No mutex guard is held across an `await`, a
+//! `spawn_blocking` call, a credential load, a token refresh or a network send,
+//! and an invalid request performs zero credential loads and zero token
+//! exchanges.
+//!
+//! The disclosure gate is native authority, not a caller claim: a row from the
+//! pre-disclosure setup flow, or one whose consent is not the exact current
+//! version/destination/category tuple, cannot reach provider I/O even when the
+//! transport command is invoked directly.
 //!
 //! The stored Dropbox credential is a refresh token, so it is never injected as
 //! a bearer value: the request gate resolves a short-lived access token through
@@ -56,8 +62,12 @@
 //! `generate_handler!`. The former `sync_http_request`/`sync_binary_request`
 //! names must not remain.
 use crate::sync_auth::{AccessTokenCache, ExchangeError, NativeTokenSender, TokenSender};
-use crate::sync_provider::{ProviderKind, SyncProviderRow, SyncProviderStore, Verification};
-use crate::sync_secret::{ProviderKey, SecretCredential, SecretOutcome, SecretStore};
+use crate::sync_provider::{
+    stored_consent, ProviderKind, SyncProviderRow, SyncProviderStore, Verification,
+};
+use crate::sync_secret::{
+    CredentialAddress, ProviderKey, SecretCredential, SecretOutcome, SecretStore,
+};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION},
@@ -143,6 +153,8 @@ pub enum SyncErrorCode {
     ReauthorizationRequired,
     WebdavFolderUnusable,
     ProviderRequestFailed,
+    Offline,
+    JournalContention,
     AuthorizationInProgress,
     AuthorizationDenied,
     Cancelled,
@@ -150,6 +162,7 @@ pub enum SyncErrorCode {
     PortUnavailable,
     Contention,
     StorageError,
+    RuntimeUnavailable,
 }
 
 impl SyncErrorCode {
@@ -177,6 +190,10 @@ impl SyncErrorCode {
             Self::ReauthorizationRequired => "The provider must be reauthorized.",
             Self::WebdavFolderUnusable => "The WebDAV folder is not usable.",
             Self::ProviderRequestFailed => "The provider request failed.",
+            Self::Offline => "The provider cannot be reached; check the connection and retry.",
+            Self::JournalContention => {
+                "The synchronization journal changed concurrently; retry the synchronization."
+            }
             Self::AuthorizationInProgress => "An authorization is already in progress.",
             Self::AuthorizationDenied => "The authorization was denied.",
             Self::Cancelled => "The authorization was cancelled.",
@@ -184,6 +201,9 @@ impl SyncErrorCode {
             Self::PortUnavailable => "The authorization callback port is unavailable.",
             Self::Contention => "The synchronization state changed concurrently.",
             Self::StorageError => "The synchronization state could not be stored.",
+            Self::RuntimeUnavailable => {
+                "Synchronization is unavailable on this system; no provider request was sent."
+            }
         }
     }
 }
@@ -209,6 +229,20 @@ fn invalid_request() -> SyncError {
 
 fn invalid_destination() -> SyncError {
     SyncError::new(SyncErrorCode::InvalidDestination)
+}
+
+/// Map one provider transport failure to the fixed taxonomy.
+///
+/// Only a proven connection failure (DNS, refused connection or TLS setup) is
+/// [`SyncErrorCode::Offline`]. A timeout, redirect, reply-read or request
+/// construction failure keeps the generic provider code, so an unknown fault
+/// is never guessed to be unreachability (EC-10, EC-23).
+fn classify_transport(error: &reqwest::Error) -> SyncError {
+    if error.is_connect() {
+        SyncError::new(SyncErrorCode::Offline)
+    } else {
+        SyncError::new(SyncErrorCode::ProviderRequestFailed)
+    }
 }
 
 #[derive(Deserialize)]
@@ -933,7 +967,12 @@ where
         Ok(row)
     }
 
-    /// Load the provider credential on the blocking pool with no guard held.
+    /// Load the credential recorded on the current native grant.
+    ///
+    /// The address comes from the approved row's `grant_id`, never from a
+    /// provider-wide key. A row without a grant (an un-reapproved M2 row) or a
+    /// corrupted id fails closed as `CredentialAbsent`; it can never read a
+    /// legacy entry or another attempt's credential.
     ///
     /// # Errors
     ///
@@ -942,10 +981,14 @@ where
     /// secure-storage codes, and a malformed stored envelope to
     /// `ReauthorizationRequired`. A panic inside the blocking task is
     /// `SecureStorageError`. No outcome echoes a credential.
-    async fn load_credential(&self, kind: ProviderKind) -> Result<SecretCredential, SyncError> {
+    async fn load_credential(&self, row: &SyncProviderRow) -> Result<SecretCredential, SyncError> {
+        let address = row
+            .grant_id
+            .as_deref()
+            .and_then(|id| CredentialAddress::new(row.kind.into(), id))
+            .ok_or_else(|| SyncError::new(SyncErrorCode::CredentialAbsent))?;
         let secrets = Arc::clone(&self.secrets);
-        let key: ProviderKey = kind.into();
-        let outcome = tauri::async_runtime::spawn_blocking(move || secrets.load(key))
+        let outcome = tauri::async_runtime::spawn_blocking(move || secrets.load(&address))
             .await
             .map_err(|_| SyncError::new(SyncErrorCode::SecureStorageError))?;
         match outcome {
@@ -966,20 +1009,28 @@ where
 
     /// Resolve the short-lived Dropbox access token for `refresh_token`.
     ///
-    /// The cache shared with the provider lifecycle is consulted first; only a
-    /// miss or an expired entry runs one refresh grant through the bounded
-    /// token sender. No guard is held across the `await`. A rejected grant means
-    /// the stored refresh token was revoked (EC-20); every other bounded
-    /// failure is a provider-request failure. Neither carries a token.
+    /// The cache shared with the provider lifecycle is consulted by the exact
+    /// native grant id; only a miss or an expired entry for that grant runs one
+    /// refresh grant through the bounded token sender. A refresh that returns
+    /// after that grant was replaced can neither seed nor clear the new grant's
+    /// entry because every cache operation is keyed by the actual grant. No
+    /// guard is held across the `await`. A rejected grant means the stored
+    /// refresh token was revoked (EC-20); every other bounded failure is a
+    /// provider-request failure. Neither carries a token.
     ///
     /// # Errors
     ///
     /// `ReauthorizationRequired` for a 400/401/403 refresh and
     /// `ProviderRequestFailed` for a redirect, transport, oversized or
     /// malformed reply.
-    async fn access_token(&self, app_key: &str, refresh_token: &str) -> Result<String, SyncError> {
+    async fn access_token(
+        &self,
+        grant: &str,
+        app_key: &str,
+        refresh_token: &str,
+    ) -> Result<String, SyncError> {
         self.tokens
-            .access_token(self.sender.as_ref(), app_key, refresh_token)
+            .access_token(grant, self.sender.as_ref(), app_key, refresh_token)
             .await
             .map_err(|error| {
                 let code = match error {
@@ -996,21 +1047,21 @@ where
     ///
     /// The order is normative (spec §5.1): caller authorization, session
     /// generation, provider row state, destination policy and exact match,
-    /// request policy with no credential present, credential load, generation
-    /// re-check, Dropbox access-token resolution, generation re-check again,
-    /// then exactly one synthesised header. No guard is held across an
-    /// `await`, and policy failure performs zero credential loads and zero
-    /// token exchanges.
+    /// publication disclosure, request policy with no credential present,
+    /// credential load, generation re-check, Dropbox access-token resolution,
+    /// generation re-check again, then exactly one synthesised header. No guard
+    /// is held across an `await`, and policy failure performs zero credential
+    /// loads and zero token exchanges.
     ///
     /// # Errors
     ///
     /// Returns the first failing gate in that order: `CallerAuthorizationRejected`,
     /// `StaleSession`, the provider state code, `InvalidDestination`,
-    /// `DestinationMismatch`, `InvalidRequest`, the credential-load code,
-    /// `StaleSession` again after the load or after token resolution, the
-    /// token-resolution code (`ReauthorizationRequired` or
-    /// `ProviderRequestFailed`), or `InvalidCredential` when the stored shape
-    /// does not belong to the kind.
+    /// `DestinationMismatch`, `Unapproved` for a missing or non-current
+    /// disclosure, `InvalidRequest`, the credential-load code, `StaleSession`
+    /// again after the load or after token resolution, the token-resolution code
+    /// (`ReauthorizationRequired` or `ProviderRequestFailed`), or
+    /// `InvalidCredential` when the stored shape does not belong to the kind.
     async fn prepare(
         &self,
         kind: ProviderKind,
@@ -1028,16 +1079,28 @@ where
         if destination != stored {
             return Err(SyncError::new(SyncErrorCode::DestinationMismatch));
         }
+        // Publication approval is native durable state, not a frontend claim. A
+        // row from the pre-disclosure setup flow, or one whose consent columns
+        // no longer form the exact current disclosure, may not address a
+        // provider object - even when a caller invokes the transport command
+        // directly instead of going through an admitted foreground run.
+        if stored_consent(&row).is_none() {
+            return Err(SyncError::new(SyncErrorCode::Unapproved));
+        }
         let (method, url, headers) = validate_for(kind, &stored, request, publication)?;
         let body = match (request.body.as_ref(), publication) {
             (Some(encoded), true) => Some(decode_publication(encoded)?),
             (Some(raw), false) => Some(raw.clone().into_bytes()),
             (None, _) => None,
         };
-        let credential = self.load_credential(kind).await?;
+        let credential = self.load_credential(&row).await?;
         if session != self.session.current() {
             return Err(SyncError::new(SyncErrorCode::StaleSession));
         }
+        let grant = row
+            .grant_id
+            .clone()
+            .ok_or_else(|| SyncError::new(SyncErrorCode::CredentialAbsent))?;
         let mut headers = headers;
         let authorization = match (kind, &credential) {
             (ProviderKind::Dropbox, SecretCredential::DropboxRefreshToken(refresh_token))
@@ -1049,7 +1112,7 @@ where
                     .app_key
                     .as_deref()
                     .ok_or_else(|| SyncError::new(SyncErrorCode::ReauthorizationRequired))?;
-                let access_token = self.access_token(app_key, refresh_token).await;
+                let access_token = self.access_token(&grant, app_key, refresh_token).await;
                 // A reauthorization or disconnect during the refresh must not
                 // inject a token minted for the previous grant, whether or not
                 // the refresh itself succeeded.
@@ -1073,9 +1136,10 @@ where
     ///
     /// # Errors
     ///
-    /// Returns every `prepare` code plus `ReauthorizationRequired` for a
-    /// 401/403 reply and `ProviderRequestFailed` for transport, TLS, timeout,
-    /// oversized-reply or invalid-UTF-8 failures.
+    /// Returns every `prepare` code plus `StaleSession` when the generation was
+    /// invalidated while the transport was awaited, `ReauthorizationRequired`
+    /// for a 401/403 reply and `ProviderRequestFailed` for transport, TLS,
+    /// timeout, oversized-reply or invalid-UTF-8 failures.
     pub(crate) async fn provider_request(
         &self,
         kind: ProviderKind,
@@ -1086,16 +1150,22 @@ where
         let prepared = self
             .prepare(kind, session, destination, request, false)
             .await?;
-        self.client.send_text(prepared).await
+        let result = self.client.send_text(prepared).await;
+        // The request may already have committed remotely. A disconnect,
+        // reauthorize or switch during the transport await makes the reply and
+        // its fixed error/status unusable; the caller reconciles with a later
+        // read instead of reporting a stale outcome (FR-13, EC-17/18).
+        self.ensure_current(session)?;
+        result
     }
 
     /// Resolve and send one bounded Base64 provider request.
     ///
     /// # Errors
     ///
-    /// Same set as [`Self::provider_request`]; the reply is bounded to the
-    /// publication limit only for a 200 download and to the provider-reply
-    /// limit otherwise.
+    /// Same set as [`Self::provider_request`], including `StaleSession` after
+    /// the transport await; the reply is bounded to the publication limit only
+    /// for a 200 download and to the provider-reply limit otherwise.
     pub(crate) async fn provider_binary(
         &self,
         kind: ProviderKind,
@@ -1106,7 +1176,23 @@ where
         let prepared = self
             .prepare(kind, session, destination, request, true)
             .await?;
-        self.client.send_binary(prepared).await
+        let result = self.client.send_binary(prepared).await;
+        self.ensure_current(session)?;
+        result
+    }
+
+    /// Reject a transport result that completes after the generation it was
+    /// dispatched under was invalidated.
+    ///
+    /// Only a still-current generation may return a usable reply; neither a
+    /// success nor a fixed transport error/status survives a disconnect,
+    /// reauthorize or switch.
+    fn ensure_current(&self, session: u64) -> Result<(), SyncError> {
+        if session == self.session.current() {
+            Ok(())
+        } else {
+            Err(SyncError::new(SyncErrorCode::StaleSession))
+        }
     }
 }
 
@@ -1114,6 +1200,41 @@ pub(crate) struct SyncHttp {
     client: Client,
     #[cfg(test)]
     sends: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    stub: Mutex<Option<StubReply>>,
+}
+
+/// Scripted transport reply used only by tests.
+///
+/// It replaces the network call at the `send_text`/`send_binary` boundary, so a
+/// test can change the session generation while the transport is in flight
+/// without opening a socket or widening the request policy.
+#[cfg(test)]
+struct StubReply {
+    entered: Option<std::sync::mpsc::Sender<()>>,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    reply: StubResult,
+}
+
+#[cfg(test)]
+enum StubResult {
+    Text(Result<Response, SyncError>),
+    Binary(Result<BinaryResponse, SyncError>),
+}
+
+#[cfg(test)]
+impl StubReply {
+    /// Signal that the transport is in flight and wait for the test to change
+    /// authority before releasing the scripted reply.
+    fn wait(&self) {
+        if let Some(entered) = &self.entered {
+            let _ = entered.send(());
+        }
+        let release = self.release.lock().unwrap().take();
+        if let Some(release) = release {
+            let _ = release.recv();
+        }
+    }
 }
 
 impl SyncHttp {
@@ -1128,6 +1249,8 @@ impl SyncHttp {
             client,
             #[cfg(test)]
             sends: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            stub: Mutex::new(None),
         })
     }
 
@@ -1152,7 +1275,7 @@ impl SyncHttp {
         let response = builder
             .send()
             .await
-            .map_err(|_| SyncError::new(SyncErrorCode::ProviderRequestFailed))?;
+            .map_err(|error| classify_transport(&error))?;
         let status = response.status().as_u16();
         if status == 401 || status == 403 {
             return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
@@ -1169,6 +1292,16 @@ impl SyncHttp {
     }
 
     async fn send_text(&self, prepared: PreparedRequest) -> Result<Response, SyncError> {
+        #[cfg(test)]
+        let stub = self.stub.lock().unwrap().take();
+        #[cfg(test)]
+        if let Some(stub) = stub {
+            stub.wait();
+            return match stub.reply {
+                StubResult::Text(result) => result,
+                StubResult::Binary(_) => panic!("binary stub used for a text request"),
+            };
+        }
         let (status, headers, response) = self.send_raw(prepared).await?;
         let body = bounded_body(response, MAX_BYTES).await?;
         let body = if (200..300).contains(&status) {
@@ -1187,6 +1320,16 @@ impl SyncHttp {
     }
 
     async fn send_binary(&self, prepared: PreparedRequest) -> Result<BinaryResponse, SyncError> {
+        #[cfg(test)]
+        let stub = self.stub.lock().unwrap().take();
+        #[cfg(test)]
+        if let Some(stub) = stub {
+            stub.wait();
+            return match stub.reply {
+                StubResult::Binary(result) => result,
+                StubResult::Text(_) => panic!("text stub used for a binary request"),
+            };
+        }
         let download = prepared.body.is_none();
         let (status, _, response) = self.send_raw(prepared).await?;
         let limit = if download && status == 200 {
@@ -1263,6 +1406,7 @@ mod tests {
     use crate::sync_auth::{
         AccessTokenCache, ExchangeError, MonotonicClock, TokenReply, TokenSender,
     };
+    use crate::sync_provider::{DisclosureConsent, DISCLOSURE_CATEGORIES, DISCLOSURE_VERSION};
     use crate::sync_secret::{BackendError, SecretBackend};
     use std::collections::HashMap;
     use std::path::Path;
@@ -1439,6 +1583,19 @@ mod tests {
         }
     }
 
+    /// Resolve the credential address the store recorded for `kind`.
+    fn grant_address(store: &mut SyncProviderStore, kind: ProviderKind) -> CredentialAddress {
+        let row = store
+            .snapshot()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.kind == kind)
+            .expect("provider row");
+        let key: ProviderKey = kind.into();
+        CredentialAddress::new(key, row.grant_id.as_deref().expect("grant id"))
+            .expect("valid grant address")
+    }
+
     fn backend_and_secrets() -> (Arc<TestBackend>, SecretStore) {
         let backend = TestBackend::new();
         let secrets = SecretStore::with_backend(
@@ -1483,11 +1640,66 @@ mod tests {
         generation: u64,
         credential: Option<&SecretCredential>,
     ) -> Harness {
+        build_harness(
+            kind,
+            destination,
+            verification,
+            generation,
+            credential,
+            true,
+        )
+    }
+
+    /// A row from the pre-disclosure setup flow: approved, maybe verified, but
+    /// with no publication consent.
+    fn legacy_harness(
+        kind: ProviderKind,
+        destination: &str,
+        verification: Verification,
+        generation: u64,
+        credential: Option<&SecretCredential>,
+    ) -> Harness {
+        build_harness(
+            kind,
+            destination,
+            verification,
+            generation,
+            credential,
+            false,
+        )
+    }
+
+    fn build_harness(
+        kind: ProviderKind,
+        destination: &str,
+        verification: Verification,
+        generation: u64,
+        credential: Option<&SecretCredential>,
+        consented: bool,
+    ) -> Harness {
         let mut store = SyncProviderStore::open(Path::new(":memory:")).unwrap();
         let app_key = matches!(kind, ProviderKind::Dropbox).then_some("public-client-key");
-        assert!(store
-            .approve(kind.into(), destination, app_key, None)
-            .unwrap());
+        if consented {
+            let consent = DisclosureConsent {
+                destination: destination.to_string(),
+                disclosure_version: DISCLOSURE_VERSION,
+                categories: DISCLOSURE_CATEGORIES,
+            };
+            let grant = store.allocate_grant_id().unwrap();
+            assert!(store
+                .approve_grant_disclosed_owned(
+                    kind,
+                    destination,
+                    app_key,
+                    &grant,
+                    Some(&consent),
+                    None,
+                )
+                .unwrap()
+                .is_some());
+        } else {
+            assert!(store.approve(kind, destination, app_key, None).unwrap());
+        }
         let expected = store.snapshot().unwrap().remove(0);
         match verification {
             Verification::Unverified => {}
@@ -1499,11 +1711,9 @@ mod tests {
             }
         }
         let (backend, secrets) = backend_and_secrets();
+        let address = grant_address(&mut store, kind);
         if let Some(credential) = credential {
-            assert_eq!(
-                secrets.store(kind.into(), credential),
-                SecretOutcome::Stored
-            );
+            assert_eq!(secrets.store(&address, credential), SecretOutcome::Stored);
         }
         let session = SyncSessionCounter::new(generation);
         let (state, tokens, sender, clock) = request_state(store, secrets, session.clone());
@@ -1517,10 +1727,11 @@ mod tests {
         }
     }
 
-    fn empty_harness(kind: ProviderKind, generation: u64) -> Harness {
+    fn empty_harness(_kind: ProviderKind, generation: u64) -> Harness {
         let store = SyncProviderStore::open(Path::new(":memory:")).unwrap();
         let (backend, secrets) = backend_and_secrets();
-        secrets.store(kind.into(), &credential(kind));
+        // No row exists, so the state gate rejects before any credential load;
+        // no credential is seeded intentionally.
         let session = SyncSessionCounter::new(generation);
         let (state, tokens, sender, clock) = request_state(store, secrets, session.clone());
         Harness {
@@ -1541,12 +1752,13 @@ mod tests {
         assert!(store.approve(kind.into(), DAV, app_key, None).unwrap());
         let expected = store.snapshot().unwrap().remove(0);
         assert!(store.record_verification_success(&expected).unwrap());
+        let address = grant_address(&mut store, kind);
         let raw = rusqlite::Connection::open(&path).unwrap();
         raw.execute("UPDATE sync_provider SET active = 0", [])
             .unwrap();
         drop(raw);
         let (backend, secrets) = backend_and_secrets();
-        secrets.store(kind.into(), &credential(kind));
+        secrets.store(&address, &credential(kind));
         let session = SyncSessionCounter::new(generation);
         let (state, tokens, sender, clock) = request_state(store, secrets, session.clone());
         Harness {
@@ -1607,6 +1819,41 @@ mod tests {
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
         tauri::async_runtime::block_on(future)
+    }
+
+    /// Install one scripted transport reply and return the gate handles.
+    ///
+    /// The reply replaces the network call at the `send_text`/`send_binary`
+    /// boundary; `SyncHttp::sent()` stays zero, so the test proves no socket
+    /// was opened or provider policy widened.
+    fn stub_transport(
+        client: &SyncHttp,
+        reply: StubResult,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (entered, entered_events) = std::sync::mpsc::channel();
+        let (release, release_events) = std::sync::mpsc::channel();
+        *client.stub.lock().unwrap() = Some(StubReply {
+            entered: Some(entered),
+            release: Mutex::new(Some(release_events)),
+            reply,
+        });
+        (entered_events, release)
+    }
+
+    /// Advance the generation once the transport is in flight, then release it.
+    fn advance_while_in_flight(
+        session: SyncSessionCounter,
+        entered: std::sync::mpsc::Receiver<()>,
+        release: std::sync::mpsc::Sender<()>,
+    ) -> std::thread::JoinHandle<u64> {
+        std::thread::spawn(move || {
+            entered
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the transport is in flight");
+            let next = session.advance();
+            release.send(()).expect("release the transport");
+            next
+        })
     }
 
     /// A token response parsed from a fixture reply body, i.e. exactly the value
@@ -2635,9 +2882,10 @@ mod tests {
             1,
             Some(&refresh()),
         );
+        let grant = current_grant(&harness_dropbox.state, ProviderKind::Dropbox);
         harness_dropbox
             .tokens
-            .store(&fixture_token("sl.FIXTURE-ACCESS", Some(14_400)));
+            .store(&grant, &fixture_token("sl.FIXTURE-ACCESS", Some(14_400)));
         let prepared = block_on(harness_dropbox.state.prepare(
             ProviderKind::Dropbox,
             1,
@@ -2662,9 +2910,10 @@ mod tests {
             1,
             Some(&refresh()),
         );
+        let grant = current_grant(&harness.state, ProviderKind::Dropbox);
         harness
             .tokens
-            .store(&fixture_token("sl.FIXTURE-ACCESS", Some(14_400)));
+            .store(&grant, &fixture_token("sl.FIXTURE-ACCESS", Some(14_400)));
         let prepared = block_on(harness.state.prepare(
             ProviderKind::Dropbox,
             1,
@@ -2689,9 +2938,10 @@ mod tests {
             1,
             Some(&refresh()),
         );
+        let grant = current_grant(&harness.state, ProviderKind::Dropbox);
         harness
             .tokens
-            .store(&fixture_token("sl.FIXTURE-ACCESS", Some(10)));
+            .store(&grant, &fixture_token("sl.FIXTURE-ACCESS", Some(10)));
         for _ in 0..2 {
             let prepared = block_on(harness.state.prepare(
                 ProviderKind::Dropbox,
@@ -2806,6 +3056,267 @@ mod tests {
         assert_eq!(advanced.join().unwrap(), 2);
     }
 
+    /// Resolve the native grant currently published by the request state.
+    fn current_grant(state: &SyncRequestState<TestTokenSender>, kind: ProviderKind) -> String {
+        let guard = state.provider.lock().unwrap();
+        guard
+            .snapshot()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.kind == kind)
+            .and_then(|row| row.grant_id)
+            .expect("a current grant")
+    }
+
+    #[test]
+    fn request_uses_the_current_grant_key_and_ignores_a_stale_grant_token() {
+        let harness = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        let old_grant = current_grant(&harness.state, ProviderKind::Dropbox);
+        let replacement = "b".repeat(32);
+        {
+            let mut store = harness.state.provider.lock().unwrap();
+            let row = store
+                .snapshot()
+                .unwrap()
+                .into_iter()
+                .find(|row| row.kind == ProviderKind::Dropbox)
+                .unwrap();
+            assert!(store
+                .activate_grant_owned(&row, &replacement)
+                .unwrap()
+                .is_some());
+        }
+        let address = CredentialAddress::new(ProviderKey::Dropbox, &replacement).unwrap();
+        assert_eq!(
+            harness.state.secrets.store(&address, &refresh()),
+            SecretOutcome::Stored
+        );
+        harness
+            .tokens
+            .seed(&replacement, &fixture_token("sl.REPLACEMENT", Some(60)));
+        // A stale lifecycle seeding the previous grant must not displace the
+        // replacement's slot, and a request for the replacement must not read
+        // the old grant's token.
+        harness
+            .tokens
+            .store(&old_grant, &fixture_token("sl.STALE", Some(60)));
+
+        let prepared = block_on(harness.state.prepare(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(
+            prepared
+                .headers
+                .get(AUTHORIZATION)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "Bearer sl.REPLACEMENT"
+        );
+        assert_eq!(
+            harness.sender.calls(),
+            0,
+            "the current grant token is reused"
+        );
+        assert_eq!(harness.state.client.sent(), 0);
+    }
+
+    #[test]
+    fn stale_text_success_is_suppressed() {
+        let harness = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        let grant = current_grant(&harness.state, ProviderKind::Dropbox);
+        harness
+            .tokens
+            .store(&grant, &fixture_token("sl.FIXTURE-ACCESS", Some(60)));
+        let (entered, release) = stub_transport(
+            &harness.state.client,
+            StubResult::Text(Ok(Response {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: "provider-body-sentinel".to_owned(),
+            })),
+        );
+        let changer = advance_while_in_flight(harness.session.clone(), entered, release);
+
+        let error = match block_on(harness.state.provider_request(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+        )) {
+            Ok(_) => panic!("a stale text success must not be returned"),
+            Err(error) => error,
+        };
+        assert_eq!(changer.join().unwrap(), 2);
+        assert_eq!(error.code, SyncErrorCode::StaleSession);
+        assert!(!error.message.contains("provider-body-sentinel"));
+        // The preflight gate still resolved the cached token and credential.
+        assert_eq!(harness.sender.calls(), 0);
+        assert_eq!(
+            harness.state.client.sent(),
+            0,
+            "the seam opens no provider socket"
+        );
+    }
+
+    #[test]
+    fn stale_transport_error_is_suppressed() {
+        let harness = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        let grant = current_grant(&harness.state, ProviderKind::Dropbox);
+        harness
+            .tokens
+            .store(&grant, &fixture_token("sl.FIXTURE-ACCESS", Some(60)));
+        let (entered, release) = stub_transport(
+            &harness.state.client,
+            StubResult::Text(Err(SyncError::new(SyncErrorCode::Offline))),
+        );
+        let changer = advance_while_in_flight(harness.session.clone(), entered, release);
+
+        let error = match block_on(harness.state.provider_request(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &dropbox_download(DROPBOX, JOURNAL),
+        )) {
+            Ok(_) => panic!("a stale transport error must not be returned"),
+            Err(error) => error,
+        };
+        changer.join().unwrap();
+        assert_eq!(error.code, SyncErrorCode::StaleSession);
+        assert_ne!(
+            error.code,
+            SyncErrorCode::Offline,
+            "a stale offline classification is replaced, not trusted"
+        );
+        assert_eq!(harness.state.client.sent(), 0);
+    }
+
+    #[test]
+    fn stale_binary_result_is_suppressed() {
+        let name = format!("minima-book-v1-{}.epub", "b".repeat(64));
+        for (label, reply) in [
+            (
+                "success",
+                Ok(BinaryResponse {
+                    status: 200,
+                    encoded: "AP+A".to_owned(),
+                }),
+            ),
+            (
+                "provider status",
+                Ok(BinaryResponse {
+                    status: 409,
+                    encoded: String::new(),
+                }),
+            ),
+        ] {
+            let harness = harness(
+                ProviderKind::Dropbox,
+                DROPBOX,
+                Verification::Verified,
+                1,
+                Some(&refresh()),
+            );
+            let grant = current_grant(&harness.state, ProviderKind::Dropbox);
+            harness
+                .tokens
+                .store(&grant, &fixture_token("sl.FIXTURE-ACCESS", Some(60)));
+            let (entered, release) =
+                stub_transport(&harness.state.client, StubResult::Binary(reply));
+            let changer = advance_while_in_flight(harness.session.clone(), entered, release);
+
+            let error = match block_on(harness.state.provider_binary(
+                ProviderKind::Dropbox,
+                1,
+                DROPBOX,
+                &dropbox_download(DROPBOX, &name),
+            )) {
+                Ok(_) => panic!("{label}: a stale binary result must not be returned"),
+                Err(error) => error,
+            };
+            changer.join().unwrap();
+            assert_eq!(error.code, SyncErrorCode::StaleSession, "{label}");
+            assert!(!error.message.contains("AP+A"), "{label}");
+            assert_eq!(
+                harness.state.client.sent(),
+                0,
+                "{label}: the seam opens no provider socket"
+            );
+        }
+    }
+
+    #[test]
+    fn classified_connection_failure_maps_to_offline() {
+        // Bind and drop a loopback port so the connection attempt is refused
+        // locally; no provider or internet destination is contacted.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let prepared = PreparedRequest {
+            method: Method::GET,
+            url: Url::parse(&format!("https://127.0.0.1:{port}/")).unwrap(),
+            headers: HeaderMap::new(),
+            body: None,
+        };
+        let error = block_on(SyncHttp::new().unwrap().send_raw(prepared)).unwrap_err();
+        let value = serde_json::to_value(&error).unwrap();
+        assert_eq!(value["code"], "offline");
+        assert!(!error.message.contains("127.0.0.1"));
+        assert!(!error.message.contains(&port.to_string()));
+
+        // An unknown failure (here a request-builder rejection) is not guessed
+        // to be unreachability and keeps the generic provider code.
+        let builder_error =
+            block_on(SyncHttp::new().unwrap().client.get("not a url").send()).unwrap_err();
+        assert!(!builder_error.is_connect());
+        assert_eq!(
+            classify_transport(&builder_error).code,
+            SyncErrorCode::ProviderRequestFailed
+        );
+    }
+
+    #[test]
+    fn offline_and_journal_contention_are_fixed_distinct_codes() {
+        let offline = SyncError::new(SyncErrorCode::Offline);
+        let contention = SyncError::new(SyncErrorCode::Contention);
+        let journal = SyncError::new(SyncErrorCode::JournalContention);
+        assert!(!offline.message.is_empty());
+        assert!(!journal.message.is_empty());
+        assert!(offline.message.len() <= 256);
+        assert_eq!(serde_json::to_value(offline).unwrap()["code"], "offline");
+        assert_eq!(
+            serde_json::to_value(journal).unwrap()["code"],
+            "journal-contention"
+        );
+        assert_ne!(
+            journal.message, contention.message,
+            "exhausted journal CAS is not the settings contention code"
+        );
+    }
+
     #[test]
     fn the_refresh_token_is_never_rendered_or_injected() {
         let harness = harness(
@@ -2834,7 +3345,10 @@ mod tests {
             .form(0)
             .contains("refresh_token=sentinel-refresh"));
 
-        harness.tokens.store(&fixture_token("sl.ACCESS", Some(60)));
+        let grant = current_grant(&harness.state, ProviderKind::Dropbox);
+        harness
+            .tokens
+            .store(&grant, &fixture_token("sl.ACCESS", Some(60)));
         let prepared = block_on(harness.state.prepare(
             ProviderKind::Dropbox,
             1,
@@ -2852,6 +3366,95 @@ mod tests {
         assert_eq!(header, "Bearer sl.ACCESS");
         assert!(!header.contains("sentinel-refresh"));
         assert!(!format!("{:?}", harness.tokens).contains("sl.ACCESS"));
+    }
+
+    #[test]
+    fn request_credential_uses_the_current_grant_and_never_the_legacy_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("minima.sqlite3");
+        let mut store = SyncProviderStore::open(&path).unwrap();
+        assert!(store
+            .approve(ProviderKind::Webdav, DAV, None, None)
+            .unwrap());
+        let first = store.snapshot().unwrap().remove(0);
+        assert!(store.record_verification_success(&first).unwrap());
+        let first_address = grant_address(&mut store, ProviderKind::Webdav);
+
+        let (backend, secrets) = backend_and_secrets();
+        let old = SecretCredential::WebdavBasic {
+            username: "old".into(),
+            password: "old".into(),
+        };
+        assert_eq!(secrets.store(&first_address, &old), SecretOutcome::Stored);
+
+        // A replacement grant at the same destination gets its own address.
+        let current = store.snapshot().unwrap().remove(0);
+        assert!(store
+            .approve(ProviderKind::Webdav, DAV, None, Some(&current))
+            .unwrap());
+        let second = store.snapshot().unwrap().remove(0);
+        assert!(store.record_verification_success(&second).unwrap());
+        let second_address = grant_address(&mut store, ProviderKind::Webdav);
+        assert_ne!(first_address.id(), second_address.id());
+        assert_eq!(
+            secrets.store(&second_address, &basic()),
+            SecretOutcome::Stored
+        );
+
+        // A legacy provider-wide entry with the old bytes must not be consulted.
+        let legacy_payload = backend
+            .entries
+            .lock()
+            .unwrap()
+            .get(&first_address.account())
+            .cloned()
+            .expect("old entry exists");
+        backend
+            .entries
+            .lock()
+            .unwrap()
+            .insert(ProviderKey::Webdav.account().to_string(), legacy_payload);
+
+        let (state, _, _, _) = request_state(store, secrets, SyncSessionCounter::new(1));
+        let row = state.approved_row(ProviderKind::Webdav).unwrap();
+        assert_eq!(block_on(state.load_credential(&row)).unwrap(), basic());
+    }
+
+    #[test]
+    fn a_grantless_row_never_falls_back_to_the_legacy_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("minima.sqlite3");
+        let mut store = SyncProviderStore::open(&path).unwrap();
+        assert!(store
+            .approve(ProviderKind::Webdav, DAV, None, None)
+            .unwrap());
+        let row = store.snapshot().unwrap().remove(0);
+        assert!(store.record_verification_success(&row).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE sync_provider SET grant_id = NULL", [])
+            .unwrap();
+
+        let (backend, secrets) = backend_and_secrets();
+        let decoy = CredentialAddress::new(ProviderKey::Webdav, "decoy").unwrap();
+        assert_eq!(secrets.store(&decoy, &basic()), SecretOutcome::Stored);
+        let payload = backend
+            .entries
+            .lock()
+            .unwrap()
+            .get(&decoy.account())
+            .cloned()
+            .unwrap();
+        backend
+            .entries
+            .lock()
+            .unwrap()
+            .insert(ProviderKey::Webdav.account().to_string(), payload);
+
+        let (state, _, _, _) = request_state(store, secrets, SyncSessionCounter::new(1));
+        let row = state.approved_row(ProviderKind::Webdav).unwrap();
+        let error = block_on(state.load_credential(&row)).unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::CredentialAbsent);
     }
 
     #[test]
@@ -3001,6 +3604,161 @@ mod tests {
     }
 
     #[test]
+    fn unconsented_legacy_configuration_is_rejected_before_any_io() {
+        // The M2 setup flow stored no publication consent. Such a row can
+        // never upload or read through the transport, even when the caller
+        // invokes the command directly.
+        let harness = legacy_harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        );
+        let error =
+            block_on(
+                harness
+                    .state
+                    .prepare(ProviderKind::Webdav, 1, DAV, &journal_get(DAV), false),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::Unapproved);
+        assert_eq!(
+            harness.backend.reads(),
+            0,
+            "the disclosure gate runs before a credential load"
+        );
+        assert_eq!(harness.sender.calls(), 0);
+        assert_eq!(harness.state.client.sent(), 0);
+
+        // The binary dispatch entry point shares the same gate.
+        let Err(binary) = block_on(harness.state.provider_binary(
+            ProviderKind::Webdav,
+            1,
+            DAV,
+            &journal_get(DAV),
+        )) else {
+            panic!("an unconsented binary dispatch must not resolve");
+        };
+        assert_eq!(binary.code, SyncErrorCode::Unapproved);
+        assert_eq!(harness.backend.reads(), 0);
+        assert_eq!(harness.state.client.sent(), 0);
+    }
+
+    #[test]
+    fn transport_rejects_a_tampered_or_stale_disclosure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("minima.sqlite3");
+        let mut store = SyncProviderStore::open(&path).unwrap();
+        let consent = DisclosureConsent {
+            destination: DAV.to_string(),
+            disclosure_version: DISCLOSURE_VERSION,
+            categories: DISCLOSURE_CATEGORIES,
+        };
+        let grant = store.allocate_grant_id().unwrap();
+        assert!(store
+            .approve_grant_disclosed_owned(
+                ProviderKind::Webdav,
+                DAV,
+                None,
+                &grant,
+                Some(&consent),
+                None,
+            )
+            .unwrap()
+            .is_some());
+        let row = store.snapshot().unwrap().remove(0);
+        assert!(store.record_verification_success(&row).unwrap());
+        drop(store);
+        let address = CredentialAddress::new(ProviderKey::Webdav, &grant).unwrap();
+
+        // Every part of the disclosure is re-validated on read: a missing
+        // version, a different destination or a shortened tuple is not
+        // consent.
+        for tamper in [
+            "UPDATE sync_provider SET consent_version = NULL",
+            "UPDATE sync_provider SET consent_destination = 'https://other.example.test/books'",
+            "UPDATE sync_provider SET consent_categories = '[\"library-metadata\"]'",
+        ] {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection.execute(tamper, []).unwrap();
+            drop(connection);
+
+            let store = SyncProviderStore::open(&path).unwrap();
+            let (backend, secrets) = backend_and_secrets();
+            assert_eq!(secrets.store(&address, &basic()), SecretOutcome::Stored);
+            let (state, _, sender, _) = request_state(store, secrets, SyncSessionCounter::new(1));
+            let reads = backend.reads();
+            let error =
+                block_on(state.prepare(ProviderKind::Webdav, 1, DAV, &journal_get(DAV), false))
+                    .unwrap_err();
+            assert_eq!(error.code, SyncErrorCode::Unapproved, "{tamper}");
+            assert_eq!(backend.reads(), reads, "{tamper}: no credential load");
+            assert_eq!(sender.calls(), 0, "{tamper}: no token exchange");
+        }
+    }
+
+    #[test]
+    fn disclosure_gate_keeps_caller_auth_session_and_destination_precedence() {
+        let harness = legacy_harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        );
+        let with_auth = request(
+            "GET",
+            &format!("{DAV}/{JOURNAL}"),
+            &[("Authorization", "Bearer leaked")],
+            None,
+        );
+        assert_eq!(
+            block_on(
+                harness
+                    .state
+                    .prepare(ProviderKind::Webdav, 0, "wrong", &with_auth, false)
+            )
+            .unwrap_err()
+            .code,
+            SyncErrorCode::CallerAuthorizationRejected
+        );
+        assert_eq!(
+            block_on(
+                harness
+                    .state
+                    .prepare(ProviderKind::Webdav, 0, DAV, &journal_get(DAV), false)
+            )
+            .unwrap_err()
+            .code,
+            SyncErrorCode::StaleSession
+        );
+        assert_eq!(
+            block_on(harness.state.prepare(
+                ProviderKind::Webdav,
+                1,
+                "wrong",
+                &journal_get(DAV),
+                false
+            ))
+            .unwrap_err()
+            .code,
+            SyncErrorCode::DestinationMismatch
+        );
+        assert_eq!(
+            block_on(
+                harness
+                    .state
+                    .prepare(ProviderKind::Webdav, 1, DAV, &journal_get(DAV), false)
+            )
+            .unwrap_err()
+            .code,
+            SyncErrorCode::Unapproved
+        );
+        assert_eq!(harness.backend.reads(), 0);
+    }
+
+    #[test]
     fn destination_hint_must_match_the_stored_destination_exactly() {
         let harness = harness(
             ProviderKind::Webdav,
@@ -3107,7 +3865,7 @@ mod tests {
     // Error contract and session counter
     // ------------------------------------------------------------------
 
-    const ALL_CODES: [SyncErrorCode; 25] = [
+    const ALL_CODES: [SyncErrorCode; 28] = [
         SyncErrorCode::InvalidDestination,
         SyncErrorCode::InvalidCredential,
         SyncErrorCode::InvalidAppKey,
@@ -3126,6 +3884,8 @@ mod tests {
         SyncErrorCode::ReauthorizationRequired,
         SyncErrorCode::WebdavFolderUnusable,
         SyncErrorCode::ProviderRequestFailed,
+        SyncErrorCode::Offline,
+        SyncErrorCode::JournalContention,
         SyncErrorCode::AuthorizationInProgress,
         SyncErrorCode::AuthorizationDenied,
         SyncErrorCode::Cancelled,
@@ -3133,6 +3893,7 @@ mod tests {
         SyncErrorCode::PortUnavailable,
         SyncErrorCode::Contention,
         SyncErrorCode::StorageError,
+        SyncErrorCode::RuntimeUnavailable,
     ];
 
     fn serialized(code: SyncErrorCode) -> String {
@@ -3159,7 +3920,7 @@ mod tests {
         let mut rust: Vec<String> = ALL_CODES.iter().copied().map(serialized).collect();
         typescript.sort();
         rust.sort();
-        assert_eq!(typescript.len(), 25);
+        assert_eq!(typescript.len(), 28);
         assert_eq!(typescript, rust);
     }
 

@@ -4,7 +4,26 @@
   import { isTauri } from '@tauri-apps/api/core';
   import RemoteCatalog from './RemoteCatalog.svelte';
   import SyncSettings from './SyncSettings.svelte';
+  import SyncStatus from './SyncStatus.svelte';
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
+  import { nativeLibrary } from './lib/native-library';
+  import { syncSettings, type SyncSettingsSnapshot } from './lib/sync/provider-session';
+  import {
+    ForegroundSessionOwner,
+    type ForegroundStateSnapshot,
+  } from './lib/sync/foreground-session';
+  import { nativeForegroundPorts } from './lib/sync/native-coordinator';
+  import {
+    mapForegroundStatus,
+    type ForegroundProviderView,
+    type ForegroundRunView,
+    type ForegroundStatusSnapshot,
+    type ForegroundStatusView,
+    type JournalScope,
+    type JournalSuccessView,
+    type StatusReason,
+  } from './lib/sync/foreground-status';
+  import { nativeJournalRepository } from './lib/sync/native-repository';
   import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
@@ -46,6 +65,90 @@
   let pace = new ReadingPace();
   const resetPace = () => pace.reset();
 
+  // The application-owned foreground session of this library lives above the
+  // library/reader branch: opening a book or closing the settings surface neither
+  // destroys nor restarts the run (`FR-01`).
+  //
+  // The seam for the settings lifecycle is deliberately narrow: `refreshForegroundSettings`
+  // re-reads the credential-free snapshot after a setup change, `syncStatusView` carries the
+  // single derived state, `syncDisabledReason` carries the reason the explicit action is
+  // unavailable, and `startForegroundSync`/`cancelForegroundSync` are the only two actions.
+  // The settings panel never owns a run.
+  let syncSnapshot = $state<SyncSettingsSnapshot | null>(null);
+  let syncSnapshotReady = $state(false);
+  // A settings lifecycle operation is in flight: the foreground action is gated
+  // so no acquisition can race the revocation of the changing configuration.
+  let syncTransition = $state(false);
+  let foregroundState = $state<ForegroundStateSnapshot | null>(null);
+  let preparationComposed = $state(false);
+  let foregroundOwner: ForegroundSessionOwner | null = null;
+  let foregroundUnsubscribe: (() => void) | null = null;
+
+  const foregroundRun = $derived.by<ForegroundRunView | null>(() => {
+    const state = foregroundState;
+    if (!state) return null;
+    if (state.phase === 'admitted') {
+      return { phase: 'admitted', cancelRequested: state.cancelRequested };
+    }
+    if (state.phase === 'finished' && state.outcome) {
+      return { phase: 'finished', outcome: state.outcome };
+    }
+    return null;
+  });
+
+  const foregroundProvider = $derived.by<ForegroundProviderView | null>(() => {
+    const record = syncSnapshot?.provider;
+    if (!record) return null;
+    return {
+      kind: record.kind,
+      destination: record.destination,
+      active: record.active,
+      verification: record.verification,
+      credentialPresent: record.credentialPresent,
+    };
+  });
+
+  // The scope of the current configuration: the acquired run owns it, and before the
+  // first run the persisted completion carries it (`FR-16`).
+  const foregroundScope = $derived.by<JournalScope | null>(() =>
+    foregroundState?.scope ?? syncSnapshot?.lastSuccess?.scope ?? null,
+  );
+
+  const foregroundLastSuccess = $derived.by<JournalSuccessView | null>(() =>
+    foregroundState?.outcome?.lastSuccess ?? syncSnapshot?.lastSuccess ?? null,
+  );
+
+  const foregroundStatus = $derived.by<ForegroundStatusSnapshot>(() => ({
+    runtime: isTauri() ? 'supported' : 'unsupported',
+    secureStorage: syncSnapshot?.secureStorage ?? 'unavailable',
+    provider: foregroundProvider,
+    consent: syncSnapshot?.consent ? 'recorded' : 'missing',
+    preparation: preparationComposed ? 'composed' : 'missing',
+    run: foregroundRun,
+    pending: foregroundState?.progress?.pending === true,
+    currentScope: foregroundScope,
+    lastSuccess: foregroundLastSuccess,
+  }));
+
+  const syncStatusView = $derived.by<ForegroundStatusView>(() => {
+    const view = mapForegroundStatus(foregroundStatus);
+    // A lifecycle transition is not a state of its own: the action is gated and
+    // the fixed reason says why, without claiming a configuration that is
+    // being replaced.
+    if (!syncTransition) return view;
+    return { ...view, reason: 'contention' };
+  });
+
+  /** The reason the explicit action is unavailable, or null when it may be used. */
+  const syncDisabledReason = $derived.by<StatusReason | null>(() => {
+    // A transition in flight gates the action even when the configuration
+    // behind it still looks eligible.
+    if (syncTransition) return 'contention';
+    const view = syncStatusView;
+    if (view.state === 'disabled' || view.state === 'needs authorization') return view.reason;
+    return null;
+  });
+
   function fail(e: unknown) { console.error('Minima:', e); error = e instanceof Error ? e.message : String(e); }
   function persist() {
     if (!reading || !readerSession || destroyed) return;
@@ -56,16 +159,118 @@
     typography = loadTypography();
     nativeExportAvailable().then(value => { if (!destroyed) nativeExport = value; }).catch(fail);
     listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
+    // The immutable publication preparation is composed by the native coordinator, so
+    // its local source decides whether the foreground action can be offered at all.
+    preparationComposed = nativeJournalRepository() !== undefined && nativeLibrary() !== undefined;
+    void refreshForegroundSettings();
     document.addEventListener('visibilitychange', resetPace);
     window.addEventListener('blur', resetPace);
     return () => {
       destroyed = true;
       // Opening may still be migrating a legacy row; its finally block owns cleanup.
       if (!openingReader) void stopReader().catch(fail);
+      foregroundUnsubscribe?.();
+      foregroundUnsubscribe = null;
+      // Disposal invalidates the observers, requests cancellation and awaits the
+      // settlement of the admitted run.
+      void foregroundOwner?.dispose();
       document.removeEventListener('visibilitychange', resetPace);
       window.removeEventListener('blur', resetPace);
     };
   });
+
+  /**
+   * Reads the credential-free settings snapshot. Native only: the browser preview
+   * never reaches a synchronization command. The read starts no provider traffic; it
+   * exists so the status can tell an absent setup from a retained inactive one and
+   * so the admission watermark survives a restart.
+   */
+  async function refreshForegroundSettings(): Promise<void> {
+    if (!isTauri()) return;
+    const result = await syncSettings.read();
+    if (destroyed) return;
+    if (result.status === 'unavailable') return;
+    if (result.status === 'error') {
+      // Without a snapshot no provider state is known, so the surface stays closed
+      // instead of claiming a state it cannot read.
+      syncSnapshotReady = false;
+      return;
+    }
+    syncSnapshot = result.value;
+    syncSnapshotReady = true;
+    ensureForegroundOwner(result.value.admissionWatermark ?? '0');
+  }
+
+  /**
+   * Constructs the one application-owned session of this library. The owner and its
+   * ports are built once, never per click or per render: the admission correlation
+   * generator advances above the native watermark it was created with.
+   */
+  function ensureForegroundOwner(admissionWatermark: string): void {
+    if (foregroundOwner) return;
+    const owner = new ForegroundSessionOwner(nativeForegroundPorts(admissionWatermark));
+    foregroundOwner = owner;
+    foregroundUnsubscribe = owner.subscribe(snapshot => { foregroundState = snapshot; });
+  }
+
+  /** Starts the one explicit foreground action; a duplicate start coalesces. */
+  function startForegroundSync(): void {
+    const owner = foregroundOwner;
+    // A lifecycle transition gates the action: an acquisition now would race
+    // the revocation of the configuration that is changing.
+    if (!owner || syncTransition) return;
+    void owner.start().catch((reason: unknown) => {
+      // The owner resolves every run with a terminal outcome; a rejection here means
+      // the session was disposed, so the surface keeps its last snapshot.
+      console.error('Minima:', reason);
+    });
+  }
+
+  /** Requests cooperative cancellation of the admitted run. */
+  function cancelForegroundSync(): void {
+    foregroundOwner?.cancel();
+  }
+
+  /**
+   * Begins a settings lifecycle change.
+   *
+   * The foreground action is gated synchronously, before the native operation
+   * runs, so no acquisition can be admitted against the configuration that is
+   * about to be revoked. The observers are detached and the admitted run is
+   * cancelled and settled before the native operation changes the
+   * configuration, so a stale completion cannot report success or write the
+   * status (`FR-13`, `FR-26`).
+   */
+  async function beginSyncSettingsChange(): Promise<void> {
+    syncTransition = true;
+    const owner = foregroundOwner;
+    foregroundUnsubscribe?.();
+    foregroundUnsubscribe = null;
+    foregroundOwner = null;
+    foregroundState = null;
+    if (owner) await owner.dispose();
+  }
+
+  /**
+   * Ends a settings lifecycle change.
+   *
+   * The native settings are re-read on every terminal, including a native
+   * error, so a revoked or half-applied setup is never left on the surface as
+   * an active one. The transition is cleared afterwards, so the action is
+   * offered again against the configuration the native reports.
+   */
+  async function endSyncSettingsChange(): Promise<void> {
+    try {
+      await refreshForegroundSettings();
+    } catch (reason) {
+      // Without a snapshot no provider state is known, so the surface stays
+      // closed instead of claiming a state it cannot read.
+      console.error('Minima:', reason);
+      syncSnapshotReady = false;
+    } finally {
+      syncTransition = false;
+    }
+  }
   function toggle() { resetPace(); controls = !controls; if (!controls) panel = null; }
   function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
     return items.flatMap(item => [{ item, depth }, ...flatten(item.subitems ?? [], depth + 1)]);
@@ -190,6 +395,9 @@
     closingReader = true;
     try { await stopReader(); } catch (e) { fail(e); }
     finally { closingReader = false; }
+    // The library surface is visible again: re-read the credential-free snapshot so
+    // the status cannot contradict a setup change made while the reader was open.
+    void refreshForegroundSettings();
   }
   function changeTypography(change: Partial<Typography>) {
     resetPace();
@@ -257,7 +465,22 @@
         <button class="book" onclick={() => openExisting(book)} disabled={busy || closingReader}><strong>{book.title}</strong><span>{book.author}</span></button>
       {/each}
       {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} disabled={busy || closingReader} />{/if}
-      <SyncSettings />
+      <SyncSettings
+        foregroundReason={syncDisabledReason}
+        onbeforechange={beginSyncSettingsChange}
+        onchanged={endSyncSettingsChange}
+      />
+      {#if !isTauri() || syncSnapshotReady}
+        <SyncStatus
+          status={syncStatusView}
+          outcome={foregroundState?.outcome ?? null}
+          progress={foregroundState?.progress ?? null}
+          running={foregroundState?.phase === 'admitted'}
+          disabledReason={syncDisabledReason}
+          onstart={startForegroundSync}
+          oncancel={cancelForegroundSync}
+        />
+      {/if}
     </section>
   {:else}
     <section class="reader" aria-label="Reader">

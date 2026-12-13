@@ -4,22 +4,30 @@ use crate::sync_auth::{
     exchange, AccessTokenCache, AuthOutcome, BeginError, ExchangeError, FlowRegistry,
     NativeTokenSender, SystemClock, TokenSender,
 };
+use crate::sync_foreground::AdmissionWatermark;
 use crate::sync_http::{validate_destination, SyncError, SyncErrorCode, SyncSessionCounter};
 use crate::sync_secret::{
-    ProviderKey, SecretAvailability, SecretCredential, SecretOutcome, SecretPresence, SecretShape,
-    SecretStore,
+    CredentialAddress, ProviderKey, SecretAvailability, SecretCredential, SecretOutcome,
+    SecretPresence, SecretShape, SecretStore,
 };
 use crate::sync_verify::{
     check_folder_with, probe_with, NativeProbeSender, ProbeEntropyError, ProbeSender,
 };
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Maximum unresolved/retired credential addresses retained per library.
+///
+/// At capacity a new setup is refused with the fixed secure-storage error
+/// rather than evicting an entry whose backend mutation may still settle.
+const MAX_RETIRED_CREDENTIALS: i64 = 32;
 
 /// Sync provider kind; the database stores exactly these two values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +90,11 @@ impl FromSql for Verification {
 
 /// Non-secret provider configuration and consent record. No credential value
 /// is represented here; credentials belong to the secret-store port.
+///
+/// `attempt_revision` is the ownership token every transition compare-and-swaps
+/// on. `grant_id` identifies the native credential owner, `configuration_id`
+/// the public configuration scope, and the consent/completion columns stay
+/// absent until their owning lifecycle records them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SyncProviderRow {
     pub(crate) kind: ProviderKind,
@@ -90,6 +103,178 @@ pub(crate) struct SyncProviderRow {
     pub(crate) verification: Verification,
     pub(crate) active: bool,
     pub(crate) app_key: Option<String>,
+    pub(crate) attempt_revision: i64,
+    pub(crate) grant_id: Option<String>,
+    pub(crate) configuration_id: Option<String>,
+    pub(crate) consent_version: Option<i64>,
+    pub(crate) consent_destination: Option<String>,
+    pub(crate) consent_categories: Option<String>,
+    pub(crate) journal_completed_at: Option<String>,
+}
+
+/// The provider row columns in the order [`provider_row`] maps. The same list
+/// feeds `SELECT` and `RETURNING`, so a transition returns exactly the row it
+/// wrote instead of observing the table again afterwards.
+const PROVIDER_ROW_COLUMNS: &str = "kind, destination, approved_at, verification, active, app_key,
+     attempt_revision, grant_id, configuration_id, consent_version,
+     consent_destination, consent_categories, journal_completed_at";
+
+/// Map one selected/RETURNING provider row.
+fn provider_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncProviderRow> {
+    Ok(SyncProviderRow {
+        kind: row.get(0)?,
+        destination: row.get(1)?,
+        approved_at: row.get(2)?,
+        verification: row.get(3)?,
+        active: row.get(4)?,
+        app_key: row.get(5)?,
+        attempt_revision: row.get(6)?,
+        grant_id: row.get(7)?,
+        configuration_id: row.get(8)?,
+        consent_version: row.get(9)?,
+        consent_destination: row.get(10)?,
+        consent_categories: row.get(11)?,
+        journal_completed_at: row.get(12)?,
+    })
+}
+
+// --- Disclosure consent and scoped journal completion ----------------------
+
+/// The only disclosure version this build can record.
+pub(crate) const DISCLOSURE_VERSION: u8 = 1;
+
+/// The categories a synchronized run may send, in their only accepted order.
+///
+/// The order is part of the contract: a reordered or resized tuple is a
+/// different disclosure, not an acceptable equivalent.
+pub(crate) const DISCLOSURE_CATEGORIES: [&str; 4] = [
+    "library-metadata",
+    "highlights-and-notes",
+    "per-device-progress",
+    "referenced-epub-files",
+];
+
+/// Canonical serialized form stored in `consent_categories`.
+///
+/// The column keeps the disclosed tuple verbatim; a value that is not exactly
+/// this text is treated as absent, so tampered or truncated state can never
+/// enable publication. The `disclosure_categories_json_matches_the_tuple` test
+/// proves the literal and [`DISCLOSURE_CATEGORIES`] cannot drift apart.
+const DISCLOSURE_CATEGORIES_JSON: &str =
+    r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
+
+/// Recorded destination-bound disclosure consent. No credential is represented.
+///
+/// The field names and camelCase serialization match the `consent` shape in
+/// `src/lib/sync/provider-session.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DisclosureConsent {
+    pub(crate) destination: String,
+    pub(crate) disclosure_version: u8,
+    pub(crate) categories: [&'static str; 4],
+}
+
+/// The public configuration identity a completion belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SyncScope {
+    pub(crate) configuration_id: String,
+    pub(crate) kind: ProviderKind,
+    pub(crate) destination: String,
+}
+
+/// Native journal completion scoped to the configuration it converged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct JournalSuccess {
+    pub(crate) scope: SyncScope,
+    pub(crate) completed_at: String,
+}
+
+/// The one configuration a foreground run may use.
+///
+/// It is read from a single snapshot, so the scope, credential address and
+/// completion agree with each other; a later lifecycle transition changes the
+/// row's attempt revision and makes a stale finalization fail.
+pub(crate) struct ForegroundCandidate {
+    pub(crate) row: SyncProviderRow,
+    pub(crate) address: CredentialAddress,
+    pub(crate) scope: SyncScope,
+    pub(crate) last_success: Option<JournalSuccess>,
+}
+
+impl ForegroundCandidate {
+    /// The ownership a foreground ticket carries into finalization.
+    pub(crate) fn ownership(&self) -> Option<CompletionOwnership<'_>> {
+        Some(CompletionOwnership {
+            kind: self.row.kind,
+            attempt_revision: self.row.attempt_revision,
+            grant_id: self.row.grant_id.as_deref()?,
+            configuration_id: self.row.configuration_id.as_deref()?,
+            destination: &self.row.destination,
+        })
+    }
+}
+
+/// The linearized ownership that may write a journal completion.
+///
+/// `attempt_revision` is the durable attempt token, so a disconnect,
+/// reauthorization or replacement that intervened after acquisition makes the
+/// comparison fail and writes nothing.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CompletionOwnership<'a> {
+    pub(crate) kind: ProviderKind,
+    pub(crate) attempt_revision: i64,
+    pub(crate) grant_id: &'a str,
+    pub(crate) configuration_id: &'a str,
+    pub(crate) destination: &'a str,
+}
+
+/// The consent recorded on a row, or `None` when any part is absent or not the
+/// exact accepted disclosure.
+///
+/// Version, canonical destination equality and the exact category tuple are all
+/// re-validated on read: consent is never inferred from `approved_at`, a grant
+/// or a merely equal destination string.
+pub(crate) fn stored_consent(row: &SyncProviderRow) -> Option<DisclosureConsent> {
+    if row.consent_version != Some(i64::from(DISCLOSURE_VERSION)) {
+        return None;
+    }
+    if row.consent_destination.as_deref() != Some(row.destination.as_str()) {
+        return None;
+    }
+    if row.consent_categories.as_deref() != Some(DISCLOSURE_CATEGORIES_JSON) {
+        return None;
+    }
+    Some(DisclosureConsent {
+        destination: row.destination.clone(),
+        disclosure_version: DISCLOSURE_VERSION,
+        categories: DISCLOSURE_CATEGORIES,
+    })
+}
+
+/// The completion to show for a row, filtered to its current configuration.
+///
+/// A retained inactive or unverified row, an M2 row without a configuration
+/// identity, or a row whose consent is not current has no last success, even if
+/// a completion text survived somewhere. A replacement grant never inherits
+/// one because activation clears it and rotates the identity.
+pub(crate) fn current_journal_success(row: &SyncProviderRow) -> Option<JournalSuccess> {
+    if !row.active || row.verification != Verification::Verified {
+        return None;
+    }
+    let configuration_id = row.configuration_id.clone()?;
+    let completed_at = row.journal_completed_at.clone()?;
+    stored_consent(row)?;
+    Some(JournalSuccess {
+        scope: SyncScope {
+            configuration_id,
+            kind: row.kind,
+            destination: row.destination.clone(),
+        },
+        completed_at,
+    })
 }
 
 /// Owns its own connection to `minima.sqlite3` for provider configuration.
@@ -108,10 +293,19 @@ impl SyncProviderStore {
         Self::initialize(Connection::open(path)?)
     }
 
+    /// Apply the additive provider schema inside one IMMEDIATE transaction.
+    ///
+    /// A fresh database is created with every current column; an M2 database
+    /// keeps its table and only gains the missing columns and the retired
+    /// credential table. Column-presence detection makes a repeated or
+    /// interrupted migration idempotent without version bookkeeping that could
+    /// desynchronise from the table itself.
     fn initialize(mut connection: Connection) -> rusqlite::Result<Self> {
         connection.busy_timeout(BUSY_TIMEOUT)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("sync_provider_schema.sql"))?;
+        add_provider_columns(&tx)?;
+        add_retired_columns(&tx)?;
         tx.commit()?;
         Ok(Self(connection))
     }
@@ -122,29 +316,110 @@ impl SyncProviderStore {
     ///
     /// Returns the underlying SQLite error when the read fails.
     pub(crate) fn snapshot(&self) -> rusqlite::Result<Vec<SyncProviderRow>> {
-        let mut statement = self.0.prepare(
-            "SELECT kind, destination, approved_at, verification, active, app_key
-             FROM sync_provider ORDER BY kind",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(SyncProviderRow {
-                kind: row.get(0)?,
-                destination: row.get(1)?,
-                approved_at: row.get(2)?,
-                verification: row.get(3)?,
-                active: row.get(4)?,
-                app_key: row.get(5)?,
-            })
-        })?;
+        let sql = format!("SELECT {PROVIDER_ROW_COLUMNS} FROM sync_provider ORDER BY kind");
+        let mut statement = self.0.prepare(&sql)?;
+        let rows = statement.query_map([], provider_row)?;
         rows.collect()
+    }
+
+    /// The single configuration a foreground run may acquire, if one is
+    /// eligible.
+    ///
+    /// Eligibility is native state only: active, verified, validly disclosed
+    /// consent for the stored destination and a published credential address.
+    /// The scope, address and completion come from one snapshot, so they agree
+    /// with each other. Credential *presence* is asked of the secret-store port
+    /// afterwards; this read touches no credential and no provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the read fails.
+    pub(crate) fn foreground_candidate(&self) -> rusqlite::Result<Option<ForegroundCandidate>> {
+        let mut candidate = None;
+        for row in self.snapshot()? {
+            if !row.active || row.verification != Verification::Verified {
+                continue;
+            }
+            let Some(configuration_id) = row.configuration_id.clone() else {
+                continue;
+            };
+            if stored_consent(&row).is_none() {
+                continue;
+            }
+            let Some(address) = secret_address(&row) else {
+                continue;
+            };
+            candidate = Some(ForegroundCandidate {
+                scope: SyncScope {
+                    configuration_id,
+                    kind: row.kind,
+                    destination: row.destination.clone(),
+                },
+                last_success: current_journal_success(&row),
+                address,
+                row,
+            });
+        }
+        Ok(candidate)
+    }
+
+    /// Record the latest journal completion for the ownership that converged.
+    ///
+    /// The transition succeeds only for the current attempt of an active,
+    /// verified, consented configuration whose grant, destination and public
+    /// configuration identity all still match `ownership`. A disconnect,
+    /// reauthorization, failed state or stale ticket therefore writes nothing.
+    /// A no-upload reconcile is eligible: convergence is a property of the
+    /// journal, not of an upload.
+    ///
+    /// Each accepted completion records a new native UTC time for its
+    /// configuration, so `lastSuccess` is the latest successful reconcile
+    /// (FR-11), not the first one ever observed. Idempotency of a duplicate
+    /// finalization belongs to the foreground ticket, which retains its
+    /// original terminal result and does not call this method again; the store
+    /// itself never inserts a second row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the statement fails; a single
+    /// statement that writes no row rolls back on its own.
+    pub(crate) fn complete_journal(
+        &mut self,
+        ownership: &CompletionOwnership<'_>,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        let sql = format!(
+            "UPDATE sync_provider
+             SET journal_completed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE kind = ?1 AND attempt_revision = ?2 AND grant_id = ?3
+               AND configuration_id = ?4 AND destination = ?5
+               AND active = 1 AND verification = 'verified'
+               AND consent_version = 1 AND consent_destination = ?5
+             RETURNING {PROVIDER_ROW_COLUMNS}"
+        );
+        self.0
+            .query_row(
+                &sql,
+                params![
+                    ownership.kind.as_str(),
+                    ownership.attempt_revision,
+                    ownership.grant_id,
+                    ownership.configuration_id,
+                    ownership.destination,
+                ],
+                provider_row,
+            )
+            .optional()
     }
 
     /// Approve a provider destination, resetting verification to unverified
     /// and deactivating the row in the same transaction.
     ///
-    /// `expected` is the exact prior row the caller observed, or `None` when
-    /// the kind is expected to be absent. A mismatch returns `Ok(false)` and
-    /// writes nothing.
+    /// `expected` is the row the caller observed, or `None` when the kind is
+    /// expected to be absent. Ownership is the durable `attempt_revision`, so a
+    /// row written by another attempt no longer matches even when the visible
+    /// fields are identical. Approval reserves the next revision and allocates
+    /// a fresh grant and configuration identity; it never grants consent or a
+    /// completion. A mismatch returns `Ok(false)` and writes nothing.
     ///
     /// # Errors
     ///
@@ -157,49 +432,623 @@ impl SyncProviderStore {
         app_key: Option<&str>,
         expected: Option<&SyncProviderRow>,
     ) -> rusqlite::Result<bool> {
+        self.approve_owned(kind, destination, app_key, expected)
+            .map(|row| row.is_some())
+    }
+
+    /// Approve a provider destination and return exactly the row this attempt
+    /// wrote, or `Ok(None)` when the compare-and-swap wrote nothing.
+    ///
+    /// The transition and the returned row are the same statement, so no
+    /// separate read can adopt a newer attempt that ran in between. Callers
+    /// must retain this row's revision for their later verification,
+    /// activation, failure write or compensation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails; the
+    /// transaction is rolled back before returning.
+    pub(crate) fn approve_owned(
+        &mut self,
+        kind: ProviderKind,
+        destination: &str,
+        app_key: Option<&str>,
+        expected: Option<&SyncProviderRow>,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        self.approve_inner(kind, destination, app_key, None, None, expected)
+    }
+
+    /// Approve a destination with a pre-reserved credential address, returning
+    /// exactly the row this attempt wrote.
+    ///
+    /// The address is allocated and durably reserved by the caller before any
+    /// external setup work, so the returned row and the retired-address
+    /// bookkeeping commit together. Replacing an owned row retires its previous
+    /// grant address in the same transaction as the overwrite, so the old
+    /// credential can never become an untracked orphan.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails; the
+    /// transaction is rolled back before returning.
+    pub(crate) fn approve_grant_owned(
+        &mut self,
+        kind: ProviderKind,
+        destination: &str,
+        app_key: Option<&str>,
+        grant_id: &str,
+        expected: Option<&SyncProviderRow>,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        self.approve_inner(kind, destination, app_key, Some(grant_id), None, expected)
+    }
+
+    /// Approve a destination with a pre-reserved credential address and record
+    /// the disclosed consent in the same transaction.
+    ///
+    /// `consent` is the already-validated disclosure: its destination equals
+    /// the canonical `destination` the row stores. Passing `None` keeps the
+    /// legacy setup flow valid but leaves the new configuration without
+    /// publication approval.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails; the
+    /// transaction is rolled back before returning.
+    pub(crate) fn approve_grant_disclosed_owned(
+        &mut self,
+        kind: ProviderKind,
+        destination: &str,
+        app_key: Option<&str>,
+        grant_id: &str,
+        consent: Option<&DisclosureConsent>,
+        expected: Option<&SyncProviderRow>,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        self.approve_inner(
+            kind,
+            destination,
+            app_key,
+            Some(grant_id),
+            consent,
+            expected,
+        )
+    }
+
+    fn approve_inner(
+        &mut self,
+        kind: ProviderKind,
+        destination: &str,
+        app_key: Option<&str>,
+        grant: Option<&str>,
+        consent: Option<&DisclosureConsent>,
+        expected: Option<&SyncProviderRow>,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        if let Some(expected) = expected {
+            if expected.kind != kind {
+                return Ok(None);
+            }
+        }
+        // A new configuration identity is never created with inherited
+        // approval: the stored columns come from this call's disclosure.
+        let consent_version = consent.map(|_| i64::from(DISCLOSURE_VERSION));
+        let consent_destination = consent.map(|consent| consent.destination.as_str());
+        let consent_categories = consent.map(|_| DISCLOSURE_CATEGORIES_JSON);
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = match expected {
-            None => tx.execute(
-                "INSERT INTO sync_provider (kind, destination, approved_at, verification, active, app_key)
-                 VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unverified', 0, ?3)
-                 ON CONFLICT(kind) DO NOTHING",
-                params![kind.as_str(), destination, app_key],
-            )?,
-            Some(expected) => {
-                if expected.kind != kind {
-                    return Ok(false);
+        // Losing the old pointer without recording it would leave its
+        // credential untracked. A live credential is recorded eligible; an
+        // existing pending row is preserved, because a separate process may
+        // still be writing it and only that owner can prove settlement.
+        if let (Some(expected), Some(new)) = (expected, grant) {
+            if let Some(old) = expected.grant_id.as_deref() {
+                if old != new {
+                    tx.execute(
+                        "INSERT INTO sync_retired_credential
+                            (credential_id, kind, cleanup_eligible)
+                         VALUES (?1, ?2, 1)
+                         ON CONFLICT(credential_id) DO NOTHING",
+                        params![old, kind.as_str()],
+                    )?;
                 }
-                tx.execute(
-                    "UPDATE sync_provider
-                     SET destination = ?2, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                         verification = 'unverified', active = 0, app_key = ?3
-                     WHERE kind = ?1 AND destination = ?4 AND approved_at = ?5
-                       AND verification = ?6 AND active = ?7 AND app_key IS ?8",
+            }
+        }
+        let row = match (expected, grant) {
+            (None, None) => {
+                let sql = format!(
+                    "INSERT INTO sync_provider
+                     (kind, destination, approved_at, verification, active, app_key,
+                      attempt_revision, grant_id, configuration_id,
+                      consent_version, consent_destination, consent_categories)
+                     VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unverified', 0, ?3,
+                             0, lower(hex(randomblob(16))), lower(hex(randomblob(16))),
+                             ?4, ?5, ?6)
+                     ON CONFLICT(kind) DO NOTHING
+                     RETURNING {PROVIDER_ROW_COLUMNS}"
+                );
+                tx.query_row(
+                    &sql,
                     params![
                         kind.as_str(),
                         destination,
                         app_key,
-                        expected.destination,
-                        expected.approved_at,
-                        expected.verification.as_str(),
-                        expected.active,
-                        expected.app_key.as_deref(),
+                        consent_version,
+                        consent_destination,
+                        consent_categories,
                     ],
-                )?
+                    provider_row,
+                )
+                .optional()?
+            }
+            (None, Some(grant)) => {
+                let sql = format!(
+                    "INSERT INTO sync_provider
+                     (kind, destination, approved_at, verification, active, app_key,
+                      attempt_revision, grant_id, configuration_id,
+                      consent_version, consent_destination, consent_categories)
+                     VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unverified', 0, ?3,
+                             0, ?4, lower(hex(randomblob(16))), ?5, ?6, ?7)
+                     ON CONFLICT(kind) DO NOTHING
+                     RETURNING {PROVIDER_ROW_COLUMNS}"
+                );
+                tx.query_row(
+                    &sql,
+                    params![
+                        kind.as_str(),
+                        destination,
+                        app_key,
+                        grant,
+                        consent_version,
+                        consent_destination,
+                        consent_categories,
+                    ],
+                    provider_row,
+                )
+                .optional()?
+            }
+            (Some(expected), None) => {
+                let next = next_revision(expected)?;
+                // The credential pointer, configuration identity, consent and
+                // completion all belong to the replaced configuration, so a new
+                // approval never inherits them.
+                let sql = format!(
+                    "UPDATE sync_provider
+                     SET destination = ?2, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                         verification = 'unverified', active = 0, app_key = ?3,
+                         attempt_revision = ?4,
+                         grant_id = lower(hex(randomblob(16))),
+                         configuration_id = lower(hex(randomblob(16))),
+                         consent_version = ?5, consent_destination = ?6,
+                         consent_categories = ?7, journal_completed_at = NULL
+                     WHERE kind = ?1 AND attempt_revision = ?8
+                     RETURNING {PROVIDER_ROW_COLUMNS}"
+                );
+                tx.query_row(
+                    &sql,
+                    params![
+                        kind.as_str(),
+                        destination,
+                        app_key,
+                        next,
+                        consent_version,
+                        consent_destination,
+                        consent_categories,
+                        expected.attempt_revision,
+                    ],
+                    provider_row,
+                )
+                .optional()?
+            }
+            (Some(expected), Some(grant)) => {
+                let next = next_revision(expected)?;
+                let sql = format!(
+                    "UPDATE sync_provider
+                     SET destination = ?2, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                         verification = 'unverified', active = 0, app_key = ?3,
+                         attempt_revision = ?4, grant_id = ?5,
+                         configuration_id = lower(hex(randomblob(16))),
+                         consent_version = ?6, consent_destination = ?7,
+                         consent_categories = ?8, journal_completed_at = NULL
+                     WHERE kind = ?1 AND attempt_revision = ?9
+                     RETURNING {PROVIDER_ROW_COLUMNS}"
+                );
+                tx.query_row(
+                    &sql,
+                    params![
+                        kind.as_str(),
+                        destination,
+                        app_key,
+                        next,
+                        grant,
+                        consent_version,
+                        consent_destination,
+                        consent_categories,
+                        expected.attempt_revision,
+                    ],
+                    provider_row,
+                )
+                .optional()?
             }
         };
-        if changed != 1 {
+        if row.is_none() {
+            return Ok(None);
+        }
+        tx.commit()?;
+        Ok(row)
+    }
+
+    /// Allocate a fresh opaque grant/credential id.
+    ///
+    /// A 128-bit random value is checked against the live grant and every
+    /// retired address, so an id is never reused for a new backend mutation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the value cannot be read.
+    pub(crate) fn allocate_grant_id(&mut self) -> rusqlite::Result<String> {
+        for _ in 0..8 {
+            let id: String = self
+                .0
+                .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
+            let used: bool = self.0.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_retired_credential WHERE credential_id = ?1)
+                     OR EXISTS(SELECT 1 FROM sync_provider WHERE grant_id = ?1)",
+                [&id],
+                |row| row.get(0),
+            )?;
+            if !used {
+                return Ok(id);
+            }
+        }
+        Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some("credential address collision".to_owned()),
+        ))
+    }
+
+    /// Durably reserve an address as pending before any fallible credential
+    /// mutation.
+    ///
+    /// A pending row is not cleanup-eligible: an unrelated connection cannot
+    /// select or delete it. Returns `Ok(false)` without inserting when the
+    /// library already holds [`MAX_RETIRED_CREDENTIALS`] pending or retired
+    /// addresses. The refusal never evicts an entry whose ownership or
+    /// deletion may still be unsettled.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails.
+    pub(crate) fn reserve_credential(
+        &mut self,
+        kind: ProviderKind,
+        credential_id: &str,
+        owner_id: &str,
+    ) -> rusqlite::Result<bool> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let count: i64 =
+            tx.query_row("SELECT count(*) FROM sync_retired_credential", [], |row| {
+                row.get(0)
+            })?;
+        if count >= MAX_RETIRED_CREDENTIALS {
             return Ok(false);
         }
+        tx.execute(
+            "INSERT OR IGNORE INTO sync_retired_credential
+                (credential_id, kind, cleanup_eligible, owner_id)
+             VALUES (?1, ?2, 0, ?3)",
+            params![credential_id, kind.as_str(), owner_id],
+        )?;
         tx.commit()?;
         Ok(true)
     }
 
+    /// Promote an owned reservation to cleanup-eligible.
+    ///
+    /// `owner_id` must match the token recorded at reservation time, so an
+    /// unrelated connection cannot promote an address it does not own. Only the
+    /// attempt that owns the address calls this, after it has proven the
+    /// backend mutation settled (or succeeded) and the address will never be
+    /// published. Returns whether a pending row was promoted.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the update fails.
+    pub(crate) fn promote_credential(
+        &mut self,
+        credential_id: &str,
+        owner_id: &str,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.0.execute(
+            "UPDATE sync_retired_credential
+             SET cleanup_eligible = 1, owner_id = NULL
+             WHERE credential_id = ?1 AND cleanup_eligible = 0 AND owner_id = ?2",
+            params![credential_id, owner_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Delete a pending reservation that never reached the backend.
+    ///
+    /// The owner token must match, so it cannot remove an address an unrelated
+    /// attempt reserved.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the delete fails.
+    pub(crate) fn abandon_pending_credential(
+        &mut self,
+        credential_id: &str,
+        owner_id: &str,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "DELETE FROM sync_retired_credential
+             WHERE credential_id = ?1 AND cleanup_eligible = 0 AND owner_id = ?2",
+            params![credential_id, owner_id],
+        )?;
+        Ok(())
+    }
+
+    /// The cleanup state of an address, or `None` when no ledger row exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the read fails.
+    pub(crate) fn credential_state(
+        &mut self,
+        credential_id: &str,
+    ) -> rusqlite::Result<Option<bool>> {
+        self.0
+            .query_row(
+                "SELECT cleanup_eligible FROM sync_retired_credential
+                 WHERE credential_id = ?1",
+                [credential_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()
+    }
+
+    /// Forget a retired address after its cleanup delete succeeded.
+    ///
+    /// Guarded by `cleanup_eligible = 1`, so a still-pending reservation is
+    /// never dropped by an unrelated path.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the delete fails.
+    pub(crate) fn release_retired_credential(
+        &mut self,
+        credential_id: &str,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "DELETE FROM sync_retired_credential
+             WHERE credential_id = ?1 AND cleanup_eligible = 1",
+            [credential_id],
+        )?;
+        Ok(())
+    }
+
+    /// Every cleanup-eligible address, for a retry that performs no provider
+    /// traffic. Pending reservations are excluded in SQL.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the read fails.
+    pub(crate) fn retired_credentials(&mut self) -> rusqlite::Result<Vec<(String, ProviderKind)>> {
+        let mut statement = self.0.prepare(
+            "SELECT credential_id, kind FROM sync_retired_credential
+             WHERE cleanup_eligible = 1 ORDER BY credential_id",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// Publish a credential address by activating the row it belongs to.
+    ///
+    /// The transaction retires the previous grant address (when it differs),
+    /// writes `verified, active` with the new `grant_id`, and removes the new
+    /// address's pending reservation. An existing pending row for the previous
+    /// grant is preserved for its owner to settle; a live credential is
+    /// recorded eligible. The credential write therefore becomes authoritative
+    /// only when this compare-and-swap wins; a lost race changes nothing and
+    /// leaves the reservation for owner settlement.
+    ///
+    /// Returns `Ok(None)` when the expected attempt revision no longer owns the
+    /// row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails, for
+    /// example the single-active index violation; the transaction is rolled
+    /// back before returning.
+    pub(crate) fn activate_grant_owned(
+        &mut self,
+        expected: &SyncProviderRow,
+        grant_id: &str,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        self.activate_inner(expected, grant_id, false)
+    }
+
+    /// Publish a replacement credential and rotate the public configuration
+    /// identity in the same transition.
+    ///
+    /// Reauthorization keeps the destination-bound consent it already has, but
+    /// the replacement is a new configuration: it receives a fresh
+    /// `configuration_id` and starts without a journal completion, so a success
+    /// recorded for the previous grant can never be attributed to it. A row
+    /// that never held consent keeps none; reauthorization cannot invent it.
+    ///
+    /// Returns `Ok(None)` when the expected attempt revision no longer owns the
+    /// row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails, for
+    /// example the single-active index violation; the transaction is rolled
+    /// back before returning.
+    pub(crate) fn activate_replacement_owned(
+        &mut self,
+        expected: &SyncProviderRow,
+        grant_id: &str,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        self.activate_inner(expected, grant_id, true)
+    }
+
+    fn activate_inner(
+        &mut self,
+        expected: &SyncProviderRow,
+        grant_id: &str,
+        replacement: bool,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        let next = next_revision(expected)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(old) = expected.grant_id.as_deref() {
+            if old != grant_id {
+                tx.execute(
+                    "INSERT INTO sync_retired_credential
+                        (credential_id, kind, cleanup_eligible)
+                     VALUES (?1, ?2, 1)
+                     ON CONFLICT(credential_id) DO NOTHING",
+                    params![old, expected.kind.as_str()],
+                )?;
+            }
+        }
+        let sql = if replacement {
+            format!(
+                "UPDATE sync_provider
+                 SET verification = 'verified', active = 1, attempt_revision = ?2, grant_id = ?3,
+                     configuration_id = lower(hex(randomblob(16))),
+                     journal_completed_at = NULL
+                 WHERE kind = ?1 AND attempt_revision = ?4
+                 RETURNING {PROVIDER_ROW_COLUMNS}"
+            )
+        } else {
+            format!(
+                "UPDATE sync_provider
+                 SET verification = 'verified', active = 1, attempt_revision = ?2, grant_id = ?3
+                 WHERE kind = ?1 AND attempt_revision = ?4
+                 RETURNING {PROVIDER_ROW_COLUMNS}"
+            )
+        };
+        let row = tx
+            .query_row(
+                &sql,
+                params![
+                    expected.kind.as_str(),
+                    next,
+                    grant_id,
+                    expected.attempt_revision,
+                ],
+                provider_row,
+            )
+            .optional()?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        tx.execute(
+            "DELETE FROM sync_retired_credential
+             WHERE credential_id = ?1 AND cleanup_eligible = 0",
+            [grant_id],
+        )?;
+        tx.commit()?;
+        Ok(Some(row))
+    }
+
+    /// Revoke the row and retire its credential address atomically.
+    ///
+    /// The previous grant address is recorded before the row clears it, so a
+    /// later cleanup can delete exactly that entry. A live credential is
+    /// recorded eligible; an existing pending row is preserved because another
+    /// process may still be writing it, so this transition must not claim
+    /// deletion. Clears grant, consent and completion and advances the revision
+    /// even when the visible row fields are unchanged.
+    ///
+    /// Returns `Ok(None)` when the expected attempt revision no longer owns the
+    /// row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails; the
+    /// transaction is rolled back before returning.
+    pub(crate) fn revoke_owned(
+        &mut self,
+        expected: &SyncProviderRow,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        self.revoke_inner(expected, true)
+    }
+
+    /// Revoke a row whose observed grant is a still-pending reservation.
+    ///
+    /// A reservation that was never published is owned by the attempt that
+    /// made it: that attempt abandons it when its setup fails, or promotes it
+    /// when a write outlived its bounded wait. Revocation therefore clears the
+    /// pointer without recording the address eligible, so it can never claim a
+    /// deletion its owner has not settled. The revocation itself is otherwise
+    /// identical, including the revision advance.
+    ///
+    /// Returns `Ok(None)` when the expected attempt revision no longer owns the
+    /// row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails; the
+    /// transaction is rolled back before returning.
+    pub(crate) fn revoke_unpublished_owned(
+        &mut self,
+        expected: &SyncProviderRow,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        self.revoke_inner(expected, false)
+    }
+
+    fn revoke_inner(
+        &mut self,
+        expected: &SyncProviderRow,
+        retire_grant: bool,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        let next = next_revision(expected)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(grant) = expected.grant_id.as_deref() {
+            if retire_grant {
+                tx.execute(
+                    "INSERT INTO sync_retired_credential
+                        (credential_id, kind, cleanup_eligible)
+                     VALUES (?1, ?2, 1)
+                     ON CONFLICT(credential_id) DO NOTHING",
+                    params![grant, expected.kind.as_str()],
+                )?;
+            }
+        }
+        let sql = format!(
+            "UPDATE sync_provider
+             SET verification = 'unverified', active = 0, attempt_revision = ?2,
+                 grant_id = NULL, consent_version = NULL,
+                 consent_destination = NULL, consent_categories = NULL,
+                 journal_completed_at = NULL
+             WHERE kind = ?1 AND attempt_revision = ?3
+             RETURNING {PROVIDER_ROW_COLUMNS}"
+        );
+        let row = tx
+            .query_row(
+                &sql,
+                params![expected.kind.as_str(), next, expected.attempt_revision],
+                provider_row,
+            )
+            .optional()?;
+        if row.is_none() {
+            return Ok(None);
+        }
+        tx.commit()?;
+        Ok(row)
+    }
+
     /// Record a successful verification probe and activate the provider.
     ///
-    /// Returns `Ok(false)` when `expected` no longer matches the stored row.
+    /// Returns `Ok(false)` when the expected attempt revision no longer owns
+    /// the row.
     ///
     /// # Errors
     ///
@@ -210,12 +1059,13 @@ impl SyncProviderStore {
         &mut self,
         expected: &SyncProviderRow,
     ) -> rusqlite::Result<bool> {
-        self.cas_transition(expected, Verification::Verified, true)
+        self.cas_transition(expected, Verification::Verified, true, false)
     }
 
     /// Record a failed verification probe and deactivate the provider.
     ///
-    /// Returns `Ok(false)` when `expected` no longer matches the stored row.
+    /// Returns `Ok(false)` when the expected attempt revision no longer owns
+    /// the row.
     ///
     /// # Errors
     ///
@@ -225,51 +1075,231 @@ impl SyncProviderStore {
         &mut self,
         expected: &SyncProviderRow,
     ) -> rusqlite::Result<bool> {
-        self.cas_transition(expected, Verification::Failed, false)
+        self.cas_transition(expected, Verification::Failed, false, false)
     }
 
-    /// Disconnect the provider, resetting verification and clearing `active`.
+    /// Disconnect the provider, resetting verification, clearing `active` and
+    /// revoking the grant, consent and completion.
     ///
-    /// Returns `Ok(false)` when `expected` no longer matches the stored row.
+    /// The revision advances even when the visible verification/active pair is
+    /// already unverified/inactive, so a setup that paused on exactly those
+    /// values cannot later activate. Returns `Ok(false)` when the expected
+    /// attempt revision no longer owns the row.
     ///
     /// # Errors
     ///
     /// Returns the underlying SQLite error when the transaction fails; the
     /// transaction is rolled back before returning.
     pub(crate) fn disconnect(&mut self, expected: &SyncProviderRow) -> rusqlite::Result<bool> {
-        self.cas_transition(expected, Verification::Unverified, false)
+        self.cas_transition(expected, Verification::Unverified, false, true)
     }
 
+    /// Deactivate the row for a credential replacement without revoking the
+    /// configuration.
+    ///
+    /// Reauthorization deactivates by reserving the next attempt revision while
+    /// keeping the grant owner and destination-bound consent, so a failed
+    /// attempt can be compensated and a successful one replaces them through
+    /// the credential lifecycle. Returns `Ok(false)` when the expected attempt
+    /// revision no longer owns the row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails; the
+    /// transaction is rolled back before returning.
+    pub(crate) fn deactivate(&mut self, expected: &SyncProviderRow) -> rusqlite::Result<bool> {
+        self.deactivate_owned(expected).map(|row| row.is_some())
+    }
+
+    /// Deactivate and return exactly the row this attempt wrote, or `Ok(None)`
+    /// when the compare-and-swap wrote nothing.
+    ///
+    /// Reauthorization uses the returned revision as its compensation anchor,
+    /// so a disconnect that revokes the row afterwards can never be mistaken
+    /// for this attempt's deactivation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the transaction fails; the
+    /// transaction is rolled back before returning.
+    pub(crate) fn deactivate_owned(
+        &mut self,
+        expected: &SyncProviderRow,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        self.cas_transition_owned(expected, Verification::Unverified, false, false)
+    }
+
+    /// Compare-and-swap on `kind` and the observed attempt revision, reporting
+    /// only whether it wrote.
     fn cas_transition(
         &mut self,
         expected: &SyncProviderRow,
         verification: Verification,
         active: bool,
+        clear_authority: bool,
     ) -> rusqlite::Result<bool> {
+        self.cas_transition_owned(expected, verification, active, clear_authority)
+            .map(|row| row.is_some())
+    }
+
+    /// Compare-and-swap on `kind` and the observed attempt revision, returning
+    /// the exact written row through `RETURNING`.
+    ///
+    /// `clear_authority` selects the revoke transition: it also clears the
+    /// grant, consent and completion so no stale compensation can revive them.
+    /// Returning the written row keeps the reserved revision with the caller
+    /// instead of re-reading a row a newer attempt may own.
+    fn cas_transition_owned(
+        &mut self,
+        expected: &SyncProviderRow,
+        verification: Verification,
+        active: bool,
+        clear_authority: bool,
+    ) -> rusqlite::Result<Option<SyncProviderRow>> {
+        let next = next_revision(expected)?;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = tx.execute(
-            "UPDATE sync_provider SET verification = ?2, active = ?3
-             WHERE kind = ?1 AND destination = ?4 AND approved_at = ?5
-               AND verification = ?6 AND active = ?7 AND app_key IS ?8",
-            params![
-                expected.kind.as_str(),
-                verification.as_str(),
-                active,
-                expected.destination,
-                expected.approved_at,
-                expected.verification.as_str(),
-                expected.active,
-                expected.app_key.as_deref(),
-            ],
-        )?;
-        if changed != 1 {
-            return Ok(false);
+        let sql = if clear_authority {
+            format!(
+                "UPDATE sync_provider
+                 SET verification = ?2, active = ?3, attempt_revision = ?4,
+                     grant_id = NULL, consent_version = NULL,
+                     consent_destination = NULL, consent_categories = NULL,
+                     journal_completed_at = NULL
+                 WHERE kind = ?1 AND attempt_revision = ?5
+                 RETURNING {PROVIDER_ROW_COLUMNS}"
+            )
+        } else {
+            format!(
+                "UPDATE sync_provider
+                 SET verification = ?2, active = ?3, attempt_revision = ?4
+                 WHERE kind = ?1 AND attempt_revision = ?5
+                 RETURNING {PROVIDER_ROW_COLUMNS}"
+            )
+        };
+        let row = tx
+            .query_row(
+                &sql,
+                params![
+                    expected.kind.as_str(),
+                    verification.as_str(),
+                    active,
+                    next,
+                    expected.attempt_revision,
+                ],
+                provider_row,
+            )
+            .optional()?;
+        if row.is_none() {
+            return Ok(None);
         }
         tx.commit()?;
-        Ok(true)
+        Ok(row)
     }
+}
+
+/// Columns added after the M2 schema, in table order. The definitions are
+/// intentionally identical to the fresh-table DDL so a migrated database and a
+/// new one have the same shape.
+const ADDED_PROVIDER_COLUMNS: &[(&str, &str)] = &[
+    (
+        "attempt_revision",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (attempt_revision >= 0)",
+    ),
+    (
+        "grant_id",
+        "TEXT CHECK (grant_id IS NULL OR length(grant_id) = 32)",
+    ),
+    (
+        "configuration_id",
+        "TEXT CHECK (configuration_id IS NULL OR length(configuration_id) = 32)",
+    ),
+    (
+        "consent_version",
+        "INTEGER CHECK (consent_version IS NULL OR consent_version = 1)",
+    ),
+    (
+        "consent_destination",
+        "TEXT CHECK (consent_destination IS NULL OR length(consent_destination) BETWEEN 1 AND 4096)",
+    ),
+    ("consent_categories", "TEXT"),
+    (
+        "journal_completed_at",
+        "TEXT CHECK (journal_completed_at IS NULL OR length(journal_completed_at) BETWEEN 1 AND 64)",
+    ),
+];
+
+/// Add every missing post-M2 column to an existing `sync_provider` table.
+///
+/// `CREATE TABLE IF NOT EXISTS` cannot add columns, so an M2 database is
+/// upgraded with `ALTER TABLE ADD COLUMN` guarded by the live column list.
+/// Repeating the migration, or resuming after an interrupted one, changes
+/// nothing because an already-present column is skipped.
+fn add_provider_columns(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let existing: Vec<String> = {
+        let mut statement = tx.prepare("SELECT name FROM pragma_table_info('sync_provider')")?;
+        let names = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        names
+    };
+    for (name, definition) in ADDED_PROVIDER_COLUMNS {
+        if existing.iter().any(|present| present == name) {
+            continue;
+        }
+        // Both halves come from this module's constant list, never from input,
+        // so identifier interpolation cannot inject SQL.
+        tx.execute_batch(&format!(
+            "ALTER TABLE sync_provider ADD COLUMN {name} {definition}"
+        ))?;
+    }
+    Ok(())
+}
+
+/// Add the pending/eligible marker to an existing retired-credential table.
+///
+/// The same column-presence detection used for `sync_provider` keeps a repeated
+/// or interrupted migration idempotent. A row written before the marker existed
+/// defaults to pending, so no cleanup can claim an unsettled address.
+fn add_retired_columns(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let existing: Vec<String> = {
+        let mut statement =
+            tx.prepare("SELECT name FROM pragma_table_info('sync_retired_credential')")?;
+        let names = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        names
+    };
+    if !existing.iter().any(|present| present == "cleanup_eligible") {
+        tx.execute_batch(
+            "ALTER TABLE sync_retired_credential
+             ADD COLUMN cleanup_eligible INTEGER NOT NULL DEFAULT 0
+             CHECK (cleanup_eligible IN (0,1))",
+        )?;
+    }
+    if !existing.iter().any(|present| present == "owner_id") {
+        tx.execute_batch(
+            "ALTER TABLE sync_retired_credential
+             ADD COLUMN owner_id TEXT
+             CHECK (owner_id IS NULL OR length(owner_id) BETWEEN 1 AND 128)",
+        )?;
+    }
+    Ok(())
+}
+
+/// The revision a transition reserves for itself, or a local storage failure
+/// when the durable attempt counter cannot advance.
+///
+/// The check runs before any statement, so an exhausted counter writes
+/// nothing and can never wrap to a value another attempt still owns.
+fn next_revision(expected: &SyncProviderRow) -> rusqlite::Result<i64> {
+    expected.attempt_revision.checked_add(1).ok_or_else(|| {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some("provider attempt revision overflow".to_owned()),
+        )
+    })
 }
 
 /// Availability of the platform credential backend as the settings surface
@@ -309,20 +1339,33 @@ pub(crate) struct ProviderRecord {
 }
 
 /// Credential-free settings snapshot returned by `read_sync_settings`.
+///
+/// `consent` and `last_success` are additive: absent means the current
+/// configuration has no foreground publication approval and no journal
+/// completion. Neither is ever inferred or inherited.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SyncSettingsSnapshot {
     secure_storage: SecureStorage,
     provider: Option<ProviderRecord>,
+    consent: Option<DisclosureConsent>,
+    last_success: Option<JournalSuccess>,
+    /// Highest foreground admission correlation this process reserved, as a
+    /// canonical decimal string. `"0"` means no run has been admitted yet.
+    admission_watermark: String,
 }
 
 /// Native state behind `read_sync_settings`.
 ///
 /// It owns the provider store connection and the credential-port handle. It
-/// holds no credential and performs no provider I/O.
+/// holds no credential and performs no provider I/O. It also owns the
+/// process-local admission watermark the foreground ticket table shares, so a
+/// settings read and a reservation can never disagree about the next free
+/// correlation.
 pub(crate) struct SyncSettingsState {
     provider: Mutex<SyncProviderStore>,
     secrets: Arc<SecretStore>,
+    admission_watermark: Arc<AdmissionWatermark>,
 }
 
 impl SyncSettingsState {
@@ -332,7 +1375,17 @@ impl SyncSettingsState {
         Self {
             provider: Mutex::new(provider),
             secrets,
+            admission_watermark: AdmissionWatermark::new(),
         }
+    }
+
+    /// The process-local admission high-water mark.
+    ///
+    /// The foreground ticket state is constructed with this exact handle, so
+    /// `admissionWatermark` describes the same admissions the ticket table
+    /// enforces.
+    pub(crate) fn admission_watermark(&self) -> Arc<AdmissionWatermark> {
+        Arc::clone(&self.admission_watermark)
     }
 
     /// Read the provider row under one short lock, release it, then answer
@@ -340,22 +1393,44 @@ impl SyncSettingsState {
     ///
     /// The provider read happens first so a storage failure returns
     /// `storage-error` without touching the credential backend. The backend is
-    /// probed, never loaded: presence and WebDAV auth mode come from envelope
-    /// metadata, and a missing backend reports `secureStorage: unavailable`
-    /// instead of failing the command.
+    /// then answered prompt-free, never loaded: presence and WebDAV auth mode
+    /// come from envelope metadata, and this startup read never unlocks or
+    /// prompts (TASK-15A). A runtime without a prompt-free read is reported as
+    /// unavailable storage and is never asked; a missing backend reports
+    /// `secureStorage: unavailable` instead of failing the command.
     ///
     /// # Errors
     ///
     /// Returns `storage-error` when the provider row cannot be read.
     pub(crate) fn snapshot(&self) -> Result<SyncSettingsSnapshot, SyncError> {
+        let admission_watermark = self.admission_watermark.current().to_string();
         let rows = {
             let guard = self.provider.lock().map_err(|_| storage_error())?;
             guard.snapshot().map_err(|_| storage_error())?
         };
         let selected = selected_row(rows);
+        let (consent, last_success) = match &selected {
+            Some(row) => (stored_consent(row), current_journal_success(row)),
+            None => (None, None),
+        };
+        // The startup settings read must not start provider traffic, unlock a
+        // keyring or prompt. An unsupported runtime cannot answer presence
+        // truthfully, so it fails closed without touching the backend at all.
+        let prompt_free = self.secrets.noninteractive_presence_supported();
         match selected {
             Some(row) => {
-                let presence = self.secrets.presence(secret_key(row.kind));
+                // Only the current grant address is consulted. A row without a
+                // grant (an un-reapproved M2 row) has no foreground credential,
+                // so it reports absent instead of probing the legacy
+                // provider-wide entry, which is reserved for retirement.
+                let presence = if !prompt_free {
+                    SecretPresence::Unavailable
+                } else {
+                    match secret_address(&row) {
+                        Some(address) => self.secrets.presence_noninteractive(&address),
+                        None => SecretPresence::Absent,
+                    }
+                };
                 let provider = provider_record(&row, presence);
                 let storage = if reachable(presence) {
                     SecureStorage::Available
@@ -365,16 +1440,26 @@ impl SyncSettingsState {
                 Ok(SyncSettingsSnapshot {
                     secure_storage: storage,
                     provider: Some(provider),
+                    consent,
+                    last_success,
+                    admission_watermark,
                 })
             }
             None => {
-                let storage = match self.secrets.availability() {
-                    SecretAvailability::Available => SecureStorage::Available,
-                    SecretAvailability::Unavailable => SecureStorage::Unavailable,
+                let storage = if prompt_free {
+                    match self.secrets.availability() {
+                        SecretAvailability::Available => SecureStorage::Available,
+                        SecretAvailability::Unavailable => SecureStorage::Unavailable,
+                    }
+                } else {
+                    SecureStorage::Unavailable
                 };
                 Ok(SyncSettingsSnapshot {
                     secure_storage: storage,
                     provider: None,
+                    consent: None,
+                    last_success: None,
+                    admission_watermark,
                 })
             }
         }
@@ -406,11 +1491,21 @@ fn selected_row(rows: Vec<SyncProviderRow>) -> Option<SyncProviderRow> {
     })
 }
 
-fn secret_key(kind: ProviderKind) -> ProviderKey {
+fn provider_key(kind: ProviderKind) -> ProviderKey {
     match kind {
         ProviderKind::Dropbox => ProviderKey::Dropbox,
         ProviderKind::Webdav => ProviderKey::Webdav,
     }
+}
+
+/// Resolve the credential address recorded on a provider row.
+///
+/// `None` means the row has no grant (an M2 row before explicit re-setup) or a
+/// corrupted id; both fail closed and never fall back to the legacy
+/// provider-wide entry.
+fn secret_address(row: &SyncProviderRow) -> Option<CredentialAddress> {
+    let id = row.grant_id.as_deref()?;
+    CredentialAddress::new(provider_key(row.kind), id)
 }
 
 /// Whether the credential backend answered at all. `Present` and `Absent` are
@@ -474,6 +1569,10 @@ const MAX_CREDENTIAL: usize = 8192;
 /// probe and one secret-store write, and is never part of a response. The type
 /// implements neither `Debug` nor `Serialize`, so a password or token cannot be
 /// formatted into a log line or a response by accident.
+///
+/// Disclosure consent is not part of this internal body; the IPC boundary
+/// attaches it through [`ConnectRequest`], so the legacy setup call sites and
+/// their constructors stay valid.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum ConnectInput {
@@ -486,6 +1585,69 @@ pub(crate) enum ConnectInput {
         destination: String,
         credential: WebdavCredential,
     },
+}
+
+/// The disclosure a caller proposes when it connects a provider.
+///
+/// Native validates it against the canonical destination and the only accepted
+/// version/category tuple; an omitted disclosure stays a valid legacy setup but
+/// cannot enable foreground publication.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DisclosureInput {
+    destination: String,
+    disclosure_version: u8,
+    categories: Vec<String>,
+}
+
+/// The value of the `connect_sync_provider` `input` argument.
+///
+/// The invoke envelope stays `{input: …}`: this object is that `input` value.
+/// It flattens [`ConnectInput`] and adds the optional disclosure, so a panel
+/// that sends no `consent` keeps the pre-disclosure invoke shape.
+#[derive(Deserialize)]
+pub(crate) struct ConnectRequest {
+    #[serde(flatten)]
+    input: ConnectInput,
+    #[serde(default)]
+    consent: Option<DisclosureInput>,
+}
+
+impl ConnectRequest {
+    /// Split the invoke object into its setup body and proposed disclosure.
+    fn into_parts(self) -> (ConnectInput, Option<DisclosureInput>) {
+        (self.input, self.consent)
+    }
+}
+
+/// Validate a proposed disclosure against the canonical destination.
+///
+/// The exact version and category tuple are required in order: a missing,
+/// extra or reordered category is a different disclosure and is rejected rather
+/// than normalized. A destination that differs from the canonical row value
+/// cannot carry approval to that folder.
+fn validate_disclosure(
+    input: DisclosureInput,
+    canonical: &str,
+) -> Result<DisclosureConsent, SyncError> {
+    if input.destination != canonical {
+        return Err(SyncError::new(SyncErrorCode::InvalidDestination));
+    }
+    let exact = input.disclosure_version == DISCLOSURE_VERSION
+        && input.categories.len() == DISCLOSURE_CATEGORIES.len()
+        && input
+            .categories
+            .iter()
+            .zip(DISCLOSURE_CATEGORIES)
+            .all(|(given, accepted)| given == accepted);
+    if !exact {
+        return Err(SyncError::new(SyncErrorCode::InvalidRequest));
+    }
+    Ok(DisclosureConsent {
+        destination: canonical.to_owned(),
+        disclosure_version: DISCLOSURE_VERSION,
+        categories: DISCLOSURE_CATEGORIES,
+    })
 }
 
 /// Setup input for `reauthorize_sync_provider`. It carries no destination: the
@@ -734,6 +1896,12 @@ pub(crate) struct ProviderLifecycle<P, F> {
     secrets: Arc<SecretStore>,
     session: SyncSessionCounter,
     seams: SetupSeams<P, F>,
+    /// Pending addresses this process reserved but whose backend write
+    /// outlived the bounded wait, with their owner tokens. Only this process
+    /// can prove their writer settled; cleanup promotes them once
+    /// `mutation_in_flight` is false. Another process never learns this map and
+    /// therefore can never claim the rows.
+    deferred: Mutex<HashMap<String, (CredentialAddress, String)>>,
 }
 
 impl<P, F> ProviderLifecycle<P, F>
@@ -754,6 +1922,7 @@ where
             secrets,
             session,
             seams,
+            deferred: Mutex::new(HashMap::new()),
         }
     }
 
@@ -766,34 +1935,61 @@ where
 
     /// Approve, authorize and verify one provider, then activate it.
     ///
+    /// The attempt's credential address is reserved durably before any external
+    /// setup work; invalid input still returns before any store, credential or
+    /// network call.
+    ///
     /// # Errors
     ///
     /// Returns the first failing gate: the destination or app-key policy, the
-    /// credential shape, `authorization-in-progress`, `port-unavailable` and
-    /// the other flow codes, `contention`, the authorization and exchange
-    /// outcomes, the verification outcome, the secure-storage code of a failed
-    /// credential write, or `contention` when another provider already holds
-    /// the single active slot.
+    /// credential shape, `secure-storage-error` when no cleanup slot is free,
+    /// `authorization-in-progress`, `port-unavailable` and the other flow
+    /// codes, `contention`, the authorization and exchange outcomes, the
+    /// verification outcome, the secure-storage code of a failed credential
+    /// write, or `contention` when another provider already holds the single
+    /// active slot.
     pub(crate) async fn connect(&self, input: ConnectInput) -> Result<ProviderSession, SyncError> {
+        self.connect_disclosed(input, None).await
+    }
+
+    /// Approve, authorize and verify one provider with an optional disclosure.
+    ///
+    /// The disclosure is validated against the canonical destination before any
+    /// credential reservation or external work, so a wrong version, category
+    /// tuple or destination activates nothing and leaves no row behind.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalid-destination` when the disclosed destination is not the
+    /// canonical folder, `invalid-request` when the version or category tuple is
+    /// not the exact disclosure, plus every error of [`Self::connect`].
+    pub(crate) async fn connect_disclosed(
+        &self,
+        input: ConnectInput,
+        consent: Option<DisclosureInput>,
+    ) -> Result<ProviderSession, SyncError> {
         match input {
             ConnectInput::Dropbox {
                 destination,
                 app_key,
-            } => self.connect_dropbox(&destination, &app_key).await,
+            } => self.connect_dropbox(&destination, &app_key, consent).await,
             ConnectInput::Webdav {
                 destination,
                 credential,
-            } => self.connect_webdav(&destination, &credential).await,
+            } => {
+                self.connect_webdav(&destination, &credential, consent)
+                    .await
+            }
         }
     }
 
     /// Replace the credential of an approved provider, all or nothing.
     ///
     /// The row is deactivated by CAS first, the new credential is proven in
-    /// native memory, and only then is it committed and the row reactivated.
-    /// Every failure before the commit restores the previous verification and
-    /// active values, so a failed or cancelled reauthorization keeps the
-    /// previous credential usable.
+    /// native memory, and only then is it committed and its fresh address
+    /// published by the activation CAS. Every failure before publication
+    /// restores the previous verification and active values, so a failed or
+    /// cancelled reauthorization keeps the previous credential usable.
     ///
     /// # Errors
     ///
@@ -811,75 +2007,238 @@ where
 
     /// Revoke the provider, delete its credential and invalidate the session.
     ///
-    /// The pending flow is cancelled first; the revocation CAS is committed
-    /// before the keyring delete, so a delete failure leaves an inert orphan
+    /// The pending flow is cancelled first; the revocation CAS retires the
+    /// grant address atomically before the row clears it, and only then does
+    /// the keyring delete run. A delete failure leaves an inert, tracked orphan
     /// and an already-invalid generation. Library, reading-state and note rows
     /// are owned by other stores and are never touched here.
     ///
     /// # Errors
     ///
     /// Returns `contention` when the revocation loses its compare-and-swap,
-    /// `secure-storage-*` when the credential backend fails the delete, and
+    /// `secure-storage-*` when the credential backend fails a delete, and
     /// `storage-error` when the provider row cannot be read or written.
     pub(crate) async fn disconnect(&self, kind: ProviderKind) -> Result<(), SyncError> {
-        // Resolve a pending authorization first, so it can never complete
-        // against the state this call is revoking.
+        // Observe the row and its reservation state *before* cancelling: a
+        // cancelled setup is released by the cancellation and may abandon its
+        // pending reservation before this call revokes. A reservation that is
+        // still pending belongs to that writer, so revocation clears the
+        // pointer without claiming its deletion; a published grant is retired
+        // here as before.
+        let observed = match self.current_row(kind) {
+            Ok(observed) => observed,
+            Err(error) => {
+                // A row that cannot be read still has a pending authorization
+                // to resolve; nothing is revoked.
+                self.seams.flow.cancel();
+                return Err(error);
+            }
+        };
+        let unpublished = observed
+            .as_ref()
+            .and_then(|row| row.grant_id.as_deref())
+            .is_some_and(|grant| self.cleanup_eligible(grant) == Some(false));
+        // Resolve the pending authorization so it never completes against the
+        // state this call revokes. A continuation that already left the wait is
+        // defeated by the revision advance below, never by this cancel.
         self.seams.flow.cancel();
-        let observed = self.current_row(kind)?;
+        let mut retired_grant = None;
+        let mut retire_legacy = observed.is_none();
         if let Some(row) = &observed {
-            self.revoke(row)?;
+            retired_grant = row.grant_id.clone();
+            retire_legacy = row.grant_id.is_none();
+            if unpublished {
+                self.revoke_unpublished(row)?;
+            } else {
+                self.revoke(row)?;
+            }
         }
         // Revocation and generation advance precede the delete: a failing
         // keyring delete must not leave a generation that still authorises the
         // credential it failed to remove.
         self.session.advance();
-        self.seams.tokens.clear();
-        self.delete_secret(kind.into()).await
+        if let Some(grant) = retired_grant.as_deref() {
+            self.seams.tokens.clear(grant);
+        }
+        let mut failure = None;
+        if let Some(grant) = retired_grant {
+            if let Some(address) = CredentialAddress::new(provider_key(kind), &grant) {
+                if !self.retire_address(&address).await {
+                    // A pending reservation remains owned by a writer that may
+                    // still settle; it is tracked, not deleted. A missing row
+                    // means the owner abandoned before any write (or a prior
+                    // cleanup removed it). Only an eligible row whose delete
+                    // failed is reported as a secure-storage failure.
+                    match self.cleanup_eligible(&grant) {
+                        // Pending: an owner that may still write is responsible
+                        // for promotion/deletion. Missing: the reservation was
+                        // abandoned before any write or already cleaned, so no
+                        // credential remains to delete.
+                        Some(false) | None => {}
+                        Some(true) => {
+                            failure = Some(SyncError::new(SyncErrorCode::SecureStorageError));
+                        }
+                    }
+                }
+            }
+        }
+        // The legacy provider-wide entry is retired only here and only for a
+        // row that never received a grant address.
+        if retire_legacy {
+            if !matches!(self.delete_legacy(kind).await, SecretOutcome::Deleted) {
+                failure.get_or_insert(SyncError::new(SyncErrorCode::SecureStorageError));
+            }
+        }
+        let _ = self.cleanup_retired().await;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// Retry deletion of every retired address whose backend mutation has
+    /// settled. Performs no provider traffic and never reactivates a row.
+    ///
+    /// Failures keep their bookkeeping; an address with a late mutation still
+    /// in flight is skipped until it settles.
+    pub(crate) async fn cleanup_retired(&self) -> usize {
+        let mut removed = 0;
+        // First, owner-settled reservations whose writer outlived the bounded
+        // wait. Only this process knows their owner tokens; promotion succeeds
+        // only after `mutation_in_flight` is false, so no future write can race
+        // the delete.
+        let deferred = self
+            .deferred
+            .lock()
+            .map(|deferred| deferred.clone())
+            .unwrap_or_default();
+        for (id, (address, owner)) in deferred {
+            if self.secrets.mutation_in_flight(&address) {
+                continue;
+            }
+            let _ = self.promote_address(&address, &owner);
+            if self.retire_address(&address).await {
+                self.forget_deferred(&id);
+                removed += 1;
+            } else if self.cleanup_eligible(&id).is_none() {
+                // The row was already claimed/removed; nothing is left to own.
+                self.forget_deferred(&id);
+            }
+        }
+
+        let entries = {
+            let mut guard = match self.provider.lock() {
+                Ok(guard) => guard,
+                Err(_) => return removed,
+            };
+            // The SQL selects only cleanup-eligible rows; a pending
+            // reservation owned by any connection is invisible here.
+            guard.retired_credentials().unwrap_or_default()
+        };
+        for (id, kind) in entries {
+            let Some(address) = CredentialAddress::new(provider_key(kind), &id) else {
+                continue;
+            };
+            if self.retire_address(&address).await {
+                removed += 1;
+            }
+        }
+        removed
     }
 
     async fn connect_dropbox(
         &self,
         destination: &str,
         app_key: &str,
+        consent: Option<DisclosureInput>,
     ) -> Result<ProviderSession, SyncError> {
         let canonical = validate_destination(ProviderKind::Dropbox, destination)?;
         validate_app_key(app_key)?;
+        // The disclosure is checked before the durable reservation, so invalid
+        // input performs no store or credential work.
+        let consent = consent
+            .map(|input| validate_disclosure(input, &canonical))
+            .transpose()?;
+        let (address, owner) = self.reserve_address(ProviderKind::Dropbox)?;
         // The flow registry slot is the single-pending-flow gate, so it is
         // taken before the approval CAS: a second setup is then rejected before
         // it can overwrite the row the pending flow is about to activate
         // (EC-09), and the first flow still completes.
-        let pending = self.begin_flow(app_key)?;
-        let observed = self.current_row(ProviderKind::Dropbox)?;
-        if !self.approve(
+        let pending = match self.begin_flow(app_key) {
+            Ok(pending) => pending,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
+        let observed = match self.current_row(ProviderKind::Dropbox) {
+            Ok(observed) => observed,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
+        let previous_grant = observed.as_ref().and_then(|row| row.grant_id.clone());
+        let approved = match self.approve_grant(
             ProviderKind::Dropbox,
             &canonical,
             Some(app_key),
+            &address,
+            consent.as_ref(),
             observed.as_ref(),
-        )? {
-            return Err(contention());
-        }
-        let approved = self.expect_row(ProviderKind::Dropbox)?;
-        let response = self.complete_flow(pending).await?;
+        ) {
+            Ok(approved) => approved,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
+        let response = match self.complete_flow(pending).await {
+            Ok(response) => response,
+            Err(error) => {
+                // No credential mutation has run yet.
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
 
         // The probe authenticates with the short-lived access token, which the
         // token layer supplies in the Dropbox credential slot and which never
         // leaves native memory.
         let access = SecretCredential::DropboxRefreshToken(response.access_token().to_owned());
         if let Err(error) = self.probe(ProviderKind::Dropbox, &canonical, &access).await {
-            // Nothing was committed before the probe, so only the row's
-            // verification state has to record the failure.
             let _persisted = self.record_failure(&approved);
+            self.abandon_address(&address, &owner);
             return Err(error);
         }
-        self.store_secret(
-            ProviderKey::Dropbox,
-            SecretCredential::DropboxRefreshToken(response.refresh_token().to_owned()),
-        )
-        .await?;
-        let session = self.activate(&approved)?;
-        // The exchanged token is the first live token for this grant; keeping
-        // it means the first request does not refresh it again.
-        self.seams.tokens.store(&response);
+        let outcome = self
+            .store_secret(
+                &address,
+                SecretCredential::DropboxRefreshToken(response.refresh_token().to_owned()),
+            )
+            .await;
+        if outcome != SecretOutcome::Stored {
+            let _persisted = self.record_failure(&approved);
+            self.handle_failed_store(&address, &owner, &outcome);
+            return Err(secret_error(outcome));
+        }
+        let session = match self.activate(&approved, address.id()) {
+            Ok(session) => session,
+            Err(error) => {
+                let _retired = self.promote_and_retire(&address, &owner).await;
+                return Err(error);
+            }
+        };
+        self.adopted(&address, observed.as_ref(), ProviderKind::Dropbox)
+            .await;
+        // The exchanged token is the first live token for this grant. Clear the
+        // previous grant's slot and seed only after the row is revalidated under
+        // the provider lock, so a stale lifecycle cannot install a token for a
+        // replaced grant.
+        if let Some(old) = previous_grant {
+            self.seams.tokens.clear(&old);
+        }
+        let _seeded = self.seed_token(ProviderKind::Dropbox, address.id(), &response);
         Ok(ProviderSession {
             kind: ProviderKind::Dropbox,
             session,
@@ -891,36 +2250,75 @@ where
         &self,
         destination: &str,
         credential: &WebdavCredential,
+        consent: Option<DisclosureInput>,
     ) -> Result<ProviderSession, SyncError> {
         let canonical = validate_destination(ProviderKind::Webdav, destination)?;
         let transient = webdav_credential(credential)?;
+        // The disclosure is checked before the durable reservation, so invalid
+        // input performs no store or external work.
+        let consent = consent
+            .map(|input| validate_disclosure(input, &canonical))
+            .transpose()?;
         // WebDAV opens no browser, but it checks the same registry gate so a
         // connect of either kind is refused while one flow is pending (EC-09).
         if self.seams.flow.is_pending() {
             return Err(SyncError::new(SyncErrorCode::AuthorizationInProgress));
         }
-        let observed = self.current_row(ProviderKind::Webdav)?;
-        // Prove the folder with the transient credential before anything is
-        // written, so a rejected or unusable folder leaves no row and no
-        // credential behind.
-        self.check_folder(&canonical, &transient).await?;
-        if !self.approve(ProviderKind::Webdav, &canonical, None, observed.as_ref())? {
-            return Err(contention());
+        let (address, owner) = self.reserve_address(ProviderKind::Webdav)?;
+        let observed = match self.current_row(ProviderKind::Webdav) {
+            Ok(observed) => observed,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
+        // Setup ownership is reserved before the folder check, the first
+        // external provider call of this flow.
+        let approved = match self.approve_grant(
+            ProviderKind::Webdav,
+            &canonical,
+            None,
+            &address,
+            consent.as_ref(),
+            observed.as_ref(),
+        ) {
+            Ok(approved) => approved,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
+        if let Err(error) = self.check_folder(&canonical, &transient).await {
+            let _persisted = self.record_failure(&approved);
+            self.abandon_address(&address, &owner);
+            return Err(error);
         }
-        let approved = self.expect_row(ProviderKind::Webdav)?;
-        self.store_secret(ProviderKey::Webdav, transient.clone())
-            .await?;
+        let outcome = self.store_secret(&address, transient.clone()).await;
+        if outcome != SecretOutcome::Stored {
+            let _persisted = self.record_failure(&approved);
+            self.handle_failed_store(&address, &owner, &outcome);
+            return Err(secret_error(outcome));
+        }
         if let Err(error) = self
             .probe(ProviderKind::Webdav, &canonical, &transient)
             .await
         {
             let _persisted = self.record_failure(&approved);
-            // The setup can never use this credential, so it is removed: a
-            // failed connect commits no secret.
-            let _removed = self.delete_secret(ProviderKey::Webdav).await;
+            // The setup can never use this credential, so it is promoted and
+            // removed once its write has settled; a bounded timeout keeps the
+            // pending reservation and is not claimable by unrelated cleanup.
+            let _retired = self.promote_and_retire(&address, &owner).await;
             return Err(error);
         }
-        let session = self.activate(&approved)?;
+        let session = match self.activate(&approved, address.id()) {
+            Ok(session) => session,
+            Err(error) => {
+                let _retired = self.promote_and_retire(&address, &owner).await;
+                return Err(error);
+            }
+        };
+        self.adopted(&address, observed.as_ref(), ProviderKind::Webdav)
+            .await;
         Ok(ProviderSession {
             kind: ProviderKind::Webdav,
             session,
@@ -934,30 +2332,59 @@ where
         validate_app_key(&app_key)?;
         let canonical = validate_destination(ProviderKind::Dropbox, &previous.destination)?;
 
-        let pending = self.begin_flow(&app_key)?;
-        let current = self.deactivate(&previous)?;
+        let (address, owner) = self.reserve_address(ProviderKind::Dropbox)?;
+        let pending = match self.begin_flow(&app_key) {
+            Ok(pending) => pending,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
+        let current = match self.deactivate(&previous) {
+            Ok(current) => current,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
         let response = match self.complete_flow(pending).await {
             Ok(response) => response,
-            Err(error) => return Err(self.compensated(&previous, &current, error)),
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(self.compensated(&previous, &current, error));
+            }
         };
         let access = SecretCredential::DropboxRefreshToken(response.access_token().to_owned());
         if let Err(error) = self.probe(ProviderKind::Dropbox, &canonical, &access).await {
+            self.abandon_address(&address, &owner);
             return Err(self.compensated(&previous, &current, error));
         }
-        if let Err(error) = self
+        let outcome = self
             .store_secret(
-                ProviderKey::Dropbox,
+                &address,
                 SecretCredential::DropboxRefreshToken(response.refresh_token().to_owned()),
             )
-            .await
-        {
-            return Err(self.compensated(&previous, &current, error));
+            .await;
+        if outcome != SecretOutcome::Stored {
+            self.handle_failed_store(&address, &owner, &outcome);
+            return Err(self.compensated(&previous, &current, secret_error(outcome)));
         }
-        let session = self.activate(&current)?;
+        let session = match self.activate_replacement(&current, address.id()) {
+            Ok(session) => session,
+            Err(error) => {
+                let _retired = self.promote_and_retire(&address, &owner).await;
+                return Err(self.compensated(&previous, &current, error));
+            }
+        };
+        self.adopted(&address, Some(&previous), ProviderKind::Dropbox)
+            .await;
         // A credential change must never reuse a token minted for the previous
-        // grant.
-        self.seams.tokens.clear();
-        self.seams.tokens.store(&response);
+        // grant. Clearing is keyed to the old grant, and seeding revalidates
+        // the new grant under the provider lock.
+        if let Some(old) = previous.grant_id.as_deref() {
+            self.seams.tokens.clear(old);
+        }
+        let _seeded = self.seed_token(ProviderKind::Dropbox, address.id(), &response);
         Ok(ProviderSession {
             kind: ProviderKind::Dropbox,
             session,
@@ -976,20 +2403,39 @@ where
             return Err(SyncError::new(SyncErrorCode::AuthorizationInProgress));
         }
 
-        let current = self.deactivate(&previous)?;
+        let (address, owner) = self.reserve_address(ProviderKind::Webdav)?;
+        let current = match self.deactivate(&previous) {
+            Ok(current) => current,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
         if let Err(error) = self.check_folder(&canonical, &transient).await {
+            self.abandon_address(&address, &owner);
             return Err(self.compensated(&previous, &current, error));
         }
         if let Err(error) = self
             .probe(ProviderKind::Webdav, &canonical, &transient)
             .await
         {
+            self.abandon_address(&address, &owner);
             return Err(self.compensated(&previous, &current, error));
         }
-        if let Err(error) = self.store_secret(ProviderKey::Webdav, transient).await {
-            return Err(self.compensated(&previous, &current, error));
+        let outcome = self.store_secret(&address, transient).await;
+        if outcome != SecretOutcome::Stored {
+            self.handle_failed_store(&address, &owner, &outcome);
+            return Err(self.compensated(&previous, &current, secret_error(outcome)));
         }
-        let session = self.activate(&current)?;
+        let session = match self.activate_replacement(&current, address.id()) {
+            Ok(session) => session,
+            Err(error) => {
+                let _retired = self.promote_and_retire(&address, &owner).await;
+                return Err(self.compensated(&previous, &current, error));
+            }
+        };
+        self.adopted(&address, Some(&previous), ProviderKind::Webdav)
+            .await;
         Ok(ProviderSession {
             kind: ProviderKind::Webdav,
             session,
@@ -1072,37 +2518,127 @@ where
         self.current_row(kind)?.ok_or_else(unapproved)
     }
 
-    /// Compare-and-swap the approval to `unverified, inactive`.
-    fn approve(
+    /// Compare-and-swap the approval to `unverified, inactive` with the
+    /// reserved address, returning the exact row this attempt now owns.
+    ///
+    /// The row comes from the approval transaction itself, so a disconnect or a
+    /// competing setup that runs immediately afterwards cannot be adopted as
+    /// this attempt's row. Replacing an owned row retires its previous address
+    /// in the same transaction.
+    fn approve_grant(
         &self,
         kind: ProviderKind,
         destination: &str,
         app_key: Option<&str>,
+        address: &CredentialAddress,
+        consent: Option<&DisclosureConsent>,
         observed: Option<&SyncProviderRow>,
-    ) -> Result<bool, SyncError> {
-        let mut guard = self.provider.lock().map_err(|_| storage_error())?;
-        guard
-            .approve(kind, destination, app_key, observed)
-            .map_err(|_| storage_error())
+    ) -> Result<SyncProviderRow, SyncError> {
+        let approved = {
+            let mut guard = self.provider.lock().map_err(|_| storage_error())?;
+            guard
+                .approve_grant_disclosed_owned(
+                    kind,
+                    destination,
+                    app_key,
+                    address.id(),
+                    consent,
+                    observed,
+                )
+                .map_err(|_| storage_error())?
+        };
+        approved.ok_or_else(contention)
     }
 
-    /// Compare-and-swap the row to `unverified, inactive` while the credential
-    /// is replaced. This is the transition `disconnect` uses as well.
+    /// Reserve the next attempt revision for a credential replacement while
+    /// keeping the grant, consent and completion until the replacement wins.
+    ///
+    /// This is the transition `reauthorize` uses before any external work;
+    /// [`Self::revoke`] is the destructive disconnect. The returned row carries
+    /// the revision this attempt reserved, never a newer row read afterwards.
     fn deactivate(&self, expected: &SyncProviderRow) -> Result<SyncProviderRow, SyncError> {
-        {
+        let deactivated = {
             let mut guard = self.provider.lock().map_err(|_| storage_error())?;
-            cas_outcome(guard.disconnect(expected))?;
-        }
-        self.expect_row(expected.kind)
+            guard
+                .deactivate_owned(expected)
+                .map_err(|_| storage_error())?
+        };
+        deactivated.ok_or_else(contention)
     }
 
-    /// Compare-and-swap to `verified, active` and return the new generation.
-    fn activate(&self, expected: &SyncProviderRow) -> Result<u64, SyncError> {
-        {
+    /// Publish `grant_id` by activating the row and return the new generation.
+    ///
+    /// The activation transaction also removes the address's reservation, so
+    /// the credential becomes authoritative and no longer cleanup-eligible in
+    /// the same commit.
+    fn activate(&self, expected: &SyncProviderRow, grant_id: &str) -> Result<u64, SyncError> {
+        let activated = {
             let mut guard = self.provider.lock().map_err(|_| storage_error())?;
-            cas_outcome(guard.record_verification_success(expected))?;
+            guard.activate_grant_owned(expected, grant_id)
+        };
+        self.committed(activated)
+    }
+
+    /// Publish a replacement credential, rotating the configuration identity.
+    ///
+    /// The consent recorded for the unchanged destination survives; the new
+    /// configuration starts without a completion, so no success is inherited
+    /// from the replaced grant.
+    fn activate_replacement(
+        &self,
+        expected: &SyncProviderRow,
+        grant_id: &str,
+    ) -> Result<u64, SyncError> {
+        let activated = {
+            let mut guard = self.provider.lock().map_err(|_| storage_error())?;
+            guard.activate_replacement_owned(expected, grant_id)
+        };
+        self.committed(activated)
+    }
+
+    /// Map one activation transaction to its session generation.
+    fn committed(
+        &self,
+        activated: rusqlite::Result<Option<SyncProviderRow>>,
+    ) -> Result<u64, SyncError> {
+        match activated {
+            Ok(Some(_)) => Ok(self.session.advance()),
+            Ok(None) => Err(contention()),
+            Err(error) if is_constraint_violation(&error) => Err(contention()),
+            Err(_) => Err(storage_error()),
         }
-        Ok(self.session.advance())
+    }
+
+    /// Seed the shared access-token cache only while `grant_id` is still the
+    /// active, verified row for `kind`.
+    ///
+    /// The provider lock is held for the read and the cache insert, and no
+    /// await occurs in between. This makes the ownership check and the seeding
+    /// one native critical section: a lifecycle whose grant was replaced or
+    /// revoked cannot install an obsolete token, even if its SQLite transition
+    /// and completion overlap. Lock order is provider-store then cache; no path
+    /// takes the cache lock and then the store lock.
+    fn seed_token(&self, kind: ProviderKind, grant_id: &str, response: &TokenResponse) -> bool {
+        let guard = match self.provider.lock() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let rows = match guard.snapshot() {
+            Ok(rows) => rows,
+            Err(_) => return false,
+        };
+        let current = rows
+            .into_iter()
+            .find(|row| row.kind == kind)
+            .is_some_and(|row| {
+                row.active
+                    && row.verification == Verification::Verified
+                    && row.grant_id.as_deref() == Some(grant_id)
+            });
+        if current {
+            self.seams.tokens.seed(grant_id, response);
+        }
+        current
     }
 
     /// Persist `failed, inactive` in one transaction. The session generation is
@@ -1129,39 +2665,205 @@ where
         }
     }
 
-    /// Compare-and-swap the row to `unverified, inactive`.
+    /// Compare-and-swap the row to `unverified, inactive`, retiring its grant
+    /// address atomically.
     fn revoke(&self, expected: &SyncProviderRow) -> Result<(), SyncError> {
-        let mut guard = self.provider.lock().map_err(|_| storage_error())?;
-        cas_outcome(guard.disconnect(expected))
+        self.revoke_with(expected, true)
+    }
+
+    /// Revoke a configuration whose grant is a still-pending reservation: the
+    /// pointer is cleared, but the address is left for its writer to settle.
+    fn revoke_unpublished(&self, expected: &SyncProviderRow) -> Result<(), SyncError> {
+        self.revoke_with(expected, false)
+    }
+
+    fn revoke_with(&self, expected: &SyncProviderRow, retire_grant: bool) -> Result<(), SyncError> {
+        let revoked = {
+            let mut guard = self.provider.lock().map_err(|_| storage_error())?;
+            if retire_grant {
+                guard.revoke_owned(expected)
+            } else {
+                guard.revoke_unpublished_owned(expected)
+            }
+        };
+        match revoked {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(contention()),
+            Err(error) if is_constraint_violation(&error) => Err(contention()),
+            Err(_) => Err(storage_error()),
+        }
+    }
+
+    /// Reserve a fresh address and owner token durably before any backend
+    /// mutation.
+    ///
+    /// A library at the pending/retired bound refuses the setup here, before an
+    /// approval can replace an existing configuration.
+    fn reserve_address(
+        &self,
+        kind: ProviderKind,
+    ) -> Result<(CredentialAddress, String), SyncError> {
+        let (id, owner) = {
+            let mut guard = self.provider.lock().map_err(|_| storage_error())?;
+            let id = guard.allocate_grant_id().map_err(|_| storage_error())?;
+            let owner = guard.allocate_grant_id().map_err(|_| storage_error())?;
+            if !guard
+                .reserve_credential(kind, &id, &owner)
+                .map_err(|_| storage_error())?
+            {
+                return Err(SyncError::new(SyncErrorCode::SecureStorageError));
+            }
+            (id, owner)
+        };
+        let address = CredentialAddress::new(provider_key(kind), &id).ok_or_else(storage_error)?;
+        Ok((address, owner))
+    }
+
+    /// Forget a pending address that never reached the backend.
+    fn abandon_address(&self, address: &CredentialAddress, owner: &str) {
+        if let Ok(mut guard) = self.provider.lock() {
+            let _ = guard.abandon_pending_credential(address.id(), owner);
+        }
+        self.forget_deferred(address.id());
+    }
+
+    /// Keep or drop a reservation after a non-successful store.
+    ///
+    /// A definite refusal performed no write, so the pending row can go. A
+    /// bounded timeout (`BackendFailure`) with a backend call still running may
+    /// write late, so the address stays pending and non-cleanable. This process
+    /// remembers the reservation and its owner token; a later cleanup promotes
+    /// it only after the backend call has actually settled. Another process can
+    /// never promote it because it does not know the token.
+    fn handle_failed_store(
+        &self,
+        address: &CredentialAddress,
+        owner: &str,
+        outcome: &SecretOutcome,
+    ) {
+        let settled =
+            *outcome != SecretOutcome::BackendFailure || !self.secrets.mutation_in_flight(address);
+        if settled {
+            self.abandon_address(address, owner);
+        } else if let Ok(mut deferred) = self.deferred.lock() {
+            deferred.insert(address.id().to_owned(), (address.clone(), owner.to_owned()));
+        }
+    }
+
+    /// Finish a successful adoption: the activation transaction already
+    /// removed the reservation and retired the previous grant. Delete that
+    /// previous credential and any legacy provider-wide entry.
+    async fn adopted(
+        &self,
+        address: &CredentialAddress,
+        observed: Option<&SyncProviderRow>,
+        kind: ProviderKind,
+    ) {
+        match observed.and_then(|row| row.grant_id.as_deref()) {
+            Some(previous) if previous != address.id() => {
+                if let Some(old) = CredentialAddress::new(provider_key(kind), previous) {
+                    let _ = self.retire_address(&old).await;
+                }
+            }
+            None => {
+                // No previous grant: the row was written before address
+                // isolation, so its provider-wide entry is legacy.
+                if observed.is_some() {
+                    let _ = self.delete_legacy(kind).await;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Promote an owned address to cleanup-eligible, then delete it. Used after
+    /// a credential was written but could not be published.
+    async fn promote_and_retire(&self, address: &CredentialAddress, owner: &str) -> bool {
+        let promoted = self.promote_address(address, owner);
+        let retired = self.retire_address(address).await;
+        if retired {
+            self.forget_deferred(address.id());
+        }
+        promoted || retired
+    }
+
+    fn promote_address(&self, address: &CredentialAddress, owner: &str) -> bool {
+        if let Ok(mut guard) = self.provider.lock() {
+            return guard
+                .promote_credential(address.id(), owner)
+                .unwrap_or(false);
+        }
+        false
+    }
+
+    fn forget_deferred(&self, id: &str) {
+        if let Ok(mut deferred) = self.deferred.lock() {
+            deferred.remove(id);
+        }
+    }
+
+    fn cleanup_eligible(&self, id: &str) -> Option<bool> {
+        if let Ok(mut guard) = self.provider.lock() {
+            return guard.credential_state(id).ok().flatten();
+        }
+        None
+    }
+
+    fn release_retired(&self, id: &str) {
+        if let Ok(mut guard) = self.provider.lock() {
+            let _ = guard.release_retired_credential(id);
+        }
+    }
+
+    /// Delete a cleanup-eligible address once its backend mutation has settled,
+    /// then forget the bookkeeping. A pending row, or an address with no ledger
+    /// row, is never deleted here: positive eligibility or owner settlement is
+    /// required first, so no future writer can be racing the delete.
+    async fn retire_address(&self, address: &CredentialAddress) -> bool {
+        if self.secrets.mutation_in_flight(address) {
+            return false;
+        }
+        if self.cleanup_eligible(address.id()) != Some(true) {
+            return false;
+        }
+        match self.delete_secret(address).await {
+            SecretOutcome::Deleted => {
+                self.release_retired(address.id());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Commit one credential on the blocking pool, with no store guard held.
     async fn store_secret(
         &self,
-        key: ProviderKey,
+        address: &CredentialAddress,
         credential: SecretCredential,
-    ) -> Result<(), SyncError> {
+    ) -> SecretOutcome {
         let secrets = Arc::clone(&self.secrets);
-        let outcome = tauri::async_runtime::spawn_blocking(move || secrets.store(key, &credential))
+        let address = address.clone();
+        tauri::async_runtime::spawn_blocking(move || secrets.store(&address, &credential))
             .await
-            .map_err(|_| SyncError::new(SyncErrorCode::SecureStorageError))?;
-        match outcome {
-            SecretOutcome::Stored => Ok(()),
-            // Any other outcome means nothing was committed.
-            other => Err(secret_error(other)),
-        }
+            .unwrap_or(SecretOutcome::BackendFailure)
     }
 
     /// Delete one credential on the blocking pool. An absent entry is success.
-    async fn delete_secret(&self, key: ProviderKey) -> Result<(), SyncError> {
+    async fn delete_secret(&self, address: &CredentialAddress) -> SecretOutcome {
         let secrets = Arc::clone(&self.secrets);
-        let outcome = tauri::async_runtime::spawn_blocking(move || secrets.delete(key))
+        let address = address.clone();
+        tauri::async_runtime::spawn_blocking(move || secrets.delete(&address))
             .await
-            .map_err(|_| SyncError::new(SyncErrorCode::SecureStorageError))?;
-        match outcome {
-            SecretOutcome::Deleted => Ok(()),
-            other => Err(secret_error(other)),
-        }
+            .unwrap_or(SecretOutcome::BackendFailure)
+    }
+
+    /// Delete the legacy provider-wide entry during retirement.
+    async fn delete_legacy(&self, kind: ProviderKind) -> SecretOutcome {
+        let secrets = Arc::clone(&self.secrets);
+        let key = provider_key(kind);
+        tauri::async_runtime::spawn_blocking(move || secrets.delete(key))
+            .await
+            .unwrap_or(SecretOutcome::BackendFailure)
     }
 }
 
@@ -1302,13 +3004,20 @@ pub(crate) type NativeLifecycle =
     ProviderLifecycle<NativeProbes, LoopbackFlow<NativeTokenSender, SystemBrowser>>;
 
 /// Approve, authorize, verify and activate one provider.
+///
+/// The optional disclosure is validated before any setup work; omitting it
+/// keeps the legacy invoke shape but records no foreground publication
+/// approval. The command keeps the established `{input: …}` invoke envelope:
+/// the argument is named `input`, and the optional `consent` field travels
+/// inside that same object.
 #[tauri::command]
 pub(crate) async fn connect_sync_provider(
     state: tauri::State<'_, Arc<NativeLifecycle>>,
-    input: ConnectInput,
+    input: ConnectRequest,
 ) -> Result<ProviderSession, SyncError> {
     let lifecycle = Arc::clone(state.inner());
-    lifecycle.connect(input).await
+    let (input, consent) = input.into_parts();
+    lifecycle.connect_disclosed(input, consent).await
 }
 
 /// Replace the credential of the approved provider without committing anything
@@ -1435,6 +3144,8 @@ pub(crate) mod fake {
         requests: Mutex<Vec<NativeRequest>>,
         calls: Mutex<Vec<(ProviderKind, SecretCredential)>>,
         gate: Option<Arc<Gate>>,
+        /// 1-based request number the gate holds; ignored when `gate` is None.
+        gate_after: usize,
         gated: AtomicBool,
     }
 
@@ -1445,17 +3156,30 @@ pub(crate) mod fake {
                 requests: Mutex::new(Vec::new()),
                 calls: Mutex::new(Vec::new()),
                 gate: None,
+                gate_after: 1,
                 gated: AtomicBool::new(false),
             }))
         }
 
         /// A transport whose first request blocks until `gate` is released.
         pub(crate) fn gated(script: Vec<Result<ProbeReply, SyncError>>, gate: Arc<Gate>) -> Self {
+            Self::gated_after(script, gate, 1)
+        }
+
+        /// A transport that blocks on the `after`-th request (1-based) until
+        /// `gate` is released, letting earlier requests such as a folder check
+        /// complete first.
+        pub(crate) fn gated_after(
+            script: Vec<Result<ProbeReply, SyncError>>,
+            gate: Arc<Gate>,
+            after: usize,
+        ) -> Self {
             Self(Arc::new(ProbeState {
                 script: Mutex::new(script.into()),
                 requests: Mutex::new(Vec::new()),
                 calls: Mutex::new(Vec::new()),
                 gate: Some(gate),
+                gate_after: after,
                 gated: AtomicBool::new(false),
             }))
         }
@@ -1481,9 +3205,13 @@ pub(crate) mod fake {
 
     impl ProbeState {
         fn next(&self, request: NativeRequest) -> Result<ProbeReply, SyncError> {
-            self.requests.lock().unwrap().push(request);
+            let position = {
+                let mut requests = self.requests.lock().unwrap();
+                requests.push(request);
+                requests.len()
+            };
             if let Some(gate) = &self.gate {
-                if !self.gated.swap(true, Ordering::SeqCst) {
+                if position == self.gate_after && !self.gated.swap(true, Ordering::SeqCst) {
                     gate.enter();
                 }
             }
@@ -1838,17 +3566,33 @@ mod tests {
     use super::*;
     use crate::sync_http::SyncErrorCode;
     use crate::sync_secret::{
-        fake::FakeBackend, BackendError, SecretCredential, SecretOutcome, SecretStore,
+        fake::{FakeBackend, GateOperation},
+        BackendError, CredentialAddress, SecretCredential, SecretOutcome, SecretStore,
     };
     use rusqlite::{params, Connection};
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const DROPBOX_KEY: &str = "public-client-key";
     const OLD_APPROVAL: &str = "2000-01-01T00:00:00.000Z";
     const SHORT_WAIT: Duration = Duration::from_millis(100);
     const SENTINEL_TOKEN: &str = "SENTINEL-BEARER";
+
+    /// The exact M2 provider DDL, frozen here so the migration test proves the
+    /// additive upgrade of a database an older binary could have written.
+    const M2_PROVIDER_SCHEMA: &str = "
+        CREATE TABLE sync_provider (
+            kind TEXT PRIMARY KEY CHECK (kind IN ('dropbox','webdav')),
+            destination TEXT NOT NULL CHECK (length(destination) BETWEEN 1 AND 4096),
+            approved_at TEXT NOT NULL,
+            verification TEXT NOT NULL CHECK (verification IN ('unverified','verified','failed')),
+            active INTEGER NOT NULL CHECK (active IN (0,1)),
+            app_key TEXT CHECK (kind <> 'dropbox' OR (app_key IS NOT NULL AND length(app_key) BETWEEN 1 AND 256)),
+            CHECK (active = 0 OR verification = 'verified')
+        );
+        CREATE UNIQUE INDEX sync_provider_one_active ON sync_provider(active) WHERE active = 1;
+    ";
 
     fn store() -> SyncProviderStore {
         SyncProviderStore::initialize(Connection::open_in_memory().unwrap()).unwrap()
@@ -1928,6 +3672,114 @@ mod tests {
         drop(store);
         let mut reopened = SyncProviderStore::open(&path).unwrap();
         assert!(snapshot(&mut reopened).is_empty());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn migrates_an_m2_database_additively_and_idempotently() {
+        let path = temp_path("migration");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(M2_PROVIDER_SCHEMA).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO sync_provider
+                     (kind,destination,approved_at,verification,active,app_key)
+                     VALUES ('webdav','https://example.com/dav',?1,'verified',1,NULL)",
+                    [OLD_APPROVAL],
+                )
+                .unwrap();
+            // A separate local table stands in for reader data that the
+            // provider migration must not touch.
+            connection
+                .execute_batch(
+                    "CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+                     INSERT INTO books VALUES ('book-1','Kept');",
+                )
+                .unwrap();
+        }
+
+        let mut store = SyncProviderStore::open(&path).unwrap();
+        let names = column_names(&store);
+        for added in [
+            "attempt_revision",
+            "grant_id",
+            "configuration_id",
+            "consent_version",
+            "consent_destination",
+            "consent_categories",
+            "journal_completed_at",
+        ] {
+            assert!(
+                names.iter().any(|name| name == added),
+                "migration did not add {added}"
+            );
+        }
+        let retired: i64 = store
+            .0
+            .query_row(
+                "SELECT count(*) FROM sqlite_master
+                 WHERE type='table' AND name='sync_retired_credential'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retired, 1);
+
+        let migrated = one(&mut store);
+        // M2 provider flags, destination and approval are preserved.
+        assert_eq!(migrated.kind, ProviderKind::Webdav);
+        assert_eq!(migrated.destination, "https://example.com/dav");
+        assert_eq!(migrated.approved_at, OLD_APPROVAL);
+        assert_eq!(migrated.verification, Verification::Verified);
+        assert!(migrated.active);
+        // Only the revision is backfilled; identity, consent and completion
+        // are absent and cannot publish.
+        assert_eq!(migrated.attempt_revision, 0);
+        assert_eq!(migrated.grant_id, None);
+        assert_eq!(migrated.configuration_id, None);
+        assert_eq!(migrated.consent_version, None);
+        assert_eq!(migrated.consent_destination, None);
+        assert_eq!(migrated.consent_categories, None);
+        assert_eq!(migrated.journal_completed_at, None);
+        let title: String = store
+            .0
+            .query_row("SELECT title FROM books WHERE id='book-1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(title, "Kept");
+
+        store
+            .0
+            .execute(
+                "INSERT INTO sync_retired_credential (credential_id,kind)
+                 VALUES ('cred-1','webdav')",
+                [],
+            )
+            .unwrap();
+        assert!(store
+            .0
+            .execute(
+                "INSERT INTO sync_retired_credential (credential_id,kind)
+                 VALUES ('cred-2','ftp')",
+                [],
+            )
+            .is_err());
+        drop(store);
+
+        // Applying the migration again is idempotent: same columns, same row,
+        // same cleanup bookkeeping.
+        let mut reopened = SyncProviderStore::open(&path).unwrap();
+        assert_eq!(column_names(&reopened), names);
+        assert_eq!(one(&mut reopened).attempt_revision, 0);
+        let retired_rows: i64 = reopened
+            .0
+            .query_row("SELECT count(*) FROM sync_retired_credential", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(retired_rows, 1);
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -2034,15 +3886,24 @@ mod tests {
         assert_eq!(updated.verification, Verification::Unverified);
         assert!(!updated.active);
 
-        let mut mismatched = updated.clone();
-        mismatched.verification = Verification::Failed;
+        // Approval reserves the next attempt revision and allocates a fresh
+        // credential/configuration identity for the new setup.
+        assert_ne!(created.grant_id, updated.grant_id);
+        assert_ne!(created.configuration_id, updated.configuration_id);
+        assert_eq!(created.attempt_revision, 0);
+        assert_eq!(updated.attempt_revision, created.attempt_revision + 1);
+
+        // A row written by another attempt no longer matches, even though the
+        // visible fields are identical: ownership is the revision.
+        let mut stale = updated.clone();
+        stale.attempt_revision += 1;
         let before = snapshot(&mut store);
         assert!(!store
             .approve(
                 ProviderKind::Dropbox,
                 "/Apps/third",
                 Some("third-key"),
-                Some(&mismatched)
+                Some(&stale)
             )
             .unwrap());
         assert_eq!(snapshot(&mut store), before);
@@ -2134,6 +3995,382 @@ mod tests {
     }
 
     #[test]
+    fn approval_returns_the_owned_row_and_never_adopts_a_later_attempt() {
+        let mut store = store();
+        let approved = store
+            .approve_owned(ProviderKind::Webdav, DAV, None, None)
+            .unwrap()
+            .expect("the first approval inserts a row");
+        assert_eq!(approved.attempt_revision, 0);
+        assert!(approved.grant_id.is_some());
+        // A competing setup that also observed an absent row writes nothing.
+        assert!(store
+            .approve_owned(ProviderKind::Webdav, DAV, None, None)
+            .unwrap()
+            .is_none());
+
+        // A disconnect immediately after approval reserves the next attempt.
+        assert!(store.disconnect(&approved).unwrap());
+        let revoked = one(&mut store);
+        assert_eq!(revoked.attempt_revision, approved.attempt_revision + 1);
+        assert!(!revoked.active);
+
+        // The setup keeps the row it reserved; a separate read would have
+        // adopted `revoked` and could activate it. The reserved row cannot.
+        let before = snapshot(&mut store);
+        assert!(!store.record_verification_success(&approved).unwrap());
+        assert_eq!(snapshot(&mut store), before);
+
+        // Updating an existing row also returns exactly its successor revision.
+        let observed = revoked;
+        let approved = store
+            .approve_owned(ProviderKind::Webdav, DAV, None, Some(&observed))
+            .unwrap()
+            .expect("an owned update writes");
+        assert_eq!(approved.attempt_revision, observed.attempt_revision + 1);
+        assert!(store.record_verification_success(&approved).unwrap());
+    }
+
+    #[test]
+    fn deactivation_returns_the_row_it_reserved_not_a_later_one() {
+        let mut store = store();
+        assert!(store
+            .approve(ProviderKind::Webdav, DAV, None, None)
+            .unwrap());
+        let observed = one(&mut store);
+        let deactivated = store
+            .deactivate_owned(&observed)
+            .unwrap()
+            .expect("deactivation writes");
+        assert_eq!(deactivated.attempt_revision, observed.attempt_revision + 1);
+
+        // A revoke straight afterwards owns a later attempt.
+        assert!(store.disconnect(&deactivated).unwrap());
+        let revoked = one(&mut store);
+        assert_eq!(revoked.attempt_revision, deactivated.attempt_revision + 1);
+
+        // The deactivated row is stale, so it cannot be re-read as the
+        // successor or used to restore the revoked configuration.
+        assert!(store.deactivate_owned(&deactivated).unwrap().is_none());
+        assert!(!store.record_verification_success(&deactivated).unwrap());
+        assert_eq!(one(&mut store).attempt_revision, revoked.attempt_revision);
+    }
+
+    #[test]
+    fn attempt_revision_ownership_defeats_a_disconnect_with_identical_values() {
+        let mut store = store();
+        insert_raw(&store, "webdav", DAV, "unverified", 0, None).unwrap();
+        let paused = one(&mut store);
+
+        // A disconnect writes the same visible verification/active pair the
+        // paused setup holds, so only the revision can distinguish them.
+        assert!(store.disconnect(&paused).unwrap());
+        let revoked = one(&mut store);
+        assert_eq!(revoked.verification, Verification::Unverified);
+        assert!(!revoked.active);
+        assert_eq!(revoked.attempt_revision, paused.attempt_revision + 1);
+
+        let before = snapshot(&mut store);
+        assert!(!store.record_verification_success(&paused).unwrap());
+        assert!(!store.record_verification_failure(&paused).unwrap());
+        assert!(!store
+            .approve(ProviderKind::Webdav, DAV, None, Some(&paused))
+            .unwrap());
+        assert_eq!(snapshot(&mut store), before);
+    }
+
+    #[test]
+    fn a_pending_reservation_is_invisible_to_unrelated_cleanup() {
+        let path = temp_path("pending-cleanup");
+        let mut owner = SyncProviderStore::open(&path).unwrap();
+        let mut other = SyncProviderStore::open(&path).unwrap();
+        let id = owner.allocate_grant_id().unwrap();
+        let owner_id = "owner-credential";
+        assert!(owner
+            .reserve_credential(ProviderKind::Webdav, &id, owner_id)
+            .unwrap());
+
+        // A pending reservation belongs to an attempt that may still write.
+        // An unrelated connection must not select it, promote it, or delete it.
+        assert!(owner.retired_credentials().unwrap().is_empty());
+        assert!(
+            other.retired_credentials().unwrap().is_empty(),
+            "pending reservations are not cleanup-eligible"
+        );
+        other
+            .release_retired_credential(&id)
+            .expect("cleanup delete is a no-op");
+        assert!(!other
+            .promote_credential(&id, "other-owner")
+            .expect("wrong owner cannot promote"));
+        other
+            .abandon_pending_credential(&id, "other-owner")
+            .expect("wrong owner cannot abandon");
+        let pending: i64 = other
+            .0
+            .query_row("SELECT count(*) FROM sync_retired_credential", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(pending, 1, "the pending reservation survives");
+
+        // Only the owner promotes; after that the address is cleanable.
+        assert!(owner
+            .promote_credential(&id, owner_id)
+            .expect("owner promotes"));
+        assert_eq!(other.retired_credentials().unwrap().len(), 1);
+        other
+            .release_retired_credential(&id)
+            .expect("cleanup deletes an eligible row");
+        assert!(other.retired_credentials().unwrap().is_empty());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn pointer_moves_preserve_a_pending_reservation_for_its_owner() {
+        // Approval that replaces a grant with a pending reservation must keep it
+        // pending, never promote it for immediate deletion.
+        let mut provider = store();
+        let first = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let second = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        assert!(provider
+            .reserve_credential(ProviderKind::Webdav, first, "owner-a")
+            .unwrap());
+        let approved = provider
+            .approve_grant_owned(ProviderKind::Webdav, DAV, None, first, None)
+            .unwrap()
+            .expect("approval writes");
+        assert!(provider
+            .reserve_credential(ProviderKind::Webdav, second, "owner-b")
+            .unwrap());
+        assert!(provider
+            .approve_grant_owned(ProviderKind::Webdav, DAV, None, second, Some(&approved))
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            provider.credential_state(first).unwrap(),
+            Some(false),
+            "approval preserved the pending reservation"
+        );
+
+        // Activation that retires a pending previous grant must preserve it too.
+        let mut provider = store();
+        assert!(provider
+            .reserve_credential(ProviderKind::Webdav, first, "owner-a")
+            .unwrap());
+        let approved = provider
+            .approve_grant_owned(ProviderKind::Webdav, DAV, None, first, None)
+            .unwrap()
+            .expect("approval writes");
+        let active = {
+            assert!(provider.record_verification_success(&approved).unwrap());
+            one(&mut provider)
+        };
+        let deactivated = provider
+            .deactivate_owned(&active)
+            .unwrap()
+            .expect("reauthorization reserves a revision");
+        assert!(provider
+            .reserve_credential(ProviderKind::Webdav, second, "owner-b")
+            .unwrap());
+        assert!(provider
+            .activate_grant_owned(&deactivated, second)
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            provider.credential_state(first).unwrap(),
+            Some(false),
+            "activation preserved the pending reservation"
+        );
+        assert_eq!(
+            provider.credential_state(second).unwrap(),
+            None,
+            "the published reservation was removed"
+        );
+    }
+
+    #[test]
+    fn retired_bookkeeping_gains_the_pending_marker_additively() {
+        let path = temp_path("retired-migration");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE sync_retired_credential (
+                         credential_id TEXT PRIMARY KEY,
+                         kind TEXT NOT NULL
+                     );
+                     INSERT INTO sync_retired_credential (credential_id, kind)
+                     VALUES ('old-cred','webdav');",
+                )
+                .unwrap();
+        }
+        let mut store = SyncProviderStore::open(&path).unwrap();
+        let columns: Vec<String> = {
+            let mut statement = store
+                .0
+                .prepare("SELECT name FROM pragma_table_info('sync_retired_credential')")
+                .unwrap();
+            statement
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert!(columns.iter().any(|name| name == "cleanup_eligible"));
+        assert!(columns.iter().any(|name| name == "owner_id"));
+        // A pre-marker row starts pending with no owner token, so no connection
+        // can claim or promote it: it fails closed rather than being cleaned.
+        assert!(store.retired_credentials().unwrap().is_empty());
+        assert!(!store.promote_credential("old-cred", "any-owner").unwrap());
+        store
+            .0
+            .execute(
+                "UPDATE sync_retired_credential SET owner_id = 'legacy-owner'
+                 WHERE credential_id = 'old-cred'",
+                [],
+            )
+            .unwrap();
+        assert!(store
+            .promote_credential("old-cred", "legacy-owner")
+            .unwrap());
+        assert_eq!(store.retired_credentials().unwrap().len(), 1);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_newer_attempt_revision_invalidates_every_stale_transition() {
+        let mut store = store();
+        assert!(store
+            .approve(ProviderKind::Webdav, DAV, None, None)
+            .unwrap());
+        let stale = one(&mut store);
+        // Another attempt reserved the next revision without changing any
+        // visible field.
+        store
+            .0
+            .execute(
+                "UPDATE sync_provider SET attempt_revision = attempt_revision + 1",
+                [],
+            )
+            .unwrap();
+        let reserved = one(&mut store);
+        assert_eq!(reserved.attempt_revision, stale.attempt_revision + 1);
+
+        let before = snapshot(&mut store);
+        assert!(!store
+            .approve(ProviderKind::Webdav, DAV, None, Some(&stale))
+            .unwrap());
+        assert!(!store.record_verification_success(&stale).unwrap());
+        assert!(!store.record_verification_failure(&stale).unwrap());
+        assert!(!store.deactivate(&stale).unwrap());
+        assert!(!store.disconnect(&stale).unwrap());
+        assert_eq!(snapshot(&mut store), before);
+
+        // The attempt that owns the reserved revision still completes.
+        assert!(store.record_verification_success(&reserved).unwrap());
+        let active = one(&mut store);
+        assert_eq!(active.verification, Verification::Verified);
+        assert!(active.active);
+    }
+
+    #[test]
+    fn compensation_after_revoke_cannot_restore_authority() {
+        let mut store = store();
+        assert!(store
+            .approve(ProviderKind::Webdav, DAV, None, None)
+            .unwrap());
+        let approved = one(&mut store);
+        assert!(store.record_verification_success(&approved).unwrap());
+        let active = one(&mut store);
+        let grant = active.grant_id.clone();
+        let configuration = active.configuration_id.clone();
+        assert!(grant.is_some(), "approval allocates a grant identity");
+        assert!(
+            configuration.is_some(),
+            "approval allocates a configuration identity"
+        );
+        store
+            .0
+            .execute(
+                "UPDATE sync_provider
+                 SET consent_version = 1, consent_destination = destination,
+                     consent_categories = '[\"book\",\"state\"]',
+                     journal_completed_at = ?1",
+                [OLD_APPROVAL],
+            )
+            .unwrap();
+        let consented = one(&mut store);
+
+        // Reauthorization deactivation only reserves a fresh attempt; the
+        // credential owner and consent stay until the replacement succeeds.
+        let deactivated = store
+            .deactivate_owned(&consented)
+            .unwrap()
+            .expect("reauthorization reserves a revision");
+        assert_eq!(deactivated.attempt_revision, consented.attempt_revision + 1);
+        assert_eq!(deactivated.grant_id, grant);
+        assert_eq!(deactivated.configuration_id, configuration);
+        assert_eq!(deactivated.consent_version, Some(1));
+        assert_eq!(deactivated.consent_destination.as_deref(), Some(DAV));
+        assert_eq!(
+            deactivated.journal_completed_at.as_deref(),
+            Some(OLD_APPROVAL)
+        );
+
+        // Revocation, by contrast, revokes the grant and clears consent and
+        // completion while advancing the attempt.
+        assert!(store.disconnect(&deactivated).unwrap());
+        let revoked = one(&mut store);
+        assert_eq!(revoked.attempt_revision, deactivated.attempt_revision + 1);
+        assert_eq!(revoked.grant_id, None);
+        assert_eq!(revoked.consent_version, None);
+        assert_eq!(revoked.consent_destination, None);
+        assert_eq!(revoked.consent_categories, None);
+        assert_eq!(revoked.journal_completed_at, None);
+
+        // A stale compensation that tries to restore `verified, active` from
+        // the deactivated row cannot win, and cannot revive the grant.
+        assert!(!store.record_verification_success(&deactivated).unwrap());
+        let settled = one(&mut store);
+        assert_eq!(settled.verification, Verification::Unverified);
+        assert!(!settled.active);
+        assert_eq!(settled.grant_id, None);
+        assert_eq!(settled.consent_version, None);
+        assert_eq!(settled.journal_completed_at, None);
+        assert_eq!(settled.attempt_revision, revoked.attempt_revision);
+    }
+
+    #[test]
+    fn attempt_revision_overflow_is_a_storage_error_without_a_write() {
+        let mut store = store();
+        assert!(store
+            .approve(ProviderKind::Webdav, DAV, None, None)
+            .unwrap());
+        store
+            .0
+            .execute("UPDATE sync_provider SET attempt_revision = ?1", [i64::MAX])
+            .unwrap();
+        let exhausted = one(&mut store);
+
+        let before = snapshot(&mut store);
+        let error = cas_outcome(store.disconnect(&exhausted))
+            .expect_err("an exhausted attempt counter cannot wrap");
+        assert_eq!(error.code, SyncErrorCode::StorageError);
+        assert_eq!(snapshot(&mut store), before);
+        assert_eq!(one(&mut store).attempt_revision, i64::MAX);
+
+        // The connection stays usable and a reset attempt still transitions.
+        store
+            .0
+            .execute("UPDATE sync_provider SET attempt_revision = 0", [])
+            .unwrap();
+        let reset = one(&mut store);
+        assert!(store.disconnect(&reset).unwrap());
+        assert_eq!(one(&mut store).verification, Verification::Unverified);
+    }
+
+    #[test]
     fn injected_failure_rolls_back_and_connection_is_reusable() {
         let mut store = store();
         assert!(store
@@ -2179,7 +4416,14 @@ mod tests {
                 "approved_at",
                 "verification",
                 "active",
-                "app_key"
+                "app_key",
+                "attempt_revision",
+                "grant_id",
+                "configuration_id",
+                "consent_version",
+                "consent_destination",
+                "consent_categories",
+                "journal_completed_at"
             ]
         );
         let forbidden = [
@@ -2218,6 +4462,133 @@ mod tests {
         serde_json::to_value(snapshot).expect("snapshot serializes")
     }
 
+    /// A backend that cannot answer presence without interacting, modelling a
+    /// platform without a prompt-free keyring read.
+    ///
+    /// It delegates the ordinary operations to a [`FakeBackend`] so a test can
+    /// persist a real description, but keeps the trait's fail-closed
+    /// capability and `peek` defaults: a startup snapshot must never ask it.
+    struct UnsupportedBackend {
+        inner: Arc<FakeBackend>,
+    }
+
+    impl UnsupportedBackend {
+        fn new(inner: Arc<FakeBackend>) -> Self {
+            Self { inner }
+        }
+    }
+
+    impl SecretBackend for UnsupportedBackend {
+        fn read(&self, account: &str) -> Result<Option<Vec<u8>>, BackendError> {
+            self.inner.read(account)
+        }
+
+        fn write(&self, account: &str, secret: &[u8]) -> Result<(), BackendError> {
+            self.inner.write(account, secret)
+        }
+
+        fn erase(&self, account: &str) -> Result<(), BackendError> {
+            self.inner.erase(account)
+        }
+
+        fn probe(&self) -> Result<(), BackendError> {
+            self.inner.probe()
+        }
+
+        fn label(&self) -> &'static str {
+            "unsupported-test"
+        }
+    }
+
+    #[test]
+    fn read_retains_a_locked_row_without_an_interactive_read() {
+        let backend = FakeBackend::locked();
+        let secrets = fake_secrets(Arc::clone(&backend));
+        let mut provider = store();
+        provider
+            .approve(ProviderKind::Webdav, "https://example.com/dav", None, None)
+            .unwrap();
+        let address = grant_address(&provider.snapshot().unwrap().remove(0));
+        assert_eq!(
+            secrets.store(
+                &address,
+                &SecretCredential::WebdavBearer(SENTINEL_TOKEN.to_string())
+            ),
+            SecretOutcome::Stored
+        );
+        let state = settings(provider, Arc::clone(&secrets));
+
+        let value = serialized(&state.snapshot().unwrap());
+
+        // A locked entry cannot be answered prompt-free, so the snapshot fails
+        // closed to unavailable storage while still describing the row.
+        assert_eq!(value["secureStorage"], "unavailable");
+        assert_eq!(value["provider"]["kind"], "webdav");
+        assert_eq!(value["provider"]["destination"], "https://example.com/dav");
+        assert_eq!(value["provider"]["credentialPresent"], false);
+        assert!(value["provider"]["webdavAuthMode"].is_null());
+        assert_eq!(backend.reads(), 0, "startup never unlocks or prompts");
+        assert_eq!(backend.peeks(), 1, "one prompt-free presence answer");
+        assert_eq!(secrets.loads(), 0);
+    }
+
+    #[test]
+    fn read_without_a_prompt_free_backend_fails_closed_and_keeps_the_row() {
+        let backend = FakeBackend::new();
+        let secrets: Arc<SecretStore> = Arc::new(SecretStore::with_backend(
+            Arc::new(UnsupportedBackend::new(Arc::clone(&backend))),
+            SHORT_WAIT,
+        ));
+        let mut provider = store();
+        provider
+            .approve(
+                ProviderKind::Dropbox,
+                "/Apps/minima",
+                Some(DROPBOX_KEY),
+                None,
+            )
+            .unwrap();
+        let address = grant_address(&provider.snapshot().unwrap().remove(0));
+        assert_eq!(
+            secrets.store(
+                &address,
+                &SecretCredential::DropboxRefreshToken("refresh".to_string())
+            ),
+            SecretOutcome::Stored
+        );
+        let state = settings(provider, Arc::clone(&secrets));
+
+        let value = serialized(&state.snapshot().unwrap());
+
+        assert_eq!(value["secureStorage"], "unavailable");
+        assert_eq!(value["provider"]["kind"], "dropbox");
+        assert_eq!(value["provider"]["appKey"], DROPBOX_KEY);
+        assert_eq!(value["provider"]["credentialPresent"], false);
+        assert!(value["provider"]["webdavAuthMode"].is_null());
+        assert_eq!(backend.reads(), 0);
+        assert_eq!(backend.peeks(), 0, "an unsupported backend is never asked");
+        assert_eq!(backend.probes(), 0);
+        assert_eq!(backend.writes(), 1, "only the fixture write happened");
+    }
+
+    #[test]
+    fn read_without_a_prompt_free_backend_reports_unavailable_storage() {
+        let backend = FakeBackend::new();
+        let secrets: Arc<SecretStore> = Arc::new(SecretStore::with_backend(
+            Arc::new(UnsupportedBackend::new(Arc::clone(&backend))),
+            SHORT_WAIT,
+        ));
+        let state = settings(store(), secrets);
+
+        let value = serialized(&state.snapshot().unwrap());
+
+        assert_eq!(value["secureStorage"], "unavailable");
+        assert!(value["provider"].is_null());
+        assert_eq!(backend.probes(), 0);
+        assert_eq!(backend.reads(), 0);
+        assert_eq!(backend.peeks(), 0);
+    }
+
     #[test]
     fn read_on_a_fresh_database_returns_no_provider_and_loads_no_credential() {
         let backend = FakeBackend::new();
@@ -2228,7 +4599,13 @@ mod tests {
 
         assert_eq!(
             serialized(&snapshot),
-            serde_json::json!({ "secureStorage": "available", "provider": null })
+            serde_json::json!({
+                "secureStorage": "available",
+                "provider": null,
+                "consent": null,
+                "lastSuccess": null,
+                "admissionWatermark": "0"
+            })
         );
         assert_eq!(secrets.loads(), 0, "no credential load");
         assert_eq!(backend.reads(), 0, "no credential load or presence read");
@@ -2285,9 +4662,10 @@ mod tests {
         provider
             .approve(ProviderKind::Webdav, "https://example.com/dav", None, None)
             .unwrap();
+        let address = grant_address(&provider.snapshot().unwrap().remove(0));
         assert_eq!(
             secrets.store(
-                crate::sync_secret::ProviderKey::Webdav,
+                &address,
                 &SecretCredential::WebdavBearer(SENTINEL_TOKEN.to_string())
             ),
             SecretOutcome::Stored
@@ -2308,11 +4686,16 @@ mod tests {
                     "appKey": null,
                     "webdavAuthMode": "bearer",
                     "credentialPresent": true
-                }
+                },
+                "consent": null,
+                "lastSuccess": null,
+                "admissionWatermark": "0"
             })
         );
-        // Presence is decided from envelope metadata: one read, never a load.
-        assert_eq!(backend.reads(), 1);
+        // Presence is decided from envelope metadata: one prompt-free peek,
+        // never an unlock-capable read or a credential load.
+        assert_eq!(backend.peeks(), 1);
+        assert_eq!(backend.reads(), 0);
         assert_eq!(backend.probes(), 0);
         assert_eq!(secrets.loads(), 0, "presence never loads the credential");
         let text = value.to_string();
@@ -2344,7 +4727,12 @@ mod tests {
         assert_eq!(value["provider"]["appKey"], DROPBOX_KEY);
         assert!(value["provider"]["webdavAuthMode"].is_null());
         assert_eq!(value["provider"]["credentialPresent"], false);
-        assert_eq!(backend.reads(), 1, "presence read, never a credential load");
+        assert_eq!(
+            backend.peeks(),
+            1,
+            "prompt-free presence, never a credential read"
+        );
+        assert_eq!(backend.reads(), 0);
         assert_eq!(secrets.loads(), 0);
     }
 
@@ -2374,7 +4762,7 @@ mod tests {
     // --- TASK-18: provider lifecycle commands ----------------------------
 
     use crate::sync_auth::{BeginError, ExchangeError};
-    use crate::sync_secret::{ProviderKey, SecretBackend};
+    use crate::sync_secret::SecretBackend;
     use std::path::Path;
 
     const DAV: &str = "https://dav.example.test/books";
@@ -2443,6 +4831,41 @@ mod tests {
             .expect("verify"));
     }
 
+    /// Resolve the credential address the row currently publishes.
+    fn grant_address(row: &SyncProviderRow) -> CredentialAddress {
+        CredentialAddress::new(
+            provider_key(row.kind),
+            row.grant_id.as_deref().expect("a grant id"),
+        )
+        .expect("a valid grant address")
+    }
+
+    /// Resolve the address of the current row for `kind` from a fresh read.
+    fn stored_address(path: &Path, kind: ProviderKind) -> CredentialAddress {
+        let store = SyncProviderStore::open(path).expect("provider store");
+        let row = store
+            .snapshot()
+            .expect("snapshot")
+            .into_iter()
+            .find(|row| row.kind == kind)
+            .expect("provider row");
+        grant_address(&row)
+    }
+
+    /// Store `credential` at the row's current grant address and return it.
+    fn seed_secret(
+        setup: &fake::TestSetup,
+        kind: ProviderKind,
+        credential: &SecretCredential,
+    ) -> CredentialAddress {
+        let address = stored_address(&setup.path, kind);
+        assert_eq!(
+            setup.secrets.store(&address, credential),
+            SecretOutcome::Stored
+        );
+        address
+    }
+
     #[test]
     fn connect_webdav_proves_the_folder_commits_one_credential_and_activates() {
         let probes = fake::ScriptedProbes::new(fake::webdav_connect_script());
@@ -2483,8 +4906,9 @@ mod tests {
             .all(|(kind, credential)| *kind == ProviderKind::Webdav
                 && *credential == basic_credential(PROVIDER_PASSWORD)));
         assert_eq!(backend.writes(), 1);
+        let address = stored_address(&setup.path, ProviderKind::Webdav);
         assert_eq!(
-            setup.secrets.load(ProviderKey::Webdav),
+            setup.secrets.load(&address),
             SecretOutcome::Loaded(basic_credential(PROVIDER_PASSWORD))
         );
 
@@ -2501,7 +4925,7 @@ mod tests {
     }
 
     #[test]
-    fn connect_webdav_maps_folder_rejections_without_persisting() {
+    fn connect_webdav_maps_folder_rejections_to_a_failed_row_without_a_credential() {
         for status in [401u16, 403] {
             let probes = fake::ScriptedProbes::new(vec![fake::ok(fake::reply(status))]);
             let (setup, backend) = fake::plain(
@@ -2514,7 +4938,10 @@ mod tests {
                 .expect_err("a rejected credential must not activate");
 
             assert_eq!(error.code, SyncErrorCode::ReauthorizationRequired);
-            assert!(rows(&setup.path).is_empty());
+            let stored = row(&setup.path, ProviderKind::Webdav);
+            assert_eq!(stored.verification, Verification::Failed);
+            assert!(!stored.active);
+            assert!(stored.grant_id.is_some());
             assert_eq!(backend.writes(), 0);
             assert_eq!(backend.erases(), 0);
             assert_eq!(setup.session.current(), 1);
@@ -2535,7 +4962,9 @@ mod tests {
                 .expect_err("only 207 proves a collection");
 
             assert_eq!(error.code, SyncErrorCode::WebdavFolderUnusable);
-            assert!(rows(&setup.path).is_empty());
+            let stored = row(&setup.path, ProviderKind::Webdav);
+            assert_eq!(stored.verification, Verification::Failed);
+            assert!(!stored.active);
             assert_eq!(backend.writes(), 0);
         }
 
@@ -2549,7 +4978,9 @@ mod tests {
         let error = fake::block(setup.lifecycle.connect(dav_input(DAV, PROVIDER_PASSWORD)))
             .expect_err("a transport failure proves nothing");
         assert_eq!(error.code, SyncErrorCode::ProviderRequestFailed);
-        assert!(rows(&setup.path).is_empty());
+        let stored = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(stored.verification, Verification::Failed);
+        assert!(!stored.active);
         assert_eq!(backend.writes(), 0);
     }
 
@@ -2580,10 +5011,8 @@ mod tests {
         assert_eq!(setup.probes.cleanup_count(), 1);
         // A failed setup commits no secret and issues no session.
         assert_eq!(backend.erases(), 1);
-        assert_eq!(
-            setup.secrets.load(ProviderKey::Webdav),
-            SecretOutcome::Absent
-        );
+        let address = grant_address(&stored);
+        assert_eq!(setup.secrets.load(&address), SecretOutcome::Absent);
         assert_eq!(setup.session.current(), generation);
     }
 
@@ -2622,8 +5051,10 @@ mod tests {
         );
 
         // Only the refresh token is committed; the access token never leaves
-        // native memory.
-        let stored = setup.secrets.load(ProviderKey::Dropbox);
+        // native memory. The address is the never-reused grant address.
+        let activated = row(&setup.path, ProviderKind::Dropbox);
+        let address = grant_address(&activated);
+        let stored = setup.secrets.load(&address);
         assert_eq!(
             stored,
             SecretOutcome::Loaded(SecretCredential::DropboxRefreshToken(REFRESH.to_string()))
@@ -2631,7 +5062,7 @@ mod tests {
         assert_eq!(backend.writes(), 1);
         // The keyring account name is native-only; the fixture repeats it here
         // to assert on the stored bytes without exposing it through the port.
-        let raw = backend.raw("sync-provider-dropbox");
+        let raw = backend.raw(&address.account());
         let rendered = String::from_utf8_lossy(&raw);
         assert!(rendered.contains(REFRESH));
         assert!(!rendered.contains(ACCESS));
@@ -2823,12 +5254,8 @@ mod tests {
             fake::ScriptedFlow::new(Vec::new()),
         );
         seed_verified(&setup.path, ProviderKind::Webdav, DAV, None);
-        assert_eq!(
-            setup
-                .secrets
-                .store(ProviderKey::Webdav, &basic_credential(OLD_BEARER)),
-            SecretOutcome::Stored
-        );
+        let previous_address =
+            seed_secret(&setup, ProviderKind::Webdav, &basic_credential(OLD_BEARER));
         let writes = backend.writes();
         let generation = setup.session.current();
 
@@ -2837,12 +5264,15 @@ mod tests {
 
         assert_eq!(session.session, generation + 1);
         assert_eq!(session.destination, DAV);
+        let row = row(&setup.path, ProviderKind::Webdav);
+        let address = grant_address(&row);
+        assert_ne!(address, previous_address);
         assert_eq!(
-            setup.secrets.load(ProviderKey::Webdav),
+            setup.secrets.load(&address),
             SecretOutcome::Loaded(basic_credential(NEW_BEARER))
         );
+        assert_eq!(setup.secrets.load(&previous_address), SecretOutcome::Absent);
         assert_eq!(backend.writes(), writes + 1);
-        let row = row(&setup.path, ProviderKind::Webdav);
         assert_eq!(row.verification, Verification::Verified);
         assert!(row.active);
     }
@@ -2855,12 +5285,7 @@ mod tests {
             fake::ScriptedFlow::new(Vec::new()),
         );
         seed_verified(&setup.path, ProviderKind::Webdav, DAV, None);
-        assert_eq!(
-            setup
-                .secrets
-                .store(ProviderKey::Webdav, &basic_credential(OLD_BEARER)),
-            SecretOutcome::Stored
-        );
+        let address = seed_secret(&setup, ProviderKind::Webdav, &basic_credential(OLD_BEARER));
         let generation = setup.session.current();
 
         let error = fake::block(setup.lifecycle.reauthorize(dav_reauthorize(NEW_BEARER)))
@@ -2868,30 +5293,19 @@ mod tests {
 
         assert_eq!(error.code, SyncErrorCode::ReauthorizationRequired);
         assert_eq!(
-            setup.secrets.load(ProviderKey::Webdav),
+            setup.secrets.load(&address),
             SecretOutcome::Loaded(basic_credential(OLD_BEARER))
         );
         let row = row(&setup.path, ProviderKind::Webdav);
         assert_eq!(row.verification, Verification::Verified);
         assert!(row.active);
+        assert_eq!(grant_address(&row), address);
         assert_eq!(setup.session.current(), generation);
     }
 
     #[test]
     fn reauthorize_credential_write_failure_compensates_the_row() {
         let backend = FakeBackend::new();
-        // Seed through a plain store over the same backend: the injected
-        // backend refuses every write, which is the failure under test.
-        {
-            let seeding: Arc<SecretStore> = Arc::new(SecretStore::with_backend(
-                Arc::clone(&backend) as Arc<dyn SecretBackend>,
-                Duration::from_millis(100),
-            ));
-            assert_eq!(
-                seeding.store(ProviderKey::Webdav, &basic_credential(OLD_BEARER)),
-                SecretOutcome::Stored
-            );
-        }
         let write_failing: Arc<dyn SecretBackend> = Arc::new(WriteFailingBackend {
             inner: Arc::clone(&backend),
         });
@@ -2902,6 +5316,19 @@ mod tests {
             write_failing,
         );
         seed_verified(&setup.path, ProviderKind::Webdav, DAV, None);
+        let address = stored_address(&setup.path, ProviderKind::Webdav);
+        // Seed through a plain store over the same backend: the injected
+        // backend refuses every write, which is the failure under test.
+        {
+            let seeding: Arc<SecretStore> = Arc::new(SecretStore::with_backend(
+                Arc::clone(&backend) as Arc<dyn SecretBackend>,
+                Duration::from_millis(100),
+            ));
+            assert_eq!(
+                seeding.store(&address, &basic_credential(OLD_BEARER)),
+                SecretOutcome::Stored
+            );
+        }
         let generation = setup.session.current();
 
         let error = fake::block(setup.lifecycle.reauthorize(dav_reauthorize(NEW_BEARER)))
@@ -2913,8 +5340,9 @@ mod tests {
         let row = row(&setup.path, ProviderKind::Webdav);
         assert_eq!(row.verification, Verification::Verified);
         assert!(row.active);
+        assert_eq!(grant_address(&row), address);
         assert_eq!(
-            setup.secrets.load(ProviderKey::Webdav),
+            setup.secrets.load(&address),
             SecretOutcome::Loaded(basic_credential(OLD_BEARER))
         );
         assert_eq!(setup.session.current(), generation);
@@ -2971,7 +5399,7 @@ mod tests {
     }
 
     #[test]
-    fn disconnect_cancels_a_pending_flow_then_revokes_and_deletes() {
+    fn disconnect_cancels_a_pending_flow_then_revokes_without_erasing() {
         let gate = fake::Gate::new();
         let (setup, backend) = fake::plain(
             "disconnect-pending",
@@ -2994,13 +5422,19 @@ mod tests {
             })
         };
         gate.wait_started();
+        let address = grant_address(&row(&setup.path, ProviderKind::Dropbox));
 
         fake::block(setup.lifecycle.disconnect(ProviderKind::Dropbox)).expect("disconnect");
 
         let error = pending.join().expect("thread").expect_err("cancelled flow");
         assert_eq!(error.code, SyncErrorCode::Cancelled);
         assert_eq!(setup.flow.cancels(), 1);
-        assert_eq!(backend.erases(), 1);
+        assert_eq!(
+            backend.erases(),
+            0,
+            "no credential was written, so nothing is erased"
+        );
+        assert_eq!(setup.secrets.load(&address), SecretOutcome::Absent);
         let stored = row(&setup.path, ProviderKind::Dropbox);
         assert_eq!(stored.verification, Verification::Unverified);
         assert!(!stored.active);
@@ -3020,12 +5454,7 @@ mod tests {
             erase_failing,
         );
         seed_verified(&setup.path, ProviderKind::Webdav, DAV, None);
-        assert_eq!(
-            setup
-                .secrets
-                .store(ProviderKey::Webdav, &basic_credential(OLD_BEARER)),
-            SecretOutcome::Stored
-        );
+        let address = seed_secret(&setup, ProviderKind::Webdav, &basic_credential(OLD_BEARER));
         let generation = setup.session.current();
 
         let error = fake::block(setup.lifecycle.disconnect(ProviderKind::Webdav))
@@ -3039,9 +5468,131 @@ mod tests {
         assert!(!stored.active);
         assert_eq!(setup.session.current(), generation + 1);
         assert_eq!(
-            setup.secrets.load(ProviderKey::Webdav),
+            setup.secrets.load(&address),
             SecretOutcome::Loaded(basic_credential(OLD_BEARER))
         );
+    }
+
+    #[test]
+    fn disconnect_during_paused_verification_defeats_stale_activation() {
+        let gate = fake::Gate::new();
+        // Request 1 is the folder check; request 2 starts the verification
+        // probe, holding the setup with an approved, unverified row.
+        let (setup, _backend) = fake::plain(
+            "disconnect-during-verification",
+            fake::ScriptedProbes::gated_after(fake::webdav_connect_script(), Arc::clone(&gate), 2),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        let connect = {
+            let lifecycle = Arc::clone(&setup.lifecycle);
+            std::thread::spawn(move || {
+                fake::block(lifecycle.connect(dav_input(DAV, PROVIDER_PASSWORD)))
+            })
+        };
+        gate.wait_started();
+
+        let paused = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(paused.verification, Verification::Unverified);
+        assert!(!paused.active);
+
+        fake::block(setup.lifecycle.disconnect(ProviderKind::Webdav)).expect("disconnect");
+        let revoked = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(revoked.verification, Verification::Unverified);
+        assert!(!revoked.active);
+        assert_eq!(revoked.attempt_revision, paused.attempt_revision + 1);
+
+        gate.release();
+        let error = connect
+            .join()
+            .expect("thread")
+            .expect_err("the resumed setup must not activate a revoked configuration");
+        assert_eq!(error.code, SyncErrorCode::Contention);
+
+        let settled = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(settled.verification, Verification::Unverified);
+        assert!(!settled.active);
+        assert_eq!(settled.attempt_revision, revoked.attempt_revision);
+    }
+
+    #[test]
+    fn lifecycle_approval_owns_its_revision_across_a_racing_disconnect() {
+        let (setup, _backend) = fake::plain(
+            "approval-owned",
+            fake::ScriptedProbes::new(Vec::new()),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        let (address, _owner) = setup
+            .lifecycle
+            .reserve_address(ProviderKind::Webdav)
+            .expect("a reserved address");
+        let approved = setup
+            .lifecycle
+            .approve_grant(ProviderKind::Webdav, DAV, None, &address, None, None)
+            .expect("approval owns a fresh row");
+        assert_eq!(approved.attempt_revision, 0);
+
+        // A disconnect between approval and verification reserves the next
+        // attempt. The setup must keep its own row, not re-read this one.
+        setup.lifecycle.revoke(&approved).expect("disconnect");
+        let revoked = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(revoked.attempt_revision, approved.attempt_revision + 1);
+        assert!(!revoked.active);
+
+        let error = setup
+            .lifecycle
+            .activate(&approved, address.id())
+            .expect_err("a revoked configuration cannot be activated");
+        assert_eq!(error.code, SyncErrorCode::Contention);
+        let settled = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(settled.verification, Verification::Unverified);
+        assert!(!settled.active);
+        assert_eq!(settled.attempt_revision, revoked.attempt_revision);
+        assert_eq!(setup.session.current(), 1);
+    }
+
+    #[test]
+    fn stale_compensation_cannot_restore_a_revoked_configuration() {
+        let (setup, _backend) = fake::plain(
+            "stale-compensation",
+            fake::ScriptedProbes::new(Vec::new()),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        seed_verified(&setup.path, ProviderKind::Webdav, DAV, None);
+        {
+            let store = SyncProviderStore::open(&setup.path).unwrap();
+            store
+                .0
+                .execute(
+                    "UPDATE sync_provider
+                     SET consent_version = 1, consent_destination = destination,
+                         consent_categories = '[\"book\"]',
+                         journal_completed_at = ?1",
+                    [OLD_APPROVAL],
+                )
+                .unwrap();
+        }
+        let previous = row(&setup.path, ProviderKind::Webdav);
+        let current = setup.lifecycle.deactivate(&previous).expect("deactivate");
+        setup.lifecycle.revoke(&current).expect("revoke");
+        let revoked = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(revoked.verification, Verification::Unverified);
+        assert!(!revoked.active);
+        assert_eq!(revoked.grant_id, None);
+
+        let error = setup
+            .lifecycle
+            .restore(&previous, &current)
+            .expect_err("a stale compensation cannot restore revoked authority");
+        assert_eq!(error.code, SyncErrorCode::Contention);
+        let settled = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(settled.verification, Verification::Unverified);
+        assert!(!settled.active);
+        assert_eq!(settled.grant_id, None);
+        assert_eq!(settled.consent_version, None);
+        assert_eq!(settled.consent_destination, None);
+        assert_eq!(settled.journal_completed_at, None);
+        assert_eq!(settled.attempt_revision, revoked.attempt_revision);
+        assert_eq!(setup.session.current(), 1);
     }
 
     #[test]
@@ -3151,12 +5702,14 @@ mod tests {
     #[test]
     fn setup_inputs_accept_the_frontend_invoke_shapes() {
         // These are the exact argument objects `provider-session.ts` sends.
-        let dropbox: ConnectInput = serde_json::from_value(serde_json::json!({
+        let dropbox: ConnectRequest = serde_json::from_value(serde_json::json!({
             "kind": "dropbox",
             "destination": DROPBOX_FOLDER,
             "appKey": APP_KEY,
         }))
         .expect("dropbox connect shape");
+        let (dropbox, consent) = dropbox.into_parts();
+        assert!(consent.is_none(), "omitting the disclosure stays valid");
         match dropbox {
             ConnectInput::Dropbox {
                 destination,
@@ -3168,12 +5721,22 @@ mod tests {
             ConnectInput::Webdav { .. } => panic!("wrong variant"),
         }
 
-        let webdav: ConnectInput = serde_json::from_value(serde_json::json!({
+        let webdav: ConnectRequest = serde_json::from_value(serde_json::json!({
             "kind": "webdav",
             "destination": DAV,
             "credential": { "mode": "basic", "username": "reader", "password": PROVIDER_PASSWORD },
+            "consent": {
+                "destination": DAV,
+                "disclosureVersion": 1,
+                "categories": DISCLOSURE_CATEGORIES,
+            },
         }))
-        .expect("webdav connect shape");
+        .expect("webdav connect shape with disclosure");
+        let (webdav, consent) = webdav.into_parts();
+        let consent = consent.expect("the disclosure is decoded");
+        assert_eq!(consent.destination, DAV);
+        assert_eq!(consent.disclosure_version, 1);
+        assert_eq!(consent.categories, DISCLOSURE_CATEGORIES);
         match webdav {
             ConnectInput::Webdav { credential, .. } => {
                 assert!(matches!(credential, WebdavCredential::Basic { .. }));
@@ -3199,7 +5762,7 @@ mod tests {
         }
 
         // An unknown kind is a rejected invoke, never a guessed provider.
-        assert!(serde_json::from_value::<ConnectInput>(serde_json::json!({
+        assert!(serde_json::from_value::<ConnectRequest>(serde_json::json!({
             "kind": "s3",
             "destination": DAV,
             "credential": { "mode": "bearer", "token": NEW_BEARER },
@@ -3234,6 +5797,383 @@ mod tests {
         }
     }
 
+    fn wait_for_secret_settlement(store: &SecretStore, address: &CredentialAddress) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while store.mutation_in_flight(address) {
+            assert!(Instant::now() < deadline, "backend call never settled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn token(access: &str) -> crate::sync_auth::core::TokenResponse {
+        let body = format!(
+            r#"{{"access_token":"{access}","refresh_token":"refresh","expires_in":60,"token_type":"bearer"}}"#
+        );
+        crate::sync_auth::core::parse_token_response(
+            200,
+            crate::sync_auth::core::TOKEN_ENDPOINT,
+            body.as_bytes(),
+        )
+        .expect("a valid token fixture")
+    }
+
+    #[test]
+    fn a_stale_lifecycle_cannot_seed_a_replaced_grant_token() {
+        let backend = FakeBackend::new();
+        let shared: Arc<dyn SecretBackend> = Arc::clone(&backend) as Arc<dyn SecretBackend>;
+        let setup = fake::setup(
+            "stale-seed",
+            fake::ScriptedProbes::new(Vec::new()),
+            fake::ScriptedFlow::new(Vec::new()),
+            shared,
+        );
+        let mut store = SyncProviderStore::open(&setup.path).expect("provider store");
+        assert!(store
+            .approve(ProviderKind::Dropbox, DROPBOX_FOLDER, Some(APP_KEY), None)
+            .unwrap());
+        let approved = store.snapshot().unwrap().remove(0);
+        assert!(store.record_verification_success(&approved).unwrap());
+        let first = store.snapshot().unwrap().remove(0);
+        let grant_a = first.grant_id.clone().expect("grant A");
+
+        assert!(setup
+            .lifecycle
+            .seed_token(ProviderKind::Dropbox, &grant_a, &token("sl.ACTIVE")));
+        assert_eq!(
+            setup.lifecycle.seams.tokens.cached_token(&grant_a),
+            Some("sl.ACTIVE".to_owned())
+        );
+
+        // A replacement installs grant B while the old lifecycle still exists.
+        assert!(store
+            .approve(
+                ProviderKind::Dropbox,
+                DROPBOX_FOLDER,
+                Some(APP_KEY),
+                Some(&first)
+            )
+            .unwrap());
+        let deactivated = store.snapshot().unwrap().remove(0);
+        assert!(store.record_verification_success(&deactivated).unwrap());
+        let second = store.snapshot().unwrap().remove(0);
+        let grant_b = second.grant_id.clone().expect("grant B");
+        assert_ne!(grant_a, grant_b);
+
+        // The stale completion for A is refused and cannot overwrite its own
+        // cached token, let alone B's slot.
+        assert!(!setup
+            .lifecycle
+            .seed_token(ProviderKind::Dropbox, &grant_a, &token("sl.STALE")));
+        assert_eq!(
+            setup.lifecycle.seams.tokens.cached_token(&grant_a),
+            Some("sl.ACTIVE".to_owned())
+        );
+        assert!(setup.lifecycle.seed_token(
+            ProviderKind::Dropbox,
+            &grant_b,
+            &token("sl.REPLACEMENT")
+        ));
+        assert_eq!(
+            setup.lifecycle.seams.tokens.cached_token(&grant_b),
+            Some("sl.REPLACEMENT".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_late_store_for_attempt_a_cannot_damage_replacement_b() {
+        let backend = FakeBackend::new();
+        let shared: Arc<dyn SecretBackend> = Arc::clone(&backend) as Arc<dyn SecretBackend>;
+        let setup = fake::setup(
+            "late-store",
+            fake::ScriptedProbes::new(fake::webdav_connect_script()),
+            fake::ScriptedFlow::new(Vec::new()),
+            shared,
+        );
+        let (gate, release) = backend.gate("*", GateOperation::Write);
+
+        let first = {
+            let lifecycle = Arc::clone(&setup.lifecycle);
+            std::thread::spawn(move || {
+                fake::block(lifecycle.connect(dav_input(DAV, PROVIDER_PASSWORD)))
+            })
+        };
+        gate.wait_started();
+        let error = first
+            .join()
+            .expect("thread")
+            .expect_err("the bounded store reports failure");
+        assert_eq!(error.code, SyncErrorCode::SecureStorageError);
+
+        let failed = row(&setup.path, ProviderKind::Webdav);
+        let address_a = grant_address(&failed);
+        assert_eq!(failed.verification, Verification::Failed);
+        assert!(
+            backend.raw(&address_a.account()).is_empty(),
+            "the late write is still gated"
+        );
+
+        // The lifecycle's store guard is free while the backend thread holds
+        // the credential write.
+        let started = Instant::now();
+        assert!(setup
+            .lifecycle
+            .current_row(ProviderKind::Webdav)
+            .expect("short read")
+            .is_some());
+        assert!(started.elapsed() < Duration::from_millis(50));
+
+        // A replacement installs its own address while A is still late.
+        let second = setup.second(
+            fake::ScriptedProbes::new(fake::webdav_connect_script()),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(second.connect(dav_input(DAV, NEW_BEARER))).expect("replacement activates");
+        let active = row(&setup.path, ProviderKind::Webdav);
+        let address_b = grant_address(&active);
+        assert_ne!(address_a, address_b, "attempt addresses are never reused");
+        assert_eq!(active.verification, Verification::Verified);
+        assert!(active.active);
+        assert_eq!(
+            setup.secrets.load(&address_b),
+            SecretOutcome::Loaded(basic_credential(NEW_BEARER))
+        );
+        assert!(setup.secrets.mutation_in_flight(&address_a));
+
+        release.send(()).expect("release the late write");
+        wait_for_secret_settlement(&setup.secrets, &address_a);
+
+        // Only A's bytes changed; B's credential and pointer survive, and the
+        // late entry stays tracked for cleanup.
+        assert_eq!(
+            setup.secrets.load(&address_b),
+            SecretOutcome::Loaded(basic_credential(NEW_BEARER))
+        );
+        assert_eq!(
+            setup.secrets.load(&address_a),
+            SecretOutcome::Loaded(basic_credential(PROVIDER_PASSWORD))
+        );
+
+        fake::block(setup.lifecycle.cleanup_retired());
+        assert_eq!(setup.secrets.load(&address_a), SecretOutcome::Absent);
+        assert_eq!(
+            setup.secrets.load(&address_b),
+            SecretOutcome::Loaded(basic_credential(NEW_BEARER))
+        );
+    }
+
+    #[test]
+    fn disconnect_keeps_a_pending_credential_tracked_until_its_writer_settles() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("shared-library.sqlite3");
+        let backend = FakeBackend::new();
+        let lifecycle = |probes| {
+            ProviderLifecycle::new(
+                SyncProviderStore::open(&path).expect("provider store"),
+                // Each lifecycle has its own mutation registry, as it would
+                // in a separate process. Only SQLite and the keyring are shared.
+                Arc::new(SecretStore::with_backend(
+                    backend.clone(),
+                    Duration::from_secs(10),
+                )),
+                SyncSessionCounter::new(1),
+                SetupSeams {
+                    tokens: Arc::new(AccessTokenCache::new(Arc::new(
+                        crate::sync_auth::SystemClock,
+                    ))),
+                    probes: Arc::new(probes),
+                    flow: Arc::new(fake::ScriptedFlow::new(Vec::new())),
+                },
+            )
+        };
+        let writer = lifecycle(fake::ScriptedProbes::new(fake::webdav_connect_script()));
+        let revoker = lifecycle(fake::ScriptedProbes::new(Vec::new()));
+        let (gate, release) = backend.gate("*", GateOperation::Write);
+        let connect = std::thread::spawn(move || {
+            fake::block(writer.connect(dav_input(DAV, PROVIDER_PASSWORD)))
+        });
+        gate.wait_started();
+
+        let address = grant_address(&row(&path, ProviderKind::Webdav));
+        let ledger = Connection::open(&path).expect("ledger connection");
+        let cleanup_state = || {
+            ledger
+                .query_row(
+                    "SELECT cleanup_eligible FROM sync_retired_credential WHERE credential_id = ?1",
+                    [address.id()],
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()
+                .expect("read cleanup record")
+        };
+        let before_disconnect = cleanup_state();
+        let erases_before = backend.erases();
+        let _disconnect = fake::block(revoker.disconnect(ProviderKind::Webdav));
+        fake::block(revoker.cleanup_retired());
+        let revoked_while_pending = row(&path, ProviderKind::Webdav);
+        let while_write_is_pending = cleanup_state();
+        let erases_while_pending = backend.erases() - erases_before;
+
+        // Release and join before asserting against the recorded interleaving,
+        // so a regression failure cannot leave the credential worker blocked.
+        release.send(()).expect("release credential write");
+        let connect_result = connect.join().expect("connect thread");
+        fake::block(revoker.cleanup_retired());
+
+        assert_eq!(before_disconnect, Some(false), "setup reserves the address");
+        assert!(!revoked_while_pending.active);
+        assert_eq!(revoked_while_pending.grant_id, None);
+        assert_eq!(
+            while_write_is_pending,
+            Some(false),
+            "disconnect must retain the reservation until the writer settles"
+        );
+        assert_eq!(erases_while_pending, 0, "cleanup must not race the write");
+        assert!(connect_result.is_err(), "revoked setup cannot activate");
+        assert!(!row(&path, ProviderKind::Webdav).active);
+        assert!(backend.raw(&address.account()).is_empty());
+        assert_eq!(cleanup_state(), None, "settled credential was removed");
+    }
+
+    #[test]
+    fn a_late_delete_for_revoked_a_never_touches_replacement_b() {
+        let backend = FakeBackend::new();
+        let shared: Arc<dyn SecretBackend> = Arc::clone(&backend) as Arc<dyn SecretBackend>;
+        let setup = fake::setup(
+            "late-delete",
+            fake::ScriptedProbes::new(fake::webdav_connect_script()),
+            fake::ScriptedFlow::new(Vec::new()),
+            shared,
+        );
+        fake::block(setup.lifecycle.connect(dav_input(DAV, PROVIDER_PASSWORD)))
+            .expect("initial setup");
+        let active = row(&setup.path, ProviderKind::Webdav);
+        let address_a = grant_address(&active);
+        assert_eq!(
+            setup.secrets.load(&address_a),
+            SecretOutcome::Loaded(basic_credential(PROVIDER_PASSWORD))
+        );
+
+        let (gate, release) = backend.gate(&address_a.account(), GateOperation::Erase);
+        let disconnect = {
+            let lifecycle = Arc::clone(&setup.lifecycle);
+            std::thread::spawn(move || fake::block(lifecycle.disconnect(ProviderKind::Webdav)))
+        };
+        gate.wait_started();
+        let error = disconnect
+            .join()
+            .expect("thread")
+            .expect_err("the bounded delete reports failure");
+        assert_eq!(error.code, SyncErrorCode::SecureStorageError);
+
+        let revoked = row(&setup.path, ProviderKind::Webdav);
+        assert!(!revoked.active);
+        assert_eq!(revoked.grant_id, None);
+
+        let second = setup.second(
+            fake::ScriptedProbes::new(fake::webdav_connect_script()),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(second.connect(dav_input(DAV, NEW_BEARER))).expect("replacement activates");
+        let replacement = row(&setup.path, ProviderKind::Webdav);
+        let address_b = grant_address(&replacement);
+        assert_ne!(address_a, address_b);
+        assert_eq!(
+            setup.secrets.load(&address_b),
+            SecretOutcome::Loaded(basic_credential(NEW_BEARER))
+        );
+
+        release.send(()).expect("release the late delete");
+        wait_for_secret_settlement(&setup.secrets, &address_a);
+
+        // The late delete removed only the revoked attempt's entry.
+        assert_eq!(setup.secrets.load(&address_a), SecretOutcome::Absent);
+        assert_eq!(
+            setup.secrets.load(&address_b),
+            SecretOutcome::Loaded(basic_credential(NEW_BEARER))
+        );
+        let settled = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(settled.verification, Verification::Verified);
+        assert!(settled.active);
+    }
+
+    #[test]
+    fn retired_cleanup_is_bounded_and_refuses_new_setups_at_capacity() {
+        let backend = FakeBackend::new();
+        let shared: Arc<dyn SecretBackend> = Arc::clone(&backend) as Arc<dyn SecretBackend>;
+        let setup = fake::setup(
+            "capacity",
+            fake::ScriptedProbes::new(Vec::new()),
+            fake::ScriptedFlow::new(Vec::new()),
+            shared,
+        );
+        {
+            let mut store = SyncProviderStore::open(&setup.path).expect("provider store");
+            // 31 cleanup-eligible addresses plus one still-pending reservation
+            // fill the bound. The pending row counts but is never cleanable.
+            for _ in 0..31 {
+                let id = store.allocate_grant_id().expect("id");
+                let owner = store.allocate_grant_id().expect("owner");
+                assert!(store
+                    .reserve_credential(ProviderKind::Webdav, &id, &owner)
+                    .expect("reserve"));
+                assert!(store.promote_credential(&id, &owner).expect("promote"));
+            }
+            let pending_id = store.allocate_grant_id().expect("id");
+            let pending_owner = store.allocate_grant_id().expect("owner");
+            assert!(store
+                .reserve_credential(ProviderKind::Webdav, &pending_id, &pending_owner)
+                .expect("reserve"));
+            let id = store.allocate_grant_id().expect("id");
+            let owner = store.allocate_grant_id().expect("owner");
+            assert!(
+                !store
+                    .reserve_credential(ProviderKind::Webdav, &id, &owner)
+                    .expect("capacity check"),
+                "the bound is enforced without eviction"
+            );
+            assert_eq!(
+                store.retired_credentials().expect("retired").len(),
+                31,
+                "the pending reservation is not cleanup-eligible"
+            );
+            let total: i64 = store
+                .0
+                .query_row("SELECT count(*) FROM sync_retired_credential", [], |row| {
+                    row.get(0)
+                })
+                .expect("count");
+            assert_eq!(total, 32, "a refused reservation drops no entry");
+            assert!(store
+                .promote_credential(&pending_id, &pending_owner)
+                .expect("promote pending"));
+            assert_eq!(store.retired_credentials().expect("retired").len(), 32);
+            assert!(!store
+                .promote_credential(&pending_id, &pending_owner)
+                .expect("already eligible"));
+        }
+
+        let error = fake::block(setup.lifecycle.connect(dav_input(DAV, PROVIDER_PASSWORD)))
+            .expect_err("a full cleanup table refuses a new setup");
+        assert_eq!(error.code, SyncErrorCode::SecureStorageError);
+        assert!(rows(&setup.path).is_empty(), "no row was approved");
+        assert_eq!(backend.writes(), 0);
+        assert_eq!(
+            setup.probes.requests().len(),
+            0,
+            "refusal does no provider I/O"
+        );
+
+        let removed = fake::block(setup.lifecycle.cleanup_retired());
+        assert_eq!(removed, 32);
+        let mut store = SyncProviderStore::open(&setup.path).expect("provider store");
+        assert!(store.retired_credentials().expect("retired").is_empty());
+        assert_eq!(
+            setup.probes.requests().len(),
+            0,
+            "cleanup does no provider I/O"
+        );
+    }
+
     /// Backend whose deletes fail after the revocation was committed.
     struct EraseFailingBackend {
         inner: Arc<FakeBackend>,
@@ -3259,5 +6199,722 @@ mod tests {
         fn label(&self) -> &'static str {
             "erase-failing"
         }
+    }
+
+    // --- TASK-09: disclosure consent and scoped completion ------------------
+
+    /// The disclosure a panel sends after the operator approved the categories.
+    fn disclosure(destination: &str) -> DisclosureInput {
+        DisclosureInput {
+            destination: destination.to_string(),
+            disclosure_version: DISCLOSURE_VERSION,
+            categories: DISCLOSURE_CATEGORIES
+                .iter()
+                .map(|category| (*category).to_string())
+                .collect(),
+        }
+    }
+
+    fn expected_consent(destination: &str) -> DisclosureConsent {
+        DisclosureConsent {
+            destination: destination.to_string(),
+            disclosure_version: DISCLOSURE_VERSION,
+            categories: DISCLOSURE_CATEGORIES,
+        }
+    }
+
+    /// An active, verified WebDAV row that carries the exact disclosure.
+    fn consented_active(store: &mut SyncProviderStore) -> SyncProviderRow {
+        let grant = store.allocate_grant_id().expect("grant id");
+        let consent = expected_consent(DAV);
+        let approved = store
+            .approve_grant_disclosed_owned(
+                ProviderKind::Webdav,
+                DAV,
+                None,
+                &grant,
+                Some(&consent),
+                None,
+            )
+            .expect("approve")
+            .expect("a fresh kind is approved");
+        assert!(store
+            .record_verification_success(&approved)
+            .expect("verify"));
+        one(store)
+    }
+
+    /// The linearized ownership a foreground ticket holds for finalization.
+    fn ownership(row: &SyncProviderRow) -> CompletionOwnership<'_> {
+        CompletionOwnership {
+            kind: row.kind,
+            attempt_revision: row.attempt_revision,
+            grant_id: row.grant_id.as_deref().expect("a grant id"),
+            configuration_id: row.configuration_id.as_deref().expect("a configuration id"),
+            destination: &row.destination,
+        }
+    }
+
+    fn read_state(setup: &fake::TestSetup) -> serde_json::Value {
+        let state = SyncSettingsState::new(
+            SyncProviderStore::open(&setup.path).expect("provider store"),
+            Arc::clone(&setup.secrets),
+        );
+        serialized(&state.snapshot().expect("snapshot"))
+    }
+
+    #[test]
+    fn disclosure_categories_json_matches_the_tuple() {
+        assert_eq!(
+            serde_json::to_string(&DISCLOSURE_CATEGORIES).expect("categories serialize"),
+            DISCLOSURE_CATEGORIES_JSON
+        );
+    }
+
+    #[test]
+    fn connect_with_the_exact_disclosure_records_consent_and_exposes_it() {
+        let (setup, _backend) = fake::plain(
+            "connect-consent",
+            fake::ScriptedProbes::new(fake::webdav_connect_script()),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+
+        // The caller spells the destination non-canonically; consent matches
+        // the canonical destination the row stores.
+        let session = fake::block(setup.lifecycle.connect_disclosed(
+            dav_input(&format!("{DAV}/"), PROVIDER_PASSWORD),
+            Some(disclosure(DAV)),
+        ))
+        .expect("a disclosed connect activates");
+
+        assert_eq!(session.destination, DAV);
+        let stored = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(stored.consent_version, Some(1));
+        assert_eq!(stored.consent_destination.as_deref(), Some(DAV));
+        assert_eq!(
+            stored.consent_categories.as_deref(),
+            Some(DISCLOSURE_CATEGORIES_JSON)
+        );
+        assert_eq!(stored.journal_completed_at, None);
+
+        let value = read_state(&setup);
+        assert_eq!(value["consent"]["destination"], DAV);
+        assert_eq!(value["consent"]["disclosureVersion"], 1);
+        assert_eq!(
+            value["consent"]["categories"].to_string(),
+            DISCLOSURE_CATEGORIES_JSON
+        );
+        assert!(value["lastSuccess"].is_null());
+    }
+
+    #[test]
+    fn connect_rejects_a_disclosure_that_is_not_exact_and_activates_nothing() {
+        let missing = vec![
+            "library-metadata".to_string(),
+            "highlights-and-notes".to_string(),
+            "per-device-progress".to_string(),
+        ];
+        let extra = DISCLOSURE_CATEGORIES
+            .iter()
+            .map(|category| (*category).to_string())
+            .chain(std::iter::once("book-files".to_string()))
+            .collect();
+        let reordered = vec![
+            "highlights-and-notes".to_string(),
+            "library-metadata".to_string(),
+            "per-device-progress".to_string(),
+            "referenced-epub-files".to_string(),
+        ];
+        let exact = || disclosure(DAV).categories;
+        let cases: Vec<(DisclosureInput, SyncErrorCode)> = vec![
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 0,
+                    categories: exact(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 2,
+                    categories: exact(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 1,
+                    categories: missing,
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 1,
+                    categories: extra,
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 1,
+                    categories: reordered,
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: format!("{DAV}/elsewhere"),
+                    disclosure_version: 1,
+                    categories: exact(),
+                },
+                SyncErrorCode::InvalidDestination,
+            ),
+        ];
+
+        for (index, (input, expected)) in cases.into_iter().enumerate() {
+            let (setup, backend) = fake::plain(
+                &format!("consent-reject-{index}"),
+                fake::ScriptedProbes::new(fake::webdav_connect_script()),
+                fake::ScriptedFlow::new(Vec::new()),
+            );
+            let generation = setup.session.current();
+
+            let error = fake::block(
+                setup
+                    .lifecycle
+                    .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(input)),
+            )
+            .expect_err("a non-exact disclosure cannot enable publication");
+
+            assert_eq!(error.code, expected, "case {index}");
+            assert!(rows(&setup.path).is_empty(), "case {index}: no row");
+            assert_eq!(
+                setup.probes.requests().len(),
+                0,
+                "case {index}: no provider I/O"
+            );
+            assert_eq!(backend.writes(), 0, "case {index}: no credential write");
+            assert_eq!(setup.session.current(), generation);
+        }
+    }
+
+    #[test]
+    fn a_connect_without_disclosure_clears_the_replaced_configuration_consent() {
+        let mut script = fake::webdav_connect_script();
+        script.extend(fake::webdav_connect_script());
+        script.extend(fake::webdav_connect_script());
+        let (setup, _backend) = fake::plain(
+            "connect-consent-replace",
+            fake::ScriptedProbes::new(script),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(
+            setup
+                .lifecycle
+                .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
+        )
+        .expect("disclosed connect");
+        let consented = row(&setup.path, ProviderKind::Webdav);
+        {
+            let mut store = SyncProviderStore::open(&setup.path).expect("provider store");
+            assert!(store
+                .complete_journal(&ownership(&consented))
+                .expect("complete")
+                .is_some());
+        }
+
+        // Omitting the disclosure keeps the old setup flow working, but the new
+        // configuration identity inherits neither approval nor completion.
+        fake::block(setup.lifecycle.connect(dav_input(DAV, PROVIDER_PASSWORD)))
+            .expect("legacy-shaped connect still activates");
+
+        let replaced = row(&setup.path, ProviderKind::Webdav);
+        assert_ne!(replaced.configuration_id, consented.configuration_id);
+        assert_eq!(replaced.consent_version, None);
+        assert_eq!(replaced.consent_destination, None);
+        assert_eq!(replaced.consent_categories, None);
+        assert_eq!(replaced.journal_completed_at, None);
+        let value = read_state(&setup);
+        assert!(value["consent"].is_null());
+        assert!(value["lastSuccess"].is_null());
+
+        // Approving the disclosure on the next connect records it again for
+        // the replacement configuration, still without a completion.
+        fake::block(
+            setup
+                .lifecycle
+                .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
+        )
+        .expect("disclosed replacement connect");
+        let redisclosed = row(&setup.path, ProviderKind::Webdav);
+        assert_ne!(redisclosed.configuration_id, replaced.configuration_id);
+        assert_eq!(redisclosed.consent_version, Some(1));
+        assert_eq!(redisclosed.consent_destination.as_deref(), Some(DAV));
+        assert_eq!(redisclosed.journal_completed_at, None);
+        let value = read_state(&setup);
+        assert_eq!(value["consent"]["destination"], DAV);
+        assert!(value["lastSuccess"].is_null());
+    }
+
+    #[test]
+    fn disconnect_clears_consent_and_completion_without_touching_local_rows() {
+        let (setup, _backend) = fake::plain(
+            "disconnect-consent",
+            fake::ScriptedProbes::new(fake::webdav_connect_script()),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(
+            setup
+                .lifecycle
+                .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
+        )
+        .expect("disclosed connect");
+        let active = row(&setup.path, ProviderKind::Webdav);
+        {
+            let mut store = SyncProviderStore::open(&setup.path).expect("provider store");
+            assert!(store
+                .complete_journal(&ownership(&active))
+                .expect("complete")
+                .is_some());
+            // A local table stands in for books, reading states, highlights
+            // and notes owned by other stores.
+            store
+                .0
+                .execute_batch(
+                    "CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+                     INSERT INTO books VALUES ('book-1','Kept');",
+                )
+                .expect("local rows");
+        }
+        let generation = setup.session.current();
+
+        fake::block(setup.lifecycle.disconnect(ProviderKind::Webdav)).expect("disconnect");
+
+        let revoked = row(&setup.path, ProviderKind::Webdav);
+        // The approved destination survives as a retained, inactive record.
+        assert_eq!(revoked.destination, DAV);
+        assert_eq!(revoked.verification, Verification::Unverified);
+        assert!(!revoked.active);
+        assert_eq!(revoked.grant_id, None);
+        assert_eq!(revoked.consent_version, None);
+        assert_eq!(revoked.consent_destination, None);
+        assert_eq!(revoked.consent_categories, None);
+        assert_eq!(revoked.journal_completed_at, None);
+        assert_eq!(revoked.attempt_revision, active.attempt_revision + 1);
+        assert_ne!(setup.session.current(), generation);
+
+        let store = SyncProviderStore::open(&setup.path).expect("provider store");
+        let title: String = store
+            .0
+            .query_row("SELECT title FROM books WHERE id = 'book-1'", [], |row| {
+                row.get(0)
+            })
+            .expect("the local row survives revocation");
+        assert_eq!(title, "Kept");
+        let value = read_state(&setup);
+        assert!(value["consent"].is_null());
+        assert!(value["lastSuccess"].is_null());
+    }
+
+    #[test]
+    fn reauthorization_keeps_consent_but_rotates_the_configuration_and_drops_completion() {
+        let mut script = fake::webdav_connect_script();
+        script.extend(fake::webdav_connect_script());
+        let (setup, _backend) = fake::plain(
+            "reauth-consent",
+            fake::ScriptedProbes::new(script),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(
+            setup
+                .lifecycle
+                .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
+        )
+        .expect("disclosed connect");
+        let previous = row(&setup.path, ProviderKind::Webdav);
+        {
+            let mut store = SyncProviderStore::open(&setup.path).expect("provider store");
+            assert!(store
+                .complete_journal(&ownership(&previous))
+                .expect("complete")
+                .is_some());
+        }
+
+        fake::block(setup.lifecycle.reauthorize(dav_reauthorize(NEW_BEARER)))
+            .expect("reauthorization installs a proven credential");
+
+        let replaced = row(&setup.path, ProviderKind::Webdav);
+        assert_ne!(replaced.grant_id, previous.grant_id);
+        assert_ne!(replaced.configuration_id, previous.configuration_id);
+        assert_eq!(replaced.consent_version, Some(1));
+        assert_eq!(replaced.consent_destination.as_deref(), Some(DAV));
+        assert_eq!(
+            replaced.consent_categories.as_deref(),
+            Some(DISCLOSURE_CATEGORIES_JSON)
+        );
+        assert_eq!(replaced.journal_completed_at, None);
+        assert_eq!(replaced.verification, Verification::Verified);
+        assert!(replaced.active);
+
+        let value = read_state(&setup);
+        assert_eq!(value["consent"]["destination"], DAV);
+        assert!(value["lastSuccess"].is_null());
+    }
+
+    #[test]
+    fn reauthorization_cannot_invent_missing_consent_but_a_disclosed_connect_can() {
+        let mut script = fake::webdav_connect_script();
+        script.extend(fake::webdav_connect_script());
+        let (setup, _backend) = fake::plain(
+            "legacy-consent",
+            fake::ScriptedProbes::new(script),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        {
+            // The exact M2 shape: active and verified, but no grant,
+            // configuration identity, consent or completion.
+            let store = SyncProviderStore::open(&setup.path).expect("provider store");
+            insert_raw(&store, "webdav", DAV, "verified", 1, None).expect("legacy row");
+        }
+        let legacy = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(legacy.configuration_id, None);
+        assert_eq!(legacy.consent_version, None);
+
+        fake::block(setup.lifecycle.reauthorize(dav_reauthorize(NEW_BEARER)))
+            .expect("reauthorization");
+
+        let replaced = row(&setup.path, ProviderKind::Webdav);
+        assert_ne!(replaced.grant_id, legacy.grant_id);
+        assert!(replaced.configuration_id.is_some());
+        assert_eq!(replaced.consent_version, None);
+        assert_eq!(replaced.journal_completed_at, None);
+        let value = read_state(&setup);
+        assert!(value["consent"].is_null());
+        assert!(value["lastSuccess"].is_null());
+
+        // The only way to establish the initial disclosure is a fresh,
+        // explicitly consented connect after a disconnect.
+        fake::block(setup.lifecycle.disconnect(ProviderKind::Webdav)).expect("disconnect");
+        fake::block(
+            setup
+                .lifecycle
+                .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
+        )
+        .expect("disclosed connect");
+        let consented = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(consented.consent_version, Some(1));
+        assert_eq!(consented.consent_destination.as_deref(), Some(DAV));
+    }
+
+    #[test]
+    fn read_sync_settings_scopes_consent_and_completion_to_the_current_configuration() {
+        // A fresh database exposes neither approval nor completion.
+        let fresh = settings(store(), fake_secrets(FakeBackend::new()));
+        let value = serialized(&fresh.snapshot().expect("snapshot"));
+        assert!(value["consent"].is_null());
+        assert!(value["lastSuccess"].is_null());
+
+        // A completed, consented configuration exposes both, scoped.
+        let mut provider = store();
+        let active = consented_active(&mut provider);
+        let completed = provider
+            .complete_journal(&ownership(&active))
+            .expect("complete")
+            .expect("current ownership completes");
+        let completed_at = completed.journal_completed_at.clone().expect("timestamp");
+        let state = settings(provider, fake_secrets(FakeBackend::new()));
+        let value = serialized(&state.snapshot().expect("snapshot"));
+        assert_eq!(value["consent"]["destination"], DAV);
+        assert_eq!(value["consent"]["disclosureVersion"], 1);
+        assert_eq!(
+            value["consent"]["categories"].to_string(),
+            DISCLOSURE_CATEGORIES_JSON
+        );
+        assert_eq!(value["lastSuccess"]["completedAt"], completed_at);
+        assert_eq!(
+            value["lastSuccess"]["scope"]["configurationId"].as_str(),
+            active.configuration_id.as_deref()
+        );
+        assert_eq!(value["lastSuccess"]["scope"]["kind"], "webdav");
+        assert_eq!(value["lastSuccess"]["scope"]["destination"], DAV);
+
+        // A verified configuration that never completed a reconcile exposes
+        // consent but no success time.
+        let mut uncompleted = store();
+        let approved = {
+            let grant = uncompleted.allocate_grant_id().expect("grant id");
+            let consent = expected_consent(DAV);
+            uncompleted
+                .approve_grant_disclosed_owned(
+                    ProviderKind::Webdav,
+                    DAV,
+                    None,
+                    &grant,
+                    Some(&consent),
+                    None,
+                )
+                .expect("approve")
+                .expect("fresh approval")
+        };
+        assert!(uncompleted
+            .record_verification_success(&approved)
+            .expect("verify"));
+        let state = settings(uncompleted, fake_secrets(FakeBackend::new()));
+        let value = serialized(&state.snapshot().expect("snapshot"));
+        assert_eq!(value["consent"]["destination"], DAV);
+        assert!(value["lastSuccess"].is_null());
+
+        // A failed, retained configuration keeps the disclosure it recorded;
+        // only activity, eligibility and completion are gone. Exposing the
+        // recorded consent is native state, not an enablement decision.
+        let mut failed = store();
+        let active = consented_active(&mut failed);
+        assert!(failed.record_verification_failure(&active).expect("fail"));
+        let state = settings(failed, fake_secrets(FakeBackend::new()));
+        let value = serialized(&state.snapshot().expect("snapshot"));
+        assert_eq!(value["provider"]["verification"], "failed");
+        assert_eq!(value["provider"]["active"], false);
+        assert_eq!(value["consent"]["destination"], DAV);
+        assert!(value["lastSuccess"].is_null());
+
+        // Revocation clears both, so nothing is inherited by a later setup.
+        let mut revoked = store();
+        let active = consented_active(&mut revoked);
+        assert!(revoked
+            .complete_journal(&ownership(&active))
+            .expect("complete")
+            .is_some());
+        let current = one(&mut revoked);
+        assert!(revoked.disconnect(&current).expect("revoke"));
+        let state = settings(revoked, fake_secrets(FakeBackend::new()));
+        let value = serialized(&state.snapshot().expect("snapshot"));
+        assert!(value["consent"].is_null());
+        assert!(value["lastSuccess"].is_null());
+    }
+
+    #[test]
+    fn completion_requires_current_consented_ownership() {
+        let mut store = store();
+        let active = consented_active(&mut store);
+
+        // A no-upload reconcile is eligible: completion is a property of the
+        // ownership that converged, not of an upload.
+        let first = store
+            .complete_journal(&ownership(&active))
+            .expect("complete")
+            .expect("current ownership completes");
+        let completed_at = first.journal_completed_at.clone().expect("timestamp");
+        assert!(completed_at.len() <= 64);
+        assert!(completed_at.ends_with('Z'));
+
+        // Stale revision, grant, configuration or destination writes nothing.
+        let mut stale = active.clone();
+        stale.attempt_revision += 1;
+        let wrong_grant = CompletionOwnership {
+            grant_id: "ffffffffffffffffffffffffffffffff",
+            ..ownership(&active)
+        };
+        let wrong_configuration = CompletionOwnership {
+            configuration_id: "ffffffffffffffffffffffffffffffff",
+            ..ownership(&active)
+        };
+        let wrong_destination = CompletionOwnership {
+            destination: "/elsewhere",
+            ..ownership(&active)
+        };
+        let before = snapshot(&mut store);
+        assert!(store
+            .complete_journal(&ownership(&stale))
+            .expect("stale")
+            .is_none());
+        assert!(store
+            .complete_journal(&wrong_grant)
+            .expect("grant")
+            .is_none());
+        assert!(store
+            .complete_journal(&wrong_configuration)
+            .expect("configuration")
+            .is_none());
+        assert!(store
+            .complete_journal(&wrong_destination)
+            .expect("destination")
+            .is_none());
+        assert_eq!(snapshot(&mut store), before);
+
+        // Revocation invalidates the ticket's ownership.
+        let current = one(&mut store);
+        assert!(store.disconnect(&current).expect("revoke"));
+        assert!(store
+            .complete_journal(&ownership(&active))
+            .expect("revoked")
+            .is_none());
+    }
+
+    #[test]
+    fn an_accepted_completion_advances_the_recorded_time_without_a_duplicate_row() {
+        let mut store = store();
+        let active = consented_active(&mut store);
+        // Seed the completion a previous successful run of this same
+        // configuration left behind, so advancement is deterministic without a
+        // sleep.
+        store
+            .0
+            .execute(
+                "UPDATE sync_provider SET journal_completed_at = ?1",
+                [OLD_APPROVAL],
+            )
+            .expect("seed an earlier completion");
+        let seeded = one(&mut store);
+        assert_eq!(seeded.journal_completed_at.as_deref(), Some(OLD_APPROVAL));
+
+        // FR-11 records the latest successful journal completion, so the next
+        // accepted reconcile replaces the earlier time for this configuration.
+        let completed = store
+            .complete_journal(&ownership(&seeded))
+            .expect("complete")
+            .expect("current ownership completes");
+        let advanced = completed.journal_completed_at.clone().expect("timestamp");
+        assert_ne!(advanced.as_str(), OLD_APPROVAL);
+        assert!(advanced.len() <= 64);
+        assert!(advanced.ends_with('Z'));
+        assert_eq!(completed.attempt_revision, seeded.attempt_revision);
+        assert_eq!(completed.configuration_id, seeded.configuration_id);
+
+        let persisted = one(&mut store);
+        assert_eq!(persisted.journal_completed_at, Some(advanced.clone()));
+        assert_eq!(
+            snapshot(&mut store).len(),
+            1,
+            "completion never inserts a second row"
+        );
+
+        // A stale ticket writes neither an advancement nor an older value.
+        let mut stale = seeded.clone();
+        stale.attempt_revision += 1;
+        assert!(store
+            .complete_journal(&ownership(&stale))
+            .expect("stale")
+            .is_none());
+        assert_eq!(one(&mut store).journal_completed_at, Some(advanced));
+    }
+
+    #[test]
+    fn completion_is_refused_without_consent_or_activity() {
+        let mut provider = store();
+        let grant = provider.allocate_grant_id().expect("grant id");
+        let approved = provider
+            .approve_grant_owned(ProviderKind::Webdav, DAV, None, &grant, None)
+            .expect("approve")
+            .expect("fresh approval");
+        let unverified = one(&mut provider);
+        assert!(provider
+            .complete_journal(&ownership(&unverified))
+            .expect("unverified")
+            .is_none());
+
+        // Verified but never disclosed: approval is not inferred.
+        assert!(provider
+            .record_verification_success(&approved)
+            .expect("verify"));
+        let active = one(&mut provider);
+        assert_eq!(active.consent_version, None);
+        assert!(provider
+            .complete_journal(&ownership(&active))
+            .expect("unconsented")
+            .is_none());
+        assert_eq!(one(&mut provider).journal_completed_at, None);
+
+        // A failed verification keeps the consent it already had, but a failed
+        // configuration can never complete.
+        let mut failed = store();
+        let active = consented_active(&mut failed);
+        assert!(failed.record_verification_failure(&active).expect("fail"));
+        let failed_row = one(&mut failed);
+        assert_eq!(failed_row.verification, Verification::Failed);
+        assert!(!failed_row.active);
+        assert_eq!(failed_row.consent_version, Some(1));
+        assert!(failed
+            .complete_journal(&ownership(&failed_row))
+            .expect("failed")
+            .is_none());
+    }
+
+    #[test]
+    fn foreground_candidate_is_the_active_verified_consented_configuration() {
+        let empty = store();
+        assert!(empty.foreground_candidate().expect("candidate").is_none());
+
+        // A verified configuration without disclosure is not publishable.
+        let mut unconsented = store();
+        assert!(unconsented
+            .approve(ProviderKind::Webdav, DAV, None, None)
+            .expect("approve"));
+        let approved = one(&mut unconsented);
+        assert!(unconsented
+            .record_verification_success(&approved)
+            .expect("verify"));
+        assert!(unconsented
+            .foreground_candidate()
+            .expect("candidate")
+            .is_none());
+
+        // A consented active row exposes its scope, credential address and a
+        // completion scoped to that configuration.
+        let mut provider = store();
+        let active = consented_active(&mut provider);
+        let candidate = provider
+            .foreground_candidate()
+            .expect("candidate")
+            .expect("eligible");
+        assert_eq!(
+            candidate.scope.configuration_id,
+            active.configuration_id.clone().expect("configuration id")
+        );
+        assert_eq!(candidate.scope.kind, ProviderKind::Webdav);
+        assert_eq!(candidate.scope.destination, DAV);
+        assert_eq!(candidate.row.attempt_revision, active.attempt_revision);
+        assert_eq!(
+            candidate.address.id(),
+            active.grant_id.as_deref().expect("grant id")
+        );
+        assert!(candidate.last_success.is_none());
+
+        let completed = provider
+            .complete_journal(&candidate.ownership().expect("ownership"))
+            .expect("complete")
+            .expect("current ownership completes");
+        let refreshed = provider
+            .foreground_candidate()
+            .expect("candidate")
+            .expect("eligible");
+        assert_eq!(
+            refreshed
+                .last_success
+                .expect("scoped completion")
+                .completed_at,
+            completed.journal_completed_at.expect("timestamp")
+        );
+
+        // Reauthorization deactivation removes eligibility until the
+        // replacement wins its activation CAS.
+        assert!(provider
+            .deactivate_owned(&active)
+            .expect("reserve")
+            .is_some());
+        assert!(provider
+            .foreground_candidate()
+            .expect("candidate")
+            .is_none());
+
+        // A retained M2 row has consent-free, grant-free shape and is refused.
+        let legacy = store();
+        insert_raw(&legacy, "webdav", DAV, "verified", 1, None).expect("legacy row");
+        assert!(legacy.foreground_candidate().expect("candidate").is_none());
     }
 }

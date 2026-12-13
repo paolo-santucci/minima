@@ -34,7 +34,7 @@ use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -358,15 +358,34 @@ fn parse_refresh_response(status: u16, body: &[u8]) -> Result<RefreshedAccessTok
 /// The token lives in native process memory only. The cache has no
 /// serialization, file, SQLite or IPC path, and [`fmt::Debug`] is redacted. A
 /// live token is reused; an absent or expired token is refreshed exactly once
-/// per call from the stored refresh token. A failed refresh clears the slot
-/// and propagates the sanitized error.
+/// per call from the stored refresh token.
 ///
-/// The mutex guards the slot only and is never held across an `.await`. Two
-/// concurrent resolutions can therefore each refresh; the last result wins and
-/// both callers receive a valid token.
+/// Every mutation is keyed by the durable native grant id. [`Self::access_token`]
+/// receives the grant the request gate resolved from the provider row; a
+/// refreshed token is committed, and a failed refresh clears the slot, only
+/// while that grant still owns the slot. [`Self::store`] installs a token only
+/// when it cannot displace a different grant, while [`Self::seed`] is reserved
+/// for a lifecycle that revalidated the grant under the provider lock. A
+/// refresh or completion started under grant A can therefore neither seed nor
+/// clear the slot installed for grant B (FR-31, EC-17).
+///
+/// The mutex guards the grant key and slot together and is never held across an
+/// `.await`. Two concurrent resolutions for the same grant can each refresh;
+/// the last accepted result wins and both callers receive a token.
 pub(crate) struct AccessTokenCache {
     clock: Arc<dyn MonotonicClock>,
-    entry: Mutex<Option<CachedAccessToken>>,
+    state: Mutex<CacheState>,
+}
+
+struct CacheState {
+    /// The native grant whose token is cached. A token is returned only for
+    /// this exact grant id, never for a process-local epoch.
+    grant: Option<String>,
+    /// Monotonic invalidation token for in-flight refreshes. It is not the
+    /// grant association; it only ensures a refresh captured before a
+    /// clear/replacement cannot commit afterwards.
+    generation: u64,
+    entry: Option<CachedAccessToken>,
 }
 
 struct CachedAccessToken {
@@ -379,85 +398,198 @@ impl AccessTokenCache {
     pub(crate) fn new(clock: Arc<dyn MonotonicClock>) -> Self {
         Self {
             clock,
-            entry: Mutex::new(None),
+            state: Mutex::new(CacheState {
+                grant: None,
+                generation: 0,
+                entry: None,
+            }),
         }
     }
 
-    /// Cache the token produced by a completed authorization-code exchange.
+    /// Cache a token produced by a completed authorization-code exchange.
     ///
-    /// A token without a known lifetime is not retained.
-    pub(crate) fn store(&self, response: &TokenResponse) {
-        self.store_access_token(response.access_token().to_owned(), response.expires_in());
+    /// The token is attached to `grant`. This guarded form installs only when
+    /// the slot is empty or already belongs to that same grant, so a late
+    /// lifecycle completion cannot displace a different, newer grant.
+    pub(crate) fn store(&self, grant: &str, response: &TokenResponse) {
+        self.install(
+            grant,
+            response.access_token().to_owned(),
+            response.expires_in(),
+            false,
+        );
     }
 
-    /// Return a live access token, refreshing once when absent or expired.
+    /// Install a token for a grant whose native ownership was revalidated
+    /// atomically by the caller (under the provider-store lock).
+    ///
+    /// This is the only path that may replace a different grant's slot; the
+    /// caller must not call it from a stale lifecycle.
+    pub(crate) fn seed(&self, grant: &str, response: &TokenResponse) {
+        self.install(
+            grant,
+            response.access_token().to_owned(),
+            response.expires_in(),
+            true,
+        );
+    }
+
+    /// Return a live access token for `grant`, refreshing once when absent or
+    /// expired.
+    ///
+    /// Only a slot belonging to exactly `grant` is read or committed. A late
+    /// success or failure for a replaced grant therefore cannot seed or clear
+    /// the replacement's entry.
     ///
     /// # Errors
     ///
     /// Returns [`ExchangeError::ReauthorizationRequired`] when the refresh
     /// grant answers 400/401/403 and the other bounded [`ExchangeError`]
     /// variants for redirects, oversized or malformed replies and transport
-    /// failures. The cache is empty after every failure.
+    /// failures. The slot is cleared after a failure only when it belongs to
+    /// `grant`.
     pub(crate) async fn access_token<S: TokenSender + Sync>(
         &self,
+        grant: &str,
         sender: &S,
         app_key: &str,
         refresh_token: &str,
     ) -> Result<String, ExchangeError> {
-        if let Some(token) = self.live_token() {
-            return Ok(token);
-        }
+        let generation = {
+            let state = self.lock();
+            if state.grant.as_deref() == Some(grant) {
+                if let Some(entry) = state.entry.as_ref() {
+                    if entry.expires_at > self.clock.now() {
+                        return Ok(entry.token.clone());
+                    }
+                }
+            }
+            state.generation
+        };
         let refreshed = match refresh(sender, app_key, refresh_token).await {
             Ok(refreshed) => refreshed,
             Err(error) => {
-                self.clear();
+                self.clear_slot(grant, generation);
                 return Err(error);
             }
         };
-        self.store_access_token(refreshed.access_token.clone(), refreshed.expires_in);
+        self.commit(grant, &refreshed, generation);
         Ok(refreshed.access_token)
     }
 
-    /// Drop the cached token.
+    /// Retire one grant's cached token.
     ///
-    /// Reauthorize and disconnect call this so a credential change can never
-    /// reuse a token minted for the previous grant.
-    pub(crate) fn clear(&self) {
-        let mut guard = match self.entry.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        *guard = None;
+    /// A stale disconnect or reauthorization clears only the grant it owned;
+    /// a replacement grant's cached entry is untouched. The generation bump
+    /// also rejects a refresh captured before the retirement.
+    pub(crate) fn clear(&self, grant: &str) {
+        let mut state = self.lock();
+        state.generation = state.generation.wrapping_add(1);
+        if state.grant.as_deref() == Some(grant) {
+            state.grant = None;
+            state.entry = None;
+        }
     }
 
-    /// Clone the cached token only while it is still live.
-    fn live_token(&self) -> Option<String> {
-        let guard = match self.entry.lock() {
+    /// Test-only view of the live token cached for a grant.
+    #[cfg(test)]
+    pub(crate) fn cached_token(&self, grant: &str) -> Option<String> {
+        self.live_token(grant)
+    }
+
+    /// Lock the grant key and slot together so check-and-mutate is one critical
+    /// section. The guard never crosses an `await`.
+    fn lock(&self) -> MutexGuard<'_, CacheState> {
+        match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
-        };
-        let entry = guard.as_ref()?;
+        }
+    }
+
+    /// Clone the cached token only for the matching grant and while it is live.
+    fn live_token(&self, grant: &str) -> Option<String> {
+        let state = self.lock();
+        if state.grant.as_deref() != Some(grant) {
+            return None;
+        }
+        let entry = state.entry.as_ref()?;
         (entry.expires_at > self.clock.now()).then(|| entry.token.clone())
     }
 
-    /// Store the token when the provider reported a usable lifetime.
-    fn store_access_token(&self, access_token: String, expires_in: Option<u64>) {
-        let expires_at = expires_in
-            .and_then(|seconds| self.clock.now().checked_add(Duration::from_secs(seconds)));
+    /// Install a token under `grant`.
+    ///
+    /// `replace` is true only for an atomically revalidated adoption; the
+    /// guarded form refuses to displace a different grant.
+    fn install(&self, grant: &str, access_token: String, expires_in: Option<u64>, replace: bool) {
+        let expires_at = self.expiry(expires_in);
+        let mut state = self.lock();
+        if !replace
+            && state
+                .grant
+                .as_deref()
+                .is_some_and(|current| current != grant)
+        {
+            return;
+        }
+        state.generation = state.generation.wrapping_add(1);
         match expires_at {
             Some(expires_at) => {
-                let mut guard = match self.entry.lock() {
-                    Ok(guard) => guard,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                *guard = Some(CachedAccessToken {
+                state.grant = Some(grant.to_owned());
+                state.entry = Some(CachedAccessToken {
                     token: access_token,
                     expires_at,
                 });
             }
-            // Without a reported lifetime the token cannot be reused safely.
-            None => self.clear(),
+            None => {
+                // Without a reported lifetime the token cannot be reused safely;
+                // drop only this grant's slot.
+                if state.grant.as_deref() == Some(grant) {
+                    state.grant = None;
+                    state.entry = None;
+                }
+            }
         }
+    }
+
+    /// Store a refreshed token only while the requesting grant still owns the
+    /// slot and no retirement/replacement invalidated the resolution.
+    fn commit(&self, grant: &str, refreshed: &RefreshedAccessToken, generation: u64) {
+        let expires_at = self.expiry(refreshed.expires_in);
+        let mut state = self.lock();
+        if state.generation != generation {
+            return;
+        }
+        match expires_at {
+            Some(expires_at) => {
+                state.grant = Some(grant.to_owned());
+                state.entry = Some(CachedAccessToken {
+                    token: refreshed.access_token.clone(),
+                    expires_at,
+                });
+            }
+            None => {
+                if state.grant.as_deref() == Some(grant) || state.grant.is_none() {
+                    state.entry = None;
+                }
+            }
+        }
+    }
+
+    /// Drop the slot after a failed refresh, but only for its own grant and
+    /// only while the captured resolution is still current.
+    fn clear_slot(&self, grant: &str, generation: u64) {
+        let mut state = self.lock();
+        if state.generation != generation {
+            return;
+        }
+        if state.grant.as_deref() == Some(grant) || state.grant.is_none() {
+            state.entry = None;
+        }
+    }
+
+    /// Convert a reported lifetime into an absolute expiry on the cache clock.
+    fn expiry(&self, expires_in: Option<u64>) -> Option<Instant> {
+        expires_in.and_then(|seconds| self.clock.now().checked_add(Duration::from_secs(seconds)))
     }
 }
 
@@ -861,7 +993,9 @@ pub(crate) mod mobile {
 
 #[cfg(test)]
 mod tests {
-    use super::core::{exchange_form, MAX_TOKEN_REPLY, REDIRECT_URI, TOKEN_ENDPOINT};
+    use super::core::{
+        exchange_form, parse_token_response, MAX_TOKEN_REPLY, REDIRECT_URI, TOKEN_ENDPOINT,
+    };
     use super::{
         exchange, post_token_form, AccessTokenCache, AuthOutcome, BeginError, ExchangeError,
         FlowRegistry, MonotonicClock, NativeTokenSender, TokenReply, TokenSender, CALLBACK_TIMEOUT,
@@ -1150,7 +1284,7 @@ mod tests {
     fn mobile_adapter_is_cfg_gated_and_desktop_registers_no_deep_link() {
         let source = include_str!("sync_auth.rs");
         let production = source
-            .split_once("#[cfg(test)]")
+            .split_once("\n#[cfg(test)]\nmod tests")
             .map(|(production, _)| production)
             .unwrap_or(source);
 
@@ -1181,6 +1315,8 @@ mod tests {
 
     const ACCESS_SENTINEL: &str = "sl.ACCESS_SENTINEL";
     const REFRESH_SENTINEL: &str = "REFRESH_SENTINEL";
+    const GRANT_A: &str = "grant-a";
+    const GRANT_B: &str = "grant-b";
 
     fn code_exchange_body(expires_in: u64) -> Vec<u8> {
         format!(
@@ -1248,6 +1384,218 @@ mod tests {
             };
             std::future::ready(reply)
         }
+    }
+
+    /// Token sender that pauses one refresh between request and reply.
+    ///
+    /// A test installs or retires a grant while the refresh is in flight, then
+    /// releases the scripted reply. That ordering is the only way to prove a
+    /// late success cannot seed and a late failure cannot clear the cache slot
+    /// of the replacement grant.
+    struct GatedTokenSender {
+        calls: AtomicUsize,
+        entered: std::sync::mpsc::Sender<()>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+        reply: Mutex<Result<TokenReply, ExchangeError>>,
+    }
+
+    impl GatedTokenSender {
+        fn new(
+            reply: Result<TokenReply, ExchangeError>,
+        ) -> (
+            Arc<Self>,
+            std::sync::mpsc::Receiver<()>,
+            std::sync::mpsc::Sender<()>,
+        ) {
+            let (entered, entered_events) = std::sync::mpsc::channel();
+            let (release, release_events) = std::sync::mpsc::channel();
+            let sender = Arc::new(Self {
+                calls: AtomicUsize::new(0),
+                entered,
+                release: Mutex::new(release_events),
+                reply: Mutex::new(reply),
+            });
+            (sender, entered_events, release)
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::Relaxed)
+        }
+    }
+
+    impl TokenSender for GatedTokenSender {
+        fn post(
+            &self,
+            _endpoint: &str,
+            _form: String,
+        ) -> impl Future<Output = Result<TokenReply, ExchangeError>> + Send {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let _ = self.entered.send(());
+            // A dropped release channel means the test has finished with the
+            // gate; the scripted reply then repeats instead of blocking.
+            let _ = self.release.lock().unwrap().recv();
+            let reply = self.reply.lock().unwrap().clone();
+            std::future::ready(reply)
+        }
+    }
+
+    /// Parse the value a completed exchange or refresh would store.
+    fn token_response(access_token: &str) -> crate::sync_auth::core::TokenResponse {
+        let body = format!(
+            r#"{{"access_token":"{access_token}","refresh_token":"REFRESH_SENTINEL","expires_in":60,"token_type":"bearer"}}"#
+        );
+        parse_token_response(200, TOKEN_ENDPOINT, body.as_bytes())
+            .expect("the fixture reply parses")
+    }
+
+    /// Start one cache resolution for grant A.
+    fn start_refresh(
+        cache: &Arc<AccessTokenCache>,
+        sender: &Arc<GatedTokenSender>,
+    ) -> thread::JoinHandle<Result<String, ExchangeError>> {
+        let cache = Arc::clone(cache);
+        let sender = Arc::clone(sender);
+        thread::spawn(move || {
+            block_on(cache.access_token(GRANT_A, &*sender, "app-key", "refresh-a"))
+        })
+    }
+
+    #[test]
+    fn a_late_seed_cannot_replace_the_current_grant_token() {
+        let clock = Arc::new(ManualClock::default());
+        let sender = FixtureTokenSender::new(Vec::new());
+        let cache = AccessTokenCache::new(clock);
+
+        cache.store(GRANT_B, &token_response("sl.grant-b"));
+        // A stale lifecycle completion for grant A lands after B installed.
+        cache.store(GRANT_A, &token_response("sl.grant-a"));
+
+        assert_eq!(
+            block_on(cache.access_token(GRANT_B, &sender, "app-key", "refresh-b")),
+            Ok("sl.grant-b".to_owned()),
+            "the replacement grant must keep its token"
+        );
+        assert_eq!(sender.calls(), 0);
+    }
+
+    #[test]
+    fn an_old_clear_cannot_clear_the_replacement_grant_token() {
+        let clock = Arc::new(ManualClock::default());
+        let sender = FixtureTokenSender::new(Vec::new());
+        let cache = AccessTokenCache::new(clock);
+
+        cache.store(GRANT_B, &token_response("sl.grant-b"));
+        // A late disconnect for the previous grant must not clear B.
+        cache.clear(GRANT_A);
+
+        assert_eq!(
+            block_on(cache.access_token(GRANT_B, &sender, "app-key", "refresh-b")),
+            Ok("sl.grant-b".to_owned()),
+            "the replacement grant token survives a stale clear"
+        );
+        assert_eq!(sender.calls(), 0);
+    }
+
+    #[test]
+    fn a_late_refresh_success_cannot_seed_the_replacement_grant() {
+        let (sender, entered, release) =
+            GatedTokenSender::new(ok_reply(200, refresh_body("sl.grant-a", Some(60))));
+        let cache = Arc::new(AccessTokenCache::new(Arc::new(ManualClock::default())));
+        let worker = start_refresh(&cache, &sender);
+
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("refresh A has started");
+        // Disconnect and reauthorize install grant B before A's reply lands.
+        cache.clear(GRANT_A);
+        cache.store(GRANT_B, &token_response("sl.grant-b"));
+        release.send(()).expect("release refresh A");
+        drop(release);
+
+        assert_eq!(worker.join().unwrap(), Ok("sl.grant-a".to_owned()));
+        assert_eq!(sender.calls(), 1);
+        // B's live token is reused; A's late success changed nothing.
+        assert_eq!(
+            block_on(cache.access_token(GRANT_B, &*sender, "app-key", "refresh-b")),
+            Ok("sl.grant-b".to_owned())
+        );
+        assert_eq!(sender.calls(), 1, "the replacement token is reused");
+    }
+
+    #[test]
+    fn a_late_refresh_failure_cannot_clear_the_replacement_grant() {
+        let (sender, entered, release) = GatedTokenSender::new(Err(ExchangeError::Transport));
+        let cache = Arc::new(AccessTokenCache::new(Arc::new(ManualClock::default())));
+        let worker = start_refresh(&cache, &sender);
+
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("refresh A has started");
+        cache.clear(GRANT_A);
+        cache.store(GRANT_B, &token_response("sl.grant-b"));
+        release.send(()).expect("release refresh A");
+        drop(release);
+
+        assert_eq!(worker.join().unwrap(), Err(ExchangeError::Transport));
+        assert_eq!(
+            block_on(cache.access_token(GRANT_B, &*sender, "app-key", "refresh-b")),
+            Ok("sl.grant-b".to_owned())
+        );
+        assert_eq!(
+            sender.calls(),
+            1,
+            "the replacement token survives A's late failure"
+        );
+    }
+
+    #[test]
+    fn installing_a_new_grant_rejects_an_older_in_flight_refresh() {
+        let (sender, entered, release) =
+            GatedTokenSender::new(ok_reply(200, refresh_body("sl.grant-a", Some(60))));
+        let cache = Arc::new(AccessTokenCache::new(Arc::new(ManualClock::default())));
+        let worker = start_refresh(&cache, &sender);
+
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("refresh A has started");
+        // A connect over an existing row installs B without an explicit clear.
+        cache.store(GRANT_B, &token_response("sl.grant-b"));
+        release.send(()).expect("release refresh A");
+        drop(release);
+
+        assert_eq!(worker.join().unwrap(), Ok("sl.grant-a".to_owned()));
+        assert_eq!(
+            block_on(cache.access_token(GRANT_B, &*sender, "app-key", "refresh-b")),
+            Ok("sl.grant-b".to_owned())
+        );
+        assert_eq!(sender.calls(), 1);
+    }
+
+    #[test]
+    fn retirement_invalidates_an_in_flight_refresh_before_replacement() {
+        let (sender, entered, release) =
+            GatedTokenSender::new(ok_reply(200, refresh_body("sl.grant-a", Some(60))));
+        let cache = Arc::new(AccessTokenCache::new(Arc::new(ManualClock::default())));
+        let worker = start_refresh(&cache, &sender);
+
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("refresh A has started");
+        // Disconnect retires the only grant and installs nothing.
+        cache.clear(GRANT_A);
+        release.send(()).expect("release refresh A");
+        drop(release);
+
+        assert_eq!(worker.join().unwrap(), Ok("sl.grant-a".to_owned()));
+        assert_eq!(
+            block_on(cache.access_token(GRANT_A, &*sender, "app-key", "refresh-c")),
+            Ok("sl.grant-a".to_owned())
+        );
+        assert_eq!(
+            sender.calls(),
+            2,
+            "a retired cache is empty, so the next request refreshes"
+        );
     }
 
     #[test]
@@ -1365,7 +1713,7 @@ mod tests {
         let cache = AccessTokenCache::new(clock.clone());
 
         assert_eq!(
-            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)),
             Ok("sl.first".to_owned())
         );
         assert_eq!(sender.calls(), 1);
@@ -1377,14 +1725,14 @@ mod tests {
         assert!(!form.contains("client_secret"));
 
         assert_eq!(
-            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)),
             Ok("sl.first".to_owned())
         );
         assert_eq!(sender.calls(), 1, "a live token is reused");
 
         clock.advance(Duration::from_secs(61));
         assert_eq!(
-            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)),
             Ok("sl.second".to_owned())
         );
         assert_eq!(sender.calls(), 2, "an expired token refreshes exactly once");
@@ -1400,15 +1748,16 @@ mod tests {
             ]);
             let cache = AccessTokenCache::new(clock);
 
-            let error = match block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)) {
-                Ok(_) => panic!("status {status} must require reauthorization"),
-                Err(error) => error,
-            };
+            let error =
+                match block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)) {
+                    Ok(_) => panic!("status {status} must require reauthorization"),
+                    Err(error) => error,
+                };
             assert_eq!(error, ExchangeError::ReauthorizationRequired);
 
             // A failed refresh caches nothing: the next resolution posts again.
             assert_eq!(
-                block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+                block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)),
                 Ok("sl.fresh".to_owned())
             );
             assert_eq!(sender.calls(), 2);
@@ -1428,16 +1777,16 @@ mod tests {
             Ok(response) => response,
             Err(error) => panic!("valid exchange rejected: {error:?}"),
         };
-        cache.store(&response);
+        cache.store(GRANT_A, &response);
         assert_eq!(
-            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)),
             Ok(ACCESS_SENTINEL.to_owned())
         );
         assert_eq!(sender.calls(), 1, "the exchanged token is reused");
 
-        cache.clear();
+        cache.clear(GRANT_A);
         assert_eq!(
-            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)),
             Ok("sl.after-clear".to_owned())
         );
         assert_eq!(sender.calls(), 2, "a cleared cache refreshes again");
@@ -1453,11 +1802,11 @@ mod tests {
         let cache = AccessTokenCache::new(clock);
 
         assert_eq!(
-            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)),
             Ok("sl.no-lifetime".to_owned())
         );
         assert_eq!(
-            block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)),
+            block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)),
             Ok("sl.next".to_owned())
         );
         assert_eq!(sender.calls(), 2, "an unbound token is never retained");
@@ -1475,7 +1824,9 @@ mod tests {
         let clock = Arc::new(ManualClock::default());
         let sender = FixtureTokenSender::new(vec![ok_reply(200, body)]);
         let cache = AccessTokenCache::new(clock);
-        assert!(block_on(cache.access_token(&sender, "app-key", REFRESH_SENTINEL)).is_ok());
+        assert!(
+            block_on(cache.access_token(GRANT_A, &sender, "app-key", REFRESH_SENTINEL)).is_ok()
+        );
         assert!(!format!("{cache:?}").contains("sl.debug-sentinel"));
     }
 

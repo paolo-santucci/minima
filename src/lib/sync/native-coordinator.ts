@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import type { ProviderSession } from './provider-session';
+import type { ForegroundSessionPorts } from './foreground-session';
+import {
+  admissionRequestIds,
+  syncForeground,
+  type ProviderSession,
+} from './provider-session';
 import { nativeLibrary } from '../native-library';
 import { nativeSelectedBookMaterializer } from '../storage';
 import { SyncCoordinator } from './coordinator';
@@ -13,8 +18,9 @@ import { nativeJournalRepository } from './native-repository';
 /**
  * Composes one coordinator for a native-approved provider session. The
  * session carries only the non-secret kind, generation and canonical
- * destination; native injects the credential, so no adapter here receives one.
- * Construction performs no provider traffic.
+ * destination, so no adapter here receives a credential or derives a scope from
+ * settings. The immutable publication transfer is mandatory. Construction
+ * performs no provider traffic.
  */
 export function nativeSyncCoordinator(session: ProviderSession): SyncCoordinator {
   const local = nativeJournalRepository();
@@ -30,6 +36,25 @@ export function nativeSyncCoordinator(session: ProviderSession): SyncCoordinator
   return new SyncCoordinator(local,
     new WebDavJournalProvider(http,session.destination),
     new PublicationTransfer(library,new WebDavPublicationObjects(binary,session.destination)));
+}
+
+/**
+ * Inert application ports for the one foreground session of this library.
+ *
+ * `admissionWatermark` is the canonical native decimal string a settings read
+ * reported; the returned generator advances above it with exact `u64`
+ * arithmetic. Acquisition returns the provider session, scope and historical
+ * completion from native, so neither a credential nor a configuration is
+ * inferred here. No command runs until the owner starts an explicit action.
+ */
+export function nativeForegroundPorts(admissionWatermark: string): ForegroundSessionPorts {
+  return {
+    acquisition: { acquire: requestId => syncForeground.acquire(requestId) },
+    cancellation: { cancel: target => syncForeground.cancel(target) },
+    finalization: { finish: input => syncForeground.finish(input) },
+    cycle: session => nativeSyncCoordinator(session),
+    nextRequestId: admissionRequestIds(admissionWatermark),
+  };
 }
 
 /** Prepare an explicit selected-download action using the same provider

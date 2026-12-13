@@ -1,9 +1,41 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata, BookRecord } from '../model';
 import { validateEpub } from '../epub-validation';
+import type { CycleControl, PreparationOutcome } from './engine';
 import { heads, type Journal } from './journal';
 
 export const MAX_PUBLICATION_BYTES = 50 * 1024 * 1024;
+
+const PREPARATION_FAILURE_MESSAGE = 'Publication preparation failed; the journal was not published.';
+
+/** Sanitized, classified preparation failure: the journal must not be published.
+ *  `verifiedObjects` counts only the newly referenced objects fully verified before
+ *  the failure, so an owner can report incomplete content progress without leaking
+ *  object identifiers or provider text. A native transport code is preserved when
+ *  the underlying failure already carried one; otherwise `preparation-failed` is
+ *  reported. */
+export class PreparationError extends Error {
+  readonly scope = 'new-references-only' as const;
+  constructor(readonly verifiedObjects: number, readonly code: string = 'preparation-failed') {
+    super(PREPARATION_FAILURE_MESSAGE);
+    this.name = 'PreparationError';
+  }
+}
+
+/** Runs one bounded object operation. Cancellation is thrown by
+ *  `control.checkpoint`, never by the operation itself, so a sentinel is never
+ *  caught here. Any other failure becomes a classified, sanitized error that
+ *  keeps a known transport code but drops the raw message. The native boundary
+ *  owns code validation; this path preserves only a code it already receives. */
+async function prepareOperation<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof PreparationError) throw error;
+    const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+    throw new PreparationError(0, typeof code === 'string' ? code : undefined);
+  }
+}
 
 export function publicationObjectName(id: string): string {
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid publication fingerprint');
@@ -43,27 +75,54 @@ function liveBooks(journal: Journal): Set<string> {
 export class PublicationTransfer {
   constructor(private local: LocalPublicationSource, private remote: PublicationObjects) {}
 
-  async ensureRemote(id: string): Promise<void> {
+  /** Verify and create one immutable object, checking the injected control before
+   *  and after every awaited transfer and verification step. Local staged bytes keep
+   *  the existing identity/size/rights validation errors; a remote competing object
+   *  or a failed transfer is classified as a sanitized preparation failure. */
+  async ensureRemote(id: string, control?: CycleControl): Promise<void> {
     publicationObjectName(id);
-    const data = await this.local.read(id);
-    const bytes = data instanceof Blob ? await data.arrayBuffer() : data;
+    control?.checkpoint();
+    const data = await prepareOperation(() => this.local.read(id));
+    control?.checkpoint();
+    const bytes = data instanceof Blob ? await prepareOperation(() => data.arrayBuffer()) : data;
+    control?.checkpoint();
     await verifyPublication(id, bytes);
-    if (await this.remote.create(id, bytes)) return;
+    control?.checkpoint();
+    const created = await prepareOperation(() => this.remote.create(id, bytes));
+    control?.checkpoint();
+    if (created) return;
     // A competing upload or earlier interrupted attempt may have created the object.
     // Never overwrite, even if its content is corrupt.
-    const existing = await this.remote.read(id);
-    if (existing === null) throw new Error('Publication disappeared after creation conflict');
-    await verifyPublication(id, existing);
+    control?.checkpoint();
+    const existing = await prepareOperation(() => this.remote.read(id));
+    control?.checkpoint();
+    if (existing === null) throw new PreparationError(0);
+    await prepareOperation(() => verifyPublication(id, existing));
+    control?.checkpoint();
   }
 
   /** Only newly live book identities need preparation before publishing a journal.
    * Existing remote references are assumed to obey the protocol invariant; a later
-   * download still verifies their bytes. Tombstones never delete remote objects. */
-  async beforePublish(remote: Journal, merged: Journal): Promise<void> {
+   * download still verifies their bytes. Tombstones never delete remote objects.
+   * The returned count covers only the references this call verified, so a
+   * no-reference run is vacuous rather than proof that all content is available. */
+  async beforePublish(remote: Journal, merged: Journal, control?: CycleControl): Promise<PreparationOutcome> {
     const known = liveBooks(remote);
+    let verifiedObjects = 0;
     for (const id of liveBooks(merged)) {
-      if (!known.has(id)) await this.ensureRemote(id);
+      if (known.has(id)) continue;
+      try {
+        await this.ensureRemote(id, control);
+      } catch (error) {
+        // Re-throw the caller's cancellation sentinel or an existing validation
+        // error unchanged; only a classified preparation failure gains the
+        // aggregate count of references verified before this one.
+        if (!(error instanceof PreparationError)) throw error;
+        throw new PreparationError(verifiedObjects, error.code);
+      }
+      verifiedObjects += 1;
     }
+    return { verifiedObjects, scope: 'new-references-only' };
   }
 
   async download(book: BookMetadata): Promise<BookRecord> {

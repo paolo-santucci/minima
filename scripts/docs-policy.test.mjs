@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 //
-// L0 documentation policy for TASK-15: the public setup docs must describe the
-// implemented locked baseline, not the pre-lock instructions. Static checks
-// only: no build, no container and no native lane runs. A green test proves the
-// documents agree with each other and with the evidence register; it never
-// turns an unobserved installed smoke into a pass.
+// L0 documentation policy for TASK-15 and TASK-16: the public setup and
+// synchronization docs must describe the implemented locked baseline and the
+// reached M3 foreground session, not the pre-lock or pre-session instructions.
+// Static checks only: no build, no container and no native lane runs. A green
+// test proves the documents agree with each other and with the evidence
+// register; it never turns unobserved installed or live behavior into a pass.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -150,7 +151,81 @@ test('docs/sync.md documents the native provider session and trust boundary', ()
   assert.match(text, /127\.0\.0\.1:53682/, 'docs/sync.md documents the desktop loopback redirect');
   assert.match(text, /\bverification gate\b/i, 'docs/sync.md names the verification gate');
   assert.match(text, /\bSyncErrorCode\b/, 'docs/sync.md names the error-code contract');
-  assert.match(text, /\b25-code\b/, 'docs/sync.md states the closed 25-code taxonomy');
+  assert.match(text, /\b28-code\b/, 'docs/sync.md states the closed 28-code taxonomy');
+  assert.doesNotMatch(text, /\b25-code\b/, 'docs/sync.md still states the retired 25-code taxonomy');
+});
+
+test('docs/sync.md documents the application-owned foreground session', () => {
+  const text = read('docs/sync.md');
+  for (const token of [
+    'foreground-session.ts',
+    'sync_foreground.rs',
+    'acquire_sync_session',
+    'cancel_sync_run',
+    'finish_sync_run',
+  ]) {
+    assert.ok(text.includes(token), `docs/sync.md names ${token}`);
+  }
+  for (const state of [
+    'disabled',
+    'authorizing',
+    'idle',
+    'pending',
+    'synchronizing',
+    'offline',
+    'needs authorization',
+    'conflict',
+    'error',
+  ]) {
+    assert.match(
+      text,
+      new RegExp(`\\b${escapeRegExp(state)}\\b`, 'i'),
+      `docs/sync.md names the ${state} display state`,
+    );
+  }
+  assert.match(text, /\bcooperative cancellation\b/i, 'docs/sync.md names cooperative cancellation');
+  assert.match(text, /\bdisclosure\b/i, 'docs/sync.md documents destination disclosure');
+  assert.match(text, /\bswitch(?:ing)?\b/i, 'docs/sync.md documents switching a configuration');
+  assert.match(
+    text,
+    /configuration-scoped|scoped to the current (?:approved )?configuration/i,
+    'docs/sync.md scopes completion to the current configuration',
+  );
+  assert.match(text, /\bM4\b/, 'docs/sync.md records the M4 exclusion');
+  assert.match(text, /\bM6\b/, 'docs/sync.md records the M6 exclusion');
+  assert.match(text, /\bmanual(?:ly)?\b/i, 'docs/sync.md marks the action manual');
+  assert.match(text, /\brestart acquisition is inert\b/i, 'docs/sync.md makes restart acquisition inert');
+  assert.match(
+    text,
+    /\bretires the ticket\b[^\n]{0,80}\bstorage-error\b|\bstorage-error\b[^\n]{0,80}\bretain/i,
+    'docs/sync.md documents storage-failure retirement',
+  );
+  assert.match(text, /\bno startup\b|\bstartup\b[^\n]{0,60}\b(?:no|zero)\b/i, 'docs/sync.md denies startup traffic');
+  assert.match(text, /\bprompt-free\b/i, 'docs/sync.md names prompt-free presence');
+  assert.match(text, /\bLinux\b/, 'docs/sync.md names the supported prompt-free platform');
+  assert.match(text, /\bruntime-unavailable\b/, 'docs/sync.md names the disabled-runtime gate');
+  assert.match(text, /\bthree (?:separate |distinct )?outcomes\b/i, 'docs/sync.md separates the three outcomes');
+  assert.match(text, /\bhistorical\b/i, 'docs/sync.md marks a past completion historical');
+  assert.match(text, /\bdeterministic\b/i, 'docs/sync.md states the deterministic validation level');
+  assert.match(text, /product[- ]wiring|landed-component/i, 'docs/sync.md states the reached evidence tier');
+});
+
+test('the M3 engineering notes no longer claim no foreground session exists', () => {
+  const documents = ['docs/sync.md', 'docs/architecture.md', 'docs/development.md'];
+  const stale = [
+    'No production network or UI is enabled',
+    'No UI invokes it',
+    'production orchestration and materialization are still absent',
+    'A bounded capture call is available for future native sync orchestration',
+    'Nothing owns a run',
+    'There is no status beyond a setup snapshot',
+  ];
+  for (const document of documents) {
+    const text = read(document);
+    for (const claim of stale) {
+      assert.ok(!text.includes(claim), `${document} still claims: ${claim}`);
+    }
+  }
 });
 
 test('docs/sync-probes.md separates the in-app gate from the manual probe', () => {
@@ -177,6 +252,23 @@ test('docs/architecture.md maps the native trust-boundary modules', () => {
   }
 });
 
+test('docs/architecture.md maps the foreground session and its configuration authority', () => {
+  const text = read('docs/architecture.md');
+  for (const module of ['sync_foreground.rs', 'foreground-session.ts', 'foreground-status.ts']) {
+    assert.ok(text.includes(module), `docs/architecture.md omits the ${module} module`);
+  }
+  assert.match(
+    text,
+    /provider store[^\n.]{0,120}configuration authority|configuration authority[^\n.]{0,120}provider store/i,
+    'docs/architecture.md keeps the provider store as the configuration authority',
+  );
+  assert.match(
+    text,
+    /acquire_sync_session[^\n.]{0,120}cancel_sync_run[^\n.]{0,120}finish_sync_run/,
+    'docs/architecture.md names the three foreground commands',
+  );
+});
+
 test('docs/development.md separates runnable validation from pending lanes', () => {
   const text = read('docs/development.md');
   assert.match(text, /\bpending\b/i, 'docs/development.md marks the pending lanes');
@@ -186,6 +278,63 @@ test('docs/development.md separates runnable validation from pending lanes', () 
   assert.match(text, /Android SDK/, 'docs/development.md names the mobile toolchain gap');
   assert.match(text, /owner-gated/i, 'docs/development.md marks live providers owner-gated');
   assert.match(text, /npm run test:tooling/, 'docs/development.md lists the runnable tooling check');
+});
+
+test('docs/development.md separates deterministic M3 validation from installed and live lanes', () => {
+  const text = read('docs/development.md');
+  for (const command of ['acquire_sync_session', 'cancel_sync_run', 'finish_sync_run']) {
+    assert.ok(text.includes(command), `docs/development.md names the ${command} command`);
+  }
+  assert.match(text, /\bM3\b/, 'docs/development.md names the M3 milestone');
+  assert.match(text, /\bdeterministic\b/i, 'docs/development.md marks deterministic validation');
+  assert.match(text, /product[- ]wiring|landed-component/i, 'docs/development.md states the reached tier');
+  assert.match(
+    text,
+    /cargo test --manifest-path src-tauri\/Cargo\.toml --lib --locked/,
+    'docs/development.md lists the locked Rust library command',
+  );
+  assert.match(
+    text,
+    /foreground-sync\.spec\.ts/,
+    'docs/development.md names the foreground browser specification',
+  );
+  assert.match(
+    text,
+    /installed[^\n]{0,120}\b(?:pending|blocked|not|never|unverified)\b/i,
+    'docs/development.md keeps installed validation separate and unverified',
+  );
+  assert.match(
+    text,
+    /live providers?[^\n]{0,160}\b(?:owner-gated|pending|not|never|unverified)\b/i,
+    'docs/development.md keeps live-provider validation owner-gated and unverified',
+  );
+});
+
+test('the M3 engineering notes make no installed or live-provider claim', () => {
+  const documents = ['docs/sync.md', 'docs/architecture.md', 'docs/development.md'];
+  const forbidden = [
+    /installed (?:smoke|run|build|application) (?:passed|succeeded|verified)/i,
+    /live provider (?:verified|confirmed|passed)/i,
+    /production-ready/i,
+    /verified-release/i,
+  ];
+  for (const document of documents) {
+    const text = read(document);
+    for (const claim of forbidden) {
+      assert.doesNotMatch(text, claim, `${document} claims behavior deterministic tests cannot support`);
+    }
+    for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+      const installed = /\binstalled\b/i.test(sentence);
+      const live = /\blive provider/i.test(sentence);
+      const claimed = /\b(?:passed|verified|validated|confirmed)\b/i.test(sentence);
+      if (!claimed || !(installed || live)) continue;
+      assert.match(
+        sentence,
+        /\b(?:no|not|never|unverified|pending|blocked)\b/i,
+        `${document} claims unsupported installed/live behavior: ${sentence.trim()}`,
+      );
+    }
+  }
 });
 
 test('the documents pass the Foliate archive safely', () => {

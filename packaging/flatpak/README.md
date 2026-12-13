@@ -160,19 +160,37 @@ or newly observed launch leaves the evidence `pending`.
 
 ## Sandbox
 
-`finish-args` grants only display and GPU access:
+`finish-args` grants exactly seven arguments, in manifest order:
 
-- `--share=ipc`, `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`.
-- Document import uses the existing native picker through the document portal,
-  which needs no explicit permission and gives no host filesystem access.
-- There is **no network** permission, no `--filesystem=` grant (including
-  `home`/`host`), and no session or system bus grant (`--socket=session-bus`,
-  `--socket=system-bus`, `--talk-name`, `--own-name`, `--allow`).
+- `--share=ipc`, `--socket=wayland`, `--socket=fallback-x11`, `--device=dri` —
+  display, input and GPU access.
+- `--share=network` — the manual sync path only. A sync runs over HTTPS to the
+  confirmed provider destination, and the Dropbox PKCE flow opens the external
+  system browser whose redirect returns to the fixed `127.0.0.1:53682` loopback
+  listener; that callback is reachable only when the sandbox shares the host
+  network namespace.
+- `--socket=session-bus` with `--talk-name=org.freedesktop.secrets` — the
+  credential port writes the provider credential to the Secret Service, which
+  is reached over the session bus; `org.freedesktop.secrets` is the only bus
+  name the sandbox may talk to.
+
+Document import uses the existing native picker through the document portal,
+which needs no explicit permission and gives no host filesystem access.
+
+Every other permission stays denied: no `--filesystem=` grant (including
+`home`/`host`), no `--socket=system-bus`, no devices other than `--device=dri`
+(`--device=all`, `--device=input`, `--device=kvm`), no `--usb`, no
+`--own-name=`, no `--allow=` and no `--persist=`, and no other `--talk-name=`
+beyond `org.freedesktop.secrets`. `scripts/native/flatpak.sh` rejects each of
+them and the tooling tests pin the exact accepted set.
 
 Never widen these permissions to work around a portal failure. A portal,
 WebKitGTK or extension problem is reported as `blocked`/`failed` with the exact
-prerequisite. The build sandbox is likewise offline; npm and Cargo run with
+prerequisite. The build sandbox itself stays offline; npm and Cargo run with
 `--offline`/`CARGO_NET_OFFLINE=true` against the staged caches.
+
+The list above is the documented permission set, not a sandbox observation: no
+Flatpak sandbox run or installed-sync result is claimed here.
 
 ## Isolation and personal data
 

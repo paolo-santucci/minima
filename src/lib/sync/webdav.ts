@@ -14,14 +14,16 @@ function strongETag(value: string | undefined): string {
   if (!value || !/^"[^"\r\n]*"$/.test(value)) throw new Error('WebDAV requires a strong ETag');
   return value;
 }
+/** WebDAV journal adapter. Native injects the credential, so requests carry no
+ * authorization header and the adapter holds no credential. */
 export class WebDavJournalProvider implements JournalProvider {
   private url: string;
-  constructor(private transport: HttpTransport, folder: string, private authorization: string) {
+  constructor(private transport: HttpTransport, folder: string) {
     this.url = journalUrl(folder);
   }
   async read(): Promise<RemoteSnapshot | null> {
     const response = await this.transport.request({method:'GET',url:this.url,headers:{
-      Authorization:this.authorization, Accept:'application/json',
+      Accept:'application/json',
     }});
     if (response.status === 404) return null;
     if (response.status !== 200) throw httpFailure('WebDAV',response.status);
@@ -32,7 +34,7 @@ export class WebDavJournalProvider implements JournalProvider {
     if (new TextEncoder().encode(content).length > MAX_JOURNAL_BYTES) throw new Error('Sync journal byte limit exceeded');
     const condition: Record<string,string> = expectedRevision === null ? {'If-None-Match':'*'} : {'If-Match':strongETag(expectedRevision)};
     const response = await this.transport.request({method:'PUT',url:this.url,headers:{
-      Authorization:this.authorization,'Content-Type':'application/json;charset=utf-8',...condition,
+      'Content-Type':'application/json;charset=utf-8',...condition,
     },body:content});
     if (response.status === 412) return false;
     if (![200,201,204].includes(response.status)) throw httpFailure('WebDAV',response.status);

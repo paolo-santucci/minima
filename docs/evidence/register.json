@@ -29,7 +29,10 @@
         "linux-library-ci-48957737097",
         "blocked-android-installed-smoke",
         "blocked-ios-installed-smoke",
-        "blocked-flatpak-installed-smoke"
+        "blocked-flatpak-installed-smoke",
+        "native-capability-file",
+        "native-platform-wiring",
+        "native-flatpak-three-grants"
       ],
       "closing": []
     },
@@ -84,7 +87,14 @@
       "source": "docs/Minima-Specification.md#10 (SYN-001..SYN-028)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-provider-transport-scope",
+        "native-provider-table-cas",
+        "native-loopback-authorization-shell",
+        "native-verification-gate",
+        "native-settings-surface",
+        "native-lifecycle-session-gating"
+      ],
       "closing": []
     },
     {
@@ -93,7 +103,10 @@
       "source": "docs/Minima-Specification.md#11.2 (DBX-001..DBX-004)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-verification-gate",
+        "native-dropbox-token-cache"
+      ],
       "closing": []
     },
     {
@@ -102,7 +115,10 @@
       "source": "docs/Minima-Specification.md#11.3 (DAV-001..DAV-004)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-webdav-consent-check",
+        "native-verification-gate"
+      ],
       "closing": []
     },
     {
@@ -134,7 +150,8 @@
       "scope": "in-scope",
       "state": "open",
       "supporting": [
-        "blocked-ios-installed-smoke"
+        "blocked-ios-installed-smoke",
+        "native-platform-wiring"
       ],
       "closing": []
     },
@@ -145,7 +162,8 @@
       "scope": "in-scope",
       "state": "open",
       "supporting": [
-        "blocked-android-installed-smoke"
+        "blocked-android-installed-smoke",
+        "native-platform-wiring"
       ],
       "closing": []
     },
@@ -155,7 +173,16 @@
       "source": "docs/Minima-Specification.md#15 (SEC-001..SEC-008)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-provider-transport-scope",
+        "native-provider-table-cas",
+        "native-credential-port",
+        "native-pkce-core",
+        "native-loopback-authorization-shell",
+        "native-capability-file",
+        "native-lifecycle-session-gating",
+        "native-dropbox-token-cache"
+      ],
       "closing": []
     },
     {
@@ -164,7 +191,11 @@
       "source": "docs/Minima-Specification.md#16 (NFR-001..NFR-014)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-credential-port",
+        "native-settings-surface",
+        "native-config-tooling-test"
+      ],
       "closing": []
     },
     {
@@ -173,7 +204,9 @@
       "source": "docs/Minima-Specification.md#17 (ERR-001..ERR-002)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-provider-transport-scope"
+      ],
       "closing": []
     },
     {
@@ -184,7 +217,8 @@
       "state": "open",
       "supporting": [
         "linux-library-ci-48957737097",
-        "blocked-flatpak-installed-smoke"
+        "blocked-flatpak-installed-smoke",
+        "native-flatpak-three-grants"
       ],
       "closing": []
     },
@@ -306,7 +340,10 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-13 auth lifecycle)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-loopback-authorization-shell",
+        "native-dropbox-token-cache"
+      ],
       "closing": []
     },
     {
@@ -377,7 +414,10 @@
       "source": "docs/Minima-Specification.md#19.2 (G4 synchronization)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-verification-gate",
+        "native-lifecycle-session-gating"
+      ],
       "closing": []
     },
     {
@@ -386,7 +426,11 @@
       "source": "docs/Minima-Specification.md#19.2 (G5 security and privacy)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "native-provider-transport-scope",
+        "native-credential-port",
+        "native-capability-file"
+      ],
       "closing": []
     },
     {
@@ -732,6 +776,314 @@
           "sqlite": "not-run"
         }
       }
+    },
+    {
+      "id": "native-provider-transport-scope",
+      "artifact": {
+        "ref": "src-tauri/src/sync_http.rs",
+        "sha256": "93ebf1e74ce36217b1c7825934c172d6b5fc23f1fa809e40e229fd929c0a08b0"
+      },
+      "commit": "dc0dc104073ef14f7cc5813996a6cf83257b57d4",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-provider-table-cas",
+      "artifact": {
+        "ref": "src-tauri/src/sync_provider.rs",
+        "sha256": "7b3e6dff62fba4000cda2bd45a3787790cca719ff4640745883b85f0071c703d"
+      },
+      "commit": "dc0dc104073ef14f7cc5813996a6cf83257b57d4",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-credential-port",
+      "artifact": {
+        "ref": "src-tauri/src/sync_secret.rs",
+        "sha256": "6cc7dd0420c5f39562bfe287ec8bd99832bb04868bce510af441245dc43af52a"
+      },
+      "commit": "dc0dc104073ef14f7cc5813996a6cf83257b57d4",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-pkce-core",
+      "artifact": {
+        "ref": "src-tauri/src/sync_auth/core.rs",
+        "sha256": "ecd57feca015563aa11dc6af77f733dce96510daf06f5178bd28ef1caf1a4697"
+      },
+      "commit": "dc0dc104073ef14f7cc5813996a6cf83257b57d4",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-loopback-authorization-shell",
+      "artifact": {
+        "ref": "src-tauri/src/sync_auth.rs",
+        "sha256": "ed07002d3da374c12891185277dd859a07bb29955ca6028960f20e42dae623f5"
+      },
+      "commit": "a65cdb292655d27f00f18d78502a51b07acba34e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-webdav-consent-check",
+      "artifact": {
+        "ref": "src-tauri/src/sync_verify.rs",
+        "sha256": "629d1cad7cdd7dd53d22515c83302623146ab9049bcf424780bbae18c3317639"
+      },
+      "commit": "a65cdb292655d27f00f18d78502a51b07acba34e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-verification-gate",
+      "artifact": {
+        "ref": "src-tauri/src/sync_verify.rs",
+        "sha256": "629d1cad7cdd7dd53d22515c83302623146ab9049bcf424780bbae18c3317639"
+      },
+      "commit": "a65cdb292655d27f00f18d78502a51b07acba34e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-settings-surface",
+      "artifact": {
+        "ref": "src-tauri/src/sync_provider.rs",
+        "sha256": "7e60b50a1c505054a3b7ec2e0c64a57bc24e42e66e56b38475af41fd554d50a4"
+      },
+      "commit": "a65cdb292655d27f00f18d78502a51b07acba34e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-flatpak-three-grants",
+      "artifact": {
+        "ref": "packaging/flatpak/com.paolosantucci.minima.yml",
+        "sha256": "60d16b3dc4579a8cc976f5920a4de841fb67eeb15ed3a137a9c072c4cc78d428"
+      },
+      "commit": "a65cdb292655d27f00f18d78502a51b07acba34e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-capability-file",
+      "artifact": {
+        "ref": "src-tauri/capabilities/default.json",
+        "sha256": "05c2d9cbcab101aea86d4c41ff7daa9c1d1ec72f62b8588d0c53aff94d546767"
+      },
+      "commit": "5e41b456d1db1e680a385e6d9cb6b47f41bc2a25",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-platform-wiring",
+      "artifact": {
+        "ref": "src-tauri/Info.ios.plist",
+        "sha256": "a29b2833c28abcfb60db29ca749d0ec8192c0f36618f6661e07d7804f86d4392"
+      },
+      "commit": "a65cdb292655d27f00f18d78502a51b07acba34e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-config-tooling-test",
+      "artifact": {
+        "ref": "scripts/native-config.test.mjs",
+        "sha256": "e0371e1a4f34911ccf394d47f15c628db6c2ccc112a8ca09b56daed9fd089625"
+      },
+      "commit": "5e41b456d1db1e680a385e6d9cb6b47f41bc2a25",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-lifecycle-session-gating",
+      "artifact": {
+        "ref": "src-tauri/src/sync_http.rs",
+        "sha256": "04df9c6114da9bb5d5965edd1dc2976e9b15e6a90907469e5d592947c5d15e6e"
+      },
+      "commit": "5e41b456d1db1e680a385e6d9cb6b47f41bc2a25",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "native-dropbox-token-cache",
+      "artifact": {
+        "ref": "src-tauri/src/sync_auth.rs",
+        "sha256": "4066d4f4aceb8e73cc6288dde71945c113133c20769c1eb2ce5e691a5cdcd9b7"
+      },
+      "commit": "5e41b456d1db1e680a385e6d9cb6b47f41bc2a25",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: source review did not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": null,
+      "blocker": null,
+      "native": null
     }
   ]
 }

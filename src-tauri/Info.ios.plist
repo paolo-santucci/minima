@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  SPDX-License-Identifier: MPL-2.0
+
+  Deep-link registration for the Minima Dropbox/WebDAV callback.
+
+  Tauri merges this file into the generated iOS project Info.plist. It is
+  authored here but compiled by no lane in this container: no iOS toolchain is
+  available, so the wiring is authored-not-compiled until a macOS host builds
+  the simulator app.
+-->
+<plist version="1.0">
+<dict>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>minima</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

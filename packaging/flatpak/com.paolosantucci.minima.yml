@@ -71,10 +71,19 @@ modules:
         dest: inputs/cargo-home
 
 # Document-portal access is implicit: GtkFileChooserNative routes the existing
-# picker through the XDG portal without a host filesystem grant. Network,
-# session/system bus and host filesystem access are deliberately absent.
+# picker through the XDG portal without a host filesystem grant.
+#
+# Network, the session bus and the Secret Service name exist for the native sync
+# trust boundary: the external browser returns the Dropbox loopback callback to
+# 127.0.0.1:53682 in the shared network namespace, and the native credential
+# port reaches the Secret Service over the session bus. The system bus, host
+# filesystem, all/input devices, usb, own-name, allow, persist and every other
+# bus name stay denied; scripts/native/flatpak.sh enforces this exact set.
 finish-args:
   - --share=ipc
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  - --share=network
+  - --socket=session-bus
+  - --talk-name=org.freedesktop.secrets

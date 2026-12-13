@@ -6,7 +6,8 @@ main { height: 100dvh; color: #292923; background: #f5f2e9; }
 main.dark { color: #e7e4da; background: #20211f; }
 button, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid currentColor; border-radius: .4rem; background: transparent; padding: .5rem .7rem; }
-button:focus-visible { outline: 2px solid #aa842a; outline-offset: 3px; }
+input, select { font: inherit; color: inherit; background: inherit; border: 1px solid currentColor; padding: .4rem; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #aa842a; outline-offset: 3px; }
 button:disabled { opacity: .5; cursor: default; }
 .library { max-width: 46rem; margin: auto; padding: 2rem 1rem; height: 100%; overflow: auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
@@ -35,5 +36,5 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 
 .typography { display: grid; gap: 1rem; }
 .typography label { display: grid; gap: .4rem; }
-.typography select { font: inherit; color: inherit; background: inherit; border: 1px solid currentColor; padding: .4rem; }
-.typography input[type=range] { width: 100%; }
+/* The shared input rule must not restyle the native range control. */
+.typography input[type=range] { width: 100%; border: 0; padding: 0; background: transparent; color: initial; }

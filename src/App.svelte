@@ -3,6 +3,7 @@
   import { onMount, tick } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import RemoteCatalog from './RemoteCatalog.svelte';
+  import SyncSettings from './SyncSettings.svelte';
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
   import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
@@ -256,6 +257,7 @@
         <button class="book" onclick={() => openExisting(book)} disabled={busy || closingReader}><strong>{book.title}</strong><span>{book.author}</span></button>
       {/each}
       {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} disabled={busy || closingReader} />{/if}
+      <SyncSettings />
     </section>
   {:else}
     <section class="reader" aria-label="Reader">

@@ -113,3 +113,51 @@ three lanes are therefore **blocked**, no installed smoke has passed, `MC-03`
 stays open and `G1`–`G7` stay open. The blocked observations, with the raw
 preflight reports behind them, are recorded in
 [docs/evidence/register.json](evidence/register.json).
+
+## Synchronization validation levels
+
+The native trust boundary is validated here only at the levels that can run in
+this container:
+
+- **Linux library tests**:
+  `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` compiles the
+  real credential port, the PKCE/loopback core, the provider store and
+  lifecycle, the request gate and the verification probe, and drives them with
+  injected backends, clocks and senders, the loopback flow tests and a
+  `tiny_http` fixture server. No browser, session bus or real provider is
+  contacted; the only sockets are loopback listeners the tests create.
+- **Frontend**: `npm run check`, `npm test` and `npm run build` cover the
+  credential-free settings adapter, the destination/credential validation and
+  message map, and the panel.
+- **Browser E2E**: `npm run test:e2e` exercises the panel against the simulated
+  native mock. It is not a native run.
+- **Repository tooling**: `npm run test:tooling` runs the capability/config,
+  Android merge, Flatpak policy and documentation policy checks, and
+  `npm run check:evidence` validates the evidence register.
+
+The following are **pending**, with the environment reason:
+
+- **Secret Service round trip**: this container has no session D-Bus and no
+  Secret Service daemon, so `store`, `load` and `delete` run only against the
+  injected backend. The Linux branch compiles but is never exercised against a
+  real keyring.
+- **Flatpak sandbox**: no `flatpak` or `flatpak-builder` host is available, so
+  the network, session-bus and `org.freedesktop.secrets` grants are validated
+  by policy test only.
+- **Mobile compile and devices**: no JDK, Android SDK/NDK or Xcode is present,
+  so the `minima://oauth` adapter, the iOS `Info.plist` entry and the Android
+  intent-filter are authored-not-compiled. No device or simulator run has
+  happened.
+- **Live providers**: Dropbox and WebDAV need owner-gated credentials and an
+  owner-selected test folder. No live login, folder check or probe has been
+  executed; the verification gate is proven only with scripted and
+  loopback-fixture senders.
+
+`cargo fmt --manifest-path src-tauri/Cargo.toml -- --check` is already red
+across the repository on the inherited tree, so only the files a change touches
+are formatted; a repo-wide formatting pass is not a gate this milestone
+satisfies. The UI design canon
+(`docs/canon/ui-design-bible.md`) is still absent, so canon-token assertions for
+the settings panel are deferred (OQ-22); the panel traces to the existing
+`RemoteCatalog.svelte` shape and the shared input/select rule in
+`src/style.css` instead.

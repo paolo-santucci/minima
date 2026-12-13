@@ -273,6 +273,17 @@ function mutatedManifest(from, to) {
   return path;
 }
 
+// The granted finish-args in manifest order. Sandbox policy is an exact set:
+// an extra grant changes the sandbox just as much as a missing one.
+function finishArgs(text) {
+  const block = text.match(/^finish-args:\n((?:  - \S.*(?:\n|$))+)/m);
+  assert.ok(block, 'finish-args block exists');
+  return block[1]
+    .trimEnd()
+    .split('\n')
+    .map((line) => line.replace(/^  - /, ''));
+}
+
 test('manifest pins the provisional GNOME 51 target and narrow sandbox', () => {
   const text = readFileSync(REAL_MANIFEST, 'utf8');
 
@@ -291,19 +302,31 @@ test('manifest pins the provisional GNOME 51 target and narrow sandbox', () => {
   for (const grant of ['--share=ipc', '--socket=wayland', '--socket=fallback-x11', '--device=dri']) {
     assert.ok(text.includes(grant), `missing ${grant}`);
   }
-  for (const forbidden of [
+  assert.deepEqual(finishArgs(text), [
+    '--share=ipc',
+    '--socket=wayland',
+    '--socket=fallback-x11',
+    '--device=dri',
     '--share=network',
-    '--filesystem=',
     '--socket=session-bus',
+    '--talk-name=org.freedesktop.secrets',
+  ]);
+  for (const forbidden of [
+    '--filesystem=',
     '--socket=system-bus',
     '--device=all',
-    '--talk-name=',
+    '--device=input',
+    '--talk-name=org.freedesktop.portal.Desktop',
     '--own-name=',
     '--allow=',
-    '--device=input',
+    '--persist=',
+    '--usb',
   ]) {
     assert.ok(!text.includes(forbidden), `forbidden ${forbidden}`);
   }
+  const talkNames = (text.match(/^\s*-\s*--talk-name=(\S+)$/gm) ?? [])
+    .map((line) => line.split('=')[1]);
+  assert.deepEqual(talkNames, ['org.freedesktop.secrets']);
   assert.doesNotMatch(text, /latest/i);
   assert.match(text, /Exec=minima/);
 });
@@ -366,23 +389,106 @@ test('README documents commit-bound inputs, caches, outputs and isolation', () =
   ]) {
     assert.ok(text.includes(required), `missing ${required}`);
   }
-  assert.match(text, /no network/i);
   assert.match(text, /personal/i);
+});
+
+// The documented sandbox must match the manifest exactly. The seven granted
+// arguments are listed, the desktop sync rationale is stated, and every denied
+// family stays described as denied: a sentence that names a forbidden grant
+// without a negating word would document a permission the manifest refuses.
+const GRANTED_SANDBOX_ARGS = [
+  '--share=ipc',
+  '--socket=wayland',
+  '--socket=fallback-x11',
+  '--device=dri',
+  '--share=network',
+  '--socket=session-bus',
+  '--talk-name=org.freedesktop.secrets',
+];
+
+const DENIED_SANDBOX_PATTERNS = [
+  /--filesystem=/,
+  /--socket=system-bus/,
+  /--device=(?:all|input|kvm|usb)/,
+  /--usb\b/,
+  /--own-name/,
+  /--allow=/,
+  /--persist=/,
+  /--talk-name=(?!org\.freedesktop\.secrets)/,
+];
+
+const NEGATION = /\b(?:no|not|never|nor|without|denied|denies|refus\w*|reject\w*|disallow\w*)\b/i;
+
+test('README sandbox section matches the amended seven-grant finish-args', () => {
+  const text = readFileSync(README, 'utf8');
+  const start = text.indexOf('\n## Sandbox\n');
+  assert.ok(start >= 0, 'README has a Sandbox section');
+  const rest = text.slice(start + 1);
+  const end = rest.indexOf('\n## ', 1);
+  const section = end === -1 ? rest : rest.slice(0, end);
+
+  assert.doesNotMatch(text, /no network/i);
+  assert.doesNotMatch(section, /only display and GPU access/i);
+
+  for (const grant of GRANTED_SANDBOX_ARGS) {
+    assert.ok(section.includes(grant), `Sandbox section missing granted ${grant}`);
+  }
+  // Listed in manifest order, so the documentation reads as the same set.
+  const positions = GRANTED_SANDBOX_ARGS.map((grant) => section.indexOf(grant));
+  assert.deepEqual(
+    positions,
+    [...positions].sort((a, b) => a - b),
+    'grants listed out of manifest order',
+  );
+
+  for (const rationale of [
+    '127.0.0.1:53682',
+    'loopback',
+    'Secret Service',
+    'manual sync',
+  ]) {
+    assert.ok(section.includes(rationale), `Sandbox section missing rationale: ${rationale}`);
+  }
+
+  const sentences = section.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+  for (const pattern of DENIED_SANDBOX_PATTERNS) {
+    const occurrences = new RegExp(pattern.source, 'gi');
+    for (const sentence of sentences) {
+      for (const match of sentence.matchAll(occurrences)) {
+        assert.match(
+          sentence.slice(0, match.index),
+          NEGATION,
+          `Sandbox sentence names ${pattern} as permitted: ${sentence}`,
+        );
+      }
+    }
+  }
 });
 
 test('manifest validator rejects over-broad grants and unpinned sources', () => {
   const valid = validate(REAL_MANIFEST);
   assert.equal(valid.status, 0, valid.stderr + valid.stdout);
 
-  const network = mutatedManifest('  - --device=dri', '  - --device=dri\n  - --share=network');
-  const networkResult = validate(network);
-  assert.equal(networkResult.status, 1);
-  assert.match(networkResult.stdout, /--share=network/);
-
-  const filesystem = mutatedManifest('  - --device=dri', '  - --device=dri\n  - --filesystem=home');
-  const filesystemResult = validate(filesystem);
-  assert.equal(filesystemResult.status, 1);
-  assert.match(filesystemResult.stdout, /--filesystem/);
+  const anchor = '  - --talk-name=org.freedesktop.secrets';
+  for (const grant of [
+    '--socket=system-bus',
+    '--socket=pulseaudio',
+    '--filesystem=host',
+    '--device=all',
+    '--device=input',
+    '--device=kvm',
+    '--usb',
+    '--own-name=org.example.Other',
+    '--allow=devel',
+    '--persist=home',
+    '--talk-name=org.freedesktop.portal.Desktop',
+  ]) {
+    const manifest = mutatedManifest(anchor, `${anchor}\n  - ${grant}`);
+    const result = validate(manifest);
+    assert.equal(result.status, 1, `${grant} must be rejected`);
+    assert.match(result.stdout, /forbidden finish-arg/);
+    assert.ok(result.stdout.includes(grant), `${grant} named in: ${result.stdout}`);
+  }
 
   const unpinned = mutatedManifest(
     '  - org.freedesktop.Sdk.Extension.node22',
@@ -401,6 +507,28 @@ test('manifest validator rejects over-broad grants and unpinned sources', () => 
   const missing = validate(join(mkdtempSync(join(tmpdir(), 'minima-manifest-')), 'absent.yml'));
   assert.equal(missing.status, 2);
 });
+
+// One positive test per new grant: the grant is accepted when present and its
+// removal is named exactly, so the desktop sync flow cannot lose the network,
+// session bus or Secret Service access silently.
+for (const grant of [
+  '--share=network',
+  '--socket=session-bus',
+  '--talk-name=org.freedesktop.secrets',
+]) {
+  test(`manifest validator requires the ${grant} grant`, () => {
+    const accepted = validate(REAL_MANIFEST);
+    assert.equal(accepted.status, 0, accepted.stderr + accepted.stdout);
+
+    const removed = mutatedManifest(`\n  - ${grant}`, '');
+    const result = validate(removed);
+    assert.equal(result.status, 1);
+    assert.ok(
+      result.stdout.includes(`missing finish-arg: ${grant}`),
+      `named missing grant: ${result.stdout}`,
+    );
+  });
+}
 
 test('preflight validates the commit manifest and records pending evidence', (t) => {
   const harness = newHarness(t);
@@ -491,7 +619,7 @@ test('manifest content comes from the tested commit, not the mutable worktree', 
   const committed = committedManifest(harness);
   writeFileSync(
     worktreeManifest,
-    readFileSync(worktreeManifest, 'utf8').replace('  - --device=dri', '  - --device=dri\n  - --share=network'),
+    readFileSync(worktreeManifest, 'utf8').replace('  - --device=dri', '  - --device=dri\n  - --filesystem=host'),
   );
 
   const out = join(harness.root, 'generate-out');
@@ -499,7 +627,7 @@ test('manifest content comes from the tested commit, not the mutable worktree', 
   assert.equal(result.status, 0, result.stderr);
   const materialized = readFileSync(join(out, 'manifest.yml'), 'utf8');
   assert.equal(materialized, committed);
-  assert.doesNotMatch(materialized, /--share=network/);
+  assert.doesNotMatch(materialized, /--filesystem=host/);
   const provenance = readProvenance(out);
   const manifestInput = provenance.generation.inputs.find(
     (input) => input.ref === MANIFEST_REL,

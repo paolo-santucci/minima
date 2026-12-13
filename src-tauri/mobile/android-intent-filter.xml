@@ -1,0 +1,11 @@
+<!--
+  SPDX-License-Identifier: MPL-2.0
+  Minima deep-link callback; merged after `android init` by scripts/native/android.sh.
+  Authored-not-compiled: no Android toolchain exists in this container.
+-->
+<intent-filter xmlns:android="http://schemas.android.com/apk/res/android">
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="minima" android:host="oauth" />
+</intent-filter>

@@ -2729,21 +2729,29 @@ where
 
     /// Keep or drop a reservation after a non-successful store.
     ///
-    /// A definite refusal performed no write, so the pending row can go. A
-    /// bounded timeout (`BackendFailure`) with a backend call still running may
-    /// write late, so the address stays pending and non-cleanable. This process
-    /// remembers the reservation and its owner token; a later cleanup promotes
-    /// it only after the backend call has actually settled. Another process can
-    /// never promote it because it does not know the token.
+    /// A definite refusal (`Unavailable`, `Denied`, `Malformed`) performed no
+    /// write, so the pending row can go. Every other failure — in particular
+    /// [`SecretOutcome::BackendFailure`], which the port also reports when the
+    /// bounded wait expires — may still have written the credential, even when
+    /// `mutation_in_flight` is already false because the backend call settled
+    /// between the timeout and this check. Such an address stays pending and
+    /// non-cleanable: this process remembers the reservation and its owner
+    /// token, and a later cleanup promotes it only after the backend call has
+    /// actually settled. Deleting a never-written address during that cleanup
+    /// is a harmless no-op; abandoning a written one would orphan its
+    /// credential forever. Another process can never promote the row because it
+    /// does not know the token.
     fn handle_failed_store(
         &self,
         address: &CredentialAddress,
         owner: &str,
         outcome: &SecretOutcome,
     ) {
-        let settled =
-            *outcome != SecretOutcome::BackendFailure || !self.secrets.mutation_in_flight(address);
-        if settled {
+        let definite_refusal = matches!(
+            *outcome,
+            SecretOutcome::Unavailable | SecretOutcome::Denied | SecretOutcome::Malformed
+        );
+        if definite_refusal {
             self.abandon_address(address, owner);
         } else if let Ok(mut deferred) = self.deferred.lock() {
             deferred.insert(address.id().to_owned(), (address.clone(), owner.to_owned()));
@@ -5953,12 +5961,84 @@ mod tests {
             SecretOutcome::Loaded(basic_credential(PROVIDER_PASSWORD))
         );
 
+        // The port keeps an account in its in-flight registry until the
+        // worker thread that served it exits, so the `load` above can leave a
+        // short-lived marker behind after returning. Cleanup refuses to delete
+        // an address whose marker is set, so wait for that read to settle
+        // before asserting that the tracked reservation is removed now.
+        wait_for_secret_settlement(&setup.secrets, &address_a);
+
         fake::block(setup.lifecycle.cleanup_retired());
         assert_eq!(setup.secrets.load(&address_a), SecretOutcome::Absent);
         assert_eq!(
             setup.secrets.load(&address_b),
             SecretOutcome::Loaded(basic_credential(NEW_BEARER))
         );
+    }
+
+    #[test]
+    fn a_timed_out_store_that_settles_before_the_check_is_still_cleaned() {
+        let backend = FakeBackend::new();
+        let shared: Arc<dyn SecretBackend> = Arc::clone(&backend) as Arc<dyn SecretBackend>;
+        let setup = fake::setup(
+            "settled-timeout",
+            fake::ScriptedProbes::new(Vec::new()),
+            fake::ScriptedFlow::new(Vec::new()),
+            shared,
+        );
+        // Reserve exactly what a setup attempt reserves before any backend
+        // mutation: a pending, non-cleanable address with its owner token.
+        let (address, owner) = setup
+            .lifecycle
+            .reserve_address(ProviderKind::Webdav)
+            .expect("a free cleanup slot");
+        assert_eq!(setup.lifecycle.cleanup_eligible(address.id()), Some(false));
+
+        // The bounded wait expires while the gated backend write is still
+        // running, then the write lands and settles before the failure is
+        // handled. That is the interleaving in which the port reports
+        // `BackendFailure` while `mutation_in_flight` is already false because
+        // the writer finished inside the post-timeout window.
+        let (gate, release) = backend.gate("*", GateOperation::Write);
+        let secrets = Arc::clone(&setup.secrets);
+        let write_address = address.clone();
+        let timed_out = std::thread::spawn(move || {
+            secrets.store(&write_address, &basic_credential(PROVIDER_PASSWORD))
+        });
+        gate.wait_started();
+        assert_eq!(
+            timed_out.join().expect("store thread"),
+            SecretOutcome::BackendFailure,
+            "the bounded wait reports a timeout"
+        );
+        release.send(()).expect("release the late write");
+        wait_for_secret_settlement(&setup.secrets, &address);
+        assert_eq!(
+            setup.secrets.load(&address),
+            SecretOutcome::Loaded(basic_credential(PROVIDER_PASSWORD)),
+            "the timed-out write still landed"
+        );
+        // This read registers a marker too; settle it before cleanup decides.
+        wait_for_secret_settlement(&setup.secrets, &address);
+
+        // A timed-out store can have written, so the failure must keep the
+        // reservation owned instead of deleting its ledger row. With an
+        // abandoned row neither this process nor a later run could ever find
+        // the credential again.
+        setup
+            .lifecycle
+            .handle_failed_store(&address, &owner, &SecretOutcome::BackendFailure);
+        assert_eq!(
+            setup.lifecycle.cleanup_eligible(address.id()),
+            Some(false),
+            "a timed-out store keeps its reservation until its writer settles"
+        );
+
+        // Once settled, cleanup promotes the owned reservation and deletes the
+        // entry the late write may have produced.
+        assert_eq!(fake::block(setup.lifecycle.cleanup_retired()), 1);
+        assert_eq!(setup.secrets.load(&address), SecretOutcome::Absent);
+        assert_eq!(setup.lifecycle.cleanup_eligible(address.id()), None);
     }
 
     #[test]

@@ -1,23 +1,118 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
-import { PersistentJournalRepository, type PendingSnapshot, type StorageSnapshot, type SyncStorage } from './persistent';
+import {
+  PersistentJournalRepository,
+  type PendingSnapshot,
+  type PublicationCommitResult,
+  type PublicationStorageRequest,
+  type StorageSnapshot,
+  type SyncStorage,
+} from './persistent';
 import type { CycleControl } from './engine';
-import { appendChange, emptyJournal, heads, type Change } from './journal';
-import type { ReadingState, Highlight, BookMetadata } from '../model';
+import { appendChange, emptyJournal, encodeJournal, heads, type Change, type Journal } from './journal';
+import {
+  sameBookMetadata,
+  sameExpected,
+  sameReadingState,
+  type Availability,
+  type Expected,
+} from './materialization-contract';
+import type { PublicationProjectionPlan } from './book-materialization';
+import { emptyState, type ReadingState, type Highlight, type BookMetadata } from '../model';
 const uuid = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const bookId = 'a'.repeat(64), highlightId = uuid(100);
 const highlight: Highlight = {id:highlightId,cfi:'epubcfi(/6/2)',section:0,chapter:'One',offset:0,text:'Quote',note:'Original',createdAt:'2026-12-08'};
 const state = (highlights: Highlight[] = [highlight]): ReadingState => ({id:bookId,cfi:'epubcfi(/6/2)',highlights,wordsPerMinute:225});
+type Row = {
+  metadata: BookMetadata | null;
+  state: ReadingState | null;
+  content: Availability | null;
+  removed: boolean;
+};
+type Snapshot = {
+  revision: number;
+  sequence: number;
+  document: string | null;
+  outbox: PendingSnapshot[];
+  rows: Record<string, Row>;
+  observed: Record<string, string> | null;
+};
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 class Storage implements SyncStorage {
-  revision=0; document:string|null=null; pending:PendingSnapshot|null=null; sequence=0;
-  rejectNext=false;
+  revision=0; document:string|null=null; sequence=0;
+  rejectNext=false; failNext=false; contentionNext=false;
+  injectedEchoes: PendingSnapshot[]=[];
+  private outboxRows: PendingSnapshot[]=[];
+  private rows=new Map<string, Row>();
   applied: ReadingState | null=null;
   expectedState: ReadingState | null | undefined;
   appliedBook: BookMetadata | null=null;
-  async insertBook(revision:number, document:string, next:BookMetadata, _bytes:ArrayBuffer) {
+  get pending(): PendingSnapshot | null { return this.outboxRows[0] ?? null; }
+  set pending(value: PendingSnapshot | null) { this.outboxRows = value ? [clone(value)] : []; }
+  seed(bookId: string, row: Partial<Row>) {
+    this.rows.set(bookId, {
+      metadata: row.metadata === undefined ? null : clone(row.metadata),
+      state: row.state === undefined ? null : clone(row.state),
+      content: row.content === undefined ? null : clone(row.content),
+      removed: row.removed ?? false,
+    });
+  }
+  row(bookId: string): Row | null {
+    const value = this.rows.get(bookId);
+    return value ? clone(value) : null;
+  }
+  updateRow(bookId: string, patch: Partial<Row>) {
+    const current = this.rows.get(bookId);
+    if (!current) throw new Error('Missing canonical row');
+    this.rows.set(bookId, {
+      metadata: patch.metadata === undefined ? clone(current.metadata) : clone(patch.metadata),
+      state: patch.state === undefined ? clone(current.state) : clone(patch.state),
+      content: patch.content === undefined ? clone(current.content) : clone(patch.content),
+      removed: patch.removed ?? current.removed,
+    });
+  }
+  expected(bookId: string): Expected {
+    const value = this.rows.get(bookId);
+    return {
+      metadata: value?.metadata ? clone(value.metadata) : null,
+      state: value?.state ? clone(value.state) : null,
+      content: value?.content ? clone(value.content) : null,
+      removed: value?.removed ?? false,
+    };
+  }
+  snapshot(): Snapshot {
+    const rows: Record<string, Row> = {};
+    for (const key of [...this.rows.keys()].sort()) {
+      const row = this.rows.get(key);
+      if (row) rows[key] = clone(row);
+    }
+    let observed: Record<string,string> | null = null;
+    if (this.document !== null) {
+      const parsed = JSON.parse(this.document) as { observed?: Record<string,string> };
+      observed = parsed.observed ? clone(parsed.observed) : null;
+    }
+    return {
+      revision: this.revision,
+      sequence: this.sequence,
+      document: this.document,
+      outbox: clone(this.outboxRows),
+      rows,
+      observed,
+    };
+  }
+  async insertBook(revision:number, document:string, next:BookMetadata, bytes:ArrayBuffer) {
     if (this.rejectNext || this.pending || this.revision!==revision || this.appliedBook) return false;
-    this.appliedBook=next; this.document=document; this.revision++; return true;
+    this.appliedBook=next; this.document=document; this.revision++;
+    const current=this.rows.get(next.id);
+    this.rows.set(next.id, {
+      metadata:clone(next),
+      state:current?.state ? clone(current.state) : null,
+      content:{kind:'present',generation:0,byteLength:bytes.byteLength},
+      removed:false,
+    });
+    return true;
   }
   async resolveBookConflict(revision:number, document:string, expected:BookMetadata, next:BookMetadata, _selectedId:string) {
     return this.applyBookMetadata(revision,document,expected,next);
@@ -28,12 +123,86 @@ class Storage implements SyncStorage {
   }
   async applyBookMetadata(revision:number, document:string, expected:BookMetadata, next:BookMetadata) {
     if (this.rejectNext || this.pending || this.revision!==revision || expected.id!==next.id) return false;
-    this.appliedBook=next; this.document=document; this.revision++; return true;
+    this.appliedBook=next; this.document=document; this.revision++;
+    const current=this.rows.get(next.id);
+    this.rows.set(next.id, {
+      metadata:clone(next),
+      state:current?.state ? clone(current.state) : null,
+      content:current?.content ? clone(current.content) : null,
+      removed:current?.removed ?? false,
+    });
+    return true;
   }
   async applyHighlights(revision:number, document:string, expected:ReadingState | null, next:ReadingState) {
     if (this.rejectNext || this.pending || this.revision!==revision) return false;
     this.expectedState=expected;
-    this.applied=next; this.document=document; this.revision++; return true;
+    this.applied=next; this.document=document; this.revision++;
+    const current=this.rows.get(next.id);
+    if (current) this.rows.set(next.id, {...clone(current),state:clone(next)});
+    return true;
+  }
+  async applyPublication(request: PublicationStorageRequest): Promise<PublicationCommitResult> {
+    if (this.revision !== request.revision) return {kind:'deferred',reason:'stale-revision'};
+    if (this.outboxRows.length) return {kind:'deferred',reason:'pending-capture'};
+    const current = this.rows.get(request.bookId);
+    const actual: Expected = {
+      metadata: current?.metadata ? clone(current.metadata) : null,
+      state: current?.state ? clone(current.state) : null,
+      content: current?.content ? clone(current.content) : null,
+      removed: current?.removed ?? false,
+    };
+    if (!sameExpected(actual, request.expected)) return {kind:'deferred',reason:'local-divergence'};
+    if (this.contentionNext) {
+      this.contentionNext = false;
+      return {kind:'deferred',reason:'contention'};
+    }
+    const stagedRows = new Map<string, Row>();
+    for (const [key, row] of this.rows) stagedRows.set(key, clone(row));
+    const previous = stagedRows.get(request.bookId) ?? null;
+    const { projection } = request;
+    const nextRow: Row = projection.kind === 'live'
+      ? {
+        metadata: clone(projection.nextMetadata),
+        state: projection.nextState === null ? null : clone(projection.nextState),
+        content: previous?.content ? clone(previous.content) : {kind:'absent',generation:0},
+        removed: false,
+      }
+      : {
+        metadata: previous?.metadata ? clone(previous.metadata) : null,
+        state: previous?.state ? clone(previous.state) : null,
+        content: previous?.content ? clone(previous.content) : null,
+        removed: true,
+      };
+    stagedRows.set(request.bookId, nextRow);
+    const metadataChanged = !sameBookMetadata(previous?.metadata ?? null, nextRow.metadata);
+    const stateChanged = !sameReadingState(previous?.state ?? null, nextRow.state);
+    let nextSequence = this.sequence;
+    const stagedOutbox = this.outboxRows.map(entry => clone(entry));
+    const stageEcho = (kind: PendingSnapshot['kind']) => {
+      stagedOutbox.push({
+        sequence: ++nextSequence,
+        kind,
+        bookId: request.bookId,
+        payload: '{}',
+        capturedAt: '2026-12-14T00:00:00.000Z',
+      });
+    };
+    if (metadataChanged) stageEcho('book');
+    if (stateChanged) stageEcho('state');
+    for (const echo of this.injectedEchoes) stagedOutbox.push(clone(echo));
+    const remaining = stagedOutbox.filter(entry =>
+      !(entry.bookId === request.bookId && (entry.kind === 'book' || entry.kind === 'state')));
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error('storage failure');
+    }
+    this.rows = stagedRows;
+    this.document = request.document;
+    this.revision++;
+    this.outboxRows = remaining;
+    this.sequence = nextSequence;
+    this.injectedEchoes = [];
+    return {kind:'applied',revision:this.revision};
   }
   stage(value: ReadingState) {
     this.pending={sequence:++this.sequence,kind:'state',bookId,payload:JSON.stringify(value),capturedAt:'2026-12-08T10:00:00Z'};
@@ -45,7 +214,7 @@ class Storage implements SyncStorage {
     if (this.rejectNext) { this.rejectNext=false; return false; }
     if (revision !== this.revision) return false;
     this.revision++; this.document=document;
-    if (this.pending?.sequence === acknowledge) this.pending=null;
+    if (acknowledge !== undefined) this.outboxRows = this.outboxRows.filter(row => row.sequence !== acknowledge);
     return true;
   }
 }
@@ -53,6 +222,111 @@ function setup() {
   const storage=new Storage(); let next=1;
   const repository=() => new PersistentJournalRepository(storage,()=>uuid(next++));
   return {storage,repository};
+}
+const BOOK = 'a'.repeat(64), OTHER_BOOK = 'b'.repeat(64);
+const H1 = uuid(51), H2 = uuid(52), H3 = uuid(53);
+const bookKey = BOOK + '/book';
+const h1Key = BOOK + '/highlight/' + H1;
+const h2Key = BOOK + '/highlight/' + H2;
+const h3Key = BOOK + '/highlight/' + H3;
+const progressKey = BOOK + '/progress/' + uuid(90);
+const localBook: BookMetadata = {id:BOOK,title:'Local Title',author:'Author',filename:'a.epub'};
+const remoteBook: BookMetadata = {...localBook,title:'Remote Title'};
+const otherBook: BookMetadata = {id:OTHER_BOOK,title:'Other Title',author:'Other Author',filename:'b.epub'};
+const originalOne: Highlight = {id:H1,cfi:'epubcfi(/6/2)',section:0,chapter:'One',offset:0,text:'Quote one',note:'Original one',createdAt:'2026-12-08'};
+const originalTwo: Highlight = {id:H2,cfi:'epubcfi(/6/2)',section:1,chapter:'Two',offset:4,text:'Quote two',note:'Original two',createdAt:'2026-12-08'};
+const originalThree: Highlight = {id:H3,cfi:'epubcfi(/6/2)',section:2,chapter:'Three',offset:8,text:'Quote three',note:'Original three',createdAt:'2026-12-08'};
+const editedOne: Highlight = {...originalOne,note:'Remote one'};
+const localState: ReadingState = {id:BOOK,cfi:'epubcfi(/6/4)',highlights:[originalOne,originalTwo,originalThree],wordsPerMinute:280};
+const otherState: ReadingState = {id:OTHER_BOOK,cfi:'epubcfi(/6/8)',highlights:[],wordsPerMinute:260};
+type ParsedDocument = {version:1;deviceId:string;journal:Journal;observed:Record<string,string>};
+function documentFor(journal: Journal, observed: Record<string,string>, deviceId = uuid(999)): string {
+  return JSON.stringify({
+    version:1,
+    deviceId,
+    journal:JSON.parse(encodeJournal(journal)) as Journal,
+    observed,
+  });
+}
+function parseDocument(raw: string | null): ParsedDocument {
+  if (raw === null) throw new Error('Missing local sync document');
+  return JSON.parse(raw) as ParsedDocument;
+}
+function deferredResult(plan: PublicationProjectionPlan,
+  reason: 'stale-revision' | 'local-divergence' | 'pending-capture' | 'contention') {
+  const outcome = {kind:'deferred' as const,reason};
+  return {
+    bookId:plan.bookId,
+    outcome,
+    entities:plan.result.entities.map(entity => ({entityKey:entity.entityKey,outcome})),
+  };
+}
+async function combinedFixture() {
+  const storage = new Storage();
+  const repository = new PersistentJournalRepository(storage, () => uuid(900));
+  const base = appendChange(emptyJournal(),
+    {kind:'book',bookId:BOOK,value:{title:localBook.title,author:localBook.author,filename:localBook.filename}},uuid(1),[]);
+  const withH1 = appendChange(base,
+    {kind:'highlight',bookId:BOOK,highlightId:H1,value:originalOne},uuid(2),[]);
+  const withH2 = appendChange(withH1,
+    {kind:'highlight',bookId:BOOK,highlightId:H2,value:originalTwo},uuid(3),[]);
+  const withH3 = appendChange(withH2,
+    {kind:'highlight',bookId:BOOK,highlightId:H3,value:originalThree},uuid(4),[]);
+  const editedBook = appendChange(withH3,
+    {kind:'book',bookId:BOOK,value:{title:remoteBook.title,author:remoteBook.author,filename:remoteBook.filename}},uuid(5),[uuid(1)]);
+  const editedH1 = appendChange(editedBook,
+    {kind:'highlight',bookId:BOOK,highlightId:H1,value:editedOne},uuid(6),[uuid(2)]);
+  const deletedH2 = appendChange(editedH1,
+    {kind:'highlight',bookId:BOOK,highlightId:H2,value:null},uuid(7),[uuid(3)]);
+  const withProgress = appendChange(deletedH2,
+    {kind:'progress',bookId:BOOK,deviceId:uuid(90),value:{cfi:'epubcfi(/6/99)',wordsPerMinute:500,readAt:'2026-12-14T00:00:00.000Z'}},uuid(8),[]);
+  const journal = appendChange(withProgress,
+    {kind:'book',bookId:OTHER_BOOK,value:{title:otherBook.title,author:otherBook.author,filename:otherBook.filename}},uuid(9),[]);
+  const observed = {
+    [bookKey]:uuid(1),
+    [h1Key]:uuid(2),
+    [h2Key]:uuid(3),
+    [h3Key]:uuid(4),
+    [OTHER_BOOK + '/book']:uuid(9),
+  };
+  storage.seed(BOOK, {
+    metadata:localBook,
+    state:localState,
+    content:{kind:'present',generation:1,byteLength:512},
+    removed:false,
+  });
+  storage.seed(OTHER_BOOK, {
+    metadata:otherBook,
+    state:otherState,
+    content:{kind:'absent',generation:2},
+    removed:false,
+  });
+  storage.revision = 7;
+  storage.document = documentFor(journal, observed);
+  const expected = storage.expected(BOOK);
+  const planned = await repository.planPublication(BOOK, expected);
+  if (!planned) throw new Error('Expected a publication plan');
+  return {storage,repository,expected,revision:planned.revision,plan:planned.plan};
+}
+async function metadataOnlyFixture() {
+  const storage = new Storage();
+  const repository = new PersistentJournalRepository(storage, () => uuid(900));
+  const journal = appendChange(
+    appendChange(emptyJournal(),
+      {kind:'book',bookId:BOOK,value:{title:localBook.title,author:localBook.author,filename:localBook.filename}},uuid(1),[]),
+    {kind:'book',bookId:BOOK,value:{title:remoteBook.title,author:remoteBook.author,filename:remoteBook.filename}},uuid(2),[uuid(1)]);
+  storage.seed(BOOK, {
+    metadata:localBook,
+    state:null,
+    content:{kind:'absent',generation:0},
+    removed:false,
+  });
+  storage.revision = 3;
+  storage.document = documentFor(journal, {[bookKey]:uuid(1)});
+  const expected = storage.expected(BOOK);
+  const planned = await repository.planPublication(BOOK, expected);
+  if (!planned) throw new Error('Expected a publication plan');
+  return {storage,repository,expected,revision:planned.revision,plan:planned.plan};
 }
 describe('persistent local journal',()=>{
   it('plans only a revision-bound explicitly reviewed conflict without persistence',async()=>{
@@ -235,6 +509,25 @@ describe('persistent local journal',()=>{
     storage.stage(state([]));
     await repository().capture();
     expect(heads(await repository().load()).get(bookId+'/highlight/'+highlightId)?.[0].value).toBeNull();
+  });
+  it('captures an adopted position under this device without touching the source head',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    storage.stage(state([])); await repo.capture();
+    const local=await repo.load();
+    const own=local.operations.find(op=>op.kind==='progress');
+    if (own?.kind!=='progress') throw new Error('Missing local progress');
+    const sourceDevice=uuid(300), adopted='epubcfi(/6/4)';
+    const remote:Change={kind:'progress',bookId,deviceId:sourceDevice,
+      value:{cfi:adopted,wordsPerMinute:200,readAt:'2026-12-07T10:00:00Z'}};
+    await repo.merge(appendChange(local,remote,uuid(200),[]));
+    // Adoption writes only the locator; the next ordinary capture stages that state.
+    storage.stage({...state([]),cfi:adopted});
+    expect(await repo.capture()).toEqual({captured:1,pending:false});
+    const current=heads(await repo.load());
+    expect(current.get(bookId+'/progress/'+own.deviceId)).toEqual([
+      expect.objectContaining({parents:[own.id],deviceId:own.deviceId,value:expect.objectContaining({cfi:adopted})}),
+    ]);
+    expect(current.get(bookId+'/progress/'+sourceDevice)?.map(op=>op.id)).toEqual([uuid(200)]);
   });
   it('does not silently supersede a remote edit not observed by the reader',async()=>{
     const {storage,repository}=setup(); storage.stage(state()); const repo=repository();
@@ -422,5 +715,253 @@ describe('persistent local journal',()=>{
     storage.stage(state([]));
     expect(await repo.planBook(bookId,null)).toBeNull();
     expect(storage.pending).not.toBeNull();
+  });
+});
+
+describe('combined publication persistence', () => {
+  it('commits metadata, every planned annotation and observations in one guarded publication', async () => {
+    const { storage, repository, expected, revision, plan } = await combinedFixture();
+    const before = storage.snapshot();
+    expect(plan.result).toEqual({
+      bookId: BOOK,
+      outcome: { kind:'applied', revision: revision + 1 },
+      entities: [
+        { entityKey:bookKey, outcome:{ kind:'applied', revision:revision + 1 } },
+        { entityKey:h1Key, outcome:{ kind:'applied', revision:revision + 1 } },
+        { entityKey:h2Key, outcome:{ kind:'applied', revision:revision + 1 } },
+        { entityKey:h3Key, outcome:{ kind:'unchanged', revision:revision + 1 } },
+      ],
+    });
+    expect(plan.observedUpdates).toEqual({
+      [bookKey]:uuid(5),
+      [h1Key]:uuid(6),
+      [h2Key]:uuid(7),
+    });
+    const result = await repository.applyPublication({bookId:BOOK,revision,expected},plan);
+    expect(result).toEqual(plan.result);
+    expect(storage.revision).toBe(revision + 1);
+    const row = storage.row(BOOK);
+    expect(row?.metadata).toEqual(remoteBook);
+    expect(row?.state).toEqual(plan.nextState);
+    expect(row?.state?.highlights).toEqual([editedOne,originalThree]);
+    expect(row?.state?.cfi).toBe('epubcfi(/6/4)');
+    expect(row?.state?.wordsPerMinute).toBe(280);
+    expect(row?.content).toEqual({kind:'present',generation:1,byteLength:512});
+    expect(row?.removed).toBe(false);
+    const after = storage.snapshot();
+    expect(after.rows[OTHER_BOOK]).toEqual(before.rows[OTHER_BOOK]);
+    expect(after.observed).toEqual({
+      ...before.observed,
+      [bookKey]:uuid(5),
+      [h1Key]:uuid(6),
+      [h2Key]:uuid(7),
+    });
+    expect(after.observed?.[h3Key]).toBe(uuid(4));
+    expect(after.observed?.[progressKey]).toBeUndefined();
+    expect(after.outbox).toEqual([]);
+    expect(after.revision).toBe(revision + 1);
+    const oldDocument = parseDocument(before.document), nextDocument = parseDocument(after.document);
+    expect(nextDocument.version).toBe(1);
+    expect(nextDocument.deviceId).toBe(oldDocument.deviceId);
+    expect(nextDocument.journal).toEqual(oldDocument.journal);
+  });
+
+  it('suppresses only its own (kind, bookId) echoes during the combined commit', async () => {
+    const { storage, repository, expected, revision, plan } = await combinedFixture();
+    const unrelated: PendingSnapshot[] = [
+      { sequence:900, kind:'book', bookId:OTHER_BOOK, payload:'{}', capturedAt:'2026-12-14T00:00:00.000Z' },
+      { sequence:901, kind:'state', bookId:OTHER_BOOK, payload:'{}', capturedAt:'2026-12-14T00:00:00.000Z' },
+    ];
+    const owned: PendingSnapshot = {
+      sequence:902, kind:'state', bookId:BOOK, payload:'{}', capturedAt:'2026-12-14T00:00:00.000Z',
+    };
+    storage.injectedEchoes = [...unrelated, owned];
+    const before = storage.snapshot();
+    const result = await repository.applyPublication({bookId:BOOK,revision,expected}, plan);
+    expect(result?.outcome).toEqual({kind:'applied',revision:revision + 1});
+    const after = storage.snapshot();
+    expect(after.sequence).toBe(before.sequence + 2);
+    expect(after.outbox).toEqual(unrelated);
+    expect(after.outbox.every(entry => entry.bookId === OTHER_BOOK)).toBe(true);
+  });
+
+  it('compares canonical expected rows semantically regardless of field or highlight order', async () => {
+    const { storage, repository, revision, plan } = await combinedFixture();
+    const reorderedExpected: Expected = {
+      removed: false,
+      content: { byteLength:512, generation:1, kind:'present' },
+      state: {
+        wordsPerMinute:280,
+        highlights: [originalThree,originalTwo,originalOne].map(item => ({
+          createdAt:item.createdAt,
+          note:item.note,
+          text:item.text,
+          offset:item.offset,
+          chapter:item.chapter,
+          section:item.section,
+          cfi:item.cfi,
+          id:item.id,
+        })),
+        cfi:'epubcfi(/6/4)',
+        id:BOOK,
+      },
+      metadata: { filename:'a.epub', author:'Author', id:BOOK, title:'Local Title' },
+    };
+    const result = await repository.applyPublication({bookId:BOOK,revision,expected:reorderedExpected},plan);
+    expect(result).toEqual(plan.result);
+    expect(storage.row(BOOK)?.metadata).toEqual(remoteBook);
+  });
+
+  it('distinguishes absent reading state from a default state in expected rows', async () => {
+    const { storage, repository, expected, revision, plan } = await metadataOnlyFixture();
+    expect(expected.state).toBeNull();
+    let before = storage.snapshot();
+    const rejectedDefault = await repository.applyPublication(
+      {bookId:BOOK,revision,expected:{...expected,state:emptyState(BOOK)}},
+      plan,
+    );
+    expect(rejectedDefault).toEqual(deferredResult(plan,'local-divergence'));
+    expect(JSON.stringify(storage.snapshot())).toBe(JSON.stringify(before));
+    storage.updateRow(BOOK, { state:emptyState(BOOK) });
+    before = storage.snapshot();
+    const rejectedAbsent = await repository.applyPublication({bookId:BOOK,revision,expected},plan);
+    expect(rejectedAbsent).toEqual(deferredResult(plan,'local-divergence'));
+    expect(JSON.stringify(storage.snapshot())).toBe(JSON.stringify(before));
+    storage.updateRow(BOOK, { state:null });
+    const applied = await repository.applyPublication({bookId:BOOK,revision,expected},plan);
+    expect(applied).toEqual(plan.result);
+    expect(storage.row(BOOK)?.state).toBeNull();
+  });
+
+  it('rejects a stale-revision plan without writing and requires a fresh read and plan', async () => {
+    const { storage, repository, expected, revision, plan } = await combinedFixture();
+    storage.revision = revision + 1;
+    const before = storage.snapshot();
+    const spy = vi.spyOn(storage,'applyPublication');
+    const stale = await repository.applyPublication({bookId:BOOK,revision,expected},plan);
+    expect(stale).toEqual(deferredResult(plan,'stale-revision'));
+    expect(spy).not.toHaveBeenCalled();
+    expect(JSON.stringify(storage.snapshot())).toBe(JSON.stringify(before));
+    const fresh = await repository.planPublication(BOOK, storage.expected(BOOK));
+    if (!fresh) throw new Error('Expected a fresh plan');
+    expect(fresh.revision).toBe(revision + 1);
+    expect(fresh.plan.result.outcome).toEqual({kind:'applied',revision:revision + 2});
+    expect(await repository.applyPublication({bookId:BOOK,revision,expected},plan))
+      .toEqual(deferredResult(plan,'stale-revision'));
+    expect(JSON.stringify(storage.snapshot())).toBe(JSON.stringify(before));
+    const applied = await repository.applyPublication({bookId:BOOK,revision:revision + 1,expected},fresh.plan);
+    expect(applied).toEqual(fresh.plan.result);
+    expect(storage.revision).toBe(revision + 2);
+  });
+
+  it('rejects a changed canonical row without partial application and requires a fresh read', async () => {
+    const mutations: [string, (storage: Storage) => void][] = [
+      ['metadata', storage => storage.updateRow(BOOK,{metadata:{...localBook,title:'Local Edit'}})],
+      ['reading state', storage => storage.updateRow(BOOK,{state:{...localState,wordsPerMinute:281}})],
+      ['content', storage => storage.updateRow(BOOK,{content:{kind:'present',generation:2,byteLength:512}})],
+      ['removed', storage => storage.updateRow(BOOK,{removed:true})],
+    ];
+    for (const [name, mutate] of mutations) {
+      const { storage, repository, expected, revision, plan } = await combinedFixture();
+      mutate(storage);
+      const before = storage.snapshot();
+      const spy = vi.spyOn(storage,'applyPublication');
+      const result = await repository.applyPublication({bookId:BOOK,revision,expected},plan);
+      expect(result, name).toEqual(deferredResult(plan,'local-divergence'));
+      expect(spy, name).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(storage.snapshot()), name).toBe(JSON.stringify(before));
+    }
+  });
+
+  it('defers pending capture without writing and recovers only through a fresh read and plan', async () => {
+    const { storage, repository, expected, revision, plan } = await combinedFixture();
+    storage.pending = {
+      sequence:77,
+      kind:'state',
+      bookId:BOOK,
+      payload:JSON.stringify(emptyState(BOOK)),
+      capturedAt:'2026-12-14T00:00:00.000Z',
+    };
+    const before = storage.snapshot();
+    const spy = vi.spyOn(storage,'applyPublication');
+    const result = await repository.applyPublication({bookId:BOOK,revision,expected},plan);
+    expect(result).toEqual(deferredResult(plan,'pending-capture'));
+    expect(spy).not.toHaveBeenCalled();
+    expect(JSON.stringify(storage.snapshot())).toBe(JSON.stringify(before));
+    expect(await repository.planPublication(BOOK, expected)).toBeNull();
+    storage.pending = null;
+    const fresh = await repository.planPublication(BOOK, storage.expected(BOOK));
+    if (!fresh) throw new Error('Expected a fresh plan');
+    expect(fresh.revision).toBe(revision);
+    expect(fresh.plan.result).toEqual(plan.result);
+    expect(await repository.applyPublication({bookId:BOOK,revision,expected},fresh.plan))
+      .toEqual(plan.result);
+  });
+
+  it('leaves the complete snapshot identical after storage failure or contention without retry', async () => {
+    {
+      const { storage, repository, expected, revision, plan } = await combinedFixture();
+      storage.failNext = true;
+      const before = storage.snapshot();
+      const spy = vi.spyOn(storage,'applyPublication');
+      await expect(repository.applyPublication({bookId:BOOK,revision,expected},plan))
+        .rejects.toThrow('storage failure');
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(storage.snapshot())).toBe(JSON.stringify(before));
+    }
+    {
+      const { storage, repository, expected, revision, plan } = await combinedFixture();
+      storage.contentionNext = true;
+      const before = storage.snapshot();
+      const spy = vi.spyOn(storage,'applyPublication');
+      const result = await repository.applyPublication({bookId:BOOK,revision,expected},plan);
+      expect(result).toEqual(deferredResult(plan,'contention'));
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(storage.snapshot())).toBe(JSON.stringify(before));
+    }
+  });
+
+  it('returns a blocked plan without touching storage or retrying', async () => {
+    const { storage, repository, expected, revision } = await combinedFixture();
+    const divergentExpected: Expected = {
+      ...expected,
+      state: expected.state === null ? null : {
+        ...expected.state,
+        highlights: expected.state.highlights.map(item =>
+          item.id === H1 ? {...item,note:'Local divergence'} : item),
+      },
+    };
+    const planned = await repository.planPublication(BOOK, divergentExpected);
+    if (!planned) throw new Error('Expected a blocked plan');
+    expect(planned.plan.projection).toBeNull();
+    expect(planned.plan.result.outcome).toEqual({kind:'deferred',reason:'local-divergence'});
+    const before = storage.snapshot();
+    const spy = vi.spyOn(storage,'applyPublication');
+    const result = await repository.applyPublication(
+      {bookId:BOOK,revision:planned.revision,expected:divergentExpected},
+      planned.plan,
+    );
+    expect(result).toEqual(planned.plan.result);
+    expect(spy).not.toHaveBeenCalled();
+    expect(JSON.stringify(storage.snapshot())).toBe(JSON.stringify(before));
+  });
+});
+
+describe('local device identity', () => {
+  it('reads the identity of the stored sync document without writing', async () => {
+    const storage = new Storage();
+    storage.document = JSON.stringify({version:1,deviceId:uuid(7),journal:emptyJournal(),observed:{}});
+    const repository = new PersistentJournalRepository(storage);
+    await expect(repository.loadDeviceId()).resolves.toBe(uuid(7));
+    expect(storage.revision).toBe(0);
+  });
+});
+
+describe('persistent module purity', () => {
+  it('has no runtime Svelte, Tauri, SQLite or provider imports', () => {
+    const source = readFileSync(new URL('./persistent.ts',import.meta.url),'utf8');
+    const platform = /from\s+['"][^'"]*(?:svelte|@tauri-apps|sqlite|indexeddb|provider|webdav|dropbox)[^'"]*['"]|\b(?:fetch|invoke)\s*\(/i;
+    expect(platform.test(source)).toBe(false);
+    expect(platform.test("import { invoke } from '@tauri-apps/api/core';")).toBe(true);
   });
 });

@@ -61,9 +61,19 @@
 //! and registers `sync_provider_request` and `sync_provider_binary` in
 //! `generate_handler!`. The former `sync_http_request`/`sync_binary_request`
 //! names must not remain.
+use crate::content_store::{
+    invalidate_content_evidence, migrate, read_book_record, read_content_state,
+    record_content_evidence, ContentAvailability, VerifiedRemoteCopy,
+};
+use crate::materialization_store::{DeferredReason, Outcome, RefusedReason};
+use crate::reading_store::validate_id;
 use crate::sync_auth::{AccessTokenCache, ExchangeError, NativeTokenSender, TokenSender};
+use crate::sync_foreground::{
+    CallerIdentity, SyncForegroundState, VerificationAdmission, VerificationTicket,
+};
 use crate::sync_provider::{
-    stored_consent, ProviderKind, SyncProviderRow, SyncProviderStore, Verification,
+    content_scope_admits_evidence, stored_consent, ContentVerificationScope, ProviderKind,
+    SyncProviderRow, SyncProviderStore, Verification,
 };
 use crate::sync_secret::{
     CredentialAddress, ProviderKey, SecretCredential, SecretOutcome, SecretStore,
@@ -73,14 +83,18 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION},
     Client, Method, Url,
 };
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
+    path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -95,6 +109,10 @@ const MAX_PROBE_BODY: usize = 64 * 1024;
 const MAX_DESTINATION: usize = 4096;
 /// Largest generation that round-trips through a JavaScript number.
 const MAX_SESSION: u64 = (1 << 53) - 1;
+/// Largest revision accepted from JavaScript without integer loss.
+const MAX_SAFE_REVISION: i64 = (1 << 53) - 1;
+/// Total wall-clock budget for one recoverability verification exchange.
+const VERIFICATION_BUDGET: Duration = Duration::from_secs(60);
 
 // `sync_provider::ProviderKind` is the single kind enum. The persistence
 // module is outside this task's scope and carries no serde derives, so the IPC
@@ -233,12 +251,15 @@ fn invalid_destination() -> SyncError {
 
 /// Map one provider transport failure to the fixed taxonomy.
 ///
-/// Only a proven connection failure (DNS, refused connection or TLS setup) is
-/// [`SyncErrorCode::Offline`]. A timeout, redirect, reply-read or request
-/// construction failure keeps the generic provider code, so an unknown fault
-/// is never guessed to be unreachability (EC-10, EC-23).
+/// A deadline is [`SyncErrorCode::TimedOut`], a proven connection failure
+/// (DNS, refused connection or TLS setup) is [`SyncErrorCode::Offline`], and a
+/// redirect, reply-read or request construction failure keeps the generic
+/// provider code, so an unknown fault is never guessed to be unreachability
+/// (EC-10, EC-23).
 fn classify_transport(error: &reqwest::Error) -> SyncError {
-    if error.is_connect() {
+    if error.is_timeout() {
+        SyncError::new(SyncErrorCode::TimedOut)
+    } else if error.is_connect() {
         SyncError::new(SyncErrorCode::Offline)
     } else {
         SyncError::new(SyncErrorCode::ProviderRequestFailed)
@@ -264,6 +285,37 @@ pub struct Response {
 pub struct BinaryResponse {
     pub(crate) status: u16,
     pub(crate) encoded: String,
+}
+
+/// Explicit recoverability verification request bound to a foreground ticket.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VerifyRequest {
+    pub(crate) book_id: String,
+    pub(crate) revision: i64,
+    pub(crate) book_head_id: String,
+    pub(crate) run_id: String,
+}
+
+impl Outcome {
+    fn refused(reason: RefusedReason) -> Self {
+        Self::Refused { reason }
+    }
+}
+
+fn storage_error() -> SyncError {
+    SyncError::new(SyncErrorCode::StorageError)
+}
+
+fn is_lower_uuid(raw: &str) -> bool {
+    raw.len() == 36
+        && raw.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+            }
+        })
 }
 
 /// Canonicalise and validate an approved synchronization destination.
@@ -839,7 +891,7 @@ pub(crate) fn native_probe(
 }
 
 #[derive(Debug)]
-struct PreparedRequest {
+pub(crate) struct PreparedRequest {
     method: Method,
     url: Url,
     headers: HeaderMap,
@@ -1343,6 +1395,17 @@ impl SyncHttp {
             encoded: STANDARD.encode(body),
         })
     }
+
+    /// Send one prepared publication read with the bounded immutable-read
+    /// limit and the same HTTPS-only/no-redirect client policy.
+    async fn send_publication_read(
+        &self,
+        prepared: PreparedRequest,
+    ) -> Result<ImmutableReadReply, SyncError> {
+        let (status, _headers, response) = self.send_raw(prepared).await?;
+        let body = bounded_body(response, MAX_PUBLICATION_BYTES).await?;
+        Ok(ImmutableReadReply { status, body })
+    }
 }
 
 async fn bounded_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, SyncError> {
@@ -1361,6 +1424,552 @@ async fn bounded_body(mut response: reqwest::Response, limit: usize) -> Result<V
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+/// One bounded immutable publication read reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ImmutableReadReply {
+    pub(crate) status: u16,
+    pub(crate) body: Vec<u8>,
+}
+
+/// Injected sender for a prepared immutable publication read.
+pub(crate) trait ImmutableReadSender {
+    fn send(
+        &self,
+        request: PreparedRequest,
+    ) -> impl std::future::Future<Output = Result<ImmutableReadReply, SyncError>> + Send;
+}
+
+impl<S> ImmutableReadSender for SyncRequestState<S>
+where
+    S: TokenSender + Send + Sync + 'static,
+{
+    async fn send(&self, request: PreparedRequest) -> Result<ImmutableReadReply, SyncError> {
+        self.client.send_publication_read(request).await
+    }
+}
+
+/// Result of the synchronous durable review guard.
+enum ReviewOutcome {
+    Ready { byte_length: i64 },
+    Outcome(Outcome),
+}
+
+/// Owns the short-lived SQLite connection and foreground ticket source used by
+/// recoverability verification.
+///
+/// The SQLite connection mutex is taken only inside synchronous guard
+/// transactions; neither the mutex nor a SQL transaction spans an await.
+pub(crate) struct RecoverabilityState {
+    foreground: Arc<SyncForegroundState>,
+    connection: Mutex<Connection>,
+}
+
+impl RecoverabilityState {
+    /// Open the shared library database and apply the content schema migration.
+    ///
+    /// # Errors
+    ///
+    /// Returns `storage-error` when the database cannot be opened, the
+    /// migration fails or the schema is invalid.
+    pub(crate) fn open(
+        path: &Path,
+        foreground: Arc<SyncForegroundState>,
+    ) -> Result<Self, SyncError> {
+        let mut connection = Connection::open(path).map_err(|_| storage_error())?;
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(|_| storage_error())?;
+        migrate(&mut connection).map_err(|_| storage_error())?;
+        Ok(Self {
+            foreground,
+            connection: Mutex::new(connection),
+        })
+    }
+
+    fn preflight(&self, input: &VerifyRequest) -> Result<ReviewOutcome, SyncError> {
+        let connection = self.connection.lock().map_err(|_| storage_error())?;
+        review_guard(&connection, input)
+    }
+
+    fn provider_scope_current(&self, scope: &ContentVerificationScope) -> Result<bool, SyncError> {
+        let connection = self.connection.lock().map_err(|_| storage_error())?;
+        content_scope_admits_evidence(&connection, scope).map_err(|_| storage_error())
+    }
+
+    fn record_evidence(
+        &self,
+        input: &VerifyRequest,
+        scope: &ContentVerificationScope,
+        expected_length: i64,
+        evidence_id: &str,
+    ) -> Result<Outcome, SyncError> {
+        let mut connection = self.connection.lock().map_err(|_| storage_error())?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| storage_error())?;
+        let byte_length = match review_guard(&transaction, input)? {
+            ReviewOutcome::Outcome(outcome) => return Ok(outcome),
+            ReviewOutcome::Ready { byte_length } if byte_length == expected_length => byte_length,
+            ReviewOutcome::Ready { .. } => return Ok(Outcome::refused(RefusedReason::StaleReview)),
+        };
+        if !content_scope_admits_evidence(&transaction, scope).map_err(|_| storage_error())? {
+            return Ok(Outcome::refused(RefusedReason::StaleReview));
+        }
+        let copy = VerifiedRemoteCopy {
+            evidence_id,
+            book_id: &input.book_id,
+            fingerprint: &input.book_id,
+            byte_length,
+        };
+        let recorded =
+            record_content_evidence(&transaction, scope, &copy).map_err(|_| storage_error())?;
+        if !recorded {
+            return Ok(Outcome::refused(RefusedReason::StaleReview));
+        }
+        transaction.commit().map_err(|_| storage_error())?;
+        Ok(Outcome::Applied {
+            revision: input.revision,
+        })
+    }
+
+    fn invalidate_evidence(
+        &self,
+        input: &VerifyRequest,
+        scope: &ContentVerificationScope,
+    ) -> Result<Outcome, SyncError> {
+        let mut connection = self.connection.lock().map_err(|_| storage_error())?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| storage_error())?;
+        match review_guard(&transaction, input)? {
+            ReviewOutcome::Outcome(outcome) => return Ok(outcome),
+            ReviewOutcome::Ready { .. } => {}
+        }
+        if !content_scope_admits_evidence(&transaction, scope).map_err(|_| storage_error())? {
+            return Ok(Outcome::refused(RefusedReason::StaleReview));
+        }
+        invalidate_content_evidence(&transaction, &input.book_id).map_err(|_| storage_error())?;
+        transaction.commit().map_err(|_| storage_error())?;
+        Ok(Outcome::refused(RefusedReason::Unavailable))
+    }
+}
+
+/// Durable review guards shared by preflight, final evidence admission and
+/// missing/corrupt invalidation. The caller supplies the same connection or
+/// transaction that owns the write (or the synchronous preflight read).
+fn review_guard(
+    connection: &Connection,
+    input: &VerifyRequest,
+) -> Result<ReviewOutcome, SyncError> {
+    let document_row: Option<(i64, Option<String>)> = connection
+        .query_row(
+            "SELECT revision, document FROM sync_document WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| storage_error())?;
+    let Some((revision, document)) = document_row else {
+        return Err(storage_error());
+    };
+    if revision != input.revision {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::StaleReview,
+        )));
+    }
+    let pending: bool = connection
+        .query_row("SELECT EXISTS(SELECT 1 FROM sync_outbox)", [], |row| {
+            row.get(0)
+        })
+        .map_err(|_| storage_error())?;
+    if pending {
+        return Ok(ReviewOutcome::Outcome(Outcome::Deferred {
+            reason: DeferredReason::PendingCapture,
+        }));
+    }
+    let Some(record) = read_book_record(connection, &input.book_id).map_err(|_| storage_error())?
+    else {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::Unavailable,
+        )));
+    };
+    if record.removed {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::Removed,
+        )));
+    }
+    let Some(document) = document else {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::StaleReview,
+        )));
+    };
+    let value: Value = serde_json::from_str(&document).map_err(|_| storage_error())?;
+    if value.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err(storage_error());
+    }
+    let journal = value.get("journal").ok_or_else(storage_error)?;
+    if journal.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err(storage_error());
+    }
+    let operations = journal
+        .get("operations")
+        .and_then(Value::as_array)
+        .ok_or_else(storage_error)?;
+    let mut superseded = HashSet::new();
+    for operation in operations {
+        let parents = operation
+            .get("parents")
+            .and_then(Value::as_array)
+            .ok_or_else(storage_error)?;
+        for parent in parents {
+            superseded.insert(parent.as_str().ok_or_else(storage_error)?);
+        }
+    }
+    let mut heads = Vec::new();
+    for operation in operations {
+        let id = operation
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(storage_error)?;
+        if superseded.contains(id) {
+            continue;
+        }
+        if operation.get("kind").and_then(Value::as_str) != Some("book")
+            || operation.get("bookId").and_then(Value::as_str) != Some(input.book_id.as_str())
+        {
+            continue;
+        }
+        let value = operation.get("value").ok_or_else(storage_error)?;
+        if !value.is_null() && !value.is_object() {
+            return Err(storage_error());
+        }
+        heads.push((id, value.is_null()));
+    }
+    if heads.len() > 1 {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::BookConflict,
+        )));
+    }
+    let Some((head_id, tombstone)) = heads.first() else {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::StaleReview,
+        )));
+    };
+    if *tombstone {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::Removed,
+        )));
+    }
+    if *head_id != input.book_head_id.as_str() {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::StaleReview,
+        )));
+    }
+    let Some(content) =
+        read_content_state(connection, &input.book_id).map_err(|_| storage_error())?
+    else {
+        return Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::Unavailable,
+        )));
+    };
+    match content.availability {
+        ContentAvailability::Absent { .. } => Ok(ReviewOutcome::Outcome(Outcome::refused(
+            RefusedReason::ContentAbsent,
+        ))),
+        ContentAvailability::Present { byte_length, .. } => {
+            if byte_length <= 0 || byte_length > MAX_PUBLICATION_BYTES as i64 {
+                return Err(storage_error());
+            }
+            Ok(ReviewOutcome::Ready { byte_length })
+        }
+    }
+}
+
+fn valid_run_id(raw: &str) -> bool {
+    !raw.is_empty() && raw.len() <= 128 && raw.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+fn validate_verify_request(input: &VerifyRequest) -> Result<(), SyncError> {
+    if validate_id(&input.book_id).is_err()
+        || input.revision < 0
+        || input.revision > MAX_SAFE_REVISION
+        || !is_lower_uuid(&input.book_head_id)
+        || !valid_run_id(&input.run_id)
+    {
+        return Err(invalid_request());
+    }
+    Ok(())
+}
+
+fn publication_read_request(
+    kind: ProviderKind,
+    destination: &str,
+    book_id: &str,
+) -> Result<Request, SyncError> {
+    let destination = validate_destination(kind, destination)?;
+    let object = format!("minima-book-v1-{book_id}.epub");
+    match kind {
+        ProviderKind::Webdav => {
+            let url = webdav_url(&destination, &object)?;
+            Ok(Request {
+                method: "GET".to_owned(),
+                url: url.to_string(),
+                headers: BTreeMap::new(),
+                body: None,
+            })
+        }
+        ProviderKind::Dropbox => {
+            let path = dropbox_path(&destination, &object)?;
+            let mut headers = BTreeMap::new();
+            headers.insert(
+                "dropbox-api-arg".to_owned(),
+                serde_json::json!({"path": path}).to_string(),
+            );
+            Ok(Request {
+                method: "POST".to_owned(),
+                url: format!("{DROPBOX_HOST}download"),
+                headers,
+                body: None,
+            })
+        }
+    }
+}
+
+fn body_matches_book(body: &[u8], book_id: &str) -> bool {
+    format!("{:x}", Sha256::digest(body)) == book_id
+}
+
+fn generate_uuid() -> Result<String, SyncError> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| storage_error())?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(36);
+    for (index, byte) in bytes.iter().enumerate() {
+        if matches!(index, 4 | 6 | 8 | 10) {
+            text.push('-');
+        }
+        text.push(HEX[usize::from(byte >> 4)] as char);
+        text.push(HEX[usize::from(byte & 0x0f)] as char);
+    }
+    Ok(text)
+}
+
+fn verification_expired<C>(clock: &C, started: Instant) -> bool
+where
+    C: Fn() -> Instant,
+{
+    clock().saturating_duration_since(started) > VERIFICATION_BUDGET
+}
+
+enum Checkpoint {
+    Ready,
+    Cancelled,
+    StaleReview,
+}
+
+fn verification_checkpoint<C>(
+    verification: &RecoverabilityState,
+    caller: &CallerIdentity,
+    ticket: &VerificationTicket,
+    clock: &C,
+    started: Instant,
+) -> Result<Checkpoint, SyncError>
+where
+    C: Fn() -> Instant,
+{
+    if verification.foreground.check_verification(caller, ticket)? {
+        return Ok(Checkpoint::Cancelled);
+    }
+    if !verification.provider_scope_current(ticket.scope())? {
+        return Ok(Checkpoint::StaleReview);
+    }
+    if verification_expired(clock, started) {
+        return Err(SyncError::new(SyncErrorCode::TimedOut));
+    }
+    Ok(Checkpoint::Ready)
+}
+
+fn finish_unproven(
+    verification: &RecoverabilityState,
+    caller: &CallerIdentity,
+    ticket: &VerificationTicket,
+    input: &VerifyRequest,
+) -> Result<Outcome, SyncError> {
+    let admitted = verification
+        .foreground
+        .admit_verification(caller, ticket, || {
+            verification.invalidate_evidence(input, ticket.scope())
+        })?;
+    match admitted {
+        VerificationAdmission::Cancelled => Ok(Outcome::refused(RefusedReason::Cancelled)),
+        VerificationAdmission::Admitted(outcome) => Ok(outcome),
+    }
+}
+
+fn apply_checkpoint(checkpoint: Checkpoint) -> Option<Outcome> {
+    match checkpoint {
+        Checkpoint::Ready => None,
+        Checkpoint::Cancelled => Some(Outcome::refused(RefusedReason::Cancelled)),
+        Checkpoint::StaleReview => Some(Outcome::refused(RefusedReason::StaleReview)),
+    }
+}
+
+/// Verify one immutable remote publication copy for an admitted foreground
+/// ticket and record provider-scoped recoverability evidence.
+///
+/// The sender and clock are injected for deterministic tests; the trusted
+/// caller, request schema, ticket admission, durable journal guards, provider
+/// scope and final evidence transaction are native authority. No local body is
+/// installed and no journal completion is recorded.
+///
+/// # Errors
+///
+/// Returns `invalid-request`, `runtime-unavailable`, ticket rejection codes
+/// (`stale-session`, `invalid-request`), `timed-out`, provider transport
+/// categories (`offline` is returned as the refused `offline` outcome,
+/// `timed-out` as the typed timeout) and `storage-error`. Expected durable
+/// guard states use the closed `Outcome` vocabulary.
+pub(crate) async fn verify_recoverability_with<S, R, C>(
+    requests: &SyncRequestState<S>,
+    verification: &RecoverabilityState,
+    caller: &CallerIdentity,
+    input: &VerifyRequest,
+    sender: &R,
+    clock: C,
+) -> Result<Outcome, SyncError>
+where
+    S: TokenSender + Send + Sync + 'static,
+    R: ImmutableReadSender + Sync,
+    C: Fn() -> Instant,
+{
+    let started = clock();
+    if !caller.is_trusted() {
+        return Err(SyncError::new(SyncErrorCode::CallerAuthorizationRejected));
+    }
+    if !verification.foreground.verification_runtime_supported() {
+        return Err(SyncError::new(SyncErrorCode::RuntimeUnavailable));
+    }
+    validate_verify_request(input)?;
+    let ticket = verification
+        .foreground
+        .inspect_verification(caller, &input.run_id)?;
+    if ticket.cancelled() {
+        return Ok(Outcome::refused(RefusedReason::Cancelled));
+    }
+    if verification_expired(&clock, started) {
+        return Err(SyncError::new(SyncErrorCode::TimedOut));
+    }
+    let expected_length = match verification.preflight(input)? {
+        ReviewOutcome::Outcome(outcome) => return Ok(outcome),
+        ReviewOutcome::Ready { byte_length } => byte_length,
+    };
+    let read_request = publication_read_request(
+        ticket.scope().kind,
+        &ticket.scope().destination,
+        &input.book_id,
+    )?;
+    let prepared = requests
+        .prepare(
+            ticket.scope().kind,
+            ticket.session(),
+            &ticket.scope().destination,
+            &read_request,
+            true,
+        )
+        .await?;
+    if let Some(outcome) = apply_checkpoint(verification_checkpoint(
+        verification,
+        caller,
+        &ticket,
+        &clock,
+        started,
+    )?) {
+        return Ok(outcome);
+    }
+    let reply = sender.send(prepared).await;
+    if let Some(outcome) = apply_checkpoint(verification_checkpoint(
+        verification,
+        caller,
+        &ticket,
+        &clock,
+        started,
+    )?) {
+        return Ok(outcome);
+    }
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(error) if error.code == SyncErrorCode::Offline => {
+            return Ok(Outcome::refused(RefusedReason::Offline));
+        }
+        Err(error) => return Err(error),
+    };
+    if matches!(reply.status, 401 | 403) {
+        return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
+    }
+    if matches!(reply.status, 404 | 410) {
+        return finish_unproven(verification, caller, &ticket, input);
+    }
+    if reply.status != 200 {
+        return Err(SyncError::new(SyncErrorCode::ProviderRequestFailed));
+    }
+    let valid = reply.body.len() <= MAX_PUBLICATION_BYTES
+        && i64::try_from(reply.body.len()) == Ok(expected_length)
+        && body_matches_book(&reply.body, &input.book_id);
+    if let Some(outcome) = apply_checkpoint(verification_checkpoint(
+        verification,
+        caller,
+        &ticket,
+        &clock,
+        started,
+    )?) {
+        return Ok(outcome);
+    }
+    if !valid {
+        return finish_unproven(verification, caller, &ticket, input);
+    }
+    let evidence_id = generate_uuid()?;
+    let admitted = verification
+        .foreground
+        .admit_verification(caller, &ticket, || {
+            verification.record_evidence(input, ticket.scope(), expected_length, &evidence_id)
+        })?;
+    match admitted {
+        VerificationAdmission::Cancelled => Ok(Outcome::refused(RefusedReason::Cancelled)),
+        VerificationAdmission::Admitted(outcome) => Ok(outcome),
+    }
+}
+
+/// Verify one immutable remote publication copy for the trusted caller.
+///
+/// No caller URL, header, scope or credential exists in the request: native
+/// code derives the provider, approved destination and stored credential from
+/// the admitted foreground ticket and provider state.
+///
+/// # Errors
+///
+/// Same closed `{code, message}` and `Outcome` contract as
+/// [`verify_recoverability_with`].
+#[tauri::command]
+pub(crate) async fn verify_sync_recoverability<R: tauri::Runtime>(
+    webview: tauri::WebviewWindow<R>,
+    requests: tauri::State<'_, SyncRequestState>,
+    verification: tauri::State<'_, Arc<RecoverabilityState>>,
+    input: VerifyRequest,
+) -> Result<Outcome, SyncError> {
+    let caller = CallerIdentity::from_webview(&webview);
+    verify_recoverability_with(
+        requests.inner(),
+        verification.inner().as_ref(),
+        &caller,
+        &input,
+        requests.inner(),
+        Instant::now,
+    )
+    .await
 }
 
 /// Provider-scoped text transport command.
@@ -1405,6 +2014,10 @@ mod tests {
     use super::*;
     use crate::sync_auth::{
         AccessTokenCache, ExchangeError, MonotonicClock, TokenReply, TokenSender,
+    };
+    use crate::sync_foreground::{
+        AdmissionWatermark, CallerIdentity, FinishInput, FinishResult, RunTargetInput,
+        SyncForegroundState,
     };
     use crate::sync_provider::{DisclosureConsent, DISCLOSURE_CATEGORIES, DISCLOSURE_VERSION};
     use crate::sync_secret::{BackendError, SecretBackend};
@@ -1531,6 +2144,14 @@ mod tests {
         fn read(&self, account: &str) -> Result<Option<Vec<u8>>, BackendError> {
             self.reads.fetch_add(1, Ordering::Relaxed);
             self.stalled();
+            Ok(self.entries.lock().unwrap().get(account).cloned())
+        }
+
+        fn supports_noninteractive_read(&self) -> bool {
+            true
+        }
+
+        fn peek(&self, account: &str) -> Result<Option<Vec<u8>>, BackendError> {
             Ok(self.entries.lock().unwrap().get(account).cloned())
         }
 
@@ -3983,5 +4604,1040 @@ mod tests {
         let counter = SyncSessionCounter::new(1);
         assert_eq!(counter.advance(), 2);
         assert_eq!(counter.current(), 2);
+    }
+
+    // ------------------------------------------------------------------
+    // M4 recoverability verification and cancellation seam
+    // ------------------------------------------------------------------
+
+    const VERIFY_HEAD: &str = "11111111-1111-1111-1111-111111111111";
+    const VERIFY_REVISION: i64 = 7;
+
+    fn verify_hex(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    fn verify_caller() -> CallerIdentity {
+        CallerIdentity::from_parts("main", Some("tauri://localhost/index.html"))
+    }
+
+    fn verify_remote_caller() -> CallerIdentity {
+        CallerIdentity::from_parts("main", Some("https://example.invalid/app"))
+    }
+
+    fn journal_document(book_id: &str, heads: &[(&str, bool)]) -> String {
+        let operations: Vec<serde_json::Value> = heads
+            .iter()
+            .map(|(id, tombstone)| {
+                let value = if *tombstone {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::json!({
+                        "title": "Book",
+                        "author": "Author",
+                        "filename": "book.epub",
+                    })
+                };
+                serde_json::json!({
+                    "id": id,
+                    "parents": [],
+                    "kind": "book",
+                    "bookId": book_id,
+                    "value": value,
+                })
+            })
+            .collect();
+        let mut observed = serde_json::Map::new();
+        observed.insert(format!("{book_id}/book"), serde_json::json!(heads[0].0));
+        serde_json::json!({
+            "version": 1,
+            "deviceId": "22222222-2222-2222-2222-222222222222",
+            "journal": {"version": 1, "operations": operations},
+            "observed": observed,
+        })
+        .to_string()
+    }
+
+    struct VerifyClock {
+        now: Arc<Mutex<Instant>>,
+    }
+
+    impl VerifyClock {
+        fn new() -> Self {
+            Self {
+                now: Arc::new(Mutex::new(Instant::now())),
+            }
+        }
+
+        fn advance(&self, amount: Duration) {
+            *self.now.lock().unwrap() += amount;
+        }
+
+        fn reader(&self) -> impl Fn() -> Instant {
+            let now = Arc::clone(&self.now);
+            move || *now.lock().unwrap()
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct CapturedRead {
+        method: String,
+        url: String,
+        authorization: Option<String>,
+    }
+
+    struct ScriptedReadSender {
+        reply: Arc<Mutex<Result<ImmutableReadReply, SyncError>>>,
+        calls: Arc<Mutex<Vec<CapturedRead>>>,
+        count: Arc<AtomicUsize>,
+        gate: Arc<Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>>,
+    }
+
+    impl ScriptedReadSender {
+        fn new(reply: Result<ImmutableReadReply, SyncError>) -> Self {
+            Self {
+                reply: Arc::new(Mutex::new(reply)),
+                calls: Arc::new(Mutex::new(Vec::new())),
+                count: Arc::new(AtomicUsize::new(0)),
+                gate: Arc::new(Mutex::new(None)),
+            }
+        }
+
+        fn ok(bytes: &[u8]) -> Self {
+            Self::new(Ok(ImmutableReadReply {
+                status: 200,
+                body: bytes.to_vec(),
+            }))
+        }
+
+        fn status(status: u16, body: &[u8]) -> Self {
+            Self::new(Ok(ImmutableReadReply {
+                status,
+                body: body.to_vec(),
+            }))
+        }
+
+        fn failure(code: SyncErrorCode) -> Self {
+            Self::new(Err(SyncError::new(code)))
+        }
+
+        fn gate(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            *self.gate.lock().unwrap() = Some((entered_tx, release_rx));
+            (entered_rx, release_tx)
+        }
+
+        fn calls(&self) -> Vec<CapturedRead> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        fn count(&self) -> usize {
+            self.count.load(Ordering::Relaxed)
+        }
+    }
+
+    impl ImmutableReadSender for ScriptedReadSender {
+        async fn send(&self, request: PreparedRequest) -> Result<ImmutableReadReply, SyncError> {
+            self.count.fetch_add(1, Ordering::Relaxed);
+            let authorization = request
+                .headers
+                .get(AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            self.calls.lock().unwrap().push(CapturedRead {
+                method: request.method.to_string(),
+                url: request.url.to_string(),
+                authorization,
+            });
+            let gate = { self.gate.lock().unwrap().take() };
+            if let Some((entered, release)) = gate {
+                let _ = entered.send(());
+                let _ = release.recv();
+            }
+            let reply = self.reply.lock().unwrap().clone();
+            reply
+        }
+    }
+
+    struct VerifyFixture {
+        _dir: tempfile::TempDir,
+        path: std::path::PathBuf,
+        session: SyncSessionCounter,
+        foreground: Arc<SyncForegroundState>,
+        verification: Arc<RecoverabilityState>,
+        requests: SyncRequestState<TestTokenSender>,
+        book_id: String,
+        bytes: Vec<u8>,
+        head_id: String,
+    }
+
+    impl VerifyFixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("verify.sqlite3");
+            let (_backend, secrets) = backend_and_secrets();
+            let secrets = Arc::new(secrets);
+            {
+                let mut store = SyncProviderStore::open(&path).unwrap();
+                let grant = store.allocate_grant_id().unwrap();
+                let consent = DisclosureConsent {
+                    destination: DAV.to_owned(),
+                    disclosure_version: DISCLOSURE_VERSION,
+                    categories: DISCLOSURE_CATEGORIES,
+                };
+                let approved = store
+                    .approve_grant_disclosed_owned(
+                        ProviderKind::Webdav,
+                        DAV,
+                        None,
+                        &grant,
+                        Some(&consent),
+                        None,
+                    )
+                    .unwrap()
+                    .expect("approved row");
+                assert!(store.record_verification_success(&approved).unwrap());
+                let row = store
+                    .snapshot()
+                    .unwrap()
+                    .into_iter()
+                    .find(|row| row.kind == ProviderKind::Webdav)
+                    .expect("provider row");
+                let address = CredentialAddress::new(
+                    ProviderKey::Webdav,
+                    row.grant_id.as_deref().expect("grant id"),
+                )
+                .expect("address");
+                assert_eq!(
+                    secrets.store(
+                        &address,
+                        &SecretCredential::WebdavBearer("SENTINEL-VERIFY-BEARER".to_owned())
+                    ),
+                    SecretOutcome::Stored
+                );
+            }
+            let session = SyncSessionCounter::new(1);
+            let foreground = Arc::new(SyncForegroundState::new(
+                SyncProviderStore::open(&path).unwrap(),
+                Arc::clone(&secrets),
+                session.clone(),
+                AdmissionWatermark::new(),
+            ));
+            let verification = Arc::new(
+                RecoverabilityState::open(&path, Arc::clone(&foreground))
+                    .expect("verification state"),
+            );
+            let clock = TestClock::new();
+            let tokens = Arc::new(AccessTokenCache::new({
+                let trait_clock: Arc<dyn MonotonicClock> = clock.clone();
+                trait_clock
+            }));
+            let token_sender = TestTokenSender::new();
+            let requests = SyncRequestState::new(
+                SyncProviderStore::open(&path).unwrap(),
+                Arc::clone(&secrets),
+                session.clone(),
+                tokens,
+                token_sender,
+            )
+            .unwrap();
+
+            let bytes = b"immutable publication bytes for verification".to_vec();
+            let book_id = verify_hex(&bytes);
+            let head_id = VERIFY_HEAD.to_owned();
+            {
+                let conn = rusqlite::Connection::open(&path).unwrap();
+                conn.execute(
+                    "INSERT INTO books (id, title, author, filename, removed)
+                     VALUES (?1, 'Book', 'Author', 'book.epub', 0)",
+                    [&book_id],
+                )
+                .unwrap();
+                crate::content_store::install_content(
+                    &conn,
+                    &book_id,
+                    None,
+                    &bytes,
+                    crate::content_store::ContentOrigin::Import,
+                )
+                .unwrap();
+                conn.execute(
+                    "UPDATE sync_document SET revision = ?1, document = ?2",
+                    rusqlite::params![
+                        VERIFY_REVISION,
+                        journal_document(&book_id, &[(&head_id, false)])
+                    ],
+                )
+                .unwrap();
+                conn.execute("DELETE FROM sync_outbox", []).unwrap();
+            }
+            Self {
+                _dir: dir,
+                path,
+                session,
+                foreground,
+                verification,
+                requests,
+                book_id,
+                bytes,
+                head_id,
+            }
+        }
+
+        fn acquire(&self, request_id: &str) -> crate::sync_foreground::AcquiredRun {
+            self.foreground
+                .acquire(&verify_caller(), request_id)
+                .expect("acquire foreground ticket")
+        }
+
+        fn request(&self, run_id: &str) -> VerifyRequest {
+            VerifyRequest {
+                book_id: self.book_id.clone(),
+                revision: VERIFY_REVISION,
+                book_head_id: self.head_id.clone(),
+                run_id: run_id.to_owned(),
+            }
+        }
+
+        fn cancel_run(&self, run_id: &str) -> bool {
+            self.foreground
+                .cancel(
+                    &verify_caller(),
+                    &RunTargetInput {
+                        run_id: Some(run_id.to_owned()),
+                        request_id: None,
+                    },
+                )
+                .expect("cancel")
+                .cancel_requested
+        }
+
+        fn finish_run(&self, run_id: &str, terminal: &str) -> FinishResult {
+            self.foreground
+                .finish(
+                    &verify_caller(),
+                    &FinishInput {
+                        target: RunTargetInput {
+                            run_id: Some(run_id.to_owned()),
+                            request_id: None,
+                        },
+                        terminal: Some(terminal.to_owned()),
+                    },
+                )
+                .expect("finish")
+        }
+
+        fn provider_scope(&self) -> (String, i64) {
+            let store = SyncProviderStore::open(&self.path).unwrap();
+            let row = store
+                .snapshot()
+                .unwrap()
+                .into_iter()
+                .find(|row| row.kind == ProviderKind::Webdav)
+                .expect("provider row");
+            (
+                row.configuration_id.expect("configuration id"),
+                row.content_verification_epoch,
+            )
+        }
+
+        fn evidence_rows(&self) -> Vec<(String, String, String, i64, String, i64)> {
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            let mut statement = conn
+                .prepare(
+                    "SELECT evidence_id, book_id, configuration_id, verification_epoch,
+                            fingerprint, byte_length
+                     FROM content_recoverability ORDER BY book_id",
+                )
+                .unwrap();
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                })
+                .unwrap();
+            rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        }
+
+        fn seed_evidence(&self, evidence_id: &str) {
+            let (configuration_id, epoch) = self.provider_scope();
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            conn.execute(
+                "INSERT INTO content_recoverability
+                 (evidence_id, book_id, configuration_id, verification_epoch,
+                  fingerprint, byte_length, verified_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '2026-01-01T00:00:00.000Z')
+                 ON CONFLICT(book_id) DO UPDATE SET
+                    evidence_id = excluded.evidence_id,
+                    configuration_id = excluded.configuration_id,
+                    verification_epoch = excluded.verification_epoch,
+                    fingerprint = excluded.fingerprint,
+                    byte_length = excluded.byte_length",
+                rusqlite::params![
+                    evidence_id,
+                    &self.book_id,
+                    configuration_id,
+                    epoch,
+                    &self.book_id,
+                    self.bytes.len() as i64
+                ],
+            )
+            .unwrap();
+        }
+
+        fn content_snapshot(&self) -> (i64, String, String, i64, Vec<u8>) {
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            conn.query_row(
+                "SELECT generation, status, origin, byte_length, data
+                 FROM publication_content WHERE book_id = ?1",
+                [&self.book_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap()
+        }
+
+        fn bump_epoch(&self) {
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            conn.execute(
+                "UPDATE sync_provider
+                 SET content_verification_epoch = content_verification_epoch + 1",
+                [],
+            )
+            .unwrap();
+        }
+
+        fn bump_revision(&self) {
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            conn.execute("UPDATE sync_document SET revision = revision + 1", [])
+                .unwrap();
+        }
+
+        fn insert_outbox(&self) {
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            conn.execute(
+                "INSERT INTO sync_outbox(kind, book_id, payload, captured_at)
+                 VALUES ('book', ?1, '{}', '2026-01-01T00:00:00.000Z')",
+                [&self.book_id],
+            )
+            .unwrap();
+        }
+
+        fn set_removed(&self) {
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            conn.execute(
+                "UPDATE books SET removed = 1 WHERE id = ?1",
+                [&self.book_id],
+            )
+            .unwrap();
+        }
+
+        fn set_conflict(&self) {
+            let other = "33333333-3333-3333-3333-333333333333";
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            conn.execute(
+                "UPDATE sync_document SET document = ?1 WHERE singleton = 1",
+                [journal_document(
+                    &self.book_id,
+                    &[(&self.head_id, false), (other, false)],
+                )],
+            )
+            .unwrap();
+        }
+
+        fn set_absent(&self) {
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            crate::content_store::evict_content(&conn, &self.book_id, 0).unwrap();
+        }
+
+        fn set_head(&self, head: &str) {
+            let conn = rusqlite::Connection::open(&self.path).unwrap();
+            conn.execute(
+                "UPDATE sync_document SET document = ?1 WHERE singleton = 1",
+                [journal_document(&self.book_id, &[(head, false)])],
+            )
+            .unwrap();
+        }
+
+        fn completed_at(&self) -> Option<String> {
+            let store = SyncProviderStore::open(&self.path).unwrap();
+            store
+                .snapshot()
+                .unwrap()
+                .into_iter()
+                .find(|row| row.kind == ProviderKind::Webdav)
+                .expect("provider row")
+                .journal_completed_at
+        }
+    }
+
+    fn run_verify_as(
+        fixture: &VerifyFixture,
+        caller: &CallerIdentity,
+        request: &VerifyRequest,
+        sender: &ScriptedReadSender,
+        clock: &VerifyClock,
+    ) -> Result<Outcome, SyncError> {
+        block_on(verify_recoverability_with(
+            &fixture.requests,
+            fixture.verification.as_ref(),
+            caller,
+            request,
+            sender,
+            clock.reader(),
+        ))
+    }
+
+    fn run_verify(
+        fixture: &VerifyFixture,
+        request: &VerifyRequest,
+        sender: &ScriptedReadSender,
+        clock: &VerifyClock,
+    ) -> Result<Outcome, SyncError> {
+        run_verify_as(fixture, &verify_caller(), request, sender, clock)
+    }
+
+    #[test]
+    fn verification_mints_evidence_for_the_current_scope_without_installing_bytes() {
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let run_id = acquired.run_id.clone();
+        let request = fixture.request(&run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let clock = VerifyClock::new();
+        let before = fixture.content_snapshot();
+
+        let outcome = run_verify(&fixture, &request, &sender, &clock).expect("verify");
+        assert_eq!(
+            outcome,
+            Outcome::Applied {
+                revision: VERIFY_REVISION
+            }
+        );
+
+        let rows = fixture.evidence_rows();
+        assert_eq!(rows.len(), 1);
+        let (evidence_id, book_id, configuration_id, epoch, fingerprint, byte_length) = &rows[0];
+        assert_eq!(book_id, &fixture.book_id);
+        assert_eq!(fingerprint, &fixture.book_id);
+        assert_eq!(*byte_length, fixture.bytes.len() as i64);
+        let (current_configuration, current_epoch) = fixture.provider_scope();
+        assert_eq!(configuration_id, &current_configuration);
+        assert_eq!(*epoch, current_epoch);
+        assert_eq!(evidence_id.len(), 36);
+        assert!(evidence_id.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+            }
+        }));
+
+        // Evidence creation installs no local bytes and leaves the journal alone.
+        assert_eq!(fixture.content_snapshot(), before);
+        assert_eq!(fixture.evidence_rows().len(), 1);
+
+        let calls = sender.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].method, "GET");
+        assert_eq!(
+            calls[0].url,
+            format!("{DAV}/minima-book-v1-{}.epub", fixture.book_id)
+        );
+        assert_eq!(
+            calls[0].authorization.as_deref(),
+            Some("Bearer SENTINEL-VERIFY-BEARER")
+        );
+
+        // Completed verification finalizes through the existing deferred
+        // terminal and records no journal success.
+        assert_eq!(
+            fixture.finish_run(&run_id, "deferred"),
+            FinishResult::Deferred
+        );
+        assert_eq!(fixture.completed_at(), None);
+    }
+
+    #[test]
+    fn verification_cancels_before_dispatch_and_before_final_admission() {
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let run_id = acquired.run_id.clone();
+        let request = fixture.request(&run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let clock = VerifyClock::new();
+        assert!(fixture.cancel_run(&run_id));
+
+        let outcome = run_verify(&fixture, &request, &sender, &clock).expect("cancelled verify");
+        assert_eq!(
+            outcome,
+            Outcome::Refused {
+                reason: RefusedReason::Cancelled
+            }
+        );
+        assert_eq!(sender.count(), 0);
+        assert!(fixture.evidence_rows().is_empty());
+
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let run_id = acquired.run_id.clone();
+        let request = fixture.request(&run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let (entered, release) = sender.gate();
+        let clock = VerifyClock::new();
+        let before = fixture.content_snapshot();
+        let caller = verify_caller();
+        std::thread::scope(|scope| {
+            let handle =
+                scope.spawn(|| run_verify_as(&fixture, &caller, &request, &sender, &clock));
+            entered
+                .recv_timeout(Duration::from_secs(5))
+                .expect("sender is in flight");
+            // No ticket guard or SQLite connection guard is held across await.
+            assert!(fixture.cancel_run(&run_id));
+            assert!(fixture.verification.connection.try_lock().is_ok());
+            assert!(fixture
+                .foreground
+                .inspect_verification(&caller, &run_id)
+                .is_ok());
+            assert!(fixture.evidence_rows().is_empty());
+            release.send(()).expect("release sender");
+            let outcome = handle.join().unwrap().expect("cancelled verify");
+            assert_eq!(
+                outcome,
+                Outcome::Refused {
+                    reason: RefusedReason::Cancelled
+                }
+            );
+        });
+        assert_eq!(sender.count(), 1);
+        assert!(fixture.evidence_rows().is_empty());
+        assert_eq!(fixture.content_snapshot(), before);
+        assert_eq!(
+            fixture.finish_run(&run_id, "deferred"),
+            FinishResult::Cancelled
+        );
+    }
+
+    #[test]
+    fn verification_commit_stays_when_cancellation_arrives_after_commit() {
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let run_id = acquired.run_id.clone();
+        let request = fixture.request(&run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let clock = VerifyClock::new();
+
+        let outcome = run_verify(&fixture, &request, &sender, &clock).expect("verify");
+        assert_eq!(
+            outcome,
+            Outcome::Applied {
+                revision: VERIFY_REVISION
+            }
+        );
+        assert_eq!(fixture.evidence_rows().len(), 1);
+        assert!(fixture.cancel_run(&run_id));
+        assert_eq!(
+            fixture.finish_run(&run_id, "deferred"),
+            FinishResult::Cancelled
+        );
+        assert_eq!(fixture.evidence_rows().len(), 1);
+    }
+
+    #[test]
+    fn verification_deadline_is_the_typed_timed_out_error() {
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let (entered, release) = sender.gate();
+        let clock = VerifyClock::new();
+        let caller = verify_caller();
+        let error = std::thread::scope(|scope| {
+            let handle =
+                scope.spawn(|| run_verify_as(&fixture, &caller, &request, &sender, &clock));
+            entered
+                .recv_timeout(Duration::from_secs(5))
+                .expect("sender is in flight");
+            clock.advance(Duration::from_secs(61));
+            release.send(()).expect("release sender");
+            handle.join().unwrap().expect_err("deadline expired")
+        });
+        assert_eq!(error.code, SyncErrorCode::TimedOut);
+        assert!(fixture.evidence_rows().is_empty());
+    }
+
+    #[test]
+    fn verification_offline_provider_errors_and_corrupt_bodies_grant_no_proof() {
+        let clock = VerifyClock::new();
+
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::failure(SyncErrorCode::Offline);
+        let outcome = run_verify(&fixture, &request, &sender, &clock).expect("offline outcome");
+        assert_eq!(
+            outcome,
+            Outcome::Refused {
+                reason: RefusedReason::Offline
+            }
+        );
+        assert!(fixture.evidence_rows().is_empty());
+
+        for code in [
+            SyncErrorCode::ProviderRequestFailed,
+            SyncErrorCode::ReauthorizationRequired,
+            SyncErrorCode::TimedOut,
+        ] {
+            let fixture = VerifyFixture::new();
+            let acquired = fixture.acquire("1");
+            let request = fixture.request(&acquired.run_id);
+            let sender = ScriptedReadSender::failure(code);
+            let error = run_verify(&fixture, &request, &sender, &clock).expect_err("typed error");
+            assert_eq!(error.code, code);
+            assert!(fixture.evidence_rows().is_empty());
+        }
+
+        for (label, sender) in [
+            ("wrong bytes", ScriptedReadSender::status(200, b"corrupt")),
+            ("empty body", ScriptedReadSender::status(200, b"")),
+            ("missing object", ScriptedReadSender::status(404, b"")),
+        ] {
+            let fixture = VerifyFixture::new();
+            let acquired = fixture.acquire("1");
+            let request = fixture.request(&acquired.run_id);
+            let outcome = run_verify(&fixture, &request, &sender, &clock).expect(label);
+            assert_eq!(
+                outcome,
+                Outcome::Refused {
+                    reason: RefusedReason::Unavailable
+                },
+                "{label}"
+            );
+            assert!(fixture.evidence_rows().is_empty(), "{label}");
+        }
+
+        // A known missing remote object invalidates existing evidence.
+        let fixture = VerifyFixture::new();
+        fixture.seed_evidence("44444444-4444-4444-4444-444444444444");
+        assert_eq!(fixture.evidence_rows().len(), 1);
+        let acquired = fixture.acquire("1");
+        let request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::status(404, b"");
+        let outcome = run_verify(&fixture, &request, &sender, &clock).expect("missing");
+        assert_eq!(
+            outcome,
+            Outcome::Refused {
+                reason: RefusedReason::Unavailable
+            }
+        );
+        assert!(fixture.evidence_rows().is_empty());
+    }
+
+    #[test]
+    fn verification_rejects_unknown_foreign_stale_and_malformed_requests() {
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let clock = VerifyClock::new();
+
+        let unknown = fixture.request("foreground-999");
+        let error = run_verify(&fixture, &unknown, &sender, &clock).expect_err("unknown run");
+        assert_eq!(error.code, SyncErrorCode::StaleSession);
+        assert_eq!(sender.count(), 0);
+
+        let error = run_verify_as(&fixture, &verify_remote_caller(), &request, &sender, &clock)
+            .expect_err("foreign caller");
+        assert_eq!(error.code, SyncErrorCode::CallerAuthorizationRejected);
+        assert_eq!(sender.count(), 0);
+
+        let mut malformed = request.clone();
+        malformed.book_id = "ABC".into();
+        assert_eq!(
+            run_verify(&fixture, &malformed, &sender, &clock)
+                .expect_err("bad fingerprint")
+                .code,
+            SyncErrorCode::InvalidRequest
+        );
+        malformed = request.clone();
+        malformed.revision = -1;
+        assert_eq!(
+            run_verify(&fixture, &malformed, &sender, &clock)
+                .expect_err("negative revision")
+                .code,
+            SyncErrorCode::InvalidRequest
+        );
+        malformed = request.clone();
+        malformed.revision = 1_i64 << 53;
+        assert_eq!(
+            run_verify(&fixture, &malformed, &sender, &clock)
+                .expect_err("unsafe revision")
+                .code,
+            SyncErrorCode::InvalidRequest
+        );
+        malformed = request.clone();
+        malformed.book_head_id = "not-a-uuid".into();
+        assert_eq!(
+            run_verify(&fixture, &malformed, &sender, &clock)
+                .expect_err("bad head")
+                .code,
+            SyncErrorCode::InvalidRequest
+        );
+        malformed = request.clone();
+        malformed.run_id = "bad run id".into();
+        assert_eq!(
+            run_verify(&fixture, &malformed, &sender, &clock)
+                .expect_err("bad run")
+                .code,
+            SyncErrorCode::InvalidRequest
+        );
+        assert_eq!(sender.count(), 0);
+
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let (entered, release) = sender.gate();
+        let clock = VerifyClock::new();
+        let caller = verify_caller();
+        let error = std::thread::scope(|scope| {
+            let handle =
+                scope.spawn(|| run_verify_as(&fixture, &caller, &request, &sender, &clock));
+            entered
+                .recv_timeout(Duration::from_secs(5))
+                .expect("sender is in flight");
+            fixture.session.advance();
+            release.send(()).expect("release sender");
+            handle.join().unwrap().expect_err("stale session")
+        });
+        assert_eq!(error.code, SyncErrorCode::StaleSession);
+        assert!(fixture.evidence_rows().is_empty());
+    }
+
+    #[test]
+    fn verification_rechecks_provider_scope_and_durable_review_guards() {
+        let clock = VerifyClock::new();
+
+        // Provider configuration/epoch changed while the read was in flight.
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let (entered, release) = sender.gate();
+        let caller = verify_caller();
+        let outcome = std::thread::scope(|scope| {
+            let handle =
+                scope.spawn(|| run_verify_as(&fixture, &caller, &request, &sender, &clock));
+            entered
+                .recv_timeout(Duration::from_secs(5))
+                .expect("sender is in flight");
+            fixture.bump_epoch();
+            release.send(()).expect("release sender");
+            handle.join().unwrap().expect("scope outcome")
+        });
+        assert_eq!(
+            outcome,
+            Outcome::Refused {
+                reason: RefusedReason::StaleReview
+            }
+        );
+        assert!(fixture.evidence_rows().is_empty());
+
+        // Journal revision changed while the read was in flight.
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let (entered, release) = sender.gate();
+        let caller = verify_caller();
+        let outcome = std::thread::scope(|scope| {
+            let handle =
+                scope.spawn(|| run_verify_as(&fixture, &caller, &request, &sender, &clock));
+            entered
+                .recv_timeout(Duration::from_secs(5))
+                .expect("sender is in flight");
+            fixture.bump_revision();
+            release.send(()).expect("release sender");
+            handle.join().unwrap().expect("review outcome")
+        });
+        assert_eq!(
+            outcome,
+            Outcome::Refused {
+                reason: RefusedReason::StaleReview
+            }
+        );
+        assert!(fixture.evidence_rows().is_empty());
+
+        // Initial durable guards reject without dispatching a read.
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let mut request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        request.revision = VERIFY_REVISION - 1;
+        assert_eq!(
+            run_verify(&fixture, &request, &sender, &clock).expect("stale revision"),
+            Outcome::Refused {
+                reason: RefusedReason::StaleReview
+            }
+        );
+        assert_eq!(sender.count(), 0);
+
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        fixture.insert_outbox();
+        assert_eq!(
+            run_verify(&fixture, &request, &sender, &clock).expect("pending capture"),
+            Outcome::Deferred {
+                reason: DeferredReason::PendingCapture
+            }
+        );
+        assert_eq!(sender.count(), 0);
+
+        for apply in [
+            VerifyFixture::set_removed as fn(&VerifyFixture),
+            VerifyFixture::set_absent as fn(&VerifyFixture),
+            VerifyFixture::set_conflict as fn(&VerifyFixture),
+        ] {
+            let fixture = VerifyFixture::new();
+            let acquired = fixture.acquire("1");
+            let request = fixture.request(&acquired.run_id);
+            let sender = ScriptedReadSender::ok(&fixture.bytes);
+            apply(&fixture);
+            let outcome = run_verify(&fixture, &request, &sender, &clock).expect("guard outcome");
+            assert!(matches!(outcome, Outcome::Refused { .. }));
+            assert_eq!(sender.count(), 0);
+            assert!(fixture.evidence_rows().is_empty());
+        }
+
+        let fixture = VerifyFixture::new();
+        let acquired = fixture.acquire("1");
+        let mut request = fixture.request(&acquired.run_id);
+        let sender = ScriptedReadSender::ok(&fixture.bytes);
+        let other = "55555555-5555-5555-5555-555555555555";
+        fixture.set_head(other);
+        request.book_head_id = VERIFY_HEAD.to_owned();
+        assert_eq!(
+            run_verify(&fixture, &request, &sender, &clock).expect("changed head"),
+            Outcome::Refused {
+                reason: RefusedReason::StaleReview
+            }
+        );
+        assert_eq!(sender.count(), 0);
+    }
+
+    #[test]
+    fn verification_outcomes_and_requests_serialize_the_contract_shape() {
+        assert_eq!(
+            serde_json::to_value(Outcome::Applied { revision: 7 }).unwrap(),
+            serde_json::json!({"kind": "applied", "revision": 7})
+        );
+        assert_eq!(
+            serde_json::to_value(Outcome::Deferred {
+                reason: DeferredReason::PendingCapture
+            })
+            .unwrap(),
+            serde_json::json!({"kind": "deferred", "reason": "pending-capture"})
+        );
+        assert_eq!(
+            serde_json::to_value(Outcome::Refused {
+                reason: RefusedReason::StaleReview
+            })
+            .unwrap(),
+            serde_json::json!({"kind": "refused", "reason": "stale-review"})
+        );
+        assert_eq!(
+            serde_json::to_value(Outcome::Refused {
+                reason: RefusedReason::Offline
+            })
+            .unwrap(),
+            serde_json::json!({"kind": "refused", "reason": "offline"})
+        );
+
+        let book_id = verify_hex(b"book");
+        let decoded: VerifyRequest = serde_json::from_value(serde_json::json!({
+            "bookId": book_id,
+            "revision": 7,
+            "bookHeadId": VERIFY_HEAD,
+            "runId": "foreground-7"
+        }))
+        .unwrap();
+        assert_eq!(decoded.book_id, book_id);
+        assert_eq!(decoded.revision, 7);
+        assert_eq!(decoded.book_head_id, VERIFY_HEAD);
+        assert_eq!(decoded.run_id, "foreground-7");
+    }
+
+    #[test]
+    fn verification_read_builder_and_production_client_keep_the_transport_policy() {
+        let book_id = verify_hex(b"book");
+        let object = format!("minima-book-v1-{book_id}.epub");
+        let webdav = publication_read_request(ProviderKind::Webdav, DAV, &book_id).unwrap();
+        assert_eq!(webdav.method, "GET");
+        assert_eq!(webdav.url, format!("{DAV}/{object}"));
+        assert!(webdav.headers.is_empty());
+        assert!(webdav.body.is_none());
+
+        let dropbox = publication_read_request(ProviderKind::Dropbox, DROPBOX, &book_id).unwrap();
+        assert_eq!(dropbox.method, "POST");
+        assert_eq!(
+            dropbox.url,
+            "https://content.dropboxapi.com/2/files/download"
+        );
+        let arg: serde_json::Value =
+            serde_json::from_str(&dropbox.headers["dropbox-api-arg"]).unwrap();
+        assert_eq!(
+            arg,
+            serde_json::json!({"path": format!("{DROPBOX}/{object}")})
+        );
+        assert!(dropbox.body.is_none());
+
+        let Err(insecure) = publication_read_request(
+            ProviderKind::Webdav,
+            "http://dav.example.test/books",
+            &book_id,
+        ) else {
+            panic!("plain HTTP stays rejected");
+        };
+        assert_eq!(insecure.code, SyncErrorCode::InvalidDestination);
+
+        const SOURCE: &str = include_str!("sync_http.rs");
+        let production = SOURCE
+            .split("\n#[cfg(test)]\nmod tests")
+            .next()
+            .expect("production half");
+        for required in [
+            "send_publication_read",
+            ".https_only(true)",
+            "reqwest::redirect::Policy::none()",
+            ".connect_timeout(Duration::from_secs(10))",
+            ".timeout(Duration::from_secs(60))",
+            "VERIFICATION_BUDGET: Duration = Duration::from_secs(60)",
+            "record_content_evidence",
+            "content_scope_admits_evidence",
+        ] {
+            assert!(
+                production.contains(required),
+                "sync_http.rs production half is missing {required}"
+            );
+        }
+        assert!(!production.contains("http://"));
     }
 }

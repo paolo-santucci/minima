@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/**
+ * The projection stage of one explicit foreground synchronization (spec §4.3).
+ *
+ * It selects the publications of this device whose merged journal heads are not
+ * yet observed and projects them one at a time through the materialization
+ * session, which owns the lease, the guards and the single native commit. The
+ * stage itself reads no publication bytes and never downloads, resolves,
+ * adopts, evicts or removes.
+ */
+import { heads, type Journal } from './journal';
+import type { CatalogReply, MaterializationReport, PublicationResult } from './materialization-contract';
+import type { MaterializationSession, ProjectionSessionResult } from './materialization-session';
+
+/** One local read of the merged journal and the native catalog. */
+export interface ProjectionView {
+  readonly revision: number;
+  readonly journal: Journal;
+  readonly observed: Readonly<Record<string, string>>;
+  readonly items: CatalogReply['items'];
+}
+
+export interface ForegroundProjectionPorts {
+  readonly read: () => Promise<ProjectionView>;
+  readonly session: Pick<MaterializationSession, 'generation' | 'isCurrent' | 'projectPublication'>;
+}
+
+/** Cooperative cancellation of the foreground run that owns the stage. */
+export interface ProjectionControl {
+  cancelled(): boolean;
+}
+
+export interface ForegroundProjectionResult {
+  readonly report: MaterializationReport;
+  /** A commit succeeded but the session could not reread the catalog. */
+  readonly refreshFailed: boolean;
+  /** A commit succeeded but its book lease could not be released. */
+  readonly leaseReleaseFailed: boolean;
+}
+
+/**
+ * Publications already in this device's catalog that have a book or highlight
+ * head differing from the observed version, or concurrent heads to report.
+ * Remote-only publications stay a download choice. A removed publication is
+ * reconsidered only when its book head changes, because nothing else of it may
+ * be applied. Progress is never projected.
+ */
+export function projectionCandidates(view: ProjectionView): string[] {
+  const removed = new Map(view.items.map(item => [item.metadata.id, item.removed]));
+  const pending = new Set<string>();
+  for (const [key, versions] of heads(view.journal)) {
+    const head = versions[0];
+    if (!head || head.kind === 'progress') continue;
+    const isRemoved = removed.get(head.bookId);
+    if (isRemoved === undefined || (isRemoved && head.kind !== 'book')) continue;
+    if (versions.length > 1 || view.observed[key] !== head.id) pending.add(head.bookId);
+  }
+  return [...pending].sort();
+}
+
+/**
+ * Projects every candidate in order and aggregates one report. Cancellation or
+ * session dismissal stops before the next publication (and before the current
+ * one commits); each publication not projected is reported as cancelled.
+ * Committed publications stand.
+ */
+export async function projectForeground(
+  ports: ForegroundProjectionPorts,
+  control: ProjectionControl,
+): Promise<ForegroundProjectionResult> {
+  const generation = ports.session.generation();
+  const flow = {
+    generation: () => generation,
+    isCurrent: (value: number) => !control.cancelled() && ports.session.isCurrent(value),
+  };
+  const view = await ports.read();
+  const publications: PublicationResult[] = [];
+  let refreshFailed = false;
+  let leaseReleaseFailed = false;
+  for (const bookId of projectionCandidates(view)) {
+    let result: ProjectionSessionResult = { kind: 'ignored' };
+    if (flow.isCurrent(generation)) {
+      try {
+        result = await ports.session.projectPublication(bookId, flow);
+      } catch {
+        // Only an uncommitted flow can reject (its lease release failed).
+        publications.push({ bookId, outcome: { kind: 'refused', reason: 'unavailable' }, entities: [] });
+        continue;
+      }
+    }
+    if (result.kind === 'ignored') {
+      publications.push({ bookId, outcome: { kind: 'refused', reason: 'cancelled' }, entities: [] });
+      continue;
+    }
+    publications.push(...result.report.publications);
+    refreshFailed ||= result.refresh.kind === 'failed';
+    leaseReleaseFailed ||= result.leaseReleaseFailed === true;
+  }
+  return {
+    report: { reviewedRevision: view.revision, publications },
+    refreshFailed,
+    leaseReleaseFailed,
+  };
+}

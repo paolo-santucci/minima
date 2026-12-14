@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { ProviderKind, Verification } from './provider-session';
+import { APPLIED_MESSAGE, DEFERRED_REASONS, REASON_MESSAGES, REFUSED_REASONS, UNCHANGED_MESSAGE, type MaterializationReport, type OutcomeReason } from './materialization-contract';
 import { messageFor } from './settings';
 
 /**
@@ -119,6 +120,8 @@ export interface ForegroundOutcomeView {
   readonly content: ContentOutcome;
   readonly application: 'not-applied';
   readonly reason: StatusReason | null;
+  /** Additive M4 report; absence means materialization was not evaluated. */
+  readonly materialization?: MaterializationReport;
 }
 
 /** Scope of a completion, structurally mirroring the native scope contract. */
@@ -174,6 +177,40 @@ export interface OutcomeRow {
   readonly label: string;
   readonly value: string;
 }
+
+/** Row status in the additive M4 materialization region. */
+export type MaterializationStatus =
+  | 'not-evaluated'
+  | 'applied'
+  | 'unchanged'
+  | 'deferred'
+  | 'refused'
+  | 'error';
+
+/** One independent publication, entity or summary row in the M4 region. */
+export interface MaterializationRow {
+  readonly row: 'summary' | 'publication' | 'entity';
+  readonly status: MaterializationStatus;
+  readonly bookId: string | null;
+  readonly entityKey: string | null;
+  readonly revision: number | null;
+  readonly reason: OutcomeReason | null;
+  readonly label: string;
+  readonly value: string;
+}
+
+/** M3 outcome rows and additive M4 materialization rows, kept separate. */
+export interface ForegroundResultView {
+  readonly outcomes: readonly OutcomeRow[];
+  readonly materialization: readonly MaterializationRow[];
+}
+
+/** Fixed copy when the foreground outcome carries no materialization report. */
+export const MATERIALIZATION_NOT_EVALUATED = 'Not evaluated';
+
+/** Sanitized copy for an unknown or malformed materialization result. */
+export const MATERIALIZATION_ERROR_MESSAGE =
+  'The materialization result is unavailable; run the action again.';
 
 /**
  * Local retention copy (`FR-18`). It claims only that local data stays on the
@@ -399,6 +436,206 @@ function contentValue(content: unknown): string {
     ? `New references verified only (${verified} ${verified === 1 ? 'object' : 'objects'})`
     : `New references not all verified (${verified} verified)`;
 }
+
+/**
+ * Formats the optional additive M4 materialization report as independent
+ * publication and entity rows. Each row is derived only from its own reported
+ * outcome, never from journal convergence, content availability or a transfer;
+ * an absent report is displayed as not evaluated. Unknown outcomes or reasons
+ * and malformed structures become fixed sanitized error rows.
+ */
+export function formatMaterialization(
+  materialization: MaterializationReport | null | undefined,
+): readonly MaterializationRow[] {
+  if (materialization === undefined || materialization === null) {
+    return [summaryRow('not-evaluated', MATERIALIZATION_NOT_EVALUATED)];
+  }
+  if (
+    !isRecord(materialization) ||
+    !isRevision(materialization.reviewedRevision) ||
+    !Array.isArray(materialization.publications)
+  ) {
+    return [summaryRow('error', MATERIALIZATION_ERROR_MESSAGE)];
+  }
+  const rows: MaterializationRow[] = [];
+  for (const publication of materialization.publications) {
+    rows.push(...publicationRows(publication));
+  }
+  return rows;
+}
+
+/**
+ * Composes the unchanged M3 three-row outcome with the additive M4 region. The
+ * M3 `application` row remains `Not applied` even when the journal converged or
+ * a materialization report applied changes.
+ */
+export function formatForegroundResult(outcome: ForegroundOutcomeView): ForegroundResultView {
+  return {
+    outcomes: formatOutcome(outcome),
+    materialization: formatMaterialization(outcome?.materialization),
+  };
+}
+
+function summaryRow(
+  status: 'not-evaluated' | 'error',
+  value: string,
+): MaterializationRow {
+  return {
+    row: 'summary',
+    status,
+    bookId: null,
+    entityKey: null,
+    revision: null,
+    reason: null,
+    label: 'Materialization',
+    value,
+  };
+}
+
+function errorRow(
+  row: 'publication' | 'entity',
+  bookId: string | null,
+): MaterializationRow {
+  return {
+    row,
+    status: 'error',
+    bookId,
+    entityKey: null,
+    revision: null,
+    reason: null,
+    label: row === 'publication' ? 'Publication' : 'Entity',
+    value: MATERIALIZATION_ERROR_MESSAGE,
+  };
+}
+
+function publicationRows(value: unknown): readonly MaterializationRow[] {
+  if (!isRecord(value)) return [errorRow('publication', null)];
+  const bookId = value.bookId;
+  if (typeof bookId !== 'string' || !BOOK_FINGERPRINT.test(bookId)) {
+    return [errorRow('publication', null)];
+  }
+  const entities = value.entities;
+  if (!Array.isArray(entities)) return [errorRow('publication', bookId)];
+
+  const outcome = outcomeFields(value.outcome);
+  const rows: MaterializationRow[] = [
+    {
+      row: 'publication',
+      status: outcome.status,
+      bookId,
+      entityKey: null,
+      revision: outcome.revision,
+      reason: outcome.reason,
+      label: 'Publication',
+      value: outcome.value,
+    },
+  ];
+  for (const entity of entities) {
+    rows.push(entityRow(entity, bookId));
+  }
+  return rows;
+}
+
+function entityRow(value: unknown, bookId: string): MaterializationRow {
+  if (!isRecord(value)) return errorRow('entity', bookId);
+  const rawKey = value.entityKey;
+  if (
+    typeof rawKey !== 'string' ||
+    rawKey.length === 0 ||
+    rawKey.length > MAX_ENTITY_KEY_LENGTH
+  ) {
+    return errorRow('entity', bookId);
+  }
+  // Identifiers are data, never rendered copy; suppress any that are not the
+  // canonical publication-scoped safe form so untrusted text cannot leak.
+  const entityKey =
+    SAFE_ENTITY_KEY.test(rawKey) && rawKey.startsWith(`${bookId}/`) ? rawKey : null;
+  const outcome = outcomeFields(value.outcome);
+  return {
+    row: 'entity',
+    status: outcome.status,
+    bookId,
+    entityKey,
+    revision: outcome.revision,
+    reason: outcome.reason,
+    label: 'Entity',
+    value: outcome.value,
+  };
+}
+
+interface OutcomeFields {
+  readonly status: MaterializationStatus;
+  readonly revision: number | null;
+  readonly reason: OutcomeReason | null;
+  readonly value: string;
+}
+
+function outcomeFields(value: unknown): OutcomeFields {
+  if (!isRecord(value)) return outcomeError();
+  if (value.kind === 'applied' || value.kind === 'unchanged') {
+    if (!isRevision(value.revision)) return outcomeError();
+    return {
+      status: value.kind,
+      revision: value.revision,
+      reason: null,
+      value: value.kind === 'applied' ? APPLIED_MESSAGE : UNCHANGED_MESSAGE,
+    };
+  }
+  if (value.kind === 'deferred') {
+    const reason = knownDeferredReason(value.reason);
+    if (reason === null) return outcomeError();
+    return {
+      status: 'deferred',
+      revision: null,
+      reason,
+      value: REASON_MESSAGES[reason],
+    };
+  }
+  if (value.kind === 'refused') {
+    const reason = knownRefusedReason(value.reason);
+    if (reason === null) return outcomeError();
+    return {
+      status: 'refused',
+      revision: null,
+      reason,
+      value: REASON_MESSAGES[reason],
+    };
+  }
+  return outcomeError();
+}
+
+function outcomeError(): OutcomeFields {
+  return {
+    status: 'error',
+    revision: null,
+    reason: null,
+    value: MATERIALIZATION_ERROR_MESSAGE,
+  };
+}
+
+function knownDeferredReason(value: unknown): OutcomeReason | null {
+  if (typeof value !== 'string') return null;
+  const found = DEFERRED_REASONS.find(reason => reason === value);
+  return found ?? null;
+}
+
+function knownRefusedReason(value: unknown): OutcomeReason | null {
+  if (typeof value !== 'string') return null;
+  const found = REFUSED_REASONS.find(reason => reason === value);
+  return found ?? null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+const BOOK_FINGERPRINT = /^[a-f0-9]{64}$/;
+const SAFE_ENTITY_KEY = /^[a-f0-9]{64}\/[a-z0-9]+(?:[-/][a-z0-9]+)*$/;
+const MAX_ENTITY_KEY_LENGTH = 4096;
 
 /**
  * Returns the completion only when it belongs to the current approved

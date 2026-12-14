@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { Highlight, Location, TocItem } from './model';
 import { validateEpub } from './epub-validation';
+import type { LocatorResolution, LocatorValidator } from './sync/materialization-contract';
 import '@foliate/view.js';
 import { makeBook } from '@foliate/view.js';
 import { Overlayer } from '@foliate/overlayer.js';
@@ -10,8 +11,9 @@ export interface Publication {
   metadata?: { title?: unknown; author?: unknown };
   dir?: string;
   toc?: TocItem[];
-  sections: { linear?: string; createDocument?: () => Promise<Document> }[];
+  sections: { linear?: string; cfi?: string; createDocument?: () => Promise<Document>; unload?: () => void }[];
   resolveHref?: (href: string) => { index: number; anchor: (doc: Document) => Node | number | null } | null;
+  resolveCFI?: (cfi: string) => { index: number; anchor: (doc: Document) => unknown } | null;
   transformTarget?: EventTarget;
   destroy?: () => void;
 }
@@ -203,5 +205,509 @@ export class ReaderEngine {
     this.book.destroy?.();
     this.host.replaceChildren();
     this.documents.clear();
+  }
+}
+
+const MAX_CFI_TEXT = 8192;
+
+interface LocatorCfiPart {
+  index: number;
+  offset: number | null;
+  idAssertion: string | null;
+}
+
+type LocatorCfiPath = LocatorCfiPart[][];
+
+type ParsedLocatorCfi =
+  | { kind: 'point'; path: LocatorCfiPath }
+  | { kind: 'range'; parent: LocatorCfiPath; start: LocatorCfiPath; end: LocatorCfiPath };
+
+interface LocatedCfi {
+  packagePath: LocatorCfiPart[];
+  packageStep: LocatorCfiPart;
+  contentParts: LocatorCfiPart[];
+}
+
+function isObjectLike(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isDigit(char: string): boolean {
+  return char >= '0' && char <= '9';
+}
+
+function invoke(fn: unknown, receiver: unknown, ...args: unknown[]): unknown {
+  if (typeof fn !== 'function') return undefined;
+  return Reflect.apply(fn, receiver, args);
+}
+
+function splitCfiTopLevel(text: string, separator: string): string[] | null {
+  const segments: string[] = [];
+  let current = '';
+  let bracket = 0;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i] as string;
+    if (char === '^') {
+      if (i + 1 >= text.length) return null;
+      current += char + (text[i + 1] as string);
+      i++;
+      continue;
+    }
+    if (char === '[') {
+      if (bracket !== 0) return null;
+      bracket = 1;
+      current += char;
+      continue;
+    }
+    if (char === ']') {
+      if (bracket !== 1) return null;
+      bracket = 0;
+      current += char;
+      continue;
+    }
+    if (bracket === 0 && char === separator) {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+  if (bracket !== 0) return null;
+  segments.push(current);
+  return segments;
+}
+
+function unescapeCfi(raw: string): string | null {
+  let result = '';
+  for (let i = 0; i < raw.length; i++) {
+    const char = raw[i] as string;
+    if (char === '^') {
+      if (i + 1 >= raw.length) return null;
+      result += raw[i + 1] as string;
+      i++;
+      continue;
+    }
+    result += char;
+  }
+  return result;
+}
+
+function readCfiAssertion(text: string, start: number): { value: string; end: number } | null {
+  let i = start + 1;
+  let raw = '';
+  while (i < text.length) {
+    const char = text[i] as string;
+    if (char === '^') {
+      if (i + 1 >= text.length) return null;
+      raw += char + (text[i + 1] as string);
+      i += 2;
+      continue;
+    }
+    if (char === ']') {
+      i++;
+      const pieces = splitCfiTopLevel(raw, ';');
+      if (!pieces || pieces.length > 2) return null;
+      if (pieces.length === 2) {
+        const side = pieces[1] as string;
+        if (side !== 's=a' && side !== 's=b') return null;
+      }
+      const content = pieces[0] as string;
+      if (content.length === 0 && pieces.length === 1) return null;
+      const value = unescapeCfi(content);
+      if (value === null) return null;
+      return { value, end: i };
+    }
+    raw += char;
+    i++;
+  }
+  return null;
+}
+
+function readCfiNumber(
+  text: string,
+  start: number,
+  allowDecimal: boolean,
+): { value: number; end: number } | null {
+  let i = start;
+  while (i < text.length && isDigit(text[i] as string)) i++;
+  let hasDigits = i > start;
+  if (allowDecimal && text[i] === '.') {
+    i++;
+    const fractionStart = i;
+    while (i < text.length && isDigit(text[i] as string)) i++;
+    hasDigits = hasDigits || i > fractionStart;
+  }
+  if (!hasDigits) return null;
+  const value = Number(text.slice(start, i));
+  if (!Number.isFinite(value)) return null;
+  if (!allowDecimal && !Number.isSafeInteger(value)) return null;
+  return { value, end: i };
+}
+
+function readCfiSpatial(text: string, start: number): number | null {
+  const first = readCfiNumber(text, start, true);
+  if (!first) return null;
+  let end = first.end;
+  while (text[end] === ':') {
+    const next = readCfiNumber(text, end + 1, true);
+    if (!next) return null;
+    end = next.end;
+  }
+  return end;
+}
+
+function parseCfiIndirection(text: string): LocatorCfiPart[] | null {
+  const parts: LocatorCfiPart[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== '/') return null;
+    i++;
+    const start = i;
+    while (i < text.length && isDigit(text[i] as string)) i++;
+    if (i === start) return null;
+    const index = Number(text.slice(start, i));
+    if (!Number.isSafeInteger(index)) return null;
+    const part: LocatorCfiPart = { index, offset: null, idAssertion: null };
+    let afterStep = false;
+    let assertionSeen = false;
+    let offsetSeen = false;
+    let temporalSeen = false;
+    let spatialSeen = false;
+    while (i < text.length && text[i] !== '/') {
+      const char = text[i] as string;
+      if (char === '[') {
+        const assertion = readCfiAssertion(text, i);
+        if (!assertion) return null;
+        if (!afterStep && !assertionSeen && assertion.value.length > 0) {
+          part.idAssertion = assertion.value;
+        }
+        assertionSeen = true;
+        i = assertion.end;
+        continue;
+      }
+      if (char === ':') {
+        if (offsetSeen) return null;
+        const number = readCfiNumber(text, i + 1, false);
+        if (!number) return null;
+        part.offset = number.value;
+        offsetSeen = true;
+        afterStep = true;
+        i = number.end;
+        continue;
+      }
+      if (char === '~') {
+        if (temporalSeen) return null;
+        const number = readCfiNumber(text, i + 1, true);
+        if (!number) return null;
+        temporalSeen = true;
+        afterStep = true;
+        i = number.end;
+        continue;
+      }
+      if (char === '@') {
+        if (spatialSeen) return null;
+        const end = readCfiSpatial(text, i + 1);
+        if (end === null) return null;
+        spatialSeen = true;
+        afterStep = true;
+        i = end;
+        continue;
+      }
+      return null;
+    }
+    parts.push(part);
+  }
+  return parts.length > 0 ? parts : null;
+}
+
+function parseCfiPath(text: string): LocatorCfiPath | null {
+  if (text.length === 0) return null;
+  const segments = splitCfiTopLevel(text, '!');
+  if (!segments || segments.some(segment => segment.length === 0)) return null;
+  const path: LocatorCfiPath = [];
+  for (const segment of segments) {
+    const parts = parseCfiIndirection(segment);
+    if (!parts) return null;
+    path.push(parts);
+  }
+  return path;
+}
+
+function parseCfiString(cfi: string): ParsedLocatorCfi | null {
+  if (cfi.length === 0 || cfi.length > MAX_CFI_TEXT) return null;
+  if (!cfi.startsWith('epubcfi(') || !cfi.endsWith(')')) return null;
+  const inner = cfi.slice(8, -1);
+  if (inner.length === 0) return null;
+  const segments = splitCfiTopLevel(inner, ',');
+  if (!segments) return null;
+  if (segments.length === 1) {
+    const path = parseCfiPath(inner);
+    return path ? { kind: 'point', path } : null;
+  }
+  if (segments.length !== 3) return null;
+  const parentText = segments[0] as string;
+  const startText = segments[1] as string;
+  const endText = segments[2] as string;
+  // The engine emits an empty side when one boundary is the parent itself.
+  if (startText === '' && endText === '') return null;
+  const parent = parseCfiPath(parentText);
+  const start = startText === '' ? [[]] : parseCfiPath(startText);
+  const end = endText === '' ? [[]] : parseCfiPath(endText);
+  if (!parent || !start || !end) return null;
+  return { kind: 'range', parent, start, end };
+}
+
+function locateCfiParts(cfi: string): LocatedCfi | null {
+  const parsed = parseCfiString(cfi);
+  if (!parsed) return null;
+  if (parsed.kind === 'point') {
+    const packagePath = parsed.path[0];
+    if (!packagePath || packagePath.length < 2) return null;
+    const packageStep = packagePath[packagePath.length - 1];
+    if (!packageStep) return null;
+    // A lone segment names a spine item, which has no character offset.
+    if (parsed.path.length === 1 && packageStep.offset !== null) return null;
+    return { packagePath, packageStep, contentParts: parsed.path.slice(1).flat() };
+  }
+  if (parsed.parent.length + parsed.start.length - 1 < 2) return null;
+  if (parsed.parent.length + parsed.end.length - 1 < 2) return null;
+  const packagePath = parsed.parent[0];
+  if (!packagePath || packagePath.length < 2) return null;
+  const packageStep = packagePath[packagePath.length - 1];
+  if (!packageStep) return null;
+  return {
+    packagePath,
+    packageStep,
+    contentParts: [
+      ...parsed.parent.slice(1).flat(),
+      ...parsed.start.flat(),
+      ...parsed.end.flat(),
+    ],
+  };
+}
+
+function packageMatchesSection(locator: LocatedCfi, sectionCfi: string | undefined): boolean {
+  if (sectionCfi === undefined) return true;
+  const base = parseCfiString(sectionCfi);
+  if (!base || base.kind !== 'point' || base.path.length === 0) return false;
+  const basePath = base.path[0];
+  if (!basePath || basePath.length !== locator.packagePath.length) return false;
+  for (let i = 0; i < basePath.length; i++) {
+    const requested = locator.packagePath[i];
+    const actual = basePath[i];
+    if (!requested || !actual || requested.index !== actual.index) return false;
+  }
+  const baseStep = basePath[basePath.length - 1];
+  if (!baseStep) return false;
+  return locator.packageStep.idAssertion === null || locator.packageStep.idAssertion === baseStep.idAssertion;
+}
+
+function checkContentAssertions(
+  locator: LocatedCfi,
+  doc: Record<string, unknown>,
+): 'ok' | 'invalid' | 'unavailable' {
+  const ids: string[] = [];
+  for (const part of locator.contentParts) {
+    if (part.idAssertion !== null) ids.push(part.idAssertion);
+  }
+  if (ids.length === 0) return 'ok';
+  const lookup = doc['getElementById'];
+  if (typeof lookup !== 'function') return 'unavailable';
+  for (const id of ids) {
+    const element = invoke(lookup, doc, id);
+    if (element === null || element === undefined) return 'invalid';
+  }
+  return 'ok';
+}
+
+function maxOffsetForNode(node: unknown): number | null {
+  if (!isObjectLike(node)) return null;
+  const nodeType = node['nodeType'];
+  if (nodeType === 3 || nodeType === 4 || nodeType === 7 || nodeType === 8) {
+    const value = node['nodeValue'];
+    return typeof value === 'string' ? value.length : null;
+  }
+  if (nodeType === 1 || nodeType === 9 || nodeType === 11) {
+    const children = node['childNodes'];
+    if (!isObjectLike(children)) return null;
+    const length = children['length'];
+    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0) return null;
+    return length;
+  }
+  return null;
+}
+
+function nodeInDocument(doc: Record<string, unknown>, node: unknown): boolean {
+  const root = doc['documentElement'];
+  let current: unknown = node;
+  for (let depth = 0; depth < 4096; depth++) {
+    if (current === root || current === doc) return true;
+    if (!isObjectLike(current)) return false;
+    const parent = current['parentNode'];
+    if (!isObjectLike(parent)) return false;
+    current = parent;
+  }
+  return false;
+}
+
+function validOffset(node: unknown, offset: unknown): boolean {
+  if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return false;
+  const max = maxOffsetForNode(node);
+  return max !== null && offset <= max;
+}
+
+function validRangeTarget(target: unknown, doc: Record<string, unknown>): boolean {
+  if (!isObjectLike(target)) return false;
+  const startContainer = target['startContainer'];
+  const endContainer = target['endContainer'];
+  if (
+    !nodeInDocument(doc, startContainer) ||
+    !nodeInDocument(doc, endContainer) ||
+    !validOffset(startContainer, target['startOffset']) ||
+    !validOffset(endContainer, target['endOffset'])
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function denyExternalLoads(book: Record<string, unknown>): AbortController | null {
+  const target = book['transformTarget'];
+  if (!isObjectLike(target)) return null;
+  const add = target['addEventListener'];
+  if (typeof add !== 'function') return null;
+  const controller = new AbortController();
+  const listener = (event: Event) => {
+    const detail: unknown = Reflect.get(event, 'detail');
+    if (isObjectLike(detail) && 'allow' in detail) detail['allow'] = false;
+  };
+  try {
+    invoke(add, target, 'load', listener, { signal: controller.signal });
+  } catch {
+    // A publication transform target that refuses listeners grants no access.
+  }
+  return controller;
+}
+
+function runTeardown(target: Record<string, unknown>, hook: string): void {
+  try {
+    invoke(target[hook], target);
+  } catch {
+    // Teardown must not mask the locator resolution result.
+  }
+}
+
+/**
+ * Isolated offline CFI validator behind the §5.1 `LocatorValidator` port.
+ * Each resolution parses the supplied immutable bytes into a detached
+ * publication document, resolves the target without rendering or navigation,
+ * and releases the book, section and listeners before returning.
+ */
+export class FoliateLocatorValidator implements LocatorValidator {
+  private disposed = false;
+  private cleanups = new Set<() => void>();
+
+  async resolveLocator(bytes: ArrayBuffer, cfi: string): Promise<LocatorResolution> {
+    if (this.disposed) return { kind: 'unavailable' };
+    if (!(bytes instanceof ArrayBuffer) || typeof cfi !== 'string') return { kind: 'invalid' };
+    const locator = locateCfiParts(cfi);
+    if (!locator) return { kind: 'invalid' };
+    if (typeof File === 'undefined' || typeof makeBook !== 'function') return { kind: 'unavailable' };
+    let cleanup: (() => void) | undefined;
+    try {
+      const file = new File([bytes], 'locator.epub', { type: 'application/epub+zip' });
+      try {
+        await validateEpub(file);
+      } catch {
+        return { kind: 'invalid' };
+      }
+      let loaded: unknown;
+      try {
+        loaded = await makeBook(file);
+      } catch {
+        return { kind: 'unavailable' };
+      }
+      if (!isObjectLike(loaded)) return { kind: 'unavailable' };
+      const book = loaded;
+      const controller = denyExternalLoads(book);
+      let section: Record<string, unknown> | undefined;
+      let released = false;
+      cleanup = () => {
+        if (released) return;
+        released = true;
+        controller?.abort();
+        if (section) runTeardown(section, 'unload');
+        runTeardown(book, 'destroy');
+      };
+      this.cleanups.add(cleanup);
+      if (typeof book['resolveCFI'] !== 'function') return { kind: 'unavailable' };
+      let resolved: unknown;
+      try {
+        resolved = invoke(book['resolveCFI'], book, cfi);
+      } catch {
+        return { kind: 'invalid' };
+      }
+      if (!isObjectLike(resolved)) return { kind: 'invalid' };
+      const index = resolved['index'];
+      if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) {
+        return { kind: 'invalid' };
+      }
+      const sectionsValue = book['sections'];
+      if (!Array.isArray(sectionsValue)) return { kind: 'unavailable' };
+      const sections: unknown[] = sectionsValue;
+      if (index >= sections.length) return { kind: 'invalid' };
+      const candidate = sections[index];
+      if (!isObjectLike(candidate)) return { kind: 'unavailable' };
+      section = candidate;
+      const sectionCfi = section['cfi'];
+      if (!packageMatchesSection(locator, typeof sectionCfi === 'string' ? sectionCfi : undefined)) {
+        return { kind: 'invalid' };
+      }
+      // The fixed-layout renderer relocates without a range, so its locators are a
+      // bare spine step. The paginator needs a content path to restore a position.
+      if (locator.contentParts.length === 0) {
+        const rendition = book['rendition'];
+        return isObjectLike(rendition) && rendition['layout'] === 'pre-paginated'
+          ? { kind: 'resolved', cfi }
+          : { kind: 'invalid' };
+      }
+      if (typeof section['createDocument'] !== 'function') return { kind: 'unavailable' };
+      let documentValue: unknown;
+      try {
+        documentValue = await invoke(section['createDocument'], section);
+      } catch {
+        return { kind: 'unavailable' };
+      }
+      if (!isObjectLike(documentValue) || !isObjectLike(documentValue['documentElement'])) {
+        return { kind: 'unavailable' };
+      }
+      const doc = documentValue;
+      const assertionStatus = checkContentAssertions(locator, doc);
+      if (assertionStatus !== 'ok') return { kind: assertionStatus };
+      const anchor = resolved['anchor'];
+      if (typeof anchor !== 'function') return { kind: 'unavailable' };
+      let target: unknown;
+      try {
+        target = invoke(anchor, resolved, doc);
+      } catch {
+        return { kind: 'invalid' };
+      }
+      if (!validRangeTarget(target, doc)) return { kind: 'invalid' };
+      return { kind: 'resolved', cfi };
+    } catch {
+      return { kind: 'unavailable' };
+    } finally {
+      if (cleanup) {
+        cleanup();
+        this.cleanups.delete(cleanup);
+      }
+    }
+  }
+
+  destroy(): void {
+    this.disposed = true;
+    const cleanups = [...this.cleanups];
+    this.cleanups.clear();
+    for (const cleanup of cleanups) cleanup();
   }
 }

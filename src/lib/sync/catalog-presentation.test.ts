@@ -1,35 +1,156 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { CatalogAvailabilityEntry } from './catalog-availability';
+import {
+  catalogEntryEligibility,
+  type CatalogAvailabilityEntry,
+} from './catalog-availability';
 import { presentCatalogEntry } from './catalog-presentation';
 
 const metadata = {id:'book',title:'Title',author:'Author',filename:'book.epub'};
-const live: CatalogAvailabilityEntry = {
-  bookId:'book',status:'live',local:'absent',observedOperation:null,canRequestDownload:true,
-  versions:[{operationId:'live',metadata}],
-};
+const HEAD = '11111111-1111-4111-8111-111111111111';
+
+interface FactsInput {
+  status?: CatalogAvailabilityEntry['status'];
+  local?: CatalogAvailabilityEntry['local'];
+  content?: CatalogAvailabilityEntry['content'];
+  observedOperation?: string | null;
+  removed?: boolean;
+  pendingCapture?: boolean;
+  localMetadata?: CatalogAvailabilityEntry['localMetadata'];
+  versions?: CatalogAvailabilityEntry['versions'];
+  recoverability?: CatalogAvailabilityEntry['recoverability'];
+}
+
+function makeEntry(overrides: FactsInput = {}): CatalogAvailabilityEntry {
+  const facts = {
+    bookId:'book',
+    status:overrides.status ?? 'live',
+    observedOperation:overrides.observedOperation ?? null,
+    local:overrides.local ?? 'absent',
+    content:overrides.content ?? {kind:'absent' as const,generation:null},
+    removed:overrides.removed ?? false,
+    pendingCapture:overrides.pendingCapture ?? false,
+    localMetadata:overrides.localMetadata === undefined ? null : overrides.localMetadata,
+    versions:overrides.versions ?? [{operationId:HEAD,metadata}],
+    recoverability:overrides.recoverability ?? {kind:'missing' as const},
+  };
+  const eligibility = catalogEntryEligibility(facts);
+  return {...facts,...eligibility,canRequestDownload:eligibility.transfer.kind !== 'none'};
+}
 
 describe('remote catalog presentation', () => {
-  it('distinguishes an eligible remote book from a previously observed absence', () => {
-    expect(presentCatalogEntry(live)).toEqual({status:'Available remotely',availability:'Not downloaded',versions:live.versions});
-    expect(presentCatalogEntry({...live,observedOperation:'old',canRequestDownload:false}).status)
-      .toBe('Previously observed; download requires review');
+  it('separates causal status from independent content availability', () => {
+    expect(presentCatalogEntry(makeEntry())).toEqual({
+      status:'Live remote record',
+      availability:'Not downloaded',
+      versions:[{operationId:HEAD,metadata}],
+      canOpen:false,
+      transfer:{kind:'download',label:'Download'},
+      reason:null,
+      removed:false,
+    });
   });
 
-  it('distinguishes native storage from an unverified legacy copy', () => {
-    expect(presentCatalogEntry({...live,local:'native',canRequestDownload:false}).availability).toBe('On this device');
-    expect(presentCatalogEntry({...live,local:'legacy-candidate',canRequestDownload:false}).availability).toBe('Possible legacy copy');
+  it('distinguishes present, absent, unknown and legacy availability', () => {
+    const present = makeEntry({
+      local:'native',localMetadata:metadata,content:{kind:'present',generation:1,byteLength:10},
+    });
+    expect(presentCatalogEntry(present)).toMatchObject({
+      availability:'On this device',canOpen:true,transfer:null,
+      reason:'This book is already on this device.',
+    });
+    expect(presentCatalogEntry(makeEntry({
+      local:'native',localMetadata:metadata,observedOperation:'old',
+      content:{kind:'absent',generation:2},
+    }))).toMatchObject({
+      availability:'Not downloaded',canOpen:false,
+      transfer:{kind:'redownload',label:'Redownload'},reason:null,
+    });
+    expect(presentCatalogEntry(makeEntry({
+      local:'legacy-candidate',content:{kind:'legacy-candidate'},
+    })).availability).toBe('Possible legacy copy');
+    expect(presentCatalogEntry(makeEntry({
+      content:{kind:'unknown'},
+    })).availability).toBe('Availability unknown');
   });
 
-  it('preserves all competing versions, including deletions, even with a local copy', () => {
-    const versions = [...live.versions,{operationId:'delete',metadata:null}];
-    const result = presentCatalogEntry({...live,status:'conflict',local:'native',canRequestDownload:false,versions});
-    expect(result).toEqual({status:'Conflict; review required',availability:'On this device',versions});
+  it('keeps conflict causal status and tombstones independently labelled', () => {
+    const versions = [
+      {operationId:HEAD,metadata},
+      {operationId:'22222222-2222-4222-8222-222222222222',metadata:null},
+    ];
+    const conflict = presentCatalogEntry(makeEntry({
+      status:'conflict',local:'native',localMetadata:metadata,
+      content:{kind:'present',generation:1,byteLength:10},versions,
+    }));
+    expect(conflict).toMatchObject({
+      status:'Conflict; review required',availability:'On this device',canOpen:true,
+      transfer:null,reason:'Book alternatives need review.',
+    });
+    expect(conflict.versions).toEqual(versions);
+
+    const tombstone = presentCatalogEntry(makeEntry({
+      status:'tombstone',local:'native',localMetadata:metadata,
+      content:{kind:'present',generation:1,byteLength:10},versions:[{operationId:'delete',metadata:null}],
+    }));
+    expect(tombstone).toMatchObject({
+      status:'Remote deletion recorded',availability:'On this device',canOpen:false,
+      transfer:null,reason:'This book was removed globally. Restoration is unavailable.',
+    });
   });
 
-  it('never presents a tombstone as permission to delete a local copy', () => {
-    const versions = [{operationId:'delete',metadata:null}];
-    expect(presentCatalogEntry({...live,status:'tombstone',local:'native',canRequestDownload:false,versions}))
-      .toEqual({status:'Remote deletion recorded',availability:'On this device',versions});
+  it('labels a governed removal without offering any open or transfer control', () => {
+    const removed = presentCatalogEntry(makeEntry({
+      local:'native',localMetadata:metadata,removed:true,
+      content:{kind:'present',generation:2,byteLength:10},
+    }));
+    expect(removed).toMatchObject({
+      status:'Removed globally; retained locally',availability:'On this device',
+      canOpen:false,transfer:null,reason:'This book was removed globally. Restoration is unavailable.',
+      removed:true,
+    });
+  });
+
+  it('suppresses transfers with fixed pending-capture copy', () => {
+    expect(presentCatalogEntry(makeEntry({pendingCapture:true}))).toMatchObject({
+      status:'Live remote record',availability:'Not downloaded',
+      canOpen:false,transfer:null,
+      reason:'Local changes need capture. Start a fresh action.',
+    });
+  });
+
+  it('never exposes notes, anchors, quotes or bytes in tombstone summaries', () => {
+    const poisoned = {
+      ...metadata,
+      note:'NOTE_SENTINEL',
+      anchor:'ANCHOR_SENTINEL',
+      quote:'QUOTE_SENTINEL',
+      bytes:'BYTES_SENTINEL',
+    } as unknown as typeof metadata;
+    const entry = makeEntry({
+      status:'tombstone',local:'native',localMetadata:metadata,removed:true,
+      content:{kind:'present',generation:1,byteLength:10},
+      versions:[{operationId:'delete',metadata:null},{operationId:HEAD,metadata:poisoned}],
+    });
+    const result = presentCatalogEntry(entry);
+    const serialized = JSON.stringify(result);
+    for (const sentinel of ['NOTE_SENTINEL','ANCHOR_SENTINEL','QUOTE_SENTINEL','BYTES_SENTINEL']) {
+      expect(serialized).not.toContain(sentinel);
+    }
+    expect(result.canOpen).toBe(false);
+    expect(result.transfer).toBeNull();
+    expect(result.versions[1]?.metadata).toEqual(metadata);
+  });
+
+  it('has no runtime platform, provider, SQLite or Svelte imports', () => {
+    const source = readFileSync(new URL('./catalog-presentation.ts', import.meta.url), 'utf8');
+    const withoutTypeImports = source.replace(/import\s+type\b[\s\S]*?from\s+['"][^'"]+['"];?/g, '');
+    const imports = [...withoutTypeImports.matchAll(/import\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g)]
+      .map(match => match[1])
+      .filter((specifier): specifier is string => specifier !== undefined);
+    for (const specifier of imports) {
+      expect(specifier).not.toMatch(/^(?:svelte|@tauri-apps|@zip\.js|fflate|sqlite|node:|\.\.\/storage|\.\/native-|.*provider)/);
+    }
   });
 });

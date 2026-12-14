@@ -12,6 +12,12 @@ Tauri stores reading state in app data/minima.sqlite3 using bundled SQLite, type
 
 Native library metadata and immutable EPUB bytes now use SQLite as well. Catalog queries omit BLOBs; books are read on demand. Missing legacy catalog entries are imported conditionally, one at a time, and legacy data is retained. Browser preview continues to use IndexedDB. Native imports use bounded Base64 IPC (up to 50 MiB), with SHA-256 verified in Rust; native reads use binary IPC. Large-file streaming and on-device IPC validation remain open. The native database contains one JSON snapshot per book (CFI, highlights, notes and reading speed). Normalization and annotation-level sync records are future work. SQLite is local only; never synchronize the database file.
 
+## Resume from another device
+
+On the native shell, opening a library book first builds a read-only review of the journaled positions. When more than one usable position exists, the user keeps the local one or picks a device position; nothing is ranked or preselected, and a refused or deferred review opens the local position. The stored CFI is resolved offline against the local bytes before adoption.
+
+Adoption changes only the CFI. Local pace is preserved, as are highlights and journal history, and no sync operation is appended immediately: the state change is staged, and a later capture records it as this device's own progress. Pace defaults to 225 words/minute only when reading state is genuinely absent after legacy migration has run. Reader saves on native go through the leased write, so they cannot overlap a materialization of the same book.
+
 ## Typography
 
 Temporary controls expose serif/sans, text scale, line spacing and page margins. Validated device-local preferences persist in localStorage; they are not synchronized. Settings use bounded CSS values and do not enter the permanent reading view. Publisher styles and fixed-layout EPUB may constrain the effect; test reflow and CFI preservation on real publications.

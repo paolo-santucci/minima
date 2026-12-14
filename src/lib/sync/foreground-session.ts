@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { CaptureControl, CaptureProgress, SyncCycle } from './coordinator';
 import type { SyncResult } from './engine';
+import type { MaterializationReport } from './materialization-contract';
 import type { ProviderSession } from './provider-session';
 import {
   STATUS_REASONS,
@@ -81,7 +82,17 @@ export interface ForegroundSessionPorts {
   readonly finalization: ForegroundFinalization;
   readonly cycle: ForegroundCycleFactory;
   readonly nextRequestId: () => string;
+  /** Applies the converged journal to this device; absent where nothing can. */
+  readonly projection?: ForegroundProjection;
 }
+
+/**
+ * Projection stage of a converged run. It must stop between publications once
+ * `cancelled()` is true; `undefined` means nothing was evaluated.
+ */
+export type ForegroundProjection = (control: {
+  cancelled(): boolean;
+}) => Promise<MaterializationReport | undefined>;
 
 /** Cumulative capture progress of one action, with the current cancellation intent. */
 export interface ForegroundProgress {
@@ -93,8 +104,8 @@ export interface ForegroundProgress {
 
 /**
  * Terminal result of one explicit action. Journal convergence, content
- * availability and reader-state application stay separate (`FR-10`); this
- * composition never applies reader state.
+ * availability and reader-state application stay separate (`FR-10`): the
+ * optional projection adds its own report and never changes the other fields.
  */
 export interface ForegroundOutcome {
   readonly terminal: ForegroundTerminal;
@@ -104,6 +115,8 @@ export interface ForegroundOutcome {
   readonly progress: ForegroundProgress;
   readonly reason: StatusReason | null;
   readonly lastSuccess: JournalSuccessView | null;
+  /** Additive M4 report of the projection stage. */
+  readonly materialization?: MaterializationReport;
 }
 
 /** Lifecycle phase displayed between explicit actions. */
@@ -290,8 +303,28 @@ export class ForegroundSessionOwner implements ForegroundSession {
         'failed',
       );
     }
+    outcome = await this.project(outcome);
     this.settle(outcome);
     return outcome;
+  }
+
+  /**
+   * Runs the projection only after a converged, finalized run. The native
+   * ticket is already retired, so a later cancel is local intent only, and no
+   * projection result can revoke the recorded journal outcome.
+   */
+  private async project(outcome: ForegroundOutcome): Promise<ForegroundOutcome> {
+    const projection = this.ports.projection;
+    if (outcome.terminal !== 'reconciled' || !projection || this.disposed) return outcome;
+    this.ticket = null;
+    this.requestId = null;
+    try {
+      const materialization = await projection({ cancelled: () => this.cancelRequested });
+      return materialization ? { ...outcome, materialization } : outcome;
+    } catch {
+      // The port reports its own failures; the journal result stays as recorded.
+      return outcome;
+    }
   }
 
   private async attempt(): Promise<ForegroundOutcome> {

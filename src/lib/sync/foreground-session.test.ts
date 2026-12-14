@@ -21,6 +21,7 @@ import {
   type ForegroundFinalization,
   type ForegroundFinishResult,
   type ForegroundOutcome,
+  type ForegroundProjection,
   type ForegroundStateSnapshot,
 } from './foreground-session';
 import { PreparationError } from './publications';
@@ -77,6 +78,7 @@ interface SetupOptions {
   readonly acquire?: ForegroundAcquisition['acquire'];
   readonly run?: ForegroundCycle['run'];
   readonly nextRequestId?: () => string;
+  readonly projection?: ForegroundProjection;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -113,6 +115,7 @@ function setup(options: SetupOptions = {}) {
     finalization,
     cycle,
     nextRequestId,
+    projection: options.projection,
   });
   return { owner, acquisition, cancellation, finalization, cycle, nextRequestId, sessions };
 }
@@ -560,6 +563,95 @@ describe('explicit outcomes', () => {
   });
 });
 
+describe('projection stage', () => {
+  const REPORT = { reviewedRevision: 3, publications: [] };
+
+  it('runs after a finalized converged run and only adds its report', async () => {
+    const projection = vi.fn<ForegroundProjection>(async () => REPORT);
+    const { owner, finalization } = setup({ projection });
+    expect(projection).not.toHaveBeenCalled();
+
+    const outcome = await owner.start();
+
+    expect(projection).toHaveBeenCalledTimes(1);
+    expect(finalization.finish.mock.invocationCallOrder[0])
+      .toBeLessThan(projection.mock.invocationCallOrder[0]);
+    expect(outcome).toMatchObject({
+      terminal: 'reconciled',
+      journal: 'converged',
+      application: 'not-applied',
+      materialization: REPORT,
+    });
+  });
+
+  it('does not run when the journal did not converge', async () => {
+    const projection = vi.fn<ForegroundProjection>(async () => REPORT);
+    const deferredRun = setup({ projection, run: async () => ({ status: 'deferred', captured: 0 }) });
+    const failedRun = setup({ projection, run: async () => { throw new JournalContentionError(); } });
+
+    expect((await deferredRun.owner.start()).terminal).toBe('deferred');
+    expect((await failedRun.owner.start()).terminal).toBe('failed');
+    expect(projection).not.toHaveBeenCalled();
+  });
+
+  it('cancels locally during projection without revoking the journal result', async () => {
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    let cancelledAfter = false;
+    const { owner, cancellation } = setup({
+      projection: async control => {
+        entered.resolve();
+        await gate.promise;
+        cancelledAfter = control.cancelled();
+        return REPORT;
+      },
+    });
+    const run = owner.start();
+    await entered.promise;
+    expect(owner.snapshot().phase).toBe('admitted');
+
+    owner.cancel();
+    gate.resolve();
+
+    expect(await run).toMatchObject({ terminal: 'reconciled', reason: null });
+    expect(cancelledAfter).toBe(true);
+    expect(cancellation.cancel).not.toHaveBeenCalled();
+  });
+
+  it('is cancelled and awaited by disposal', async () => {
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    let cancelledAfter = false;
+    const { owner } = setup({
+      projection: async control => {
+        entered.resolve();
+        await gate.promise;
+        cancelledAfter = control.cancelled();
+        return REPORT;
+      },
+    });
+    void owner.start();
+    await entered.promise;
+    let disposed = false;
+    const disposal = owner.dispose().then(() => { disposed = true; });
+    await Promise.resolve();
+    expect(disposed).toBe(false);
+
+    gate.resolve();
+    await disposal;
+    expect(cancelledAfter).toBe(true);
+  });
+
+  it('keeps the journal outcome when the projection rejects', async () => {
+    const { owner } = setup({ projection: async () => { throw new Error('storage'); } });
+
+    const outcome = await owner.start();
+
+    expect(outcome).toMatchObject({ terminal: 'reconciled', journal: 'converged' });
+    expect(outcome.materialization).toBeUndefined();
+  });
+});
+
 describe('lost acquisition reply recovery', () => {
   it('retries once with the same correlation and consumes the recovered ticket once', async () => {
     const timedOut = { code: 'timed-out', message: 'fixed text' };
@@ -646,6 +738,7 @@ describe('purity', () => {
     expect(specifiers).toEqual([
       './coordinator',
       './engine',
+      './materialization-contract',
       './provider-session',
       './foreground-status',
     ]);

@@ -55,8 +55,8 @@
 
 use crate::sync_http::{SyncError, SyncErrorCode, SyncSessionCounter};
 use crate::sync_provider::{
-    current_journal_success, stored_consent, ForegroundCandidate, JournalSuccess, ProviderSession,
-    SyncProviderRow, SyncProviderStore, SyncScope, Verification,
+    current_journal_success, stored_consent, ContentVerificationScope, ForegroundCandidate,
+    JournalSuccess, ProviderSession, SyncProviderRow, SyncProviderStore, SyncScope, Verification,
 };
 use crate::sync_secret::{SecretPresence, SecretStore};
 use serde::{Deserialize, Serialize};
@@ -177,7 +177,7 @@ impl AdmissionWatermark {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AcquiredRun {
     request_id: String,
-    run_id: String,
+    pub(crate) run_id: String,
     provider: ProviderSession,
     scope: SyncScope,
     last_success: Option<JournalSuccess>,
@@ -187,7 +187,7 @@ pub(crate) struct AcquiredRun {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CancelRunOutcome {
-    cancel_requested: bool,
+    pub(crate) cancel_requested: bool,
 }
 
 /// Result of one native finalization.
@@ -207,6 +207,47 @@ pub(crate) enum FinishResult {
     Stale,
 }
 
+/// Snapshot of one admitted foreground ticket authorized for verification work.
+///
+/// The ticket binds the verification to the trusted main webview that admitted
+/// it, the process generation, and the exact provider configuration/epoch it
+/// was acquired under. It carries no credential and grants no journal
+/// completion.
+#[derive(Debug, Clone)]
+pub(crate) struct VerificationTicket {
+    request_id: u64,
+    run_id: String,
+    session: u64,
+    scope: ContentVerificationScope,
+    cancelled: bool,
+}
+
+impl VerificationTicket {
+    /// Process generation the ticket was admitted under.
+    pub(crate) fn session(&self) -> u64 {
+        self.session
+    }
+
+    /// Provider configuration scope the ticket was admitted under.
+    pub(crate) fn scope(&self) -> &ContentVerificationScope {
+        &self.scope
+    }
+
+    /// Whether cancellation intent was already recorded at inspection time.
+    pub(crate) fn cancelled(&self) -> bool {
+        self.cancelled
+    }
+}
+
+/// Outcome of taking the short ticket guard for a synchronous final action.
+#[derive(Debug)]
+pub(crate) enum VerificationAdmission<T> {
+    /// Cancellation won before the action could run; nothing was written.
+    Cancelled,
+    /// The action ran under the ticket guard and returned its result.
+    Admitted(T),
+}
+
 /// Acquisition input: the caller-known admission correlation only.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,9 +263,9 @@ pub(crate) struct AcquireInput {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RunTargetInput {
     #[serde(default)]
-    run_id: Option<String>,
+    pub(crate) run_id: Option<String>,
     #[serde(default)]
-    request_id: Option<String>,
+    pub(crate) request_id: Option<String>,
 }
 
 /// Finalization input: one target key plus the terminal the owner reached.
@@ -232,9 +273,9 @@ pub(crate) struct RunTargetInput {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FinishInput {
     #[serde(flatten)]
-    target: RunTargetInput,
+    pub(crate) target: RunTargetInput,
     #[serde(default)]
-    terminal: Option<String>,
+    pub(crate) terminal: Option<String>,
 }
 
 /// A validated ticket selector.
@@ -311,13 +352,13 @@ impl CallerIdentity {
     }
 
     /// Derive the identity from the webview Tauri reports as the invoker.
-    fn from_webview(webview: &tauri::WebviewWindow) -> Self {
+    pub(crate) fn from_webview<R: tauri::Runtime>(webview: &tauri::WebviewWindow<R>) -> Self {
         let url = webview.url().ok().map(|url| url.to_string());
         Self::from_parts(webview.label(), url.as_deref())
     }
 
     /// Whether this is the sole trusted main surface.
-    fn is_trusted(&self) -> bool {
+    pub(crate) fn is_trusted(&self) -> bool {
         self.label == MAIN_WEBVIEW && self.origin.is_some()
     }
 }
@@ -752,6 +793,133 @@ impl SyncForegroundState {
         reply.reply()
     }
 
+    /// Whether this runtime supports a foreground verification ticket.
+    pub(crate) fn verification_runtime_supported(&self) -> bool {
+        self.secrets.noninteractive_presence_supported()
+    }
+
+    /// Inspect the caller's admitted ticket for verification work.
+    ///
+    /// The caller must be the trusted main webview that acquired the ticket
+    /// and `run_id` must be the admitted run handle. A foreign caller or a
+    /// malformed run handle is `invalid-request`; an unknown, retired or
+    /// generation-stale ticket is `stale-session`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalid-request`, `stale-session` or `contention` when the
+    /// ticket table lock is poisoned.
+    pub(crate) fn inspect_verification(
+        &self,
+        caller: &CallerIdentity,
+        run_id: &str,
+    ) -> Result<VerificationTicket, SyncError> {
+        if !caller.is_trusted() {
+            return Err(invalid_request());
+        }
+        if !valid_run_id(run_id) {
+            return Err(invalid_request());
+        }
+        let tickets = self.lock_tickets()?;
+        let Some(Admission::Active(active)) = tickets.admission.as_ref() else {
+            return Err(stale_session());
+        };
+        if active.caller != *caller || active.run_id != run_id {
+            return Err(stale_session());
+        }
+        if active.session != self.session.current() {
+            return Err(stale_session());
+        }
+        Ok(VerificationTicket {
+            request_id: active.request_id,
+            run_id: active.run_id.clone(),
+            session: active.session,
+            scope: verification_scope(&active.candidate)?,
+            cancelled: active.cancel_requested,
+        })
+    }
+
+    /// Re-check an admitted verification ticket at a cooperative checkpoint.
+    ///
+    /// Returns whether cancellation intent is recorded. A retired, foreign or
+    /// generation-stale ticket returns `stale-session` without touching any
+    /// durable state.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalid-request`, `stale-session` or `contention`.
+    pub(crate) fn check_verification(
+        &self,
+        caller: &CallerIdentity,
+        ticket: &VerificationTicket,
+    ) -> Result<bool, SyncError> {
+        if !caller.is_trusted() {
+            return Err(invalid_request());
+        }
+        let tickets = self.lock_tickets()?;
+        let Some(Admission::Active(active)) = tickets.admission.as_ref() else {
+            return Err(stale_session());
+        };
+        if active.caller != *caller
+            || active.run_id != ticket.run_id
+            || active.request_id != ticket.request_id
+        {
+            return Err(stale_session());
+        }
+        if active.session != self.session.current() {
+            return Err(stale_session());
+        }
+        Ok(active.cancel_requested)
+    }
+
+    /// Run one synchronous final action while holding the short ticket guard.
+    ///
+    /// The ticket guard is acquired before `action`, which must open its
+    /// SQLite transaction inside the closure (ticket-then-SQLite order). The
+    /// closure must not call back into the foreground state and must not await.
+    /// Cancellation takes the same ticket lock, so cancellation recorded first
+    /// prevents the action from running while a committed action always
+    /// stands even if cancellation arrives afterwards.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalid-request` for an untrusted caller, `stale-session` for
+    /// an unknown, foreign, retired or generation-stale ticket, `contention`
+    /// for a poisoned ticket lock, or the action's own error.
+    pub(crate) fn admit_verification<T, F>(
+        &self,
+        caller: &CallerIdentity,
+        ticket: &VerificationTicket,
+        action: F,
+    ) -> Result<VerificationAdmission<T>, SyncError>
+    where
+        F: FnOnce() -> Result<T, SyncError>,
+    {
+        if !caller.is_trusted() {
+            return Err(invalid_request());
+        }
+        let tickets = self.lock_tickets()?;
+        let Some(Admission::Active(active)) = tickets.admission.as_ref() else {
+            return Err(stale_session());
+        };
+        if active.caller != *caller
+            || active.run_id != ticket.run_id
+            || active.request_id != ticket.request_id
+        {
+            return Err(stale_session());
+        }
+        if active.session != self.session.current() {
+            return Err(stale_session());
+        }
+        if active.cancel_requested {
+            return Ok(VerificationAdmission::Cancelled);
+        }
+        // Keep the ticket guard alive for the synchronous action so
+        // cancellation cannot interleave between the check and the commit.
+        let value = action()?;
+        Ok(VerificationAdmission::Admitted(value))
+    }
+
     /// Read the single eligible configuration, if one exists.
     fn candidate(&self) -> Result<Option<ForegroundCandidate>, SyncError> {
         let guard = self.provider.lock().map_err(|_| storage_error())?;
@@ -895,22 +1063,41 @@ fn run_id_for(request_id: u64) -> String {
     format!("foreground-{request_id}")
 }
 
+/// Validate the opaque run handle format accepted at the IPC boundary.
+fn valid_run_id(run_id: &str) -> bool {
+    !run_id.is_empty()
+        && run_id.len() <= MAX_RUN_ID
+        && run_id.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
 /// Validate the single target key a cancellation or finalization carries.
 fn resolve_target(input: &RunTargetInput) -> Result<TargetKey, SyncError> {
     match (input.run_id.as_deref(), input.request_id.as_deref()) {
-        (Some(run_id), None) => {
-            let valid = !run_id.is_empty()
-                && run_id.len() <= MAX_RUN_ID
-                && run_id.bytes().all(|byte| byte.is_ascii_graphic());
-            if valid {
-                Ok(TargetKey::RunId(run_id.to_owned()))
-            } else {
-                Err(invalid_request())
-            }
-        }
+        (Some(run_id), None) if valid_run_id(run_id) => Ok(TargetKey::RunId(run_id.to_owned())),
+        (Some(_), None) => Err(invalid_request()),
         (None, Some(request_id)) => Ok(TargetKey::RequestId(parse_request_id(request_id)?)),
         _ => Err(invalid_request()),
     }
+}
+
+/// Build the provider configuration scope carried by an admitted ticket.
+fn verification_scope(
+    candidate: &ForegroundCandidate,
+) -> Result<ContentVerificationScope, SyncError> {
+    let configuration_id = candidate
+        .row
+        .configuration_id
+        .clone()
+        .ok_or_else(stale_session)?;
+    Ok(ContentVerificationScope {
+        kind: candidate.row.kind,
+        configuration_id,
+        verification_epoch: candidate.row.content_verification_epoch,
+        active: candidate.row.active,
+        verification: candidate.row.verification,
+        approved_at: candidate.row.approved_at.clone(),
+        destination: candidate.row.destination.clone(),
+    })
 }
 
 /// Parse the terminal the owner reached.
@@ -2437,6 +2624,173 @@ mod tests {
             FinishResult::Cancelled
         );
         assert_eq!(fixture.completed_at(), None);
+    }
+
+    #[test]
+    fn verification_inspection_binds_trusted_caller_admitted_run_and_session() {
+        let fixture = Fixture::new();
+        fixture.seed_eligible();
+        let state = fixture.state();
+        let acquired = state.acquire(&main_caller(), "1").expect("admit");
+
+        let ticket = state
+            .inspect_verification(&main_caller(), &acquired.run_id)
+            .expect("inspect");
+        assert_eq!(ticket.session(), 1);
+        assert_eq!(ticket.scope().kind, ProviderKind::Webdav);
+        assert_eq!(ticket.scope().destination, DAV);
+        assert!(!ticket.cancelled());
+        assert!(!state
+            .check_verification(&main_caller(), &ticket)
+            .expect("check"));
+
+        assert_eq!(
+            state
+                .inspect_verification(&main_caller(), "foreground-999")
+                .expect_err("unknown run")
+                .code,
+            SyncErrorCode::StaleSession
+        );
+        assert_eq!(
+            state
+                .inspect_verification(&remote_caller(), &acquired.run_id)
+                .expect_err("untrusted caller")
+                .code,
+            SyncErrorCode::InvalidRequest
+        );
+        assert_eq!(
+            state
+                .inspect_verification(&second_webview(), &acquired.run_id)
+                .expect_err("second webview")
+                .code,
+            SyncErrorCode::InvalidRequest
+        );
+        assert_eq!(
+            state
+                .inspect_verification(&main_caller(), "bad run id")
+                .expect_err("malformed run")
+                .code,
+            SyncErrorCode::InvalidRequest
+        );
+
+        assert!(
+            state
+                .cancel(&main_caller(), &target_run(&acquired.run_id))
+                .expect("cancel")
+                .cancel_requested
+        );
+        let cancelled = state
+            .inspect_verification(&main_caller(), &acquired.run_id)
+            .expect("still admitted");
+        assert!(cancelled.cancelled());
+        assert!(state
+            .check_verification(&main_caller(), &cancelled)
+            .expect("check"));
+
+        fixture.session.advance();
+        assert_eq!(
+            state
+                .inspect_verification(&main_caller(), &acquired.run_id)
+                .expect_err("stale process generation")
+                .code,
+            SyncErrorCode::StaleSession
+        );
+        assert_eq!(
+            state
+                .check_verification(&main_caller(), &cancelled)
+                .expect_err("stale process generation")
+                .code,
+            SyncErrorCode::StaleSession
+        );
+    }
+
+    #[test]
+    fn verification_admission_orders_cancel_before_action_and_commit_before_cancel() {
+        let fixture = Fixture::new();
+        fixture.seed_eligible();
+        let state = Arc::new(fixture.state());
+        let acquired = state.acquire(&main_caller(), "1").expect("admit");
+        let ticket = state
+            .inspect_verification(&main_caller(), &acquired.run_id)
+            .expect("inspect");
+
+        assert!(
+            state
+                .cancel(&main_caller(), &target_run(&acquired.run_id))
+                .expect("cancel")
+                .cancel_requested
+        );
+        let ran = std::sync::atomic::AtomicBool::new(false);
+        let cancelled = state
+            .admit_verification(&main_caller(), &ticket, || {
+                ran.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .expect("admission");
+        assert!(matches!(cancelled, VerificationAdmission::Cancelled));
+        assert!(!ran.load(Ordering::SeqCst));
+
+        let fixture = Fixture::new();
+        fixture.seed_eligible();
+        let state = Arc::new(fixture.state());
+        let acquired = state.acquire(&main_caller(), "1").expect("admit");
+        let ticket = state
+            .inspect_verification(&main_caller(), &acquired.run_id)
+            .expect("inspect");
+        let run_id = acquired.run_id.clone();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let admission_state = Arc::clone(&state);
+        let admission = thread::spawn(move || {
+            admission_state.admit_verification(&main_caller(), &ticket, || {
+                entered_tx.send(()).expect("entered");
+                release_rx.recv().expect("release");
+                Ok("committed")
+            })
+        });
+        entered_rx
+            .recv_timeout(WAIT_BOUND)
+            .expect("action holds the ticket guard");
+        let cancel_state = Arc::clone(&state);
+        let cancel_run = run_id.clone();
+        let canceller = thread::spawn(move || {
+            let outcome = cancel_state
+                .cancel(&main_caller(), &target_run(&cancel_run))
+                .expect("cancel");
+            done_tx.send(()).expect("cancel settled");
+            outcome
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            "cancellation waits for the ticket guard while the action owns it"
+        );
+        release_tx.send(()).expect("release action");
+        let admitted = admission
+            .join()
+            .expect("admission thread")
+            .expect("admission");
+        match admitted {
+            VerificationAdmission::Admitted(value) => assert_eq!(value, "committed"),
+            VerificationAdmission::Cancelled => panic!("the action already ran"),
+        }
+        assert!(canceller.join().expect("cancel thread").cancel_requested);
+        assert!(
+            done_rx.recv_timeout(WAIT_BOUND).is_ok(),
+            "cancellation records intent after the committed action"
+        );
+
+        let stale_ticket = state
+            .inspect_verification(&main_caller(), &run_id)
+            .expect("still admitted");
+        fixture.session.advance();
+        assert_eq!(
+            state
+                .admit_verification(&main_caller(), &stale_ticket, || Ok(()))
+                .expect_err("stale generation")
+                .code,
+            SyncErrorCode::StaleSession
+        );
     }
 
     #[test]

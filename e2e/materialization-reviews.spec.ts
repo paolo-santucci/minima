@@ -1,0 +1,525 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { test, expect, type Page, type Locator } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { zipSync, strToU8 } from 'fflate';
+
+const xhtml = (title: string, body: string) =>
+  strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body>${body}</body></html>`);
+const FIXTURE = Buffer.from(zipSync({
+  mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+  'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+  'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-review</dc:identifier><dc:title>Minima Fixture</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>'),
+  'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li><li><a href="two.xhtml">Chapter 2</a></li></ol></nav></body></html>'),
+  'one.xhtml': xhtml('One', '<h1>Chapter 1</h1><p>Reading is the quiet beginning.</p>'),
+  'two.xhtml': xhtml('Two', '<h1>Chapter 2</h1><p>Another quiet page.</p>'),
+}));
+
+const FIXED_FIXTURE = Buffer.from(zipSync({
+  mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+  'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+  'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-fixed</dc:identifier><dc:title>Minima Fixture</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta><meta property="rendition:layout">pre-paginated</meta><meta property="rendition:spread">none</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>'),
+  'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Page 1</a></li><li><a href="two.xhtml">Page 2</a></li></ol></nav></body></html>'),
+  'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title><meta name="viewport" content="width=600, height=800"/></head><body><p>Fixed page one.</p></body></html>'),
+  'two.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two</title><meta name="viewport" content="width=600, height=800"/></head><body><p>Fixed page two.</p></body></html>'),
+}));
+
+const BOOK = createHash('sha256').update(FIXTURE).digest('hex');
+const FIXED_BOOK = createHash('sha256').update(FIXED_FIXTURE).digest('hex');
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const LOCAL = uuid(10);
+const REMOTE = uuid(20);
+const OTHER = uuid(30);
+const HIGHLIGHT = uuid(40);
+const METADATA = { title: 'Minima Fixture', author: 'Test Author', filename: 'fixture.epub' };
+const LOCAL_CFI = 'epubcfi(/6/2!/4/4/1:0)';
+const POINT_CFI = 'epubcfi(/6/4!/4/4/1:0)';
+const RANGE_CFI = 'epubcfi(/6/4!/4/4,/1:0,/1:7)';
+const FIXED_LOCAL_CFI = 'epubcfi(/6/2)';
+const FIXED_REMOTE_CFI = 'epubcfi(/6/4)';
+const SENTINEL = 'SQLITE_SELECT_secret_provider_path';
+const DECLARED = '2026-02-03T04:05:06.000Z';
+
+const bookOp = { id: uuid(1), parents: [], kind: 'book', bookId: BOOK, value: METADATA };
+const progress = (id: number, deviceId: string, cfi: string | null, parents: string[] = []) => ({
+  id: uuid(id), parents, kind: 'progress', bookId: BOOK, deviceId,
+  value: { cfi, wordsPerMinute: 225, readAt: DECLARED },
+});
+const highlight = (note: string) => ({
+  id: HIGHLIGHT, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:7)', section: 0, chapter: 'Chapter 1', offset: 0,
+  text: 'Reading', note, createdAt: DECLARED,
+});
+const highlightOp = (id: number, note: string | null) => ({
+  id: uuid(id), parents: [], kind: 'highlight', bookId: BOOK, highlightId: HIGHLIGHT,
+  value: note === null ? null : highlight(note),
+});
+
+interface MockOptions {
+  operations?: unknown[];
+  observed?: Record<string, string>;
+  highlights?: unknown[];
+  removed?: boolean;
+  holdBody?: boolean;
+  holdAdopt?: boolean;
+  adoptRefusal?: string;
+  resolveFailure?: boolean;
+  adoptFailure?: boolean;
+  /** An active provider row, so the settings panel offers Disconnect. */
+  connected?: boolean;
+  /** Serve the pre-paginated publication instead of the reflowable one. */
+  fixed?: boolean;
+}
+
+/** Strict native mock: every command the surfaces reach is listed, anything else throws. */
+async function installMock(page: Page, options: MockOptions = {}) {
+  const fixture = options.fixed ? FIXED_FIXTURE : FIXTURE;
+  const bookId = options.fixed ? FIXED_BOOK : BOOK;
+  const requests: string[] = [];
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.addInitScript(({ options, encoded, book, metadata, localCfi, bookOperation }) => {
+    const calls: { command: string; input?: unknown }[] = [];
+    let revision = 7;
+    const operations: unknown[] = [bookOperation, ...(options.operations ?? [])];
+    let state = { id: book, cfi: localCfi, wordsPerMinute: 225, highlights: options.highlights ?? [] };
+    const release: (() => void)[] = [];
+    const hold = () => new Promise<void>(resolve => { release.push(resolve); });
+    let held = options.holdBody === true;
+    let heldCommand = '';
+    let provider = options.connected ? {
+      kind: 'dropbox', destination: '/', verification: 'verified', active: true,
+      appKey: 'key', webdavAuthMode: null, credentialPresent: false,
+    } : null;
+    const settings = () => ({ secureStorage: 'available', provider });
+    Object.assign(window, {
+      __holdNext: (command: string) => { heldCommand = command; },
+      __calls: calls,
+      __release: () => { held = false; release.splice(0).forEach(resolve => resolve()); },
+      __addOperation: (operation: unknown) => { operations.push(operation); revision += 1; },
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string, args: { input?: Record<string, unknown> } = {}) => {
+          calls.push({ command, input: args.input });
+          const bytes = () => Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer;
+          if (command === heldCommand) { heldCommand = ''; await hold(); }
+          switch (command) {
+            case 'list_library': return options.removed ? [] : [{ id: book, ...metadata }];
+            case 'supports_obsidian_file_export': return false;
+            case 'read_sync_settings': return settings();
+            case 'disconnect_sync_provider':
+              provider = provider && { ...provider, active: false };
+              return settings();
+            case 'read_sync_snapshot': return {
+              revision,
+              document: JSON.stringify({
+                version: 1, deviceId: '00000000-0000-4000-8000-000000000010',
+                observed: options.observed ?? {}, journal: { version: 1, operations },
+              }),
+              pending: null,
+            };
+            case 'list_materialization_catalog': return {
+              revision, pendingCapture: false,
+              items: [{
+                metadata: { id: book, ...metadata },
+                content: { kind: 'present', generation: 1, byteLength: atob(encoded).length },
+                removed: options.removed === true,
+                recoverability: { kind: 'missing' },
+              }],
+            };
+            case 'read_publication_v2':
+              if (held) await hold();
+              return bytes();
+            case 'read_reading_state_v2': return structuredClone(state);
+            case 'write_leased_reading_state':
+              state = structuredClone((args.input as unknown as { state: typeof state }).state);
+              return { saved: true };
+            case 'acquire_book_lease': return { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' };
+            case 'release_book_lease': return { released: true };
+            case 'adopt_sync_resume': {
+              if (options.holdAdopt) await hold();
+              if (options.adoptFailure) throw new Error('SQLITE_SELECT_secret_provider_path');
+              if (options.adoptRefusal) return { kind: 'refused', reason: options.adoptRefusal };
+              state = { ...state, cfi: String(args.input?.cfi) };
+              revision += 1;
+              return { kind: 'applied', revision };
+            }
+            case 'resolve_sync_annotation': {
+              if (options.resolveFailure) throw new Error('SQLITE_SELECT_secret_provider_path');
+              const resolution = args.input?.resolution as { value: unknown };
+              state = { ...state, highlights: resolution.value === null ? [] : [resolution.value] };
+              revision += 1;
+              return { kind: 'applied', revision };
+            }
+            default: throw new Error('Unexpected command ' + command);
+          }
+        },
+      },
+    });
+  }, { options, encoded: fixture.toString('base64'), book: bookId, metadata: METADATA,
+    localCfi: options.fixed ? FIXED_LOCAL_CFI : LOCAL_CFI, bookOperation: { ...bookOp, bookId } });
+  return requests;
+}
+
+const calls = (page: Page) => page.evaluate(() =>
+  (window as unknown as { __calls: { command: string; input?: Record<string, unknown> }[] }).__calls);
+const count = async (page: Page, command: string) => (await calls(page)).filter(c => c.command === command).length;
+const release = (page: Page) => page.evaluate(() => (window as unknown as { __release(): void }).__release());
+const WRITES = ['adopt_sync_resume', 'resolve_sync_annotation', 'write_leased_reading_state',
+  'acquire_sync_session', 'sync_provider_request', 'sync_provider_binary'];
+const writes = async (page: Page) => (await calls(page)).map(c => c.command).filter(c => WRITES.includes(c));
+
+const conflict = () => ({
+  operations: [highlightOp(51, 'first note'), highlightOp(52, null)],
+  highlights: [highlight('note before resolution')],
+});
+const positions = (cfi = POINT_CFI) => ({
+  operations: [progress(61, LOCAL, LOCAL_CFI), progress(62, REMOTE, cfi), progress(63, REMOTE, null), progress(64, OTHER, 'nonsense')],
+  observed: { [`${BOOK}/progress/${LOCAL}`]: uuid(61) },
+});
+
+const fixedPositions = (cfi = FIXED_REMOTE_CFI) => ({
+  fixed: true,
+  operations: [progress(61, LOCAL, FIXED_LOCAL_CFI), progress(62, REMOTE, cfi)]
+    .map(operation => ({ ...operation, bookId: FIXED_BOOK })),
+  observed: { [`${FIXED_BOOK}/progress/${LOCAL}`]: uuid(61) },
+});
+
+/** Start a settings lifecycle change, which dismisses every materialization flow. */
+async function disconnectProvider(page: Page) {
+  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect.poll(() => count(page, 'disconnect_sync_provider')).toBe(1);
+}
+
+const bookRow = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ }).first();
+const resumePanel = (page: Page) => page.getByRole('region', { name: 'Resume position review' });
+const annotationPanel = (page: Page) => page.getByRole('region', { name: 'Annotation review' });
+const reader = (page: Page) => page.getByRole('button', { name: 'Toggle reading controls' });
+
+async function expectPanelShape(panel: Locator) {
+  await expect(panel).toBeFocused();
+  await expect(panel).toHaveAttribute('tabindex', '-1');
+  await expect(panel.getByRole('status')).toHaveCount(1);
+  await expect(panel.locator('button button, button input, a button, button a, label button')).toHaveCount(0);
+}
+async function openAnnotation(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Remote catalog' }).click();
+  const trigger = page.getByRole('button', { name: 'Review annotation conflict' });
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expectPanelShape(annotationPanel(page));
+  return trigger;
+}
+async function openResume(page: Page) {
+  await page.goto('/');
+  await bookRow(page).focus();
+  await page.keyboard.press('Enter');
+  await expectPanelShape(resumePanel(page));
+}
+async function readingText(page: Page, text: string) {
+  await expect.poll(async () => {
+    for (const frame of page.frames()) {
+      if (frame === page.mainFrame()) continue;
+      try { if (await frame.getByText(text, { exact: true }).isVisible()) return true; } catch { /* replaced */ }
+    }
+    return false;
+  }, { timeout: 15000 }).toBe(true);
+}
+
+test('annotation review lists complete facts without preselection and resolves by keyboard', async ({ page }) => {
+  const requests = await installMock(page, conflict());
+  await openAnnotation(page);
+  const panel = annotationPanel(page);
+  await expect(panel).toContainText('Journal revision 7');
+  await expect(panel).toContainText(`Book heads: ${uuid(1)}`);
+  await expect(panel).toContainText(`Highlight heads: ${uuid(51)}, ${uuid(52)}`);
+  await expect(panel).toContainText('Declared metadata');
+  await expect(panel).toContainText('never orders, ranks or selects');
+  await expect(panel).toContainText('epubcfi(/6/2!/4/4,/1:0,/1:7)');
+  await expect(panel).toContainText('Reading');
+  await expect(panel).toContainText('first note');
+  await expect(panel).toContainText(`Declared creation time: ${DECLARED}`);
+  await expect(panel).toContainText('Declared creation time: none (deletion)');
+  await expect(panel).toContainText('Causal parents: none');
+  const alternatives = panel.locator('[data-operation]');
+  await expect(alternatives).toHaveCount(2);
+  await expect(alternatives.nth(0)).toHaveAttribute('data-operation', uuid(51));
+  await expect(panel.locator('input:checked')).toHaveCount(0);
+  await expect(panel.locator('textarea, input[type=text], [contenteditable]')).toHaveCount(0);
+  const confirm = panel.getByRole('button', { name: 'Confirm resolution' });
+  await expect(confirm).toBeDisabled();
+  expect(await writes(page)).toEqual([]);
+
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('radio').first()).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(confirm).toBeEnabled();
+  await page.keyboard.press('Tab');
+  await expect(confirm).toBeFocused();
+  await expect(confirm).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Enter');
+  await expect(panel).toHaveCount(0);
+  const catalog = page.getByRole('region', { name: 'Remote catalog' });
+  await expect(catalog.getByRole('status').filter({ hasText: 'Annotation conflict resolved' })).toBeVisible();
+  await expect(catalog).toBeFocused();
+  const resolved = (await calls(page)).find(c => c.command === 'resolve_sync_annotation');
+  expect(resolved?.input).toMatchObject({ reviewedHeads: [uuid(51), uuid(52)], revision: 7 });
+  expect(await count(page, 'resolve_sync_annotation')).toBe(1);
+  expect(await count(page, 'acquire_sync_session')).toBe(0);
+  expect(requests).toEqual([]);
+
+  // The reader reopens from the committed projection.
+  await bookRow(page).click();
+  await reader(page).click();
+  await page.getByRole('button', { name: 'Highlights', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Personal note' })).toHaveValue('first note');
+});
+
+test('annotation Escape and Cancel write nothing and return focus to the trigger', async ({ page }) => {
+  const requests = await installMock(page, conflict());
+  const trigger = await openAnnotation(page);
+  await page.keyboard.press('Escape');
+  await expect(annotationPanel(page)).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Remote catalog' }).getByRole('heading')).toBeVisible();
+  await trigger.click();
+  await annotationPanel(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(trigger).toBeFocused();
+  expect(await writes(page)).toEqual([]);
+  expect(requests).toEqual([]);
+});
+
+test('a stale annotation review is refused and needs a fresh review', async ({ page }) => {
+  await installMock(page, conflict());
+  await openAnnotation(page);
+  const panel = annotationPanel(page);
+  await panel.getByRole('radio').first().check();
+  await page.evaluate(operation =>
+    (window as unknown as { __addOperation(o: unknown): void }).__addOperation(operation), highlightOp(53, 'third note'));
+  await panel.getByRole('button', { name: 'Confirm resolution' }).click();
+  await expect(panel.getByRole('status')).toHaveText('This review is out of date. Review again.');
+  await expect(panel.getByRole('button', { name: 'Confirm resolution' })).toHaveCount(0);
+  await expect(panel.getByRole('radio')).toHaveCount(0);
+  expect(await count(page, 'resolve_sync_annotation')).toBe(0);
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Review annotation conflict' }).click();
+  await expect(panel).toContainText('Journal revision 8');
+  await expect(panel.locator('[data-operation]')).toHaveCount(3);
+});
+
+test('a failed resolution shows fixed copy only', async ({ page }) => {
+  await installMock(page, { ...conflict(), resolveFailure: true });
+  await openAnnotation(page);
+  const panel = annotationPanel(page);
+  await panel.getByRole('radio').first().check();
+  await panel.getByRole('button', { name: 'Confirm resolution' }).click();
+  await expect(panel.getByRole('status')).not.toHaveText('');
+  await expect(panel.getByRole('button', { name: 'Confirm resolution' })).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(SENTINEL);
+});
+
+test('a removed record exposes no retained content or actions', async ({ page }) => {
+  await installMock(page, { ...conflict(), ...{ removed: true } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Remote catalog' }).click();
+  const catalog = page.getByRole('region', { name: 'Remote catalog' });
+  await expect(catalog.locator('[data-catalog-row]')).toHaveCount(1);
+  await expect(page.locator('body')).not.toContainText('first note');
+  await expect(catalog.getByRole('button', { name: /annotation|resume|^open|download/i })).toHaveCount(0);
+  await expect(bookRow(page).and(page.locator('.book'))).toHaveCount(0);
+});
+
+test('resume review lists device sessions, blocks opening and adopts a point CFI', async ({ page }) => {
+  const requests = await installMock(page, positions());
+  await openResume(page);
+  const panel = resumePanel(page);
+  await expect(panel).toContainText('Journal revision 7');
+  await expect(panel).toContainText(`Device ${REMOTE}`);
+  await expect(panel).toContainText(POINT_CFI);
+  await expect(panel).toContainText(`Declared metadata, snapshot time: ${DECLARED}`);
+  // The complete head set keeps the unusable head of the same device.
+  await expect(panel).toContainText(`Head operations: ${uuid(62)}, ${uuid(63)}`);
+  await expect(panel).not.toContainText(OTHER);
+  await expect(panel).toContainText('This device (keep local)');
+  await expect(panel.getByRole('radio')).toHaveCount(1);
+  await expect(panel.locator('input:checked')).toHaveCount(0);
+  await expect(reader(page)).toHaveCount(0);
+  await expect(bookRow(page)).toBeDisabled();
+  const confirm = panel.getByRole('button', { name: 'Adopt selected position' });
+  await expect(confirm).toBeDisabled();
+  expect(await writes(page)).toEqual([]);
+
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('radio')).toBeFocused();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Tab');
+  await expect(confirm).toBeFocused();
+  await expect(confirm).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Enter');
+  await readingText(page, 'Another quiet page.');
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Reader' })).toBeFocused();
+  expect(await count(page, 'adopt_sync_resume')).toBe(1);
+  const adopt = (await calls(page)).find(c => c.command === 'adopt_sync_resume');
+  expect(adopt?.input).toMatchObject({
+    bookId: BOOK, revision: 7, deviceId: REMOTE, progressId: uuid(62),
+    deviceHeads: [uuid(62), uuid(63)], cfi: POINT_CFI,
+  });
+  expect(await count(page, 'acquire_sync_session')).toBe(0);
+  expect(requests).toEqual([]);
+});
+
+test('resume adoption resolves a real range CFI offline', async ({ page }) => {
+  await installMock(page, positions(RANGE_CFI));
+  await openResume(page);
+  await resumePanel(page).getByRole('radio').check();
+  await resumePanel(page).getByRole('button', { name: 'Adopt selected position' }).click();
+  await expect(reader(page)).toBeVisible();
+  expect(await count(page, 'adopt_sync_resume')).toBe(1);
+});
+
+for (const [name, cfi] of [
+  ['outside the spine', 'epubcfi(/6/40!/4/4/1:0)'],
+  ['with a missing DOM node', 'epubcfi(/6/4!/4/20/1:0)'],
+  ['with an offset past the text', 'epubcfi(/6/4!/4/4/1:999)'],
+  ['with a false assertion', 'epubcfi(/6/4!/4/4[nope]/1:0)'],
+]) {
+  test(`a locator ${name} is refused without fallback or fetch`, async ({ page }) => {
+    const requests = await installMock(page, positions(cfi));
+    await openResume(page);
+    const panel = resumePanel(page);
+    await panel.getByRole('radio').check();
+    await panel.getByRole('button', { name: 'Adopt selected position' }).click();
+    await expect(panel.getByRole('status')).toHaveText('This reading position cannot be opened.');
+    await expect(panel.getByRole('radio')).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: 'Keep local position' })).toBeEnabled();
+    await expect(reader(page)).toHaveCount(0);
+    expect(await writes(page)).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+}
+
+test('keep local opens the reader without adopting; Cancel and Escape write nothing', async ({ page }) => {
+  const requests = await installMock(page, positions());
+  await openResume(page);
+  await page.keyboard.press('Escape');
+  await expect(resumePanel(page)).toHaveCount(0);
+  await expect(bookRow(page)).toBeFocused();
+  await bookRow(page).click();
+  await resumePanel(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(bookRow(page)).toBeFocused();
+  expect(await writes(page)).toEqual([]);
+  await bookRow(page).click();
+  await resumePanel(page).getByRole('button', { name: 'Keep local position' }).click();
+  await readingText(page, 'Reading is the quiet beginning.');
+  expect(await count(page, 'adopt_sync_resume')).toBe(0);
+  expect(requests).toEqual([]);
+});
+
+test('a pending adoption disables duplicate confirmation and reports a refusal', async ({ page }) => {
+  await installMock(page, { ...positions(), holdAdopt: true, adoptRefusal: 'stale-review' });
+  await openResume(page);
+  const panel = resumePanel(page);
+  await panel.getByRole('radio').check();
+  const confirm = panel.getByRole('button', { name: 'Adopt selected position' });
+  await confirm.click();
+  await expect.poll(() => count(page, 'adopt_sync_resume')).toBe(1);
+  await expect(confirm).toBeDisabled();
+  await release(page);
+  await expect(panel.getByRole('status')).toHaveText('This review is out of date. Review again.');
+  await expect(confirm).toHaveCount(0);
+  await expect(reader(page)).toHaveCount(0);
+  expect(await count(page, 'adopt_sync_resume')).toBe(1);
+});
+
+test('a rejected adoption shows fixed copy only', async ({ page }) => {
+  await installMock(page, { ...positions(), adoptFailure: true });
+  await openResume(page);
+  const panel = resumePanel(page);
+  await panel.getByRole('radio').check();
+  await panel.getByRole('button', { name: 'Adopt selected position' }).click();
+  await expect(panel.getByRole('button', { name: 'Adopt selected position' })).toHaveCount(0);
+  await expect(panel.getByRole('status')).not.toHaveText('');
+  await expect(page.locator('body')).not.toContainText(SENTINEL);
+  await expect(reader(page)).toHaveCount(0);
+});
+
+for (const [name, dismiss] of [
+  ['Cancel', (page: Page) => resumePanel(page).getByRole('button', { name: 'Cancel' }).click()],
+  ['Escape', (page: Page) => resumePanel(page).press('Escape')],
+] as const) {
+  test(`a late validation after ${name} never adopts or reopens`, async ({ page }) => {
+    await installMock(page, { ...positions(), holdBody: true });
+    await openResume(page);
+    const panel = resumePanel(page);
+    await panel.getByRole('radio').check();
+    await panel.getByRole('button', { name: 'Adopt selected position' }).click();
+    await expect.poll(() => count(page, 'read_publication_v2')).toBe(1);
+    await dismiss(page);
+    await release(page);
+    await expect.poll(() => count(page, 'release_book_lease')).toBe(2);
+    await expect(panel).toHaveCount(0);
+    await expect(reader(page)).toHaveCount(0);
+    expect(await count(page, 'adopt_sync_resume')).toBe(0);
+  });
+}
+
+test('a late validation after a settings change never adopts or reopens', async ({ page }) => {
+  await installMock(page, { ...positions(), holdBody: true, connected: true });
+  await openResume(page);
+  const panel = resumePanel(page);
+  await panel.getByRole('radio').check();
+  await panel.getByRole('button', { name: 'Adopt selected position' }).click();
+  await expect.poll(() => count(page, 'read_publication_v2')).toBe(1);
+  await disconnectProvider(page);
+  await release(page);
+  await expect.poll(() => count(page, 'release_book_lease')).toBe(2);
+  await expect(panel.getByRole('status')).toHaveText('Action cancelled. Nothing was committed.');
+  await expect(reader(page)).toHaveCount(0);
+  expect(await count(page, 'adopt_sync_resume')).toBe(0);
+});
+
+test('a settings change during annotation resolution shows a cancelled outcome', async ({ page }) => {
+  await installMock(page, { ...conflict(), connected: true });
+  await openAnnotation(page);
+  const panel = annotationPanel(page);
+  await panel.getByRole('radio').first().check();
+  await page.evaluate(() =>
+    (window as unknown as { __holdNext(c: string): void }).__holdNext('acquire_book_lease'));
+  await panel.getByRole('button', { name: 'Confirm resolution' }).click();
+  await disconnectProvider(page);
+  await release(page);
+  await expect(panel.getByRole('status')).toHaveText('Action cancelled. Nothing was committed.');
+  await expect(panel.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  expect(await count(page, 'resolve_sync_annotation')).toBe(0);
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await expect(panel).toHaveCount(0);
+});
+
+test('fixed-layout resume adopts a bare spine locator and the reader restores it', async ({ page }) => {
+  await installMock(page, fixedPositions());
+  await openResume(page);
+  await resumePanel(page).getByRole('radio').check();
+  await resumePanel(page).getByRole('button', { name: 'Adopt selected position' }).click();
+  await readingText(page, 'Fixed page two.');
+  const adopt = (await calls(page)).find(c => c.command === 'adopt_sync_resume');
+  expect(adopt?.input).toMatchObject({ cfi: FIXED_REMOTE_CFI });
+});
+
+test('fixed-layout keep local restores the local bare spine locator', async ({ page }) => {
+  await installMock(page, fixedPositions());
+  await openResume(page);
+  await resumePanel(page).getByRole('button', { name: 'Keep local position' }).click();
+  await readingText(page, 'Fixed page one.');
+  expect(await count(page, 'adopt_sync_resume')).toBe(0);
+});
+
+test('one usable position opens the reader without a choice', async ({ page }) => {
+  await installMock(page, { operations: [progress(61, LOCAL, LOCAL_CFI)] });
+  await page.goto('/');
+  await bookRow(page).click();
+  await readingText(page, 'Reading is the quiet beginning.');
+  await expect(resumePanel(page)).toHaveCount(0);
+});

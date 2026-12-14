@@ -49,3 +49,35 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .sync-outcomes dt { opacity: .7; }
 .sync-outcomes dd { margin: 0; text-align: right; }
 .sync-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+/* The additive materialization region. It reuses the existing palette, border and
+   spacing values of the outcome rows; no new token is introduced for it. */
+.sync-materialization { margin: 0; display: grid; gap: .3rem; }
+.sync-materialization > div { display: flex; justify-content: space-between; gap: 1rem; }
+.sync-materialization dt { opacity: .7; }
+.sync-materialization dd { margin: 0; text-align: right; }
+
+/* The annotation and resume review panels. CANON GAP: no traced baseline; they reuse
+   the existing border, spacing and opacity values. */
+.review-panel { margin-block: 1rem; display: grid; gap: .5rem; overflow-wrap: anywhere; }
+.review-panel h3 { margin: 0; font-size: 1rem; }
+.review-panel p, .review-panel blockquote { margin: 0; }
+.review-panel blockquote { font-family: Georgia, serif; line-height: 1.5; }
+.review-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.review-panel li { display: grid; gap: .3rem; border-bottom: 1px solid #9997; padding-bottom: .4rem; }
+.review-panel .review-note { opacity: .75; font-size: .9rem; }
+.review-panel .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.reader:focus { outline: none; }
+
+/* A library row keeps its opening control and the lifecycle controls of the same
+   publication side by side, never nested in each other. */
+.library-row { display: grid; gap: .4rem; }
+.lifecycle-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.lifecycle-actions button { font-size: .85rem; padding: .35rem .5rem; }
+
+/* The confirmation of one explicit lifecycle action. It reuses the shared button
+   rules, so the focus outline is the existing one. */
+.lifecycle-confirmation { margin-block: 1rem; display: grid; gap: .5rem; }
+.lifecycle-confirmation h3 { margin: 0; font-size: 1rem; }
+.lifecycle-confirmation p { margin: 0; }
+.lifecycle-confirmation .actions { display: flex; flex-wrap: wrap; gap: .5rem; }

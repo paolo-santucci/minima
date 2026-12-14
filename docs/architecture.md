@@ -29,6 +29,25 @@ Each module owns one job:
 
 Credential and consent ownership: the user consents through a native command, and the native layer alone decides what that consent stored. Only native code reads the credential, on a blocking pool with no provider-store guard held. The request gate re-checks the session generation after the credential load and after a Dropbox token refresh, so a reauthorize or disconnect cannot let an older request use a newer grant.
 
+## Materialization and content lifecycle
+
+SQLite stays authoritative for catalog, content, reading state, journal and observations; the WebView plans and requests, native code rechecks and writes. Content availability, global visibility and recoverability evidence are separate facts (content schema v2). Behavior is described in [Synchronization](sync.md#m4-materialization). Validation is deterministic only; installed, physical-device and live-provider acceptance remain open.
+
+- `content_store.rs` and `content_schema_v2.sql` — the schema migration, `publication_content`, `content_recoverability` and their generation and evidence rules.
+- `materialization_store.rs` — the guarded transactions for publication projection, annotation resolution, install, redownload, eviction, global removal and resume adoption.
+- `materialization_commands.rs` — the IPC surface of those transactions: binds the invoking window, the lease registry and a dedicated connection, and runs each on the blocking pool.
+- `reader_lease.rs` — one reader or mutation owner per book, shared in-process with the TypeScript `ReaderSessionGate`. It is not cross-process; SQLite compare-and-swap guards cover that case.
+- `epub_preflight.rs` — bounded structural and rights check of downloaded bytes before they are written.
+- `sync_http.rs` (`verify_sync_recoverability`) — native transport reads the remote object and records evidence.
+- `src/lib/sync/materialization-contract.ts` — typed requests, strict reply decoding and the closed outcome vocabulary.
+- `src/lib/sync/materialization-session.ts` — lease, capture, snapshot, plan, commit, refresh and release ordering over injected ports.
+- `src/lib/sync/foreground-projection.ts` — the [projection stage](sync.md#foreground-projection-stage) of a user-started synchronization: selects publications with unobserved heads and aggregates one report; `App.svelte` injects it into the foreground session.
+- `src/lib/sync/annotation-review.ts`, `resume-review.ts` and `content-lifecycle.ts` — pure review and confirmation planners with no I/O.
+- `src/lib/sync/publication-read.ts` — one cancellable body read under its own foreground ticket.
+- `src/AnnotationReview.svelte` and `src/ResumeReview.svelte` — presentation of the two explicit reviews.
+
+Authority: the caller never supplies a provider URL, scope or credential. The native transport resolves them from the provider store, and provider work for a body read or a verification runs under a foreground ticket admitted by `sync_foreground.rs`. The lease, v2 read, leased write and materialization mutation commands accept only the trusted main window.
+
 ## Security and DRM
 
 Treat publication content as untrusted; isolate scripts, resource access and native IPC. Validate paths and archive sizes. No plaintext protected books or DRM credentials in sync. Rights checks must cover copy/export/sync. LCP certification and Adobe SDK contracts, supported platforms and costs require separate feasibility checks.

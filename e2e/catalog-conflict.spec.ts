@@ -25,6 +25,15 @@ async function installNativeCatalogMock(page: Page, reject: boolean, remote = fa
           // foreground surface stays disabled without a stored provider row.
           case 'read_sync_settings': return {secureStorage:'available',provider:null};
           case 'read_sync_snapshot': return {revision,document:documentText,pending:null};
+          // The M4 catalog carries the content availability of every native row. The
+          // remote-only fixture has no native row at all.
+          case 'list_materialization_catalog':
+            return {revision,pendingCapture:false,items:remote ? [] : [{
+              metadata: book,
+              content: {kind:'present',generation:1,byteLength:1024},
+              removed: false,
+              recoverability: {kind:'missing'},
+            }]};
           case 'resolve_sync_book_conflict':
           case 'resolve_sync_remote_book_conflict':
             if ((command === 'resolve_sync_remote_book_conflict') !== remote) throw new Error('Wrong resolution scope');
@@ -66,6 +75,23 @@ test('native catalog requires explicit confirmation and refreshes resolved metad
   await expect(page.getByText('Journal revision 8')).toBeVisible();
   await expect(page.getByRole('button',{name:'Reviewed title Author'})).toBeVisible();
   await expect(review).toHaveCount(0);
+});
+
+test('catalog and conflict review move focus and Escape returns to the invoking controls', async ({page}) => {
+  await installNativeCatalogMock(page, false);
+  await page.goto('/');
+  const trigger = page.getByRole('button', {name:'Remote catalog', exact:true});
+  await trigger.click();
+  const catalog = page.getByRole('region', {name:'Remote catalog'});
+  await expect(catalog).toBeFocused();
+  const review = catalog.getByRole('button', {name:'Review this version'});
+  await review.click();
+  await expect(page.getByRole('region', {name:'Review selected version'})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(review).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('html')).not.toHaveAttribute('data-resolution-attempts', /.+/);
 });
 
 test('native catalog does not silently retry a rejected conflict review', async ({page}) => {

@@ -17,12 +17,14 @@ name: Container image
 # (paolo-santucci/common-container); Dependabot updates it with a pull request,
 # which this workflow tests like any other change.
 #
-# Both dependency lockfiles (package-lock.json, src-tauri/Cargo.lock) and the
-# Foliate preparer (scripts/prepare-foliate.mjs) are part of the path filters:
-# a lock-only or pin/preparation-only change rebuilds and tests the image,
-# whose seeds resolve only from the locks and whose bootstrap prepares Foliate
-# from the pinned archive below. The container never fetches it. The
-# image-level smoke test needs no archive.
+# Automatic runs happen only when the container changes (container/ with the
+# common submodule, .dockerignore, .gitmodules or this file) and weekly, never
+# because the application changed: a change to package-lock.json,
+# src-tauri/Cargo.lock or scripts/prepare-foliate.mjs alone does not rebuild
+# the image (container/common/RULES.md, section 11). The seeds resolve from
+# the locks at the next rebuild; ci.yml tests the code. The bootstrap
+# prepares Foliate from the pinned archive below; the container never
+# fetches it. The image-level smoke test needs no archive.
 #
 # This workflow verifies the ENVIRONMENT; ci.yml verifies the code.
 # Guide: CONTAINER.md.

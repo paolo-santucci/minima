@@ -258,6 +258,12 @@ jobs:
             android-headless screenshot "$out/minima-on-emulator.png"
           ' || { sudo find /var/lib/docker/volumes/minima-home/_data/.local/state/android-headless -name '*.log' -exec tail -40 {} + || true; exit 1; }
 
+      - name: Return checkout ownership to the runner
+        # Before the upload: the container's user wrote the lane reports, and
+        # the runner's user could not read them.
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+
       - name: Keep the Android lane reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -269,10 +275,6 @@ jobs:
             .native-out/android/minima-on-emulator.png
           if-no-files-found: warn
           retention-days: 14
-
-      - name: Return checkout ownership to the runner
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
 
       - name: Log in to GHCR
         if: env.PUBLISH == 'true'

@@ -28,10 +28,6 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 export NDK_HOME="${NDK_HOME:-$ANDROID_HOME/ndk/29.0.13846066}"
 
-# The Flatpak lane's builder: flatpak-builder without rofiles-fuse, which
-# needs FUSE mounts a container cannot make (container/flatpak-builder.sh).
-export MINIMA_FLATPAK_BUILDER_BIN="${MINIMA_FLATPAK_BUILDER_BIN:-minima-flatpak-builder}"
-
 case ":${PATH}:" in
     *":/opt/node/bin:"*) ;;
     *) PATH="/opt/node/bin:${PATH}" ;;

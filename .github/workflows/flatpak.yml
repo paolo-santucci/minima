@@ -1,0 +1,137 @@
+name: Flatpak bundle
+
+# Purpose
+# -------
+# Build the Linux Flatpak bundle of minima with the Flatpak lane
+# (scripts/native/flatpak.sh generate and build, the same adapter the
+# self-hosted native-smoke.yml runs) and keep it as the `minima-flatpak`
+# artifact, so it can be downloaded and installed on a host for testing
+# (packaging/flatpak/README.md, "Test a CI build on your machine").
+#
+# The build runs on the hosted runner itself, not in the development
+# container: flatpak-builder builds inside a bubblewrap sandbox, which a
+# container could only offer with its seccomp and /proc confinement relaxed.
+#
+# Install and launch are not run here: they need a disposable profile and a
+# display, and a successful build is not installed smoke
+# (docs/native-smoke.md). No secret is used, nothing is signed or published.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # flatpak-builder strips the binary with eu-strip (elfutils) outside the
+      # sandbox. Ubuntu 24.04 restricts unprivileged user namespaces to
+      # programs with an AppArmor profile; lift that for bubblewrap on this
+      # throwaway runner.
+      - name: Install Flatpak and flatpak-builder
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          flatpak --version
+          flatpak-builder --version
+
+      # The runtime, SDK and SDK extensions the manifest and the lane pin.
+      - name: Install the Flatpak runtimes
+        run: |
+          set -euo pipefail
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install --noninteractive flathub \
+            runtime/org.gnome.Platform/x86_64/51 \
+            runtime/org.gnome.Sdk/x86_64/51 \
+            runtime/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08 \
+            runtime/org.freedesktop.Sdk.Extension.node22/x86_64/26.08
+
+      # The same pinned archive as ci.yml: npm ci's postinstall prepares
+      # Foliate from it, and the lane stages it into the offline build.
+      - name: Provision pinned Foliate source
+        run: |
+          set -euo pipefail
+          revision=78914aef4466eb960965702401634c2cb348e9b1
+          sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
+          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
+            --output "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --strict
+          echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
+
+      # The Flatpak build is offline: it reads the npm and crate caches these
+      # two commands fill from the tracked lockfiles.
+      - name: Fill the npm and crate caches from the lockfiles
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          cargo fetch --manifest-path src-tauri/Cargo.toml --locked
+
+      # The output root is on the checkout's filesystem: flatpak-builder keeps
+      # its state in the checkout and needs both on the same one.
+      - name: Build the bundle (scripts/native/flatpak.sh)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/flatpak-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
+          export MINIMA_NATIVE_COMMIT
+          export MINIMA_FLATPAK_REPO="$GITHUB_WORKSPACE"
+          export MINIMA_NPM_CACHE="$HOME/.npm"
+          export MINIMA_CARGO_CACHE="${CARGO_HOME:-$HOME/.cargo}"
+          export MINIMA_FLATPAK_BUNDLE="$out/build/com.paolosantucci.minima.flatpak"
+          for stage in preflight generate build; do
+            mkdir -p "$out/$stage"
+            scripts/native/flatpak.sh "$stage" "$out/$stage"
+          done
+          mkdir -p "$RUNNER_TEMP/artifact"
+          cp "$MINIMA_FLATPAK_BUNDLE" "$RUNNER_TEMP/artifact/"
+          for stage in preflight generate build; do
+            cp "$out/$stage/provenance.json" "$RUNNER_TEMP/artifact/provenance-$stage.json"
+            cp "$out/$stage/flatpak-$stage.log" "$RUNNER_TEMP/artifact/" 2>/dev/null || true
+          done
+          ls -l "$RUNNER_TEMP/artifact"
+
+      - name: Keep the bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: minima-flatpak
+          path: ${{ runner.temp }}/artifact/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "### Flatpak bundle"
+            echo "Artifact \`minima-flatpak\`: \`com.paolosantucci.minima.flatpak\` for commit \`$GITHUB_SHA\`."
+            echo "Install and test it on your machine: packaging/flatpak/README.md, \"Test a CI build on your machine\"."
+          } >> "$GITHUB_STEP_SUMMARY"

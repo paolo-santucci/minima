@@ -208,3 +208,48 @@ A launch is recorded as `pass` only for a newly spawned instance. If the app is
 already running, or no new instance appears within
 `MINIMA_FLATPAK_LAUNCH_TIMEOUT` (default 15 s), the launch stays `pending` and
 the operator must use a fresh disposable profile.
+
+## Test a CI build on your machine
+
+The `Flatpak bundle` workflow (`.github/workflows/flatpak.yml`) runs the lane's
+`preflight`, `generate` and `build` on every push to `main`, on every pull
+request and on demand, and keeps the result as the `minima-flatpak` artifact
+for 30 days: `com.paolosantucci.minima.flatpak` plus the provenance and logs
+of the three actions. The development container does not build Flatpaks:
+flatpak-builder's bubblewrap sandbox would need a container with its seccomp
+and `/proc` confinement relaxed.
+
+To install a build on your machine, you need `flatpak` and the GitHub CLI
+(`gh auth login` once). Download the latest successful build of `main` (for a
+pull request, use `--branch <its branch>`; in the browser: **Actions → Flatpak
+bundle → a run → Artifacts → minima-flatpak**):
+
+```sh
+run=$(gh run list --repo paolo-santucci/minima --workflow flatpak.yml \
+    --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run download "$run" --repo paolo-santucci/minima --name minima-flatpak \
+    --dir ~/Downloads/minima-flatpak
+```
+
+Install and run it in a disposable Flatpak user environment, as the lane's
+`install` and `launch` do, so your own installation and library stay
+untouched (the bundle does not carry its runtime, so GNOME 51 is installed
+into the profile first):
+
+```sh
+profile=$(mktemp -d -t minima-flatpak-XXXXXX)
+fp() {
+    HOME="$profile" XDG_DATA_HOME="$profile/.local/share" \
+    XDG_CONFIG_HOME="$profile/.config" XDG_CACHE_HOME="$profile/.cache" \
+    XDG_STATE_HOME="$profile/.local/state" flatpak "$@"
+}
+fp --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+fp --user install --noninteractive flathub org.gnome.Platform//51
+fp --user install --noninteractive ~/Downloads/minima-flatpak/com.paolosantucci.minima.flatpak
+fp run com.paolosantucci.minima
+```
+
+When you are done, discard the whole profile: `rm -rf "$profile"`. The
+application, its runtime and every file it wrote go with it. To follow
+[`docs/native-smoke.md`](../../docs/native-smoke.md), record the commit from
+`provenance-build.json` in the artifact.

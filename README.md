@@ -56,10 +56,9 @@ register are [docs/native-smoke.md](docs/native-smoke.md) and
 
 The image `ghcr.io/paolo-santucci/minima` has Node.js 22, stable Rust, the Tauri
 2 Linux prerequisites, the Playwright system libraries, JDK 17 and the Android
-Rust targets, Flatpak and flatpak-builder, the headless Android emulator's
-libraries, `git`, `gh`, `git-filter-repo`, `vim`, `ripgrep` and `just`; the
-bootstrap installs the Android SDK (after you accept its licences) and, with
-`--with-flatpak`, the Flatpak runtimes; its common parts come from the
+Rust targets, the headless Android emulator's libraries, `git`, `gh`,
+`git-filter-repo`, `vim`, `ripgrep` and `just`; the bootstrap installs the
+Android SDK (after you accept its licences); its common parts come from the
 `container/common` submodule
 ([common-container](https://github.com/paolo-santucci/common-container)). It
 runs with rootless Podman (SELinux on),
@@ -80,8 +79,8 @@ without SELinux, and never run it privileged or with SELinux labels disabled.
 Playwright browsers and fetches the crates with `--locked`;
 `minima-smoke-test` checks the environment. Details, including the airtight-box
 and Docker variants, the `chmod 0444` step that makes the archive readable to
-uid 1000, and the options the headless emulator (`/dev/kvm`) and Flatpak
-builds need: [CONTAINER.md](CONTAINER.md).
+uid 1000, the `/dev/kvm` the headless emulator needs, and how to download
+the Flatpak CI builds: [CONTAINER.md](CONTAINER.md).
 
 ## License
 

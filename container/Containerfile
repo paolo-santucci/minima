@@ -18,8 +18,6 @@
 #   - Android (scripts/native/android.sh): JDK 17, the Rust targets of the four
 #     Android ABIs, the system libraries of the headless emulator and the
 #     `android-headless` command (container/common/stacks/android-emulator)
-#   - Flatpak (scripts/native/flatpak.sh): flatpak, flatpak-builder and
-#     bubblewrap
 #   - seeds the bootstrap copies into the user's home: the npm cache for
 #     package-lock.json and the crate cache for src-tauri/Cargo.lock
 #   - a non-root user `dev` (uid/gid 1000), without sudo
@@ -34,13 +32,11 @@
 # Not in the image, installed into the home by minima-bootstrap:
 #   - the Android SDK, NDK, emulator and system image: their licence forbids
 #     redistribution, so they come only after the user accepts it
-#   - the Flatpak runtimes (GNOME 51 Platform and SDK, the rust-stable and
-#     node22 extensions; about 6 GB), only with --with-flatpak
-# iOS needs macOS and Xcode: it has no toolchain here.
-#
-# Two run options matter (CONTAINER.md, "Android and Flatpak"): /dev/kvm for
-# the headless emulator, and for flatpak-builder a container whose seccomp
-# profile and masked /proc let bubblewrap create its sandbox.
+# The headless emulator needs the container created with /dev/kvm
+# (CONTAINER.md, "Android"). iOS needs macOS and Xcode. The Flatpak is built
+# by CI (.github/workflows/flatpak.yml), not here: flatpak-builder's
+# bubblewrap sandbox would need a container with seccomp and /proc
+# confinement relaxed.
 #
 # Build context is the REPOSITORY ROOT, with the container/common submodule
 # checked out; .dockerignore lets only the manifests and locks, the container
@@ -55,7 +51,7 @@ ARG NODE_MAJOR=22
 ARG ANDROID_RUST_TARGETS="aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android"
 
 LABEL org.opencontainers.image.title="minima" \
-      org.opencontainers.image.description="Development environment for Minima (Tauri 2, Svelte, Playwright, Android, Flatpak)" \
+      org.opencontainers.image.description="Development environment for Minima (Tauri 2, Svelte, Playwright, Android)" \
       org.opencontainers.image.source="https://github.com/paolo-santucci/minima" \
       org.opencontainers.image.licenses="MPL-2.0"
 
@@ -72,8 +68,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   headless:  D-Bus, Xvfb, xauth, fonts, wayland-utils
 #   scripts:   wget
 #   Android:   openjdk-17-jdk-headless (Gradle and the Android Gradle Plugin)
-#   Flatpak:   flatpak, flatpak-builder, bubblewrap, elfutils (flatpak-builder
-#              strips and compresses debug info with eu-strip, eu-elfcompress)
 # then the libraries the headless emulator loads
 # (install/android-emulator-runtime.sh), the `android-headless` command
 # (it points into the stacks/ copied at the end), a stable JDK path
@@ -87,7 +81,6 @@ RUN /usr/local/lib/common-container/install/base-ubuntu.sh \
         libwebkit2gtk-4.1-dev libxdo-dev patchelf pkg-config \
         dbus dbus-x11 fonts-dejavu-core wayland-utils xauth xvfb \
         openjdk-17-jdk-headless \
-        flatpak flatpak-builder bubblewrap elfutils \
  && /usr/local/lib/common-container/install/android-emulator-runtime.sh \
  && ln -s /usr/local/lib/common-container/stacks/android-emulator/android-headless.sh \
         /usr/local/bin/android-headless \
@@ -154,16 +147,11 @@ RUN mkdir /tmp/cargo-warmup/src \
 # rebuilds the layers above.
 #   minima-bootstrap    per-user, per-checkout set-up
 #   minima-smoke-test   environment health checks
-#   minima-dbus         a private D-Bus that `flatpak run` accepts as system bus
-#   minima-flatpak-builder  flatpak-builder without rofiles-fuse (no FUSE mounts
-#                       in a container)
 # ---------------------------------------------------------------------------
 COPY container/common/lib/ /usr/local/lib/common-container/lib/
 COPY container/common/stacks/ /usr/local/lib/common-container/stacks/
 COPY container/bootstrap.sh  /usr/local/bin/minima-bootstrap
 COPY container/smoke-test.sh /usr/local/bin/minima-smoke-test
-COPY container/dbus.sh /usr/local/bin/minima-dbus
-COPY container/flatpak-builder.sh /usr/local/bin/minima-flatpak-builder
 
 WORKDIR /workspace
 CMD ["bash", "-l"]

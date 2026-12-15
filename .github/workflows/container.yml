@@ -13,13 +13,12 @@ name: Container image
 # test the image but never push it. The weekly rebuild also picks up the
 # latest Node.js 22 and stable Rust, which CI uses too.
 #
-# Besides the smoke tests, every run proves the native lanes work inside the
-# image, with the run options CONTAINER.md documents (/dev/kvm, the Flatpak
-# sandbox options): the bootstrap installs the Android SDK (licences accepted
-# only inside these throwaway containers, never for the published image), the
-# headless emulator and the Flatpak runtimes; scripts/native/android.sh builds
-# the debug APK, installs it on the headless emulator and launches it;
-# scripts/native/flatpak.sh builds the Flatpak bundle.
+# Besides the smoke tests, every run proves the Android lane works inside the
+# image, created with /dev/kvm as CONTAINER.md documents: the bootstrap
+# installs the Android SDK (licences accepted only inside these throwaway
+# containers, never for the published image) and the headless emulator;
+# scripts/native/android.sh builds the debug APK, installs it on the headless
+# emulator and launches it. The Flatpak is built by flatpak.yml, not here.
 #
 # The common parts come from the container/common submodule
 # (paolo-santucci/common-container); Dependabot updates it with a pull request,
@@ -191,11 +190,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      # The bootstrap step and the lane steps run in containers created the
-      # way CONTAINER.md ("Android and Flatpak") documents: /dev/kvm for the
-      # emulator, the options that let bubblewrap create flatpak-builder's
-      # sandbox, the checkout, the verified Foliate archive and a home volume
-      # kept between steps. $IN_BOX is that command for the lane steps.
+      # The bootstrap step and the Android step run in containers created the
+      # way CONTAINER.md ("Android") documents: /dev/kvm for the emulator, the
+      # checkout, the verified Foliate archive and a home volume kept between
+      # steps. $IN_BOX is that command for the Android step.
       - name: Prepare the test container command
         run: |
           set -euo pipefail
@@ -203,8 +201,6 @@ jobs:
           #!/usr/bin/env bash
           exec docker run --rm \
             --device /dev/kvm \
-            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-            --security-opt systempaths=unconfined \
             -v minima-home:/home/dev \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$MINIMA_FOLIATE_ARCHIVE:/opt/minima/foliate.tar.gz:ro" \
@@ -216,9 +212,8 @@ jobs:
           echo "IN_BOX=$RUNNER_TEMP/in-box" >> "$GITHUB_ENV"
 
       # Level 2 and 3: the bootstrap (Android SDK with its licences accepted
-      # in this throwaway container, the headless emulator, the Flatpak
-      # runtimes) and the smoke test against the checkout, which includes the
-      # preflight of the Android and Flatpak lanes.
+      # in this throwaway container, the headless emulator) and the smoke test
+      # against the checkout, which includes the Android lane's preflight.
       - name: Smoke test (bootstrap + project build)
         env:
           FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.full_check }}
@@ -229,8 +224,6 @@ jobs:
           [ "$FULL_CHECK" = "true" ] && level=full
           docker run --rm \
             --device /dev/kvm \
-            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-            --security-opt systempaths=unconfined \
             -v minima-home:/home/dev \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$MINIMA_FOLIATE_ARCHIVE:/opt/minima/foliate.tar.gz:ro" \
@@ -238,7 +231,7 @@ jobs:
             -w /workspace \
             "$TEST_TAG" \
             minima-bootstrap --non-interactive --accept-android-licenses \
-              --with-flatpak --smoke-level "$level"
+              --smoke-level "$level"
           df -h /
 
       # The Android lane as an agent runs it: generate the Android project,
@@ -265,34 +258,14 @@ jobs:
             android-headless screenshot "$out/minima-on-emulator.png"
           ' || { sudo find /var/lib/docker/volumes/minima-home/_data/.local/state/android-headless -name '*.log' -exec tail -40 {} + || true; exit 1; }
 
-      # The Flatpak lane: generate the staged inputs and build the bundle with
-      # flatpak-builder in its sandbox, offline. Install and launch need a
-      # disposable profile and a display: they stay on the operator's host.
-      - name: Flatpak lane (bundle build)
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC2016 # expanded by the shell in the container
-          "$IN_BOX" bash -lc '
-            set -euo pipefail
-            export MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
-            export MINIMA_NPM_CACHE=$HOME/.npm MINIMA_CARGO_CACHE=$HOME/.cargo MINIMA_FLATPAK_REPO=/workspace
-            out=/workspace/.native-out/flatpak
-            export MINIMA_FLATPAK_BUNDLE=$out/build/com.paolosantucci.minima.flatpak
-            for stage in generate build; do
-              mkdir -p "$out/$stage"
-              minima-dbus bash scripts/native/flatpak.sh "$stage" "$out/$stage"
-            done
-            ls -l "$MINIMA_FLATPAK_BUNDLE"
-          '
-
-      - name: Keep the native lane reports
+      - name: Keep the Android lane reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: native-lanes
+          name: android-lane
           path: |
-            .native-out/**/provenance.json
-            .native-out/**/*.log
+            .native-out/android/**/provenance.json
+            .native-out/android/**/*.log
             .native-out/android/minima-on-emulator.png
           if-no-files-found: warn
           retention-days: 14

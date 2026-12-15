@@ -30,6 +30,38 @@ describe('adaptive reading pace', () => {
     expect(pace.observe(point(300,60000), true)).toBe(225);
     expect(pace.observe(point(600,120000), true)).toBe(240);
   });
+  describe('reset lifecycle (hidden, blur, pagehide)', () => {
+    const TEN_MINUTES_MS = 10 * 60 * 1000;
+    const T0 = 1_000_000;
+
+    it('leaves the estimate unchanged when a 10 minute gap follows a reset', () => {
+      const pace = new ReadingPace(225);
+      pace.observe(point(0, T0), false);
+      pace.reset();
+      expect(pace.observe(point(300, T0 + TEN_MINUTES_MS), true)).toBe(225);
+    });
+
+    it('starts a new sample window on the first relocate after a reset', () => {
+      const pace = new ReadingPace(225);
+      pace.observe(point(0, T0), false);
+      pace.reset();
+      pace.observe(point(300, T0 + TEN_MINUTES_MS), true);
+      expect(pace.observe(point(600, T0 + TEN_MINUTES_MS + 60000), true)).toBe(240);
+    });
+
+    it('discards the same 10 minute gap without a reset only through the invalid-sample rules', () => {
+      const pace = new ReadingPace(225);
+      pace.observe(point(0, T0), false);
+      expect(pace.observe(point(300, T0 + TEN_MINUTES_MS), true)).toBe(225);
+    });
+
+    it('does not let a stale pre-reset position form a sample with a later relocate', () => {
+      const pace = new ReadingPace(225);
+      pace.observe(point(0, T0), false);
+      pace.reset();
+      expect(pace.observe(point(300, T0 + 60000), true)).toBe(225);
+    });
+  });
   it('falls back for corrupt saved speeds', () => {
     expect(new ReadingPace(NaN).speed).toBe(225);
     expect(new ReadingPace(9999).speed).toBe(225);

@@ -75,6 +75,7 @@ const libraryNative = native
       list: () => native.list(),
       read: (id: string) => native.readV2(id),
       importIfMissing: (book: BookRecord) => native.importIfMissing(book),
+      importLocal: (book: BookRecord) => native.importLocal(book),
       identities: () => native.identities(),
     }
   : undefined;
@@ -86,6 +87,8 @@ const library = new LibraryService({
 export const listBooks = () => library.list();
 export const saveBook = (book: BookRecord) => library.save(book);
 export const readBook = (id: string) => library.read(id);
+/** Explicit user import; see `LibraryService.importLocal`. */
+export const importLocalBook = (book: BookRecord) => library.importLocal(book);
 
 const nativeState = nativeStateRepository();
 const nativeStateV2 = nativeState

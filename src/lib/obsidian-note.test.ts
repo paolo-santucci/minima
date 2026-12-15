@@ -56,4 +56,34 @@ describe('managed Obsidian note', () => {
     expect(noteFilename(book)).not.toBe(noteFilename({...book,id:'b'.repeat(64)}));
     expect(noteFilename(book)).toMatch(/\.md$/);
   });
+  it('reports a stable code next to the unchanged conflict reason', async () => {
+    const content = await created();
+    const invalidMarkers = 'Missing, duplicate or invalid Minima markers. Existing note was not changed.';
+    const cases: [string, string, string][] = [
+      [content.replace('Original quote', 'Edited quote'), 'managed-region-edited', 'The managed highlights were edited. Move manual changes outside the Minima markers before updating.'],
+      [content.replace(book.id + ':', 'b'.repeat(64) + ':'), 'foreign-publication', 'Note belongs to another book or has invalid Minima markers.'],
+      [content + content, 'invalid-markers', invalidMarkers],
+      [content.replace('<!-- minima-end:v1 -->', ''), 'invalid-markers', invalidMarkers],
+      ['# Legacy note', 'invalid-markers', invalidMarkers],
+    ];
+    for (const [note, code, reason] of cases) expect(await mergeNote(book, [h], note)).toEqual({ kind: 'conflict', code, reason });
+  });
+  it('keeps text outside the region byte-identical across repeated merges, then becomes a no-op', async () => {
+    const withCount = (count: number) => Array.from({ length: count }, (_, index) => ({ ...h, id: 'h' + index, offset: index, text: 'Quote ' + index }));
+    for (const eol of ['\n', '\r\n']) {
+      const outside = ['---', 'tags: [x]', '---', 'Above', ''].join(eol);
+      const below = [eol, '## Below', 'tail without newline'].join(eol);
+      const region = (await created()).replace(/^[\s\S]*?(?=<!-- minima-begin)/, '').replace(/\n/g, eol).replace(/\r?\n$/, '');
+      let note = outside + region + below;
+      for (const count of [1, 2, 3]) {
+        const next = await mergeNote(book, withCount(count), note);
+        if (next.kind === 'conflict') throw new Error(next.reason);
+        expect(next.kind).toBe('updated');
+        expect(next.content.startsWith(outside)).toBe(true);
+        expect(next.content.endsWith(below)).toBe(true);
+        note = next.content;
+      }
+      expect((await mergeNote(book, withCount(3), note)).kind).toBe('unchanged');
+    }
+  });
 });

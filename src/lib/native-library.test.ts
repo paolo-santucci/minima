@@ -11,6 +11,7 @@ const host = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
 import { nativeLibrary } from './native-library';
+import { PublicationImportFailure } from './publication-import';
 
 const BOOK: BookMetadata = {
   id: 'a'.repeat(64),
@@ -163,5 +164,52 @@ describe('native library adapter', () => {
     await rejection(library().importIfMissing({ ...record, id: SENTINEL }));
     expect(host.invoke).toHaveBeenCalledTimes(4);
     expect(open).not.toHaveBeenCalled();
+  });
+
+  describe('importLocal', () => {
+    const record: BookRecord = { ...BOOK, data: new Uint8Array([0, 255, 128]).buffer };
+
+    it('sends the typed request and accepts only a strict status reply', async () => {
+      const open = idbSpy();
+      host.invoke.mockResolvedValueOnce({ status: 'imported' });
+      await expect(library().importLocal(record)).resolves.toBe('imported');
+      expect(host.invoke).toHaveBeenLastCalledWith('import_local_publication', {
+        book: BOOK,
+        encoded: 'AP+A',
+      });
+      host.invoke.mockResolvedValueOnce({ status: 'duplicate' });
+      await expect(library().importLocal(record)).resolves.toBe('duplicate');
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it.each([{}, { status: 1 }, { status: 'other' }, null, 'imported', undefined])(
+      'rejects the malformed reply %j with a sanitized storage error',
+      async reply => {
+        host.invoke.mockResolvedValueOnce(reply);
+        assertSanitized(await rejection(library().importLocal(record)), 'storage-error');
+      },
+    );
+
+    it('rethrows a native import code as a typed PublicationImportFailure', async () => {
+      host.invoke.mockRejectedValueOnce({ code: 'malformed', message: SENTINEL });
+      const error = await library().importLocal(record).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(PublicationImportFailure);
+      expect((error as PublicationImportFailure).code).toBe('malformed');
+      expect(String((error as Error).message)).not.toContain('SENTINEL');
+    });
+
+    it('sanitizes storage-error and unknown failures', async () => {
+      host.invoke.mockRejectedValueOnce({ code: 'storage-error', message: SENTINEL });
+      assertSanitized(await rejection(library().importLocal(record)), 'storage-error');
+      host.invoke.mockRejectedValueOnce({ code: 'surprise', message: SENTINEL });
+      assertSanitized(await rejection(library().importLocal(record)), 'storage-error');
+      host.invoke.mockRejectedValueOnce(SENTINEL);
+      assertSanitized(await rejection(library().importLocal(record)), 'storage-error');
+    });
+
+    it('refuses an invalid identity before any IPC', async () => {
+      await rejection(library().importLocal({ ...record, id: 'not-hex' }));
+      expect(host.invoke).not.toHaveBeenCalled();
+    });
   });
 });

@@ -83,8 +83,10 @@ export async function openPublication(file: File) {
   return book;
 }
 export interface Selection { cfi: string; text: string; section: number; chapter: string; offset: number; clear: () => void }
+/** A relocate report; `navigated` is true only for the relocate that follows `navigate()` or `goTo()`. */
+export type EngineLocation = Location & { navigated: boolean };
 export interface EngineEvents {
-  relocate: (location: Location) => void;
+  relocate: (location: EngineLocation) => void;
   select: (selection: Selection | null) => void;
   toggle: () => void;
   error: (error: unknown) => void;
@@ -92,9 +94,10 @@ export interface EngineEvents {
 }
 export class ReaderEngine {
   private view: View;
-  private location: Location | undefined;
+  private location: EngineLocation | undefined;
   private disposed = false;
   private forwardPageTurn = false;
+  private navigated = false;
   private navigating = false;
   private annotations: Highlight[];
   private documents = new Map<number, Document>();
@@ -105,8 +108,9 @@ export class ReaderEngine {
     this.view.style.cssText = 'display:block;width:100%;height:100%';
     this.host.replaceChildren(this.view);
     this.on('relocate', event => {
-      this.location = { ...event.detail as Location, forwardPageTurn: this.forwardPageTurn };
+      this.location = { ...event.detail as Location, forwardPageTurn: this.forwardPageTurn, navigated: this.navigated };
       this.forwardPageTurn = false;
+      this.navigated = false;
       events.relocate(this.location);
     });
     this.on('external-link', event => event.preventDefault());
@@ -171,20 +175,23 @@ export class ReaderEngine {
   async navigate(direction: number) {
     if (this.navigating || this.disposed) return;
     this.navigating = true;
+    this.navigated = true;
     this.forwardPageTurn = this.book.dir === 'rtl' ? direction < 0 : direction > 0;
     try {
       await (direction < 0 ? this.view.goLeft() : this.view.goRight());
     } finally {
       this.forwardPageTurn = false;
+      this.navigated = false;
       this.navigating = false;
     }
   }
   async goTo(target: string) {
     if (this.navigating || this.disposed) return;
     this.navigating = true;
+    this.navigated = true;
     this.forwardPageTurn = false;
     try { return await this.view.goTo(target); }
-    finally { this.navigating = false; }
+    finally { this.navigated = false; this.navigating = false; }
   }
   private draw(h: Highlight) {
     this.view.addAnnotation({ value: h.cfi, color: '#e5c76a' }).catch(this.events.error);

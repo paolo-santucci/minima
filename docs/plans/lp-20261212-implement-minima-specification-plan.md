@@ -178,7 +178,7 @@ input_from_previous: "M2 trusted provider session plus landed coordinator and tr
 ### Milestone 4 — Materialization, conflicts and content lifecycle
 
 **Target date**: After M3; unscheduled  
-**Status**: [ ] not started  
+**Status**: [x] completed  
 **Effort**: XL  
 **Spec phase**: Phase 4  
 **FRs in scope**: FR-13, FR-14, FR-15, FR-16, FR-17
@@ -186,9 +186,11 @@ input_from_previous: "M2 trusted provider session plus landed coordinator and tr
 **Description**: Turn reconciled history into usable reader and catalog changes without overwriting local or unseen edits.
 
 **Phase transition criteria**
-- [ ] MC-01 — Guarded projection and annotation review preserve exact reviewed heads, update observations atomically, suppress outbox echo and defer active or contended state without loss.
-- [ ] MC-02 — A migrated library supports verified selective download, offline reopen, guarded eviction/redownload and separate confirmed global tombstones, while preserving annotations and protecting local-only bytes.
-- [ ] MC-03 — Users can choose a valid remote reading position explicitly; other device history and local pace are not silently replaced.
+- [x] MC-01 — Guarded projection and annotation review preserve exact reviewed heads, update observations atomically, suppress outbox echo and defer active or contended state without loss.
+- [x] MC-02 — A migrated library supports verified selective download, offline reopen, guarded eviction/redownload and separate confirmed global tombstones, while preserving annotations and protecting local-only bytes.
+- [x] MC-03 — Users can choose a valid remote reading position explicitly; other device history and local pace are not silently replaced.
+
+See the [M4 verification report](../evidence/reports/m4-materialization.md) for the Linux library and mocked browser evidence and its limits.
 
 **SP generation brief**
 ```yaml
@@ -266,3 +268,4 @@ input_from_previous: "M3–M5 product flows and native evidence; M1 build locks;
 - 2026-12-12 — Initial six-milestone plan based on the approved specification and current assessment. No milestone acceptance or release authorization recorded.
 - 2026-12-12 — SP-locked-baseline-native-bring-up — Evidence inventory checked (MC-01) and locked tooling checked in CI and the container image (MC-02). Installed Android, iOS and Flatpak smoke remain open (MC-03) — impact: M1 remains active; M2 may start on its own prerequisites because the build/smoke inputs exist, while MC-03 stays with M6/M1 follow-up.
 - 2026-12-12 — SP-native-trust-boundary — M2 landed on `feature/m2-native-trust-boundary` (dc0dc10, a65cdb2, 5e41b45, 7dd2f20): caller-scoped transport removed, provider-scoped commands with a single destination policy, provider table with CAS and one-active rule, platform credential port, PKCE + loopback authorization shell, WebDAV consent check, conditional-semantics gate including the Dropbox update/stale phases, lifecycle commands with session generations, Dropbox access-token resolution, transient settings panel, capability/plist/manifest wiring with consistency tooling, and exactly three Flatpak grants. MC-01/MC-02 met by automated evidence; MC-03's live-probe clause remains owner-gated. Not verified: Secret Service round trip (no session bus), Flatpak sandbox (no host), mobile compilation/devices (no toolchains) and live Dropbox/WebDAV. Pushed as `feature/m2-native-trust-boundary` at `95f24e7` with draft PR #5 and green hosted-runner CI (49024789516, 49024810163) and container-image (49024810165) runs, which remain automation evidence only. — impact: M3 can consume the provider session, generation and status contracts; M6 owns the live probes and installed acceptance.
+- 2026-12-15 — SP-m4-materialization — M4 merged to `main` as PR #9 (code `d8fe266`, evidence `0c44ae9`, merge `3b0376f`): guarded projection with annotation review and remote resume adoption, content schema v2 with selective download, eviction, redownload and global removal, native EPUB preflight, and foreground projection wired into the manual sync run. MC-01 to MC-03 met by deterministic Linux library, Vitest and mocked-browser evidence; CI on the PR and on `main` passed. Not verified: installed app or real Tauri IPC, mobile, Secret Service, Flatpak sandbox and live Dropbox/WebDAV. Known follow-ups: a large first sync rereads the catalog and journal per book; the preflight does not verify declared sizes of entries other than `mimetype`; a device with no reading position is never offered a single remote one. — impact: M5 and M6 can consume the materialization and content contracts; M6 owns installed and live acceptance.

@@ -1,3 +1,5 @@
+> **⚠ ARCHIVED — NOT current truth.** This document captured state at planning time. Current behavior may have diverged. Consult the current codebase or active spec docs.
+
 # [SP-SPEC] Milestone 5 — Native reader, files and publication isolation
 
 ```yaml
@@ -12,7 +14,8 @@ milestone: 5
 **Date**: 2026-12-15
 **Authors**: sp-pm · sp-architect · sp-qa
 **Approved by**: pending
-**Status**: review
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Plan ref**: `${docs-root}/plans/sp-20261215-m5-native-reader-files-plan.md`
 
 ---

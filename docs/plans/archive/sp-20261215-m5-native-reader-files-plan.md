@@ -1,3 +1,5 @@
+> **⚠ ARCHIVED — NOT current truth.** This document captured state at planning time. Current behavior may have diverged. Consult the current codebase or active spec docs.
+
 # [SP-PLAN] Milestone 5 — Native reader, files and publication isolation
 
 ```yaml
@@ -11,7 +13,8 @@ parent_milestone: 5
 
 **Date**: 2026-12-15
 **Author**: sp-planner
-**Status**: draft
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Spec ref**: `docs/specs/sp-20261215-m5-native-reader-files-spec.md`
 
 ---
@@ -160,7 +163,8 @@ graph TD
 ### TASK-01 — Preflight: per-entry declared-size check, bounds and supported-EPUB corpus
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-24, FR-25, NFR-04
@@ -197,7 +201,8 @@ the 8 existing tests pass unchanged
 ### TASK-02 — Native note file layer: NoteFileError codes, test seam and file-layer tests
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-03, FR-04, FR-05, FR-07, NFR-03, NFR-10
@@ -233,7 +238,8 @@ the existing create_update_and_refuse_stale_write test still passes
 ### TASK-03 — Reader session: retained failed save, retry, SaveStatus and ReaderSaveFailedError
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-10, FR-12, FR-13, NFR-03, NFR-05
@@ -269,7 +275,8 @@ the existing onError-drop expectation is updated to the new retained contract
 ### TASK-04 — Reader resume planning and engine navigated flag
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-14, FR-15, FR-18
@@ -301,7 +308,8 @@ engine.test.ts (fake foliate view): navigate() and goTo() give navigated:true fo
 ### TASK-05 — Export outcomes: typed ExportOutcome, merge conflict codes, readNoteFile, messages
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-01, FR-03, FR-04, FR-05, FR-06, NFR-03, NFR-10
@@ -335,7 +343,8 @@ saveCopy(copy) -> copy-made and the source note is never written
 ### TASK-06 — Static CSP, capability and frame-sandbox assertions
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-26
@@ -367,7 +376,8 @@ existing native-config tests unchanged and passing
 ### TASK-07 — Measurement record validator (minima-measurement-v1)
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-29, NFR-08
@@ -399,7 +409,8 @@ peakMemoryBytes:null -> accepted
 ### TASK-08 — Pace reset lifecycle tests
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-17
@@ -430,7 +441,8 @@ no real-time sleeps
 ### TASK-09 — Local import use case and typed adapters (TypeScript)
 
 **Wave**: 1
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: —
 **Spec refs**: FR-08, FR-09, NFR-03, NFR-09
@@ -462,7 +474,8 @@ LibraryService.importLocal native: delegates, never touches IndexedDB after a na
 ### TASK-10 — Native local import command with preflight and duplicate detection
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-01
 **Spec refs**: FR-09, NFR-03, NFR-04
@@ -497,7 +510,8 @@ lib.rs source scan: import_local_publication in generate_handler! and mod local_
 ### TASK-11 — Reader notices component and CSS: touch-target token, focus indicators
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-03
 **Spec refs**: FR-11, FR-16, FR-20, FR-21, FR-22
@@ -529,7 +543,8 @@ no new hex colors or spacing values outside existing style.css conventions
 ### TASK-12 — Cross-cutting guard tests: frontend capability scan and redaction set
 
 **Wave**: 2
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-03, TASK-05, TASK-09
 **Spec refs**: NFR-03, NFR-10, FR-02
@@ -558,7 +573,8 @@ redaction: 8 injected failures -> surfaced messages and console output contain n
 ### TASK-13 — App.svelte composition: notices, outcomes, import, lifecycle and control name
 
 **Wave**: 3
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: no
 **Depends on**: TASK-03, TASK-04, TASK-05, TASK-09, TASK-11, TASK-12
 **Spec refs**: FR-02, FR-08, FR-11, FR-13, FR-14, FR-16, FR-17, FR-20, NFR-09
@@ -592,7 +608,8 @@ the chapter-time button accessible name equals its visible text and aria-expande
 ### TASK-14 — Native IPC mocks in existing specs for new commands and typed errors
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-02, TASK-10, TASK-13
 **Spec refs**: FR-08, FR-09, FR-01
@@ -622,7 +639,8 @@ npx playwright test for the listed specs (chromium) passes
 ### TASK-15 — E2E: save failure, retry, book switch and locator fallback
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-13
 **Spec refs**: FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, NFR-05
@@ -655,7 +673,8 @@ reader at rest with failed save: DOM additions beyond book and chapter time == t
 ### TASK-16 — E2E: reflow, page lifecycle and offline resume
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-13
 **Spec refs**: FR-17, FR-18, FR-19, NFR-11
@@ -685,7 +704,8 @@ route blocks all non-local requests; import, reload, reopen restores position; r
 ### TASK-17 — E2E: import and export outcomes
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-13
 **Spec refs**: FR-01, FR-02, FR-03, FR-08, FR-09, NFR-03
@@ -715,7 +735,8 @@ export: cancelled text has no "Saved"; denied -> copy download == merged content
 ### TASK-18 — E2E: keyboard walkthrough, accessible names, focus and touch-target measurement
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-13
 **Spec refs**: FR-20, FR-21, FR-22, FR-23, NFR-06, NFR-07
@@ -748,7 +769,8 @@ a fixture element without a focus indicator makes the enumeration fail naming th
 ### TASK-19 — E2E: measurement harness run
 
 **Wave**: 4
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-07, TASK-13
 **Spec refs**: FR-29, NFR-08
@@ -778,7 +800,8 @@ record carries environment, proposed:true, device:false; a hand-edited device:tr
 ### TASK-20 — Architecture and reader/export documentation
 
 **Wave**: 5
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-10, TASK-13, TASK-14, TASK-15, TASK-16, TASK-17, TASK-18, TASK-19
 **Spec refs**: FR-27, FR-28
@@ -808,7 +831,8 @@ node --test scripts/docs-policy.test.mjs passes
 ### TASK-21 — Evidence register, M5 runbooks and report
 
 **Wave**: 5
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: yes
 **Depends on**: TASK-10, TASK-13, TASK-14, TASK-15, TASK-16, TASK-17, TASK-18, TASK-19
 **Spec refs**: FR-28, NFR-01
@@ -839,7 +863,8 @@ runbook and report wording: node --test scripts/docs-policy.test.mjs passes
 ### TASK-22 — Full verification and report results
 
 **Wave**: 6
-**Status**: [ ]
+**Status**: archived
+**Archived-date**: 2026-12-15
 **Parallel**: no
 **Depends on**: TASK-20, TASK-21
 **Spec refs**: NFR-01, NFR-02, NFR-09, NFR-11

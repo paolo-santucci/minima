@@ -1,3 +1,5 @@
+> **⚠ ARCHIVED — NOT current truth.** This document captured state at planning time. Current behavior may have diverged. Consult the current codebase or active spec docs.
+
 # [SP-SPEC] Milestone 4 — Materialization, conflicts and content lifecycle
 
 ```yaml
@@ -12,7 +14,8 @@ milestone: 4
 **Date**: 2026-12-13
 **Authors**: sp-pm · sp-architect · sp-qa
 **Approved by**: auto gate (--auto), 2026-12-14
-**Status**: approved
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Plan ref**: `${docs-root}/plans/sp-20261213-m4-materialization-plan.md`
 
 ---

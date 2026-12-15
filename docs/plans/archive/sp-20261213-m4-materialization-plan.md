@@ -1,3 +1,5 @@
+> **⚠ ARCHIVED — NOT current truth.** This document captured state at planning time. Current behavior may have diverged. Consult the current codebase or active spec docs.
+
 # [SP-PLAN] Milestone 4 — Materialization, conflicts and content lifecycle
 
 ```yaml
@@ -11,7 +13,8 @@ parent_milestone: 4
 
 **Date**: 2026-12-14  
 **Author**: sp-planner  
-**Status**: draft  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Spec ref**: [Milestone 4 — Materialization, conflicts and content lifecycle](../specs/sp-20261213-m4-materialization-spec.md)
 
 ---
@@ -242,7 +245,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-01 — Content schema v2 and transactional migration
 
 **Wave**: 1  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: —  
 **Spec refs**: FR-10, FR-15, NFR-02, NFR-04, NFR-05  
@@ -284,7 +288,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-02 — Provider verification epoch and configuration invalidation
 
 **Wave**: 1  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: —  
 **Spec refs**: FR-15, NFR-02, NFR-08  
@@ -323,7 +328,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-03 — Shared materialization contract, validators and fixed copy
 
 **Wave**: 1  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: —  
 **Spec refs**: FR-04, NFR-01, NFR-07, NFR-08  
@@ -367,7 +373,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-04 — Native per-book reader/mutation lease registry
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: —  
 **Spec refs**: FR-05, FR-17, FR-26, NFR-02, NFR-03, NFR-08  
@@ -402,7 +409,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-05 — Content availability and recoverability store operations
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-01, TASK-02  
 **Spec refs**: FR-10, FR-15, FR-16, FR-21, NFR-02, NFR-03, NFR-05  
@@ -442,7 +450,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-06 — Library/reading store migration entry, v2 reads and leased write
 
 **Wave**: 3  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-01, TASK-04  
 **Spec refs**: FR-10, FR-11, FR-13, FR-20, FR-24, NFR-02, NFR-05  
@@ -484,7 +493,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-07 — Pure combined publication projection planning
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03  
 **Spec refs**: FR-01, FR-02, FR-03, FR-04, FR-20, NFR-08  
@@ -524,7 +534,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-08 — Pure annotation review and exact-head resolution planning
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03  
 **Spec refs**: FR-06, FR-07, FR-08, FR-09, NFR-01, NFR-08  
@@ -564,7 +575,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-09 — Pure remote resume review and locator-only adoption planning
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03  
 **Spec refs**: FR-23, FR-24, FR-25, FR-26, NFR-08  
@@ -604,7 +616,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-10 — Pure content lifecycle and independent catalog availability
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03  
 **Spec refs**: FR-10, FR-11, FR-15, FR-16, FR-17, FR-18, FR-19, FR-20, FR-21, FR-22, NFR-05, NFR-07, NFR-09  
@@ -645,7 +658,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-11 — Additive foreground materialization result formatting
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03  
 **Spec refs**: FR-04, NFR-07, NFR-08  
@@ -683,7 +697,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-12 — Isolated offline CFI locator validator
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03  
 **Spec refs**: FR-24, FR-26, NFR-08, NFR-09  
@@ -719,7 +734,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-13 — Runtime-validated typed IPC adapters
 
 **Wave**: 2  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03  
 **Spec refs**: FR-04, FR-10, FR-11, FR-12, FR-13, FR-20, FR-24, NFR-05, NFR-07, NFR-08  
@@ -757,7 +773,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-14 — Sync store migration entry, legacy compatibility and BLOB-free catalog listing
 
 **Wave**: 3  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-01, TASK-02, TASK-05  
 **Spec refs**: FR-10, FR-11, FR-20, FR-22, NFR-04, NFR-05, NFR-08  
@@ -797,7 +814,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-15 — Native combined publication transaction and tombstone projection
 
 **Wave**: 3  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-01, TASK-04, TASK-05  
 **Spec refs**: FR-01, FR-02, FR-03, FR-04, FR-05, FR-20, NFR-01, NFR-02, NFR-03, NFR-08  
@@ -840,7 +858,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-16 — Native recoverability verification command and cancellation seam
 
 **Wave**: 3  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-02, TASK-05  
 **Spec refs**: FR-15, FR-17, NFR-07, NFR-09  
@@ -883,7 +902,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-17 — Persistent `SyncStorage` ports, repository and fake storage
 
 **Wave**: 3  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03, TASK-07  
 **Spec refs**: FR-01, FR-02, FR-03, FR-04, NFR-02, NFR-03, NFR-08  
@@ -921,7 +941,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-18 — Reader/mutation gate integration and explicit transfer orchestration
 
 **Wave**: 3  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-03, TASK-10, TASK-13  
 **Spec refs**: FR-05, FR-12, FR-13, FR-14, FR-21, FR-24, FR-25, NFR-05, NFR-09  
@@ -960,7 +981,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-19 — Native annotation resolution transaction
 
 **Wave**: 4  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-15  
 **Spec refs**: FR-06, FR-07, FR-08, FR-09, NFR-01, NFR-02, NFR-03, NFR-08  
@@ -1000,7 +1022,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-20 — Materialization-session projection and annotation-review orchestration
 
 **Wave**: 4  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-07, TASK-08, TASK-11, TASK-17, TASK-18  
 **Spec refs**: FR-01, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, NFR-03, NFR-07  
@@ -1042,7 +1065,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-21 — Native content installation and redownload transactions
 
 **Wave**: 5  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-19  
 **Spec refs**: FR-12, FR-13, FR-14, FR-21, FR-22, NFR-01, NFR-02, NFR-03, NFR-05, NFR-08  
@@ -1083,7 +1107,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-22 — Materialization-session lifecycle orchestration
 
 **Wave**: 5  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-10, TASK-13, TASK-17, TASK-18, TASK-20  
 **Spec refs**: FR-12, FR-14, FR-15, FR-16, FR-17, FR-19, FR-20, FR-21, FR-22, NFR-03, NFR-07, NFR-09  
@@ -1125,7 +1150,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-23 — Native eviction and global removal transactions
 
 **Wave**: 6  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-21  
 **Spec refs**: FR-16, FR-17, FR-18, FR-19, FR-20, NFR-01, NFR-02, NFR-03, NFR-08  
@@ -1168,7 +1194,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-24 — Materialization-session resume review and adoption orchestration
 
 **Wave**: 6  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-09, TASK-12, TASK-13, TASK-22  
 **Spec refs**: FR-23, FR-24, FR-25, FR-26, NFR-03, NFR-07, NFR-09  
@@ -1211,7 +1238,8 @@ After all tasks in each wave land and are merged, the orchestrator runs the narr
 ### TASK-25 — Catalog availability, lifecycle controls, confirmations and M4 status UI
 
 **Wave**: 6  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-10, TASK-11, TASK-13, TASK-18, TASK-22  
 **Spec refs**: FR-04, FR-11, FR-12, FR-13, FR-15, FR-16, FR-17, FR-18, FR-19, FR-20, FR-21, FR-22, NFR-06, NFR-07, NFR-09  
@@ -1259,7 +1287,8 @@ Playwright Chromium/WebKit with strict mocked native IPC and page.route:
 ### TASK-26 — Native resume adoption transaction
 
 **Wave**: 7  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-23  
 **Spec refs**: FR-23, FR-24, FR-25, FR-26, NFR-01, NFR-02, NFR-03, NFR-08  
@@ -1300,7 +1329,8 @@ Playwright Chromium/WebKit with strict mocked native IPC and page.route:
 ### TASK-27 — Annotation/resume review panels, App wiring and reader flow
 
 **Wave**: 7  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-12, TASK-20, TASK-24, TASK-25  
 **Spec refs**: FR-06, FR-07, FR-08, FR-09, FR-11, FR-20, FR-23, FR-24, FR-25, FR-26, NFR-06, NFR-07, NFR-09  
@@ -1349,7 +1379,8 @@ pinned-engine EPUB fixtures:
 ### TASK-28 — Tauri handler registration and shared managed lease registry
 
 **Wave**: 8  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-04, TASK-06, TASK-14, TASK-15, TASK-16, TASK-19, TASK-21, TASK-23, TASK-26  
 **Spec refs**: FR-05, FR-10, FR-15, FR-17, FR-20, FR-24, NFR-08  
@@ -1385,7 +1416,8 @@ pinned-engine EPUB fixtures:
 ### TASK-29 — Engineering documentation and docs-policy assertions
 
 **Wave**: 8  
-**Status**: [x]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: yes  
 **Depends on**: TASK-06, TASK-14, TASK-16, TASK-24, TASK-25, TASK-26, TASK-27  
 **Spec refs**: FR-10, FR-15, FR-16, FR-20, FR-24, NFR-08  
@@ -1427,7 +1459,8 @@ Then update the four documents until assertions pass.
 ### TASK-30 — Full deterministic verification and post-verification evidence binding
 
 **Wave**: 9  
-**Status**: [ ]  
+**Status**: archived
+**Archived-date**: 2026-12-14
 **Parallel**: no  
 **Depends on**: TASK-28, TASK-29  
 **Spec refs**: FR-01–FR-26 (verification evidence), NFR-02–NFR-09  
@@ -1453,12 +1486,12 @@ Then update the four documents until assertions pass.
 ```
 
 **Acceptance criteria**:
-- [ ] Test written and failing before implementation starts
-- [ ] Implementation makes the test pass
-- [ ] No regressions in existing tests
-- [ ] Focused suites then `npm test`, `npm run check`, `npm run build`, `npx playwright test --workers=2` (after build), `npm run test:tooling`, `npm run check:evidence`, `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib`, and scoped `rustfmt --edition 2021 --config skip_children=true --check` on changed Rust files (including `lib.rs`) are actually run and their observed outcomes recorded
-- [ ] `node --test scripts/check-evidence.test.mjs` and `npm run check:evidence` pass with M4 rows bound only to the orchestrator-supplied real 40-hex verified commit
-- [ ] No `verified-release`, installed/device/live-provider or mobile acceptance claim is made; pre-existing four-file rustfmt drift is preserved; no source changes outside evidence/test files; task remains blocked if the real SHA is unavailable
+- [x] Test written and failing before implementation starts
+- [x] Implementation makes the test pass
+- [x] No regressions in existing tests
+- [x] Focused suites then `npm test`, `npm run check`, `npm run build`, `npx playwright test --workers=2` (after build), `npm run test:tooling`, `npm run check:evidence`, `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib`, and scoped `rustfmt --edition 2021 --config skip_children=true --check` on changed Rust files (including `lib.rs`) are actually run and their observed outcomes recorded
+- [x] `node --test scripts/check-evidence.test.mjs` and `npm run check:evidence` pass with M4 rows bound only to the orchestrator-supplied real 40-hex verified commit
+- [x] No `verified-release`, installed/device/live-provider or mobile acceptance claim is made; pre-existing four-file rustfmt drift is preserved; no source changes outside evidence/test files; task remains blocked if the real SHA is unavailable
 
 ---
 
@@ -1506,3 +1539,4 @@ Then update the four documents until assertions pass.
 - 2026-12-14 | TASK-31 | added | Plan gap: spec §4.3 runs projection in the explicit foreground flow, but no task calls `projectPublication`. Wire it into the user-started sync run (after merge and capture; never downloads, resolves conflicts, adopts progress, evicts or removes), aggregate the MaterializationReport into SyncStatus, plus docs-note fixes. Wave 8.
 - 2026-12-14 | TASK-31 | completed | Foreground projection wired and reviewed (PASS). Follow-up, not fixed: per-book catalog/journal rereads make a large first sync slow (`storage.ts` migrate/refresh ports).
 - 2026-12-14 | TASK-30 | blocked | Deterministic checks pass on the uncommitted tree; evidence rows need a real verified commit SHA and the owner has not authorised a commit.
+- 2026-12-14 | TASK-30 | completed | Owner authorised the commit; evidence bound to d8fe2669282649193e9c45ad3a89a75807ab7980. The four-file rustfmt drift the plan expected no longer exists.

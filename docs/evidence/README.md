@@ -302,6 +302,32 @@ historical 25-code `SyncErrorCode` wording. At `1da5bad` the closed union is 28
 codes (`SYNC_ERROR_CODES` in `src/lib/sync/provider-session.ts`, documented in
 the error section of `docs/sync.md`); the M3 rows do not rewrite M2 history.
 
+## M4 materialization and content lifecycle milestone rows
+
+TASK-30 bound M4 materialization and content lifecycle to the verified local code
+commit `d8fe2669282649193e9c45ad3a89a75807ab7980`. As for M3, two rows record only what
+deterministic Linux library and browser-simulation execution observed. Both are
+`provider: "n/a"` and carry a reached path; the policy test in
+`scripts/check-evidence.test.mjs` rejects any `m4-` row outside
+`landed-component`/`product-wiring`, without that commit, with a provider or with
+a release/native-smoke substitution.
+
+| Evidence ID | Commit | Tier | Environment | Disposition | Artifact |
+| --- | --- | --- | --- | --- | --- |
+| `m4-native-materialization-store` | `d8fe266` | `landed-component` | `linux-library` | `pass` | `src-tauri/src/materialization_store.rs` |
+| `m4-materialization-lifecycle-wiring` | `d8fe266` | `product-wiring` | `browser-simulation` | `pass` | `docs/evidence/reports/m4-materialization.md` |
+
+The `linux-library` row records the locked Rust library suite (406 tests). It
+launched no WebView, unlocked no live credential store and made no provider
+request. The `browser-simulation` row records the frontend units (591 tests),
+the production build and 168 Chromium/WebKit Playwright tests. Those specs use
+the local-only preview or a mocked native IPC; they did not launch the Tauri
+application.
+
+Neither row is installed, native-smoke or release evidence. `MC-03`, `G1`–`G7`
+and every live/installed prerequisite remain open. The full command log is in
+[the M4 verification report](reports/m4-materialization.md).
+
 ## Pending checks (not evidence)
 
 These checks were not run and have no row. They are recorded here so the
@@ -364,6 +390,9 @@ The M3 rows add `src-tauri/src/sync_foreground.rs`,
 `src/lib/sync/foreground-session.ts`, `src/lib/sync/foreground-status.ts`,
 `scripts/check-evidence.test.mjs` and the textual
 `docs/evidence/reports/m3-foreground-sync.md`.
+
+The M4 rows add `src-tauri/src/materialization_store.rs` and the textual
+`docs/evidence/reports/m4-materialization.md`.
 
 The CI run reference is an immutable GitHub Actions run URL and needs no local
 file.

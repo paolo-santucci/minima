@@ -476,6 +476,7 @@ changes; the same workflow tests it.
 | `cargo fetch --locked failed` | The network is down or `src-tauri/Cargo.lock` is out of date: restore the committed lock, do not resolve an unlocked tree |
 | A native lane report says `blocked` | Its `provenance.json` lists what is missing: run `minima-bootstrap` (Android SDK, after the licences), start the emulator for install and launch; Flatpak builds run in CI; iOS needs a Mac. A missing prerequisite is not a pass |
 | `no /dev/kvm: the headless emulator cannot run here` | Create the container with `/dev/kvm` (airtight-box `--kvm`, `--device /dev/kvm`), then run `minima-bootstrap` again |
+| The emulator boots, then dies with `Segmentation fault` (exit 139) | The emulator's own tcmalloc recursing with NVIDIA's driver, in a container given an NVIDIA GPU: `android-headless` preloads glibc's allocator against it; if you start `$ANDROID_HOME/emulator/emulator` yourself, put `LD_PRELOAD=/lib/x86_64-linux-gnu/libc.so.6` in front. `ANDROID_EMULATOR_KEEP_TCMALLOC=1` turns the preload off |
 | Playwright: `Executable doesn't exist` | The browsers do not match the installed `@playwright/test`: run `npx playwright install chromium webkit` (or `minima-bootstrap`) |
 | Playwright: missing system libraries | A newer Playwright needs a library the image lacks: pull a newer image, or ask for it to be added |
 | `npm run tauri -- dev` fails with `cannot open display` | No display in the container: use airtight-box `--gui wayland`, or the browser preview |
@@ -509,3 +510,6 @@ frameworks and the Node.js and Rust stacks are shared by every project.
   with `/dev/kvm` for the emulator ([Android](#android)).
 - Flatpak: built by CI, not in the container; download the bundle to test it
   ([Flatpak](#flatpak)).
+- `android-headless` starts the emulator with glibc's allocator preloaded:
+  the emulator's bundled tcmalloc crashes it when NVIDIA's driver is loaded
+  ([Troubleshooting](#troubleshooting)).

@@ -19,6 +19,8 @@ container/**
 !container/profile.sh
 !container/bootstrap.sh
 !container/smoke-test.sh
+!container/dbus.sh
+!container/flatpak-builder.sh
 !container/common/
 container/common/**
 !container/common/install/

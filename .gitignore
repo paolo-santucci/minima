@@ -22,3 +22,7 @@ src-tauri/gen/apple/**/xcuserdata/
 vendor/
 playwright-report/
 test-results/
+# Native lane runs in the development container (CONTAINER.md): their output
+# directories and flatpak-builder's state live in the checkout.
+.native-out*/
+.flatpak-builder/

@@ -10,6 +10,14 @@
 #
 #   - caches: the npm and crate caches, copied from the image's seeds into
 #     ~/.npm and ~/.cargo
+#   - Android: the SDK packages scripts/native/android.sh pins (platform,
+#     build-tools, NDK) into ~/Android/Sdk, after the licences are accepted
+#     (container/common/stacks/android-sdk), and, with /dev/kvm, the headless
+#     emulator with its system image and AVD (stacks/android-emulator)
+#   - Flatpak, only with --with-flatpak: the Flathub remote and the runtime,
+#     SDK and extensions packaging/flatpak/com.paolosantucci.minima.yml names,
+#     in the user installation (~/.local/share/flatpak; about 1.9 GB to
+#     download, 6 GB on disk)
 #   - the checkout: npm ci (which installs package-lock.json and prepares the
 #     Foliate engine in vendor/ from an explicit, verified archive), the
 #     Playwright browsers for the @playwright/test version it installed, and
@@ -37,8 +45,91 @@ cc_is_checkout() {
         && grep -q '"name": "minima"' "$1/package.json"
 }
 
+# The Android SDK packages scripts/native/android.sh checks for: keep the two
+# in step. The emulator is for agents and scripts (android-headless); its
+# API level only has to be an x86_64 image the lane accepts.
+CC_ANDROID_PACKAGES=(
+    "platform-tools"
+    "platforms;android-37.0"
+    "build-tools;36.0.0"
+    "ndk;29.0.13846066"
+)
+CC_ANDROID_EMULATOR_API=36
+CC_ANDROID_EMULATOR_AVD=minima-api36
+
+# The Flatpak refs scripts/native/flatpak.sh and the manifest pin.
+MINIMA_FLATPAK_REFS=(
+    runtime/org.gnome.Platform/x86_64/51
+    runtime/org.gnome.Sdk/x86_64/51
+    runtime/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08
+    runtime/org.freedesktop.Sdk.Extension.node22/x86_64/26.08
+)
+MINIMA_FLATHUB_URL=https://dl.flathub.org/repo/flathub.flatpakrepo
+MINIMA_WITH_FLATPAK=0
+
 # shellcheck source=lib/bootstrap.sh
 . "$CC_ROOT/lib/bootstrap.sh"
+# shellcheck source=stacks/android-sdk/bootstrap.sh
+. "$CC_ROOT/stacks/android-sdk/bootstrap.sh"
+# shellcheck source=stacks/android-emulator/bootstrap.sh
+. "$CC_ROOT/stacks/android-emulator/bootstrap.sh"
+
+minima_options() {
+    case "$1" in
+        --with-flatpak) MINIMA_WITH_FLATPAK=1; CC_SHIFT=1 ;;
+    esac
+}
+
+minima_usage() {
+    cat <<'USAGE'
+  --with-flatpak       also install the Flatpak runtimes the Flatpak build
+                       needs (GNOME 51 and two SDK extensions, about 1.9 GB
+                       to download): needed only for scripts/native/flatpak.sh
+USAGE
+}
+
+CC_OPTION_HANDLERS+=(minima_options)
+CC_USAGE_HANDLERS+=(minima_usage)
+
+# minima_bwrap_works: bubblewrap can create the sandbox flatpak-builder
+# builds in. It cannot under Docker's and Podman's default seccomp profile
+# and masked /proc (CONTAINER.md, "Android and Flatpak").
+minima_bwrap_works() {
+    bwrap --unshare-all --dev-bind / / --proc /proc true >/dev/null 2>&1
+}
+
+minima_flatpak_step() {
+    local ref missing=() out
+    cc_step "Flatpak runtimes"
+    for ref in "${MINIMA_FLATPAK_REFS[@]}"; do
+        flatpak --user info "$ref" >/dev/null 2>&1 || missing+=("$ref")
+    done
+    if [[ ${#missing[@]} -eq 0 ]]; then
+        cc_info "installed: ${MINIMA_FLATPAK_REFS[*]}"
+    elif ((MINIMA_WITH_FLATPAK == 0)); then
+        cc_info "not installed: the Flatpak build needs them; run 'minima-bootstrap --with-flatpak' (about 1.9 GB to download)"
+        return 0
+    else
+        if ! out=$(flatpak --user remote-add --if-not-exists flathub "$MINIMA_FLATHUB_URL" 2>&1); then
+            cc_error "flatpak remote-add flathub failed (network?):"
+            cc_show_tail "$out" 5
+            return 0
+        fi
+        cc_info "installing: ${missing[*]} (this takes a while)"
+        if out=$(flatpak --user install --noninteractive --or-update flathub "${missing[@]}" </dev/null 2>&1); then
+            cc_info "installed"
+        else
+            cc_error "flatpak install failed (network? disk space?):"
+            cc_show_tail "$out" 10
+            return 0
+        fi
+    fi
+    if minima_bwrap_works; then
+        cc_info "bubblewrap can create its sandbox: flatpak-builder works in this container"
+    else
+        cc_todo "bubblewrap cannot create its sandbox here, so flatpak-builder fails: recreate the container with the Flatpak options in CONTAINER.md (\"Android and Flatpak\")"
+    fi
+}
 
 minima_caches_step() {
     cc_step "Caches"
@@ -107,6 +198,9 @@ minima_checkout_step() {
 
 cc_project_steps() {
     minima_caches_step
+    cc_android_sdk_step || true
+    cc_android_emulator_step
+    minima_flatpak_step
     minima_checkout_step
 }
 

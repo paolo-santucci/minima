@@ -18,6 +18,10 @@ On the native shell, opening a library book first builds a read-only review of t
 
 Adoption changes only the CFI. Local pace is preserved, as are highlights and journal history, and no sync operation is appended immediately: the state change is staged, and a later capture records it as this device's own progress. Pace defaults to 225 words/minute only when reading state is genuinely absent after legacy migration has run. Reader saves on native go through the leased write, so they cannot overlap a materialization of the same book.
 
+## Reader files and recovery
+
+Opening a local EPUB resolves to a typed `ImportOutcome` (imported, duplicate, cancelled, refused with a code, or unavailable); expected refusals are not exceptions. A reading position that fails to save is a retained failed save with a retry: the newest position stays queued and the notice remains visible until it succeeds. When the saved locator cannot be resolved or verified against the local bytes, the locator fallback opens at the start of the book but preserves the original locator until the first deliberate navigation, so the engine's automatic start position cannot overwrite it. Native import also refuses an entry whose declared size disagrees with its data.
+
 ## Typography
 
 Temporary controls expose serif/sans, text scale, line spacing and page margins. Validated device-local preferences persist in localStorage; they are not synchronized. Settings use bounded CSS values and do not enter the permanent reading view. Publisher styles and fixed-layout EPUB may constrain the effect; test reflow and CFI preservation on real publications.

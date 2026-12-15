@@ -16,7 +16,10 @@
       "source": "docs/Minima-Specification.md#4 (UX-001..UX-016)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-device-screen-reader",
+        "m5-linux-accessibility-wiring"
+      ],
       "closing": []
     },
     {
@@ -32,7 +35,8 @@
         "blocked-flatpak-installed-smoke",
         "native-capability-file",
         "native-platform-wiring",
-        "native-flatpak-three-grants"
+        "native-flatpak-three-grants",
+        "m5-installed-flatpak-runbook"
       ],
       "closing": []
     },
@@ -151,7 +155,8 @@
       "state": "open",
       "supporting": [
         "blocked-ios-installed-smoke",
-        "native-platform-wiring"
+        "native-platform-wiring",
+        "m5-installed-ios-runbook"
       ],
       "closing": []
     },
@@ -163,7 +168,8 @@
       "state": "open",
       "supporting": [
         "blocked-android-installed-smoke",
-        "native-platform-wiring"
+        "native-platform-wiring",
+        "m5-installed-android-runbook"
       ],
       "closing": []
     },
@@ -181,7 +187,8 @@
         "native-loopback-authorization-shell",
         "native-capability-file",
         "native-lifecycle-session-gating",
-        "native-dropbox-token-cache"
+        "native-dropbox-token-cache",
+        "m5-native-publication-isolation"
       ],
       "closing": []
     },
@@ -194,7 +201,9 @@
       "supporting": [
         "native-credential-port",
         "native-settings-surface",
-        "native-config-tooling-test"
+        "native-config-tooling-test",
+        "m5-device-measurements",
+        "m5-linux-measurement-proposal"
       ],
       "closing": []
     },
@@ -231,7 +240,10 @@
       "supporting": [
         "blocked-android-installed-smoke",
         "blocked-ios-installed-smoke",
-        "blocked-flatpak-installed-smoke"
+        "blocked-flatpak-installed-smoke",
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook"
       ],
       "closing": []
     },
@@ -241,7 +253,13 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-02 duplicate import)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook",
+        "m5-linux-native-local-import",
+        "m5-linux-typed-file-outcomes-wiring"
+      ],
       "closing": []
     },
     {
@@ -250,7 +268,12 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-03 adaptive pace)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook",
+        "m5-linux-measurement-proposal"
+      ],
       "closing": []
     },
     {
@@ -259,7 +282,12 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-04 reflow)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook",
+        "m5-linux-locator-fallback-wiring"
+      ],
       "closing": []
     },
     {
@@ -268,7 +296,12 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-05 mobile lifecycle)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook",
+        "m5-linux-reader-save-retry-wiring"
+      ],
       "closing": []
     },
     {
@@ -277,7 +310,13 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-06 Obsidian manual content)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook",
+        "m5-linux-native-note-files",
+        "m5-linux-typed-file-outcomes-wiring"
+      ],
       "closing": []
     },
     {
@@ -286,7 +325,13 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-07 Obsidian conflict)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook",
+        "m5-linux-native-note-files",
+        "m5-linux-typed-file-outcomes-wiring"
+      ],
       "closing": []
     },
     {
@@ -295,7 +340,13 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-08 mobile native export)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook",
+        "m5-linux-native-note-files",
+        "m5-linux-typed-file-outcomes-wiring"
+      ],
       "closing": []
     },
     {
@@ -352,7 +403,12 @@
       "source": "docs/Minima-Specification.md#18.2 (AC-14 malicious EPUB)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook",
+        "m5-native-publication-isolation"
+      ],
       "closing": []
     },
     {
@@ -395,7 +451,10 @@
       "supporting": [
         "blocked-android-installed-smoke",
         "blocked-ios-installed-smoke",
-        "blocked-flatpak-installed-smoke"
+        "blocked-flatpak-installed-smoke",
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook"
       ],
       "closing": []
     },
@@ -405,7 +464,11 @@
       "source": "docs/Minima-Specification.md#19.2 (G3 highlights and Obsidian)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-installed-ios-runbook",
+        "m5-installed-android-runbook",
+        "m5-installed-flatpak-runbook"
+      ],
       "closing": []
     },
     {
@@ -429,7 +492,8 @@
       "supporting": [
         "native-provider-transport-scope",
         "native-credential-port",
-        "native-capability-file"
+        "native-capability-file",
+        "m5-native-publication-isolation"
       ],
       "closing": []
     },
@@ -439,7 +503,10 @@
       "source": "docs/Minima-Specification.md#19.2 (G6 reliability and accessibility)",
       "scope": "in-scope",
       "state": "open",
-      "supporting": [],
+      "supporting": [
+        "m5-device-screen-reader",
+        "m5-device-measurements"
+      ],
       "closing": []
     },
     {
@@ -1170,6 +1237,384 @@
       "provider": "n/a",
       "disposition": "pass",
       "reachedPath": "src/App.svelte -> src/lib/storage.ts -> src/lib/sync/materialization-session.ts -> src/lib/sync/resume-review.ts",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m5-installed-ios-runbook",
+      "artifact": {
+        "ref": "docs/evidence/runbooks/m5-installed-runtime.md",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "unknown: iOS simulator or device not provisioned on this Linux container",
+        "version": "unknown: no installed runtime observed",
+        "arch": "unknown: no device or sandbox provisioned",
+        "deviceClass": "unknown: no device, simulator or sandbox provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "macOS host",
+          "xcodebuild",
+          "iOS simulator runtime or device"
+        ],
+        "prerequisite": "macOS Apple Silicon host with Xcode, a simulator or device and the section \"iOS installed scenarios\" of the M5 runbook",
+        "affectedIds": [
+          "IOS",
+          "AC-01",
+          "AC-02",
+          "AC-03",
+          "AC-04",
+          "AC-05",
+          "AC-06",
+          "AC-07",
+          "AC-08",
+          "AC-14",
+          "G2",
+          "G3"
+        ]
+      },
+      "native": null
+    },
+    {
+      "id": "m5-installed-android-runbook",
+      "artifact": {
+        "ref": "docs/evidence/runbooks/m5-installed-runtime.md",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "unknown: Android emulator or device not provisioned on this Linux container",
+        "version": "unknown: no installed runtime observed",
+        "arch": "unknown: no device or sandbox provisioned",
+        "deviceClass": "unknown: no device, simulator or sandbox provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "java",
+          "adb",
+          "emulator or device"
+        ],
+        "prerequisite": "prepared Android host with SDK, emulator or device and the section \"Android installed scenarios\" of the M5 runbook",
+        "affectedIds": [
+          "AND",
+          "AC-01",
+          "AC-02",
+          "AC-03",
+          "AC-04",
+          "AC-05",
+          "AC-06",
+          "AC-07",
+          "AC-08",
+          "AC-14",
+          "G2",
+          "G3"
+        ]
+      },
+      "native": null
+    },
+    {
+      "id": "m5-installed-flatpak-runbook",
+      "artifact": {
+        "ref": "docs/evidence/runbooks/m5-installed-runtime.md",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "unknown: Flatpak sandbox not provisioned on this Linux container",
+        "version": "unknown: no installed runtime observed",
+        "arch": "unknown: no device or sandbox provisioned",
+        "deviceClass": "unknown: no device, simulator or sandbox provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "flatpak",
+          "flatpak-builder"
+        ],
+        "prerequisite": "Fedora x86_64 host with Flatpak, GNOME Platform/SDK and the section \"Flatpak installed scenarios\" of the M5 runbook",
+        "affectedIds": [
+          "PLAT",
+          "AC-01",
+          "AC-02",
+          "AC-03",
+          "AC-04",
+          "AC-05",
+          "AC-06",
+          "AC-07",
+          "AC-08",
+          "AC-14",
+          "G2",
+          "G3"
+        ]
+      },
+      "native": null
+    },
+    {
+      "id": "m5-device-screen-reader",
+      "artifact": {
+        "ref": "docs/evidence/runbooks/m5-installed-runtime.md",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "unknown: screen reader on a device not provisioned on this Linux container",
+        "version": "unknown: no installed runtime observed",
+        "arch": "unknown: no device or sandbox provisioned",
+        "deviceClass": "unknown: no device, simulator or sandbox provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "VoiceOver device or simulator",
+          "TalkBack device or emulator",
+          "Orca in a Flatpak session"
+        ],
+        "prerequisite": "device screen-reader walkthroughs from the M5 runbook on each runtime",
+        "affectedIds": [
+          "UX",
+          "G6"
+        ]
+      },
+      "native": null
+    },
+    {
+      "id": "m5-native-publication-isolation",
+      "artifact": {
+        "ref": "docs/evidence/runbooks/m5-installed-runtime.md",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "unknown: installed runtime for publication isolation not provisioned on this Linux container",
+        "version": "unknown: no installed runtime observed",
+        "arch": "unknown: no device or sandbox provisioned",
+        "deviceClass": "unknown: no device, simulator or sandbox provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "installed iOS, Android and Flatpak builds"
+        ],
+        "prerequisite": "installed native isolation run of the malicious EPUB fixture on each runtime",
+        "affectedIds": [
+          "SEC",
+          "AC-14",
+          "G5"
+        ]
+      },
+      "native": null
+    },
+    {
+      "id": "m5-device-measurements",
+      "artifact": {
+        "ref": "docs/evidence/runbooks/m5-installed-runtime.md",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "unknown: device for measurements not provisioned on this Linux container",
+        "version": "unknown: no installed runtime observed",
+        "arch": "unknown: no device or sandbox provisioned",
+        "deviceClass": "unknown: no device, simulator or sandbox provisioned",
+        "webview": "unknown: application not launched"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "physical or emulated device on each platform"
+        ],
+        "prerequisite": "device measurement run; the Linux Playwright figures are proposed and non-device only",
+        "affectedIds": [
+          "NFR",
+          "G6"
+        ]
+      },
+      "native": null
+    },
+    {
+      "id": "m5-linux-reader-save-retry-wiring",
+      "artifact": {
+        "ref": "e2e/reader-lifecycle.spec.ts",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "product-wiring",
+      "environment": "browser-simulation",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS (kernel 7.3.8-300.fc45.x86_64), verified 2026-12-15 at HEAD b7e3b77 plus uncommitted docs",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "Chromium and WebKit via Playwright 1.66.0 against a mocked native IPC (no native WebView)"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src/lib/reader-session.ts -> src/App.svelte",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m5-linux-locator-fallback-wiring",
+      "artifact": {
+        "ref": "e2e/reader-files.spec.ts",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "product-wiring",
+      "environment": "browser-simulation",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS (kernel 7.3.8-300.fc45.x86_64), verified 2026-12-15 at HEAD b7e3b77 plus uncommitted docs",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "Chromium and WebKit via Playwright 1.66.0 against a mocked native IPC (no native WebView)"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src/lib/reader-resume.ts -> src/App.svelte",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m5-linux-typed-file-outcomes-wiring",
+      "artifact": {
+        "ref": "e2e/files.spec.ts",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "product-wiring",
+      "environment": "browser-simulation",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS (kernel 7.3.8-300.fc45.x86_64), verified 2026-12-15 at HEAD b7e3b77 plus uncommitted docs",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "Chromium and WebKit via Playwright 1.66.0 against a mocked native IPC (no native WebView)"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src/lib/publication-import.ts -> src/lib/obsidian-export.ts -> src/App.svelte",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m5-linux-accessibility-wiring",
+      "artifact": {
+        "ref": "e2e/accessibility.spec.ts",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "product-wiring",
+      "environment": "browser-simulation",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS (kernel 7.3.8-300.fc45.x86_64), verified 2026-12-15 at HEAD b7e3b77 plus uncommitted docs",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "Chromium and WebKit via Playwright 1.66.0 against a mocked native IPC (no native WebView)"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src/App.svelte",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m5-linux-measurement-proposal",
+      "artifact": {
+        "ref": "e2e/measurement.spec.ts",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "browser-simulation",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS (kernel 7.3.8-300.fc45.x86_64), verified 2026-12-15 at HEAD b7e3b77 plus uncommitted docs",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "Chromium and WebKit via Playwright 1.66.0 against a mocked native IPC (no native WebView)"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "scripts/measurement-record.mjs",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m5-linux-native-local-import",
+      "artifact": {
+        "ref": "src-tauri/src/local_import.rs",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "linux-library",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS (kernel 7.3.8-300.fc45.x86_64), verified 2026-12-15 at HEAD b7e3b77 plus uncommitted docs",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: library tests do not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src-tauri/src/epub_preflight.rs -> src-tauri/src/local_import.rs -> src-tauri/src/lib.rs",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m5-linux-native-note-files",
+      "artifact": {
+        "ref": "src-tauri/src/obsidian_file.rs",
+        "sha256": null
+      },
+      "commit": "b7e3b77b68a74b9ae576b8f65fb6a18af20d2c5e",
+      "tier": "landed-component",
+      "environment": "linux-library",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS (kernel 7.3.8-300.fc45.x86_64), verified 2026-12-15 at HEAD b7e3b77 plus uncommitted docs",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: library tests do not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src-tauri/src/obsidian_file.rs -> src-tauri/src/lib.rs",
       "blocker": null,
       "native": null
     }

@@ -48,6 +48,15 @@ SQLite stays authoritative for catalog, content, reading state, journal and obse
 
 Authority: the caller never supplies a provider URL, scope or credential. The native transport resolves them from the provider store, and provider work for a body read or a verification runs under a foreground ticket admitted by `sync_foreground.rs`. The lease, v2 read, leased write and materialization mutation commands accept only the trusted main window.
 
+## Reader files and frame isolation
+
+Publication frames are same-origin blob documents: the engine builds each section as a blob and renders it in a frame that shares the application origin. Script stripping and the per-document CSP are defence in depth, not an isolation boundary, and native isolation evidence remains open. The app declares no AppManifest, so custom IPC commands are not gated by one; they are protected by the trusted-window checks and the typed contracts listed above. Nothing here is installed-device evidence.
+
+- `local_import.rs` — native import of a user-selected EPUB: bounded base64 decode, SHA-256 identity, `epub_preflight.rs` and the catalog insert, returning `imported` or `duplicate` or a code-only refusal. It is separate from `library_store.rs` to avoid a cycle with the preflight, and the legacy migration command is not routed through it. The preflight applies per-entry declared-size refusal: an entry whose declared expanded size disagrees with its data is rejected, never trusted.
+- `src/lib/publication-import.ts` — `importSelection`, which resolves to a typed `ImportOutcome` (imported, duplicate, cancelled, refused, unavailable) and rejects only for unexpected failures.
+- `src/lib/reader-resume.ts` — `planResume` and `ResumeLocator`: an unresolvable or unverifiable saved locator becomes a fallback plan that keeps the original until the first user navigation.
+- `src/ReaderNotices.svelte` — presentation of the retained failed save with its retry, and of the locator-fallback notice. `src/lib/obsidian-export.ts` returns a typed `ExportOutcome`, with a safe copy download when a direct write is denied or unavailable.
+
 ## Security and DRM
 
 Treat publication content as untrusted; isolate scripts, resource access and native IPC. Validate paths and archive sizes. No plaintext protected books or DRM credentials in sync. Rights checks must cover copy/export/sync. LCP certification and Adobe SDK contracts, supported platforms and costs require separate feasibility checks.

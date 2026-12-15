@@ -586,3 +586,48 @@ test('the documented setup commands are not contradicted by CI', () => {
     );
   }
 });
+
+test('docs/architecture.md records the M5 frame isolation limits and new modules', () => {
+  const text = read('docs/architecture.md');
+  assert.match(text, /same-origin blob documents?/i, 'docs/architecture.md states frames are same-origin blob documents');
+  assert.match(
+    text,
+    /defen[cs]e in depth[^\n]{0,200}native isolation evidence[^\n]{0,80}\b(?:open|remains? open)\b/i,
+    'docs/architecture.md keeps native isolation evidence open',
+  );
+  assert.match(text, /AppManifest/, 'docs/architecture.md names the absent AppManifest');
+  for (const module of ['local_import.rs', 'reader-resume.ts', 'publication-import.ts', 'ReaderNotices.svelte']) {
+    assert.ok(text.includes(module), `docs/architecture.md omits the ${module} module`);
+  }
+  assert.match(text, /per-entry declared[- ]size/i, 'docs/architecture.md records per-entry declared-size refusal');
+});
+
+test('docs/obsidian.md and docs/reading-core.md record the M5 outcomes', () => {
+  const obsidian = read('docs/obsidian.md');
+  assert.match(obsidian, /\bExportOutcome\b/, 'docs/obsidian.md names the typed export outcome');
+  assert.match(obsidian, /\bsafe[- ]copy\b/i, 'docs/obsidian.md documents the safe-copy fallback');
+  const reading = read('docs/reading-core.md');
+  assert.match(reading, /\bImportOutcome\b/, 'docs/reading-core.md names the typed import outcome');
+  assert.match(reading, /retained[^\n]{0,80}\bretry\b/i, 'docs/reading-core.md documents the retained failed save');
+  assert.match(
+    reading,
+    /locator fallback[^\n]{0,160}\boriginal\b/i,
+    'docs/reading-core.md states the fallback preserves the original locator',
+  );
+});
+
+test('an installed or live sentence pairing with a pass needs a negation, in every engineering document', () => {
+  const documents = ['docs/architecture.md', 'docs/obsidian.md', 'docs/reading-core.md', 'docs/development.md'];
+  for (const document of documents) {
+    for (const sentence of read(document).split(/(?<=[.!?])\s+/)) {
+      const subject = /\b(?:installed|live|device|Flatpak)\b/i.test(sentence);
+      const claimed = /\b(?:passed|passes|verified|validated|confirmed)\b/i.test(sentence);
+      if (!subject || !claimed) continue;
+      assert.match(
+        sentence,
+        /\b(?:no|not|never|unverified|pending|blocked|open|without)\b/i,
+        `${document} claims an unsupported installed/live pass: ${sentence.trim()}`,
+      );
+    }
+  }
+});

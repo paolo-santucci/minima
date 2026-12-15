@@ -195,7 +195,7 @@ async function disconnectProvider(page: Page) {
 const bookRow = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ }).first();
 const resumePanel = (page: Page) => page.getByRole('region', { name: 'Resume position review' });
 const annotationPanel = (page: Page) => page.getByRole('region', { name: 'Annotation review' });
-const reader = (page: Page) => page.getByRole('button', { name: 'Toggle reading controls' });
+const reader = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
 
 async function expectPanelShape(panel: Locator) {
   await expect(panel).toBeFocused();

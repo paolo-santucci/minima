@@ -435,7 +435,7 @@ test('an installed publication reopens offline with its committed state and high
   await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeVisible();
   await page.getByRole('button', { name: /Minima Fixture/ }).click();
   await publicationFrame(page, 'Reading is the quiet beginning.');
-  await page.getByRole('button', { name: 'Toggle reading controls' }).click();
+  await page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ }).click();
   await page.getByRole('button', { name: 'Highlights', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reading is the quiet beginning.' })).toBeVisible();
   // The offline reopen reached no provider.

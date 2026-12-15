@@ -8,7 +8,7 @@
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
   import SyncSettings from './SyncSettings.svelte';
   import SyncStatus from './SyncStatus.svelte';
-  import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
+  import { openPublication, ReaderEngine, FoliateLocatorValidator, metadataText, type Selection } from './lib/engine';
   import { nativeLibrary } from './lib/native-library';
   import { nativeStateRepository } from './lib/native-state';
   import {
@@ -59,18 +59,29 @@
     type StatusReason,
   } from './lib/sync/foreground-status';
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
-  import { fingerprint, listBooks, saveBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
+  import { fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
-  import { type BookMetadata, type BookRecord, type ReadingState, type Highlight, type TocItem } from './lib/model';
+  import { type BookMetadata, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
-  import { ReaderSession } from './lib/reader-session';
+  import ReaderNotices from './ReaderNotices.svelte';
+  import { ReaderSession, type SaveStatus } from './lib/reader-session';
+  import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
+  import { importSelection, type ImportPorts, type ImportRefusal } from './lib/publication-import';
   import { ReadingPace } from './lib/reading-pace';
   import { ChapterIndex } from './lib/chapter-index';
   import { DEFAULT_TYPOGRAPHY, loadTypography, saveTypography, normalizeTypography, type Typography } from './lib/typography';
-  import { exportSnapshot, exportToFile, nativeExportAvailable } from './lib/obsidian-export';
+  import {
+    exportOutcomeMessage,
+    exportSnapshot,
+    exportToFile,
+    nativeExportAvailable,
+    readNoteFile,
+    saveCopy,
+    type ExportOutcome,
+  } from './lib/obsidian-export';
 
   let books = $state<BookMetadata[]>([]);
   let current = $state<BookMetadata | null>(null);
@@ -80,7 +91,7 @@
   let engine: ReaderEngine | undefined;
   let busy = $state(false);
   let error = $state('');
-  let exportMessage = $state('');
+  let exportOutcome = $state<ExportOutcome | null>(null);
   let exportBusy = $state(false);
   let noteInput = $state<HTMLInputElement>();
   let nativeExport = $state(false);
@@ -94,11 +105,47 @@
   let locationVersion = 0;
   let activeAnnotation = $state<string|null>(null);
   let readerSession: ReaderSession | undefined;
+  // Durability of the newest captured position of the open session. The listener is
+  // owned by that session: stopReader removes it before the lease is released.
+  let saveStatus = $state<SaveStatus>({ kind: 'idle' });
+  let stopSaveStatus: (() => void) | undefined;
+  let resumeFallback = $state(false);
   let openingReader = false;
   let closingReader = $state(false);
   let destroyed = false;
   let pace = new ReadingPace();
   const resetPace = () => pace.reset();
+  const exportView = $derived(exportOutcome ? exportOutcomeMessage(exportOutcome) : null);
+  /** The merged note a denied or unavailable export carries, offered as a download. */
+  const exportCopy = $derived(exportOutcome && 'copy' in exportOutcome ? exportOutcome.copy : null);
+  /** Fixed, path-free text per refusal category of a local import. */
+  const IMPORT_REFUSALS: Record<ImportRefusal, string> = {
+    'too-large': 'This EPUB is too large to import. Nothing was added to the library.',
+    'protected': 'This EPUB is protected and cannot be imported. Nothing was added to the library.',
+    'unsafe-path': 'This EPUB contains unsafe file paths. Nothing was added to the library.',
+    'removed': 'This book was removed from the synchronized library and was not imported again.',
+    'invalid-encoding': 'This file is not a readable EPUB. Nothing was added to the library.',
+    'invalid-metadata': 'This EPUB has invalid metadata. Nothing was added to the library.',
+    'identity-mismatch': 'This EPUB could not be verified. Nothing was added to the library.',
+    'malformed': 'This EPUB is damaged or malformed. Nothing was added to the library.',
+    'limits': 'This EPUB exceeds the supported limits. Nothing was added to the library.',
+    'not-epub': 'This file is not an EPUB. Nothing was added to the library.',
+    'unreadable-epub': 'This file could not be opened as an EPUB. Nothing was added to the library.',
+  };
+  const IMPORT_UNAVAILABLE = 'The selected file could not be read. Nothing was added to the library.';
+  const importPorts: ImportPorts = {
+    open: async file => {
+      const publication = await openPublication(file);
+      return {
+        title: metadataText(publication.metadata?.title) || file.name.replace(/\.epub$/i, ''),
+        author: metadataText(publication.metadata?.author),
+        destroy: () => publication.destroy?.(),
+      };
+    },
+    read: file => file.arrayBuffer(),
+    fingerprint: bytes => fingerprint(new Blob([bytes])),
+    store: importLocalBook,
+  };
 
   // The application-owned foreground session of this library lives above the
   // library/reader branch: opening a book or closing the settings surface neither
@@ -218,7 +265,8 @@
   function persist() {
     if (!reading || !readerSession || destroyed) return;
     const snapshot = $state.snapshot(reading) as ReadingState;
-    readerSession.enqueueState(snapshot, fail);
+    // A failed save is reported through SaveStatus (notice with Retry) and by close().
+    readerSession.enqueueState(snapshot, reason => console.error('Minima:', reason));
   }
   onMount(() => {
     typography = loadTypography();
@@ -233,6 +281,7 @@
     void refreshCatalog();
     document.addEventListener('visibilitychange', resetPace);
     window.addEventListener('blur', resetPace);
+    window.addEventListener('pagehide', resetPace);
     return () => {
       destroyed = true;
       // Opening may still be migrating a legacy row; its finally block owns cleanup.
@@ -246,6 +295,7 @@
       resume?.flow.cancel();
       document.removeEventListener('visibilitychange', resetPace);
       window.removeEventListener('blur', resetPace);
+      window.removeEventListener('pagehide', resetPace);
     };
   });
 
@@ -415,22 +465,21 @@
   function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
     return items.flatMap(item => [{ item, depth }, ...flatten(item.subitems ?? [], depth + 1)]);
   }
+  /** Handles both `change` and `cancel` of the file chooser: an empty selection is the cancel path. */
   async function importFile(event: Event) {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0];
-    if (input) input.value = '';
-    if (!file || busy || closingReader || resume) return;
+    const chooser = event.currentTarget as HTMLInputElement;
+    const file = chooser.files?.[0] ?? null;
+    chooser.value = '';
+    if (busy || closingReader || resume) return;
     busy = true; error = '';
     try {
-      const publication = await openPublication(file).catch(e => { throw new Error('EPUB preflight/open: ' + String(e), { cause: e }); });
-      let record: BookRecord;
-      try {
-        const id = await fingerprint(file).catch(e => { throw new Error('Book fingerprint: ' + String(e), { cause: e }); });
-        record = { id, title: metadataText(publication.metadata?.title) || file.name.replace(/\.epub$/i, ''),
-          author: metadataText(publication.metadata?.author), filename: file.name, data: await file.arrayBuffer() };
-        await saveBook(record).catch(e => { throw new Error('Save book: ' + String(e), { cause: e }); });
-      } finally { publication.destroy?.(); }
-      books = await listBooks().catch(e => { throw new Error('Reload library: ' + String(e), { cause: e }); });
-      await showBook(books.find(book => book.id === record.id) ?? record).catch(e => { throw new Error('Open stored book: ' + String(e), { cause: e }); });
+      const outcome = await importSelection(file, importPorts);
+      if (outcome.kind === 'cancelled') return;
+      if (outcome.kind === 'refused') { error = IMPORT_REFUSALS[outcome.reason]; return; }
+      if (outcome.kind === 'unavailable') { error = IMPORT_UNAVAILABLE; return; }
+      // Imported and duplicate both open the stored record: no second one exists.
+      books = await listBooks();
+      await showBook(books.find(book => book.id === outcome.book.id) ?? outcome.book);
     } catch (e) { fail(e); }
     finally { busy = false; }
   }
@@ -442,6 +491,12 @@
       const session = await openReaderSession(book.id);
       if (!session) throw new Error('Book is being synchronized; please retry.');
       readerSession = session;
+      saveStatus = { kind: 'idle' }; resumeFallback = false;
+      // Removed by stopReader before this session's lease is released; the guard keeps a
+      // late status of this session away from the next one.
+      stopSaveStatus = session.onSaveStatus(status => {
+        if (!destroyed && readerSession === session) saveStatus = status;
+      });
       const state = await session.readState();
       if (destroyed) return;
       current = book;
@@ -452,6 +507,14 @@
       if (destroyed) return;
       const bytes = await session.readBook();
       if (destroyed) return;
+      // The validator lives exactly as long as this resolution.
+      const validator = new FoliateLocatorValidator();
+      let plan: ResumePlan;
+      try { plan = await planResume(validator, bytes, state.cfi); }
+      finally { validator.destroy(); }
+      if (destroyed || readerSession !== session) return;
+      const locator = new ResumeLocator(plan);
+      resumeFallback = plan.kind === 'fallback';
       const publication = await openPublication(new File([bytes], book.filename, { type: 'application/epub+zip' }));
       if (destroyed) { publication.destroy?.(); return; }
       toc = publication.toc ?? [];
@@ -460,7 +523,7 @@
       engine = new ReaderEngine(host, publication, $state.snapshot(reading).highlights, {
         relocate: location => {
           if (destroyed || readerSession !== session || !reading || reading.id !== book.id) return;
-          reading.cfi = location.cfi;
+          reading.cfi = locator.storedLocator(location);
           const version = ++locationVersion;
           try {
             const position = sectionPosition(location);
@@ -481,7 +544,7 @@
         error: e => { if (!destroyed && readerSession === session) fail(e); },
         annotation: cfi => { if (!destroyed && readerSession === session) { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; } },
       });
-      await engine.start(state.cfi, dark, $state.snapshot(typography));
+      await engine.start(startLocator(plan), dark, $state.snapshot(typography));
     } catch (e) {
       await stopReader();
       throw e;
@@ -892,6 +955,8 @@
   async function stopReader() {
     const session = readerSession;
     readerSession = undefined; // Reject callbacks from this session before draining.
+    stopSaveStatus?.(); stopSaveStatus = undefined; // Before the lease is released by close().
+    saveStatus = { kind: 'idle' }; resumeFallback = false;
     ++locationVersion; resetPace();
     const previousEngine = engine;
     engine = undefined;
@@ -915,15 +980,17 @@
   }
   async function exportNote(mode: 'snapshot' | 'native' | 'merge', file?: File) {
     if (!current || !reading || exportBusy) return;
-    exportBusy = true; exportMessage = ''; error = '';
+    exportBusy = true; exportOutcome = null; error = '';
     const book = $state.snapshot(current);
     const highlights = $state.snapshot(reading).highlights;
     try {
-      if (mode === 'native') exportMessage = await exportToFile(book, highlights);
+      if (mode === 'native') exportOutcome = await exportToFile(book, highlights);
       else {
-        if (file && file.size > 8 * 1024 * 1024) throw new Error('Markdown note exceeds 8 MiB');
-        await exportSnapshot(book, highlights, file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer()) : null, file?.name);
-        exportMessage = file ? 'Updated copy downloaded. Replace the original only after checking it.' : 'Markdown download requested.';
+        // A refused read (size, encoding) is already an outcome; otherwise merge into the copy.
+        const note = file ? await readNoteFile(file) : null;
+        exportOutcome = note !== null && typeof note !== 'string'
+          ? note
+          : await exportSnapshot(book, highlights, note, file?.name);
       }
     } catch (e) { fail(e); }
     finally { exportBusy = false; }
@@ -933,6 +1000,9 @@
     const file = input.files?.[0];
     input.value = '';
     if (file) void exportNote('merge', file);
+  }
+  function downloadCopy() {
+    if (exportCopy) exportOutcome = saveCopy(exportCopy);
   }
   function highlight() {
     if (!reading || !selection) return;
@@ -971,7 +1041,7 @@
   {#if !current}
     <section class="library">
       <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}>Import EPUB</button></header>
-      <input type="file" accept=".epub,application/epub+zip" bind:this={input} onchange={importFile} hidden />
+      <input type="file" accept=".epub,application/epub+zip" bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
       {#each books as book (book.id)}
         {@const actions = libraryActions(book.id)}
@@ -1029,7 +1099,18 @@
   {:else}
     <section class="reader" aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
       <div class="publication" bind:this={host}></div>
-      <button class="status" onclick={toggle} aria-label="Toggle reading controls">{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
+      <button class="status" onclick={toggle} aria-expanded={controls}>{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
+      <!-- CANON GAP: no canon placement for transient reader notices; the wrapper is out of the
+           grid flow so the saved line cannot resize the publication. -->
+      <div style="position:absolute;top:3.2rem;left:0;right:0;z-index:3">
+        <ReaderNotices
+          {saveStatus}
+          {resumeFallback}
+          controlsVisible={controls}
+          onretry={() => { readerSession?.retry(); }}
+          ondismissFallback={() => { resumeFallback = false; }}
+        />
+      </div>
       {#if controls}
         <header class="reader-top"><button onclick={closeBook} disabled={busy || exportBusy || closingReader}>Library</button><span>{current.title}</span><button onclick={toggle}>Hide</button></header>
         <nav class="reader-tools" aria-label="Reading controls">
@@ -1076,7 +1157,13 @@
       {/if}
     </section>
   {/if}
-  {#if exportMessage}<div class="notice" role="status">{exportMessage}<button onclick={() => exportMessage = ''}>Dismiss</button></div>{/if}
+  {#if exportView}
+    <div class="notice" role={exportView.success ? 'status' : 'alert'}>
+      {exportView.text}
+      {#if exportCopy}<button onclick={downloadCopy}>Download a copy</button>{/if}
+      <button onclick={() => exportOutcome = null}>Dismiss</button>
+    </div>
+  {/if}
   {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
   {#if error}<div class="notice error" role="alert">{error}<button onclick={() => error = ''}>Dismiss</button></div>{/if}
 </main>

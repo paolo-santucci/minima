@@ -265,11 +265,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     expect(found[0].rule).toContain('no focus indicator');
   });
 
-  // KNOWN DEFECT, reported to the owner of src/App.svelte (outside this task's file scope):
-  // key() returns early for button, input, select and textarea targets, so Escape pressed
-  // while a panel button has focus is ignored. test.fail() records the defect and turns red
-  // as soon as it is fixed, so the marker must then be removed.
-  test.fail('Escape with the highlights panel open closes it and leaves focus on a reachable control', async ({ page }) => {
+  test('Escape with the highlights panel open closes it and leaves focus on a reachable control', async ({ page }) => {
     const status = await openFixture(page);
     await status.focus();
     await page.keyboard.press('Enter');
@@ -287,11 +283,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
 });
 
 test.describe('panel dismissal by keyboard', () => {
-  test('Enter on Close dismisses the highlights panel and Tab then reaches a named control', async ({ page, browserName }) => {
-    // KNOWN DEFECT in src/App.svelte (outside this task's scope): the panel does not hand focus
-    // back to its opener, so in WebKit the removed Close button leaves no sequential-focus
-    // starting point and Tab stays on the document body. Remove this marker once fixed.
-    test.fail(browserName === 'webkit', 'focus is not returned to a reachable control after the panel closes');
+  test('Enter on Close dismisses the highlights panel and Tab then reaches a named control', async ({ page }) => {
     const status = await openFixture(page);
     await status.focus();
     await page.keyboard.press('Enter');

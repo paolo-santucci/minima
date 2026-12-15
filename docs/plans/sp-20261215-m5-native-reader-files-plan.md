@@ -884,6 +884,8 @@ report lists each command with its actual result and any not-run item
 
 ## 6. Plan Changes
 
+- 2026-12-15 — [UNPLANNED] TASK-23 (ui-designer): TASK-18 found that Escape is ignored while a panel button has focus and that closing a panel does not return focus to the opener (WebKit loses its Tab start point). Fixed in src/App.svelte (+ e2e/accessibility.spec.ts test.fail markers removed). Within FR-27 transient accessible controls; no scope change.
+
 <!-- Append-only log. -->
 
 - 2026-12-15 | all tasks | changed | Agent roster restricted by the orchestrator to rust-engineer, tauri-expert, typescript-engineer, test-writer-fixer, ui-designer (general-purpose not allowed); `.opencode/agents/` was not audited. No task uses general-purpose, so no escalation entry is needed. Documentation tasks (TASK-20, TASK-21) are assigned to typescript-engineer because they own `scripts/*.mjs` policy tests; no technical-writer exists in the permitted roster.

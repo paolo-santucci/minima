@@ -461,7 +461,12 @@
       syncTransition = false;
     }
   }
-  function toggle() { resetPace(); controls = !controls; if (!controls) panel = null; }
+  // The chapter-time button stays mounted while controls and panels come and go, so it is the
+  // stable place to return focus to: a removed focused node leaves WebKit without a sequential
+  // focus starting point.
+  let statusButton = $state<HTMLButtonElement | null>(null);
+  function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; statusButton?.focus(); } }
+  function closePanel() { panel = null; statusButton?.focus(); }
   function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
     return items.flatMap(item => [{ item, depth }, ...flatten(item.subitems ?? [], depth + 1)]);
   }
@@ -1012,7 +1017,7 @@
       chapter: selected.chapter, offset: selected.offset, note: '', createdAt: new Date().toISOString() };
     reading.highlights.push(item);
     engine?.add(item);
-    selected.clear(); selection = null; persist();
+    selected.clear(); selection = null; statusButton?.focus(); persist();
   }
   async function deleteHighlight(item: Highlight) {
     const session = readerSession;
@@ -1029,9 +1034,13 @@
   function key(event: KeyboardEvent) {
     onLifecycleKeydown(event);
     if (event.defaultPrevented) return;
-    if (!current || (event.target as HTMLElement)?.matches('input, textarea, select, button')) return;
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); nav(event.key === 'ArrowLeft' ? -1 : 1); }
-    else if (event.key === 'Escape') toggle();
+    if (!current) return;
+    const target = event.target as HTMLElement | null;
+    // Text entry keeps its own keys; Escape must still work from buttons (FR-27). The status
+    // button is the reader's resting focus, so page turns stay live while it holds focus.
+    if (target?.matches('input, textarea, select')) return;
+    if (event.key === 'Escape') toggle();
+    else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !target?.matches('button:not(.status)')) { event.preventDefault(); nav(event.key === 'ArrowLeft' ? -1 : 1); }
   }
 </script>
 
@@ -1099,7 +1108,7 @@
   {:else}
     <section class="reader" aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
       <div class="publication" bind:this={host}></div>
-      <button class="status" onclick={toggle} aria-expanded={controls}>{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
+      <button class="status" bind:this={statusButton} onclick={toggle} aria-expanded={controls}>{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
       <!-- CANON GAP: no canon placement for transient reader notices; the wrapper is out of the
            grid flow so the saved line cannot resize the publication. -->
       <div style="position:absolute;top:3.2rem;left:0;right:0;z-index:3">
@@ -1130,7 +1139,7 @@
       {/if}
       {#if panel}
         <aside class="panel" aria-label={panel === 'toc' ? 'Contents' : panel === 'typography' ? 'Typography' : 'Highlights'}>
-          <header><h2>{panel === 'toc' ? 'Contents' : panel === 'typography' ? 'Typography' : 'Highlights'}</h2><button onclick={() => panel = null}>Close</button></header>
+          <header><h2>{panel === 'toc' ? 'Contents' : panel === 'typography' ? 'Typography' : 'Highlights'}</h2><button onclick={closePanel}>Close</button></header>
           {#if panel === 'toc'}
             {#each flatten(toc) as {item, depth}}
               <button class="toc" style:padding-left={depth * 16 + 8 + 'px'} onclick={() => go(item.href)}>{item.label}</button>

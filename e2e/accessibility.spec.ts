@@ -1,0 +1,349 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { test, expect, type Page, type Frame } from '@playwright/test';
+import { zipSync, strToU8 } from 'fflate';
+
+/**
+ * Keyboard-only accessibility walkthrough of the Linux browser preview.
+ *
+ * Scope: Chromium and WebKit on the Linux CI host. This is not a screen-reader
+ * pass and not installed-device evidence: VoiceOver, TalkBack, NVDA and Orca
+ * walkthroughs are recorded as OPEN and are never claimed here. The touch-target
+ * figures are measured against a PROPOSED 44 px minimum that is NOT ADOPTED
+ * pending owner approval; they are logged for the owner, not asserted as a
+ * requirement. CANON GAP: no ui-design-bible exists, so the existing
+ * src/style.css conventions apply.
+ */
+
+const fixture = () => Buffer.from(zipSync({
+  mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+  'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+  'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-a11y-fixture</dc:identifier><dc:title>Accessible Fixture</dc:title><dc:language>en</dc:language><dc:creator>Test Author</dc:creator><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>'),
+  'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li></ol></nav></body></html>'),
+  'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p><p>' + 'word '.repeat(400) + '</p></body></html>'),
+}));
+
+/** One interactive element that failed an accessibility rule, named for the report. */
+type Violation = { element: string; rule: string };
+
+/** One measured control: the CSS-px box of an interactive element. */
+type Measure = { element: string; width: number; height: number };
+
+const STATUS = /(min left in chapter|End of chapter|Chapter time unavailable)$/;
+
+/**
+ * Reports, for the element that currently has focus, whether its accessible name
+ * contains its visible text and whether it shows a non-zero focus indicator.
+ * The name is the simplified computation the controls in scope need: aria-labelledby,
+ * aria-label, an associated label, then the text content. The check is evaluated in
+ * the page so it sees the computed style of the real focused element.
+ */
+async function inspectFocused(page: Page): Promise<{ element: string; name: string; text: string; outlineWidth: number; outlineStyle: string; tag: string } | null> {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || el === document.body || el === document.documentElement) return null;
+    const describe = (node: Element) => node.tagName.toLowerCase() + (node.className && typeof node.className === 'string' ? '.' + node.className.trim().split(/\s+/).join('.') : '');
+    const clean = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
+    const labelledby = el.getAttribute('aria-labelledby');
+    const labels = (el as HTMLInputElement).labels ? Array.from((el as HTMLInputElement).labels ?? []).map(l => l.textContent) : [];
+    const name = clean(
+      labelledby ? labelledby.split(/\s+/).map(id => document.getElementById(id)?.textContent).join(' ')
+        : el.getAttribute('aria-label') ?? (labels.length ? labels.join(' ') : el.textContent));
+    const style = getComputedStyle(el);
+    return {
+      element: describe(el) + ' "' + (clean(el.textContent) || el.getAttribute('aria-label') || '') + '"',
+      name,
+      text: ['BUTTON', 'A'].includes(el.tagName) ? clean(el.textContent) : '',
+      outlineWidth: parseFloat(style.outlineWidth),
+      outlineStyle: style.outlineStyle,
+      tag: el.tagName.toLowerCase(),
+    };
+  });
+}
+
+/** Rules for one focused element; empty when it passes. */
+function violationsOf(info: NonNullable<Awaited<ReturnType<typeof inspectFocused>>>): Violation[] {
+  const found: Violation[] = [];
+  if (!info.name) found.push({ element: info.element, rule: 'empty accessible name' });
+  else if (info.text && !info.name.toLowerCase().includes(info.text.toLowerCase())) {
+    found.push({ element: info.element, rule: 'accessible name "' + info.name + '" does not contain visible text "' + info.text + '"' });
+  }
+  if (!(info.outlineWidth > 0) || info.outlineStyle === 'none') {
+    found.push({ element: info.element, rule: 'no focus indicator (outline ' + info.outlineStyle + ' ' + info.outlineWidth + 'px)' });
+  }
+  return found;
+}
+
+/**
+ * Presses Tab until the focus has visited every reachable control or returned to
+ * one already seen, collecting the violations of each. Keyboard only: no pointer.
+ * The visited list names each element so the caller can assert coverage.
+ */
+async function walkTabOrder(page: Page): Promise<{ visited: string[]; violations: Violation[] }> {
+  const visited: string[] = [];
+  const violations: Violation[] = [];
+  for (let step = 0; step < 60; step += 1) {
+    await page.keyboard.press('Tab');
+    const info = await inspectFocused(page);
+    if (!info) continue;
+    // The publication host is the book, not an application control: its own
+    // accessibility is the publication's and is recorded as open, not asserted here.
+    if (info.tag === 'foliate-view') continue;
+    if (visited.includes(info.element)) break;
+    visited.push(info.element);
+    violations.push(...violationsOf(info));
+  }
+  return { visited, violations };
+}
+
+/** Presses Tab until the focused element satisfies the predicate; fails by naming the target. */
+async function tabTo(page: Page, label: string, matches: (element: string) => boolean) {
+  for (let step = 0; step < 60; step += 1) {
+    await page.keyboard.press('Tab');
+    const info = await inspectFocused(page);
+    if (info && matches(info.element)) return;
+  }
+  throw new Error('Keyboard focus never reached: ' + label);
+}
+
+/** Measures every visible reader and library control against the computed token. */
+async function measureControls(page: Page): Promise<{ token: number; measures: Measure[]; excluded: Measure[] }> {
+  return page.evaluate(() => {
+    const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--minima-touch-target'));
+    const measures: { element: string; width: number; height: number }[] = [];
+    const excluded: { element: string; width: number; height: number }[] = [];
+    for (const el of Array.from(document.querySelectorAll('button, select, input, textarea'))) {
+      const box = el.getBoundingClientRect();
+      if (box.width === 0 && box.height === 0) continue;
+      const kind = (el as HTMLInputElement).type;
+      const record = {
+        element: el.tagName.toLowerCase() + ' "' + (el.textContent?.trim() || el.getAttribute('aria-label') || '').slice(0, 40) + '"',
+        width: Math.round(box.width * 10) / 10,
+        height: Math.round(box.height * 10) / 10,
+      };
+      // The stylesheet applies the minimum to buttons, selects and text inputs only.
+      const sized = el.tagName === 'BUTTON' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !['range', 'checkbox', 'radio'].includes(kind));
+      (sized ? measures : excluded).push(record);
+    }
+    return { token, measures, excluded };
+  });
+}
+
+async function publicationFrame(page: Page, text: string): Promise<Frame> {
+  let found: Frame | undefined;
+  await expect.poll(async () => {
+    for (const candidate of page.frames()) {
+      if (candidate === page.mainFrame()) continue;
+      try {
+        if (await candidate.getByText(text, { exact: true }).isVisible()) { found = candidate; return true; }
+      } catch { /* a paginator frame may have been replaced */ }
+    }
+    return false;
+  }, { message: 'Find publication text: ' + text, timeout: 15000 }).toBe(true);
+  if (!found) throw new Error('Publication frame missing');
+  return found;
+}
+
+/** Opens the fixture and returns the chapter-time control; the file chooser is the one pointerless gap. */
+async function openFixture(page: Page) {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
+  // Keyboard-only: the import action is the first control in tab order and is operable by name.
+  await page.keyboard.press('Tab');
+  const importFocus = await inspectFocused(page);
+  expect(importFocus?.name).toBe('Import EPUB');
+  expect(violationsOf(importFocus!)).toEqual([]);
+  // The operating-system file chooser cannot be driven by Playwright keys; the selection is injected.
+  await page.locator('input[type=file]').setInputFiles({ name: 'a11y.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+  const status = page.getByRole('button', { name: STATUS });
+  await expect(status).toContainText('min left in chapter', { timeout: 20000 });
+  await publicationFrame(page, 'Reading is the quiet beginning.');
+  return status;
+}
+
+test.describe('keyboard walkthrough and accessible names', () => {
+  test('the chapter-time control is named by its visible text and the old name is gone', async ({ page }) => {
+    const status = await openFixture(page);
+    await expect(page.getByRole('button', { name: 'Toggle reading controls' })).toHaveCount(0);
+    await expect(page.locator('[aria-label="Toggle reading controls"]')).toHaveCount(0);
+    await expect(status).toHaveAccessibleName(/min left in chapter$/);
+    await expect(status).toHaveAttribute('aria-expanded', 'false');
+    // Enter, not a pointer, toggles the temporary controls and reports the state.
+    await status.focus();
+    await page.keyboard.press('Enter');
+    await expect(status).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(status).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('every control reached with Tab has a named accessible name and a visible focus indicator', async ({ page }) => {
+    const status = await openFixture(page);
+    await status.focus();
+    await page.keyboard.press('Enter');
+    const reached: string[] = [];
+    const violations: Violation[] = [];
+
+    // Reader controls, then the Contents panel (border-less list buttons).
+    await tabTo(page, 'Contents', e => e.includes('"Contents"'));
+    await page.keyboard.press('Enter');
+    await expect(page.locator('aside[aria-label="Contents"]')).toBeVisible();
+    for (const target of ['Close', 'Chapter 1']) {
+      await tabTo(page, target, e => e.includes('"' + target + '"'));
+      const info = await inspectFocused(page);
+      reached.push(info!.element);
+      violations.push(...violationsOf(info!));
+    }
+    // Close the Contents panel by name with Enter. The activated button is removed and
+    // WebKit then loses its sequential-focus starting point (see the dismissal test), so the
+    // walkthrough restarts from the chapter-time control, which stays mounted.
+    await tabTo(page, 'Close', e => e.includes('"Close"'));
+    await page.keyboard.press('Enter');
+    await expect(page.locator('aside[aria-label="Contents"]')).toHaveCount(0);
+    await status.focus();
+
+    // Typography exposes the select and the range inputs.
+    await tabTo(page, 'Typography', e => e.includes('"Typography"'));
+    await page.keyboard.press('Enter');
+    await expect(page.locator('aside[aria-label="Typography"]')).toBeVisible();
+    const typography = await walkTabOrder(page);
+    reached.push(...typography.visited);
+    violations.push(...typography.violations);
+    await page.keyboard.press('Escape'); // may be consumed by the focused control; the panel is closed explicitly below
+    if (await page.locator('aside[aria-label="Typography"]').count()) {
+      await tabTo(page, 'Close', e => e.includes('"Close"'));
+      await page.keyboard.press('Enter');
+    }
+    await status.focus();
+
+    // Highlights: create one so the textarea, the quote button and Delete are enumerated.
+    const frame = await publicationFrame(page, 'Reading is the quiet beginning.');
+    await frame.getByText('Reading is the quiet beginning.').evaluate(el => {
+      const doc = el.ownerDocument; const range = doc.createRange(); range.selectNodeContents(el);
+      const selection = doc.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+      doc.dispatchEvent(new Event('selectionchange'));
+    });
+    await page.getByRole('button', { name: 'Highlight selection' }).press('Enter');
+    await status.focus(); // the activated selection button is removed; restart from a mounted control
+    await tabTo(page, 'Highlights', e => e.includes('"Highlights"'));
+    await page.keyboard.press('Enter');
+    await expect(page.locator('aside[aria-label="Highlights"]')).toBeVisible();
+    const highlights = await walkTabOrder(page);
+    reached.push(...highlights.visited);
+    violations.push(...highlights.violations);
+
+    // Whole-page coverage of the named set the plan enumerates.
+    expect(reached.some(e => e.startsWith('textarea'))).toBe(true);
+    expect(reached.some(e => e.startsWith('button.quote'))).toBe(true);
+    expect(reached.some(e => e.startsWith('button.toc'))).toBe(true);
+    expect(reached.some(e => e.startsWith('select'))).toBe(true);
+    expect(violations, 'controls without a name containing their text or without a focus indicator').toEqual([]);
+
+    // The export action is reachable and operable with the keyboard alone.
+    const download = page.waitForEvent('download');
+    await tabTo(page, 'Export Markdown', e => e.includes('"Export Markdown"'));
+    await page.keyboard.press('Enter');
+    expect((await download).suggestedFilename()).toMatch(/\.md$/);
+  });
+
+  test('a control without a focus indicator makes the enumeration fail and names the element', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      const bad = document.createElement('button');
+      bad.className = 'fixture-no-indicator';
+      bad.textContent = 'Fixture control';
+      bad.setAttribute('style', 'outline: none;');
+      document.body.prepend(bad);
+    });
+    await page.locator('.fixture-no-indicator').focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    const info = await inspectFocused(page);
+    const found = violationsOf(info!);
+    expect(found).toHaveLength(1);
+    expect(found[0].element).toContain('fixture-no-indicator');
+    expect(found[0].element).toContain('Fixture control');
+    expect(found[0].rule).toContain('no focus indicator');
+  });
+
+  // KNOWN DEFECT, reported to the owner of src/App.svelte (outside this task's file scope):
+  // key() returns early for button, input, select and textarea targets, so Escape pressed
+  // while a panel button has focus is ignored. test.fail() records the defect and turns red
+  // as soon as it is fixed, so the marker must then be removed.
+  test.fail('Escape with the highlights panel open closes it and leaves focus on a reachable control', async ({ page }) => {
+    const status = await openFixture(page);
+    await status.focus();
+    await page.keyboard.press('Enter');
+    await tabTo(page, 'Highlights', e => e.includes('"Highlights"'));
+    await page.keyboard.press('Enter');
+    const panel = page.locator('aside[aria-label="Highlights"]');
+    await expect(panel).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+    // Focus is on an element that can still be operated, not on a removed node or the document.
+    const info = await inspectFocused(page);
+    expect(info, 'focus must not be lost after Escape').not.toBeNull();
+    expect(violationsOf(info!)).toEqual([]);
+  });
+});
+
+test.describe('panel dismissal by keyboard', () => {
+  test('Enter on Close dismisses the highlights panel and Tab then reaches a named control', async ({ page, browserName }) => {
+    // KNOWN DEFECT in src/App.svelte (outside this task's scope): the panel does not hand focus
+    // back to its opener, so in WebKit the removed Close button leaves no sequential-focus
+    // starting point and Tab stays on the document body. Remove this marker once fixed.
+    test.fail(browserName === 'webkit', 'focus is not returned to a reachable control after the panel closes');
+    const status = await openFixture(page);
+    await status.focus();
+    await page.keyboard.press('Enter');
+    await tabTo(page, 'Highlights', e => e.includes('"Highlights"'));
+    await page.keyboard.press('Enter');
+    const panel = page.locator('aside[aria-label="Highlights"]');
+    await expect(panel).toBeVisible();
+    await tabTo(page, 'Close', e => e.includes('"Close"'));
+    await page.keyboard.press('Enter');
+    await expect(panel).toHaveCount(0);
+    // The activated button was removed; within a few Tabs focus must reach a named control with a focus indicator.
+    let info = null;
+    for (let step = 0; step < 5 && (!info || info.tag === 'foliate-view'); step += 1) {
+      await page.keyboard.press('Tab');
+      info = await inspectFocused(page);
+    }
+    expect(info, 'focus must reach a control after the panel closes').not.toBeNull();
+    expect(violationsOf(info!)).toEqual([]);
+  });
+});
+
+test.describe('touch-target measurement (proposed, not adopted)', () => {
+  test('every library and reader control is at least the computed --minima-touch-target', async ({ page }) => {
+    const status = await openFixture(page);
+    const all: Measure[] = [];
+    let token = 0;
+    const collect = async (label: string) => {
+      const result = await measureControls(page);
+      token = result.token;
+      all.push(...result.measures.map(m => ({ ...m, element: label + ': ' + m.element })));
+      return result;
+    };
+    await collect('reader');
+    await status.focus();
+    await page.keyboard.press('Enter');
+    for (const panelName of ['Contents', 'Typography', 'Highlights']) {
+      await page.getByRole('button', { name: panelName, exact: true }).click();
+      await expect(page.locator('aside[aria-label="' + panelName + '"]')).toBeVisible();
+      await collect('reader ' + panelName);
+    }
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
+    const library = await collect('library');
+    const excluded = library.excluded;
+
+    expect(token).toBeGreaterThan(0);
+    // Logged for the owner: the value and every size, labelled proposed and not adopted.
+    console.log('touch-target PROPOSED minimum (not adopted, pending owner approval): ' + token + 'px; device:false; environment: linux-browser-preview');
+    console.log('touch-target measured (CSS px, proposed ' + token + ' px, not adopted): ' + JSON.stringify(all));
+    console.log('controls outside the stylesheet minimum (ranges, checkboxes, textarea; PROPOSED, not asserted): ' + JSON.stringify(excluded));
+
+    const undersized = all.filter(m => m.width < token || m.height < token);
+    expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
+  });
+});

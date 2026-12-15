@@ -1,0 +1,373 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { test, expect, type Page, type Download } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { zipSync, strToU8 } from 'fflate';
+
+/**
+ * Import and export outcomes at the UI boundary (spec M5 FR-01, FR-02, FR-03, FR-08, FR-09, NFR-03).
+ * The browser-preview tests run against IndexedDB; the native tests inject a fake
+ * __TAURI_INTERNALS__ whose default branch throws, so a command this file does not
+ * model fails loudly instead of silently succeeding.
+ */
+
+const fixture = (marker: string) => Buffer.from(zipSync({
+  mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+  'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+  'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:' + marker + '</dc:identifier><dc:title>Minima Fixture</dc:title><dc:language>en</dc:language><dc:creator>Test Author</dc:creator><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>'),
+  'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li><li><a href="two.xhtml">Chapter 2</a></li></ol></nav></body></html>'),
+  'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p></body></html>'),
+  'two.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two</title></head><body><h1>Chapter 2</h1><p>Another quiet page.</p></body></html>'),
+}));
+
+const FIXTURE = fixture('minima-files');
+const FINGERPRINT = createHash('sha256').update(FIXTURE).digest('hex');
+const METADATA = { title: 'Minima Fixture', author: 'Test Author', filename: 'fixture.epub' };
+const LEASE = '00000000-0000-4000-8000-0000000000ee';
+const HIGHLIGHT_TEXT = 'Reading is the quiet beginning.';
+const SECRET_PATH = '/home/user/secret.md';
+const STATUS_NAME = /(min left in chapter|End of chapter|Chapter time unavailable)$/;
+
+const readerStatus = (page: Page) => page.getByRole('button', { name: STATUS_NAME });
+
+async function epubInput(page: Page, name: string, buffer: Buffer) {
+  await page.locator('input[type=file][accept*=epub]').setInputFiles({ name, mimeType: 'application/epub+zip', buffer });
+}
+
+/** Counts rows of the browser-preview store; the app has opened the database before the first call. */
+async function storedBooks(page: Page): Promise<number> {
+  return page.evaluate(() => new Promise<number>((resolve, reject) => {
+    const request = indexedDB.open('minima-poc');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const count = db.transaction('books', 'readonly').objectStore('books').count();
+      count.onsuccess = () => { db.close(); resolve(count.result); };
+      count.onerror = () => reject(count.error);
+    };
+  }));
+}
+
+async function openReaderAndReturnToLibrary(page: Page) {
+  await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
+  await readerStatus(page).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
+}
+
+test.describe('browser-preview import', () => {
+  test('valid EPUB is imported; identical bytes under another name stay one record', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByText('Nothing but the book')).toBeVisible();
+    expect(await storedBooks(page)).toBe(0);
+
+    await epubInput(page, 'fixture.epub', FIXTURE);
+    await openReaderAndReturnToLibrary(page);
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
+    expect(await storedBooks(page)).toBe(1);
+
+    await epubInput(page, 'renamed-copy.epub', FIXTURE);
+    await openReaderAndReturnToLibrary(page);
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
+    expect(await storedBooks(page)).toBe(1);
+  });
+
+  test('a text file renamed .epub is refused with a category and stores nothing', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByText('Nothing but the book')).toBeVisible();
+    await epubInput(page, 'not-a-book.epub', Buffer.from('plain text, not a zip archive'));
+    const alert = page.locator('.notice.error[role="alert"]');
+    await expect(alert).toContainText('could not be opened as an EPUB');
+    await expect(alert).toContainText('Nothing was added to the library');
+    await expect(alert).not.toContainText('not-a-book');
+    expect(await storedBooks(page)).toBe(0);
+    await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeEnabled();
+    await expect(page.getByText('Opening book…')).toHaveCount(0);
+  });
+
+  /** A seeded library makes "unchanged" observable: one row and one record must survive the cancel. */
+  async function seededLibrary(page: Page) {
+    await page.goto('/');
+    await epubInput(page, 'fixture.epub', FIXTURE);
+    await openReaderAndReturnToLibrary(page);
+    expect(await storedBooks(page)).toBe(1);
+  }
+  async function expectUnchanged(page: Page) {
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
+    expect(await storedBooks(page)).toBe(1);
+    await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeEnabled();
+    await expect(page.getByText('Opening book…')).toHaveCount(0);
+    await expect(page.locator('.notice')).toHaveCount(0);
+  }
+
+  test('an empty FileList is the cancel path and leaves the library unchanged', async ({ page }) => {
+    await seededLibrary(page);
+    await page.locator('input[type=file][accept*=epub]').setInputFiles([]);
+    await expectUnchanged(page);
+  });
+
+  test('the file input cancel event leaves the library unchanged', async ({ page, browserName }) => {
+    // OQ-19: WebKit does not reliably emit the chooser cancel event under Playwright.
+    test.skip(browserName === 'webkit', 'WebKit asserts only the empty-FileList cancel path (OQ-19)');
+    await seededLibrary(page);
+    await page.locator('input[type=file][accept*=epub]').evaluate(input => input.dispatchEvent(new Event('cancel')));
+    await expectUnchanged(page);
+  });
+});
+
+type Selection = { token: string; content: string | null; filename: string } | null;
+type NativeOptions = {
+  library?: { id: string; title: string; author: string; filename: string }[];
+  importResult?: 'imported' | 'duplicate' | 'malformed';
+  /** One entry per choose_obsidian_note call; the last one repeats. */
+  selections?: Selection[];
+  /** Error thrown by write_obsidian_note per token; a missing token succeeds. */
+  writeErrors?: Record<string, unknown>;
+  /** true: always; 'first': only the mount-time probe; false: never. */
+  capability?: boolean | 'first';
+  highlight?: boolean;
+};
+
+async function installNativeMock(page: Page, options: NativeOptions) {
+  await page.addInitScript(({ options, fixtureBase64, lease, highlightText }) => {
+    const calls: { command: string; args: Record<string, any> }[] = [];
+    const library = [...(options.library ?? [])];
+    let state: unknown = options.highlight ? {
+      id: library[0]?.id ?? '', cfi: null, wordsPerMinute: 225,
+      highlights: [{ id: '00000000-0000-4000-8000-000000000040', cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:31)', section: 0,
+        chapter: 'Chapter 1', offset: 0, text: highlightText, note: '', createdAt: '2026-01-01T00:00:00.000Z' }],
+    } : null;
+    let probes = 0;
+    let chosen = 0;
+    const settings = { secureStorage: 'available', provider: null };
+    Object.assign(window, {
+      isTauri: true,
+      __calls: calls,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string, args: Record<string, any> = {}) => {
+          calls.push({ command, args });
+          switch (command) {
+            case 'list_library': return library;
+            case 'read_sync_settings': return settings;
+            case 'supports_obsidian_file_export': {
+              probes += 1;
+              return options.capability === 'first' ? probes === 1 : options.capability !== false;
+            }
+            case 'import_local_publication':
+              if (options.importResult === 'malformed') throw { code: 'malformed' };
+              if (options.importResult === 'duplicate') return { status: 'duplicate' };
+              library.push({ ...args.book });
+              return { status: 'imported' };
+            case 'acquire_book_lease': return { kind: 'acquired', leaseId: lease };
+            case 'release_book_lease': return { released: true };
+            case 'read_reading_state_v2': return state;
+            case 'write_leased_reading_state': state = args.input.state; return { saved: true };
+            case 'read_publication_v2': return Uint8Array.from(atob(fixtureBase64), c => c.charCodeAt(0)).buffer;
+            case 'choose_obsidian_note': {
+              const list = options.selections ?? [null];
+              const selection = list[Math.min(chosen, list.length - 1)];
+              chosen += 1;
+              return selection;
+            }
+            case 'write_obsidian_note': {
+              const failure = (options.writeErrors ?? {})[args.token];
+              if (failure !== undefined) throw failure;
+              return null;
+            }
+            default: throw new Error('Unexpected native command: ' + command);
+          }
+        },
+      },
+    });
+  }, { options, fixtureBase64: FIXTURE.toString('base64'), lease: LEASE, highlightText: HIGHLIGHT_TEXT });
+}
+
+const callsOf = (page: Page, command: string) => page.evaluate(name =>
+  (window as unknown as { __calls: { command: string; args: Record<string, any> }[] }).__calls
+    .filter(call => call.command === name).map(call => call.args), command);
+
+test.describe('native-mocked import', () => {
+  test('imported opens the new book', async ({ page }) => {
+    await installNativeMock(page, { importResult: 'imported' });
+    await page.goto('/');
+    await expect(page.getByText('Nothing but the book')).toBeVisible();
+    await epubInput(page, 'fixture.epub', FIXTURE);
+    await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
+    const imports = await callsOf(page, 'import_local_publication');
+    expect(imports).toHaveLength(1);
+    expect(imports[0].book).toMatchObject({ id: FINGERPRINT, title: 'Minima Fixture', filename: 'fixture.epub' });
+    expect(await callsOf(page, 'acquire_book_lease')).toHaveLength(1);
+  });
+
+  test('duplicate opens the existing record without adding a second row', async ({ page }) => {
+    await installNativeMock(page, { importResult: 'duplicate', library: [{ id: FINGERPRINT, ...METADATA }] });
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
+    await epubInput(page, 'another-name.epub', FIXTURE);
+    await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
+    expect(await callsOf(page, 'import_local_publication')).toHaveLength(1);
+    await readerStatus(page).click();
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
+  });
+
+  test('a malformed refusal shows its category and leaves zero rows', async ({ page }) => {
+    await installNativeMock(page, { importResult: 'malformed' });
+    await page.goto('/');
+    await expect(page.getByText('Nothing but the book')).toBeVisible();
+    await epubInput(page, 'broken.epub', FIXTURE);
+    const alert = page.locator('.notice.error[role="alert"]');
+    await expect(alert).toContainText('damaged or malformed');
+    await expect(alert).toContainText('Nothing was added to the library');
+    expect(await callsOf(page, 'import_local_publication')).toHaveLength(1);
+    expect(await callsOf(page, 'acquire_book_lease')).toHaveLength(0);
+    await expect(page.getByText('Nothing but the book')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeEnabled();
+  });
+
+  test('the fake IPC still rejects commands it does not model', async ({ page }) => {
+    await installNativeMock(page, {});
+    await page.goto('/');
+    const message = await page.evaluate(async () => {
+      try {
+        await (window as unknown as { __TAURI_INTERNALS__: { invoke(c: string): Promise<unknown> } }).__TAURI_INTERNALS__.invoke('not_a_command');
+        return 'resolved';
+      } catch (error) { return error instanceof Error ? error.message : String(error); }
+    });
+    expect(message).toBe('Unexpected native command: not_a_command');
+  });
+});
+
+async function openReaderWithControls(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: /Minima Fixture/ }).click();
+  await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
+  await readerStatus(page).click();
+}
+const nativeExportOptions = (extra: NativeOptions): NativeOptions =>
+  ({ library: [{ id: FINGERPRINT, ...METADATA }], highlight: true, capability: true, ...extra });
+const exportNotice = (page: Page) => page.locator('.notice').filter({ hasNotText: 'Opening book' });
+const saveToVault = (page: Page) => page.getByRole('button', { name: 'Save to vault' });
+async function readDownload(download: Download) {
+  const path = await download.path();
+  if (!path) throw new Error('Missing downloaded Markdown');
+  return readFile(path, 'utf8');
+}
+
+test.describe('export outcomes', () => {
+  test('cancelled shows non-success text and never "Saved"', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({ selections: [null] }));
+    await openReaderWithControls(page);
+    await saveToVault(page).click();
+    const notice = exportNotice(page);
+    await expect(notice).toHaveAttribute('role', 'alert');
+    await expect(notice).toContainText('Export cancelled. Nothing was written.');
+    await expect(notice).not.toContainText(/saved/i);
+    expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(0);
+  });
+
+  test('denied offers a copy that downloads the merged note; the destination is not written', async ({ page }) => {
+    const token = 'token-denied';
+    await installNativeMock(page, nativeExportOptions({
+      selections: [{ token, content: null, filename: 'vault-note.md' }],
+      writeErrors: { [token]: { code: 'denied', message: SECRET_PATH } },
+    }));
+    await openReaderWithControls(page);
+    await saveToVault(page).click();
+    const notice = exportNotice(page);
+    await expect(notice).toHaveAttribute('role', 'alert');
+    await expect(notice).toContainText('not allowed to write');
+    await expect(notice).not.toContainText(/saved/i);
+    await expect(notice).not.toContainText(SECRET_PATH);
+    expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(1);
+
+    const downloaded = page.waitForEvent('download');
+    await notice.getByRole('button', { name: 'Download a copy' }).click();
+    const download = await downloaded;
+    expect(download.suggestedFilename()).toBe('vault-note.md');
+    const copy = await readDownload(download);
+    expect(copy).toContain('> ' + HIGHLIGHT_TEXT);
+    expect(copy).toContain('<!-- minima-begin:v1:');
+    await expect(exportNotice(page)).toContainText('A copy of the note was downloaded.');
+    // The copy path never writes again: the destination stays as the denied write left it.
+    expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(1);
+  });
+
+  test('refused shows the reason without path or note content and offers no copy', async ({ page }) => {
+    const token = 'token-changed';
+    const consoleText: string[] = [];
+    page.on('console', message => consoleText.push(message.text()));
+    await installNativeMock(page, nativeExportOptions({
+      selections: [{ token, content: null, filename: 'vault-note.md' }],
+      writeErrors: { [token]: { code: 'changed', message: SECRET_PATH + ' ' + HIGHLIGHT_TEXT + ' Authorization: Bearer x' } },
+    }));
+    await openReaderWithControls(page);
+    await saveToVault(page).click();
+    const notice = exportNotice(page);
+    await expect(notice).toHaveAttribute('role', 'alert');
+    await expect(notice).toContainText('The note changed after you chose it');
+    await expect(notice).not.toContainText(/saved\b/i);
+    for (const forbidden of [SECRET_PATH, HIGHLIGHT_TEXT, 'Bearer', '/home']) {
+      await expect(notice).not.toContainText(forbidden);
+      expect(consoleText.join('\n')).not.toContain(forbidden);
+    }
+    await expect(notice.getByRole('button', { name: 'Download a copy' })).toHaveCount(0);
+  });
+
+  test('saved reports success from the single write', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({ selections: [{ token: 'token-ok', content: null, filename: 'vault-note.md' }] }));
+    await openReaderWithControls(page);
+    await saveToVault(page).click();
+    const notice = exportNotice(page);
+    await expect(notice).toHaveAttribute('role', 'status');
+    await expect(notice).toContainText('Note saved.');
+    const writes = await callsOf(page, 'write_obsidian_note');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].token).toBe('token-ok');
+    expect(writes[0].content).toContain('> ' + HIGHLIGHT_TEXT);
+  });
+
+  test('capability probe false after mount gives a download copy and zero write calls', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({ capability: 'first' }));
+    await openReaderWithControls(page);
+    await saveToVault(page).click();
+    const notice = exportNotice(page);
+    await expect(notice).toContainText('not available here');
+    await expect(notice).not.toContainText(/saved/i);
+    const downloaded = page.waitForEvent('download');
+    await notice.getByRole('button', { name: 'Download a copy' }).click();
+    expect(await readDownload(await downloaded)).toContain('> ' + HIGHLIGHT_TEXT);
+    expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
+    expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(0);
+  });
+
+  test('without the capability the Markdown copy is delivered by download only', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({ capability: false }));
+    await openReaderWithControls(page);
+    await expect(saveToVault(page)).toHaveCount(0);
+    const first = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export Markdown' }).click();
+    const note = await readDownload(await first);
+    const source = Buffer.from(note + '\nMy manual notes\n');
+    const second = page.waitForEvent('download');
+    await page.locator('input[accept=".md,text/markdown"]').setInputFiles({ name: 'note.md', mimeType: 'text/markdown', buffer: source });
+    // The merge of an unchanged highlight set returns the source byte for byte.
+    expect(Buffer.from(await readDownload(await second))).toEqual(source);
+    expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(0);
+    expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
+  });
+
+  test('two exports in a row write only with the second selection token', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({
+      selections: [null, { token: 'token-second', content: null, filename: 'vault-note.md' }],
+    }));
+    await openReaderWithControls(page);
+    await saveToVault(page).click();
+    await expect(exportNotice(page)).toContainText('Export cancelled');
+    await saveToVault(page).click();
+    await expect(exportNotice(page)).toContainText('Note saved.');
+    expect((await callsOf(page, 'write_obsidian_note')).map(args => args.token)).toEqual(['token-second']);
+    expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(2);
+  });
+});

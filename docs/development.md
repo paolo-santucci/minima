@@ -144,6 +144,18 @@ The M3 foreground session is reachable as manual product wiring. Its validation 
 
 No timer, scheduler or startup synchronization exists: the action is the explicit "Synchronize now" control. Startup reads the credential-free settings snapshot without prompting or starting provider traffic. Prompt-free acquisition is implemented for the Linux Secret Service branch; the Apple Keychain branch and every other target, including Android, keep the foreground path disabled with `runtime-unavailable` or the descriptive `secure-storage-unavailable` instead of prompting. No installed application, real keyring session, mobile device or live provider has exercised the path, so M3 evidence stays `product-wiring`/`landed-component` with `provider: n/a`; installed smoke and live providers remain in the pending lanes below.
 
+### M4 materialization
+
+M4 adds explicit download, eviction, removal, review and resume actions. Its validation is deterministic (`landed-component`/`product-wiring`):
+
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` covers the schema migration (`content_store.rs`), the guarded transactions (`materialization_store.rs`), leases (`reader_lease.rs`), the preflight (`epub_preflight.rs`) and recoverability verification with scripted senders (`sync_http.rs`).
+- `npm test` includes, under `src/lib/sync/`, `materialization-contract.test.ts`, `materialization-session.test.ts`, `annotation-review.test.ts`, `resume-review.test.ts`, `content-lifecycle.test.ts`, `publication-read.test.ts`, `native-repository.test.ts`, `native-wire.test.ts` and `foreground-projection.test.ts`.
+- `native-wire.test.ts` and the handler tests in `src-tauri/src/lib.rs` share `src-tauri/src/m4_wire_fixtures.json`: the first pins the arguments the adapter sends for the M4 commands, the second drive the registered Rust handlers with the same payloads.
+- `npm run check` and `npm run build`, then `npm run test:e2e`: `e2e/materialization-lifecycle.spec.ts`, `e2e/materialization-reviews.spec.ts` and `e2e/foreground-projection.spec.ts` run against the simulated native mock, not Rust.
+- `npm run test:tooling` checks this documentation policy.
+
+These commands say nothing about an installed application or a device: M4 installed smoke and physical-device runs are pending, and live providers have not been exercised.
+
 The following are **pending**, with the environment reason:
 
 - **Secret Service round trip**: this container has no session D-Bus and no

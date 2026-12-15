@@ -7,7 +7,9 @@
 -- setup, compensation or disconnect can never write a row it no longer owns.
 -- `grant_id` names the native credential owner, `configuration_id` a separate
 -- public scope, and the consent/completion columns stay NULL until their
--- owning lifecycle records them.
+-- owning lifecycle records them. `content_verification_epoch` is the monotonic
+-- content-recoverability scope epoch: every configuration or verification
+-- transition advances it atomically, and pre-epoch rows migrate at 0.
 CREATE TABLE IF NOT EXISTS sync_provider (
     kind TEXT PRIMARY KEY CHECK (kind IN ('dropbox','webdav')),
     destination TEXT NOT NULL CHECK (length(destination) BETWEEN 1 AND 4096),
@@ -22,6 +24,7 @@ CREATE TABLE IF NOT EXISTS sync_provider (
     consent_destination TEXT CHECK (consent_destination IS NULL OR length(consent_destination) BETWEEN 1 AND 4096),
     consent_categories TEXT,
     journal_completed_at TEXT CHECK (journal_completed_at IS NULL OR length(journal_completed_at) BETWEEN 1 AND 64),
+    content_verification_epoch INTEGER NOT NULL DEFAULT 0 CHECK (content_verification_epoch >= 0),
     CHECK (active = 0 OR verification = 'verified')
 );
 

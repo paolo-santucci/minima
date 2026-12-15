@@ -228,6 +228,114 @@ test('the M3 engineering notes no longer claim no foreground session exists', ()
   }
 });
 
+test('docs/sync.md documents the M4 materialization contracts', () => {
+  const text = read('docs/sync.md');
+  for (const token of [
+    'publication_content',
+    'content_recoverability',
+    'apply_sync_publication',
+    'MaterializationReport',
+    'verify_sync_recoverability',
+    'resolve_sync_annotation',
+    'install_sync_content',
+    'redownload_sync_content',
+    'evict_sync_content',
+    'remove_sync_publication',
+    'adopt_sync_resume',
+    'epub_preflight.rs',
+  ]) {
+    assert.ok(text.includes(token), `docs/sync.md names ${token}`);
+  }
+  assert.match(text, /\bmigrat(?:es|ion)\b/i, 'docs/sync.md documents the content schema migration');
+  assert.match(text, /\bexact(?: reviewed)? heads?\b/i, 'docs/sync.md binds annotation review to exact heads');
+  assert.match(text, /\bverification epoch\b/i, 'docs/sync.md scopes evidence to a verification epoch');
+  assert.match(text, /\btombstone\b[^\n]{0,160}\bretain/i, 'docs/sync.md states tombstone retention');
+  assert.match(text, /\bre-?import/i, 'docs/sync.md documents re-import of evicted bytes');
+  assert.match(text, /\bresume adoption\b/i, 'docs/sync.md documents resume adoption');
+  assert.match(text, /\bM4\b[^\n]{0,160}\bdeterministic/i, 'docs/sync.md states the M4 validation tier');
+  assert.match(
+    text,
+    /foreground projection stage[^\n]{0,80}projectPublication/i,
+    'docs/sync.md names the only caller of the combined projection',
+  );
+  assert.doesNotMatch(
+    text,
+    /no (?:UI or )?production caller of `projectPublication`/i,
+    'docs/sync.md still claims the combined projection is unreachable',
+  );
+  assert.doesNotMatch(
+    text,
+    /remote materialization remains absent|M4 and remain unreachable|are not implemented\. Future remote materialization/i,
+    'docs/sync.md still claims M4 is absent',
+  );
+});
+
+test('docs/sync.md states the native EPUB preflight contract', () => {
+  const text = read('docs/sync.md');
+  assert.match(text, /epub-validation\.ts/, 'docs/sync.md names the parity reference');
+  assert.match(text, /never accept[^\n]{0,80}rejects/i, 'docs/sync.md states the parity rule');
+  assert.match(text, /ZIP64/, 'docs/sync.md names an intentional extra refusal');
+  assert.match(
+    text,
+    /sizes? of (?:the )?other entries[^\n]{0,80}\bnot verified\b/i,
+    'docs/sync.md states that non-mimetype entry sizes are unverified',
+  );
+});
+
+test('docs/architecture.md maps the M4 modules and their authority', () => {
+  const text = read('docs/architecture.md');
+  for (const module of [
+    'content_store.rs',
+    'materialization_store.rs',
+    'materialization_commands.rs',
+    'reader_lease.rs',
+    'epub_preflight.rs',
+    'materialization-contract.ts',
+    'materialization-session.ts',
+    'annotation-review.ts',
+    'resume-review.ts',
+    'content-lifecycle.ts',
+    'AnnotationReview.svelte',
+    'ResumeReview.svelte',
+  ]) {
+    assert.ok(text.includes(module), `docs/architecture.md omits the ${module} module`);
+  }
+  assert.match(text, /not cross-process/i, 'docs/architecture.md bounds the lease to one process');
+  assert.match(text, /SQLite[^\n]{0,80}authoritative/i, 'docs/architecture.md keeps SQLite authoritative');
+  assert.match(text, /foreground ticket/i, 'docs/architecture.md names ticket authority');
+  assert.match(text, /native transport/i, 'docs/architecture.md names transport authority');
+});
+
+test('docs/reading-core.md documents resume adoption and pace', () => {
+  const text = read('docs/reading-core.md');
+  assert.match(text, /only the CFI/i, 'docs/reading-core.md states CFI-only adoption');
+  assert.match(text, /local pace[^\n]{0,80}\b(?:kept|preserved)\b/i, 'docs/reading-core.md preserves local pace');
+  assert.match(text, /later capture[^\n]{0,120}this device/i, 'docs/reading-core.md names later local capture');
+  assert.match(text, /225 [^\n]{0,80}\bonly\b[^\n]{0,80}\babsent\b/i, 'docs/reading-core.md bounds the 225 default');
+});
+
+test('docs/development.md names the deterministic M4 validation', () => {
+  const text = read('docs/development.md');
+  for (const token of [
+    'materialization-session.test.ts',
+    'content-lifecycle.test.ts',
+    'materialization-lifecycle.spec.ts',
+    'materialization-reviews.spec.ts',
+    'epub_preflight.rs',
+    'materialization_store.rs',
+    'npm run test:tooling',
+    'cargo test --manifest-path src-tauri/Cargo.toml --lib --locked',
+    'npm run test:e2e',
+  ]) {
+    assert.ok(text.includes(token), `docs/development.md names ${token}`);
+  }
+  assert.match(
+    text,
+    /M4[\s\S]{0,2500}?installed[\s\S]{0,160}?\b(?:pending|not|unverified)\b/i,
+    'docs/development.md keeps M4 installed and live lanes unverified',
+  );
+});
+
 test('docs/sync-probes.md separates the in-app gate from the manual probe', () => {
   const text = read('docs/sync-probes.md');
   assert.match(text, /\bin-app\b/i, 'docs/sync-probes.md names the in-app gate');

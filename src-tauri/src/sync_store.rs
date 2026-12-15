@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 use crate::book_conflict::{valid_resolution, ResolutionChoice};
+use crate::content_store::{
+    self, ContentAvailability, ContentOrigin, ContentWriteError, Recoverability,
+};
 use crate::library_store::{BookMetadata, MAX_BOOK_BYTES};
+use crate::reader_lease::WindowId;
 use crate::reading_store::{encode, ReadingState};
 use crate::sync_http::{SyncError, SyncErrorCode};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -11,6 +15,8 @@ use tauri::State;
 
 const MAX_DOCUMENT_BYTES: usize = 12 * 1024 * 1024;
 const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
+/// Largest revision or generation that round-trips through a JavaScript number.
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +35,52 @@ pub struct SyncSnapshot {
     pending: Option<PendingSnapshot>,
 }
 
+/// Content availability exposed on one materialization catalog entry.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum CatalogAvailability {
+    Present {
+        generation: i64,
+        #[serde(rename = "byteLength")]
+        byte_length: i64,
+    },
+    Absent {
+        generation: i64,
+    },
+}
+
+/// Provider-scoped recoverability label derived from current evidence and scope.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum CatalogRecoverability {
+    Verified {
+        #[serde(rename = "evidenceId")]
+        evidence_id: String,
+    },
+    Missing,
+    Stale,
+}
+
+/// One catalog entry with independent metadata, availability and visibility.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct CatalogItem {
+    metadata: BookMetadata,
+    content: CatalogAvailability,
+    /// Retained across eviction: an absent `import` was the only known copy.
+    origin: ContentOrigin,
+    removed: bool,
+    recoverability: CatalogRecoverability,
+}
+
+/// Materialization catalog snapshot; never contains publication bytes or notes.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogReply {
+    revision: i64,
+    pending_capture: bool,
+    items: Vec<CatalogItem>,
+}
+
 pub struct SyncStore(Connection);
 pub type ManagedSyncStore = Mutex<SyncStore>;
 
@@ -39,9 +91,9 @@ impl SyncStore {
 
     fn initialize(mut connection: Connection) -> rusqlite::Result<Self> {
         connection.busy_timeout(Duration::from_secs(5))?;
-        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(include_str!("sync_schema.sql"))?;
-        tx.commit()?;
+        // The versioned content migration creates or upgrades the shared schema
+        // (including sync tables/triggers) before this store serves requests.
+        content_store::migrate(&mut connection)?;
         Ok(Self(connection))
     }
 
@@ -168,18 +220,29 @@ impl SyncStore {
         if actual_revision != revision || pending {
             return Ok(false);
         }
-        let current: Option<Option<String>> = tx.query_row(
-            "SELECT s.payload FROM books b LEFT JOIN reading_states s ON b.id=s.book_id WHERE b.id=?1",
-            [&next.id], |row| row.get(0)).optional().map_err(db_error)?;
-        match (current, expected) {
-            (Some(Some(payload)), Some(state)) => {
+        let current: Option<(bool, Option<String>)> = tx
+            .query_row(
+                "SELECT b.removed, s.payload FROM books b
+                 LEFT JOIN reading_states s ON b.id=s.book_id WHERE b.id=?1",
+                [&next.id],
+                |row| Ok((row.get::<_, i64>(0)? != 0, row.get(1)?)),
+            )
+            .optional()
+            .map_err(db_error)?;
+        let current_payload = match current {
+            None => return Ok(false),
+            Some((true, _)) => return Err(invalid_request()),
+            Some((false, payload)) => payload,
+        };
+        match (current_payload, expected) {
+            (Some(payload), Some(state)) => {
                 let persisted: ReadingState =
                     serde_json::from_str(&payload).map_err(|_| storage_error())?;
                 if &persisted != state {
                     return Ok(false);
                 }
             }
-            (Some(None), None) => {}
+            (None, None) => {}
             _ => return Ok(false),
         }
         let Some(original) = original else {
@@ -264,10 +327,24 @@ impl SyncStore {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(db_error)?;
-        let blocked: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sync_outbox) OR EXISTS(SELECT 1 FROM books WHERE id=?1)",
-            [book_id], |row| row.get(0)).map_err(db_error)?;
-        if actual_revision != revision || blocked {
+        let pending: bool = tx
+            .query_row("SELECT EXISTS(SELECT 1 FROM sync_outbox)", [], |row| {
+                row.get(0)
+            })
+            .map_err(db_error)?;
+        if actual_revision != revision || pending {
+            return Ok(false);
+        }
+        let removed: Option<bool> = tx
+            .query_row("SELECT removed FROM books WHERE id=?1", [book_id], |row| {
+                row.get::<_, i64>(0).map(|value| value != 0)
+            })
+            .optional()
+            .map_err(db_error)?;
+        if removed == Some(true) {
+            return Err(invalid_request());
+        }
+        if removed.is_some() {
             return Ok(false);
         }
         let Some(original) = original else {
@@ -349,21 +426,28 @@ impl SyncStore {
         if actual_revision != revision || pending {
             return Ok(false);
         }
-        let current = tx
+        let current: Option<(BookMetadata, bool)> = tx
             .query_row(
-                "SELECT id,title,author,filename FROM books WHERE id=?1",
+                "SELECT id,title,author,filename,removed FROM books WHERE id=?1",
                 [&next.id],
                 |row| {
-                    Ok(BookMetadata {
-                        id: row.get(0)?,
-                        title: row.get(1)?,
-                        author: row.get(2)?,
-                        filename: row.get(3)?,
-                    })
+                    Ok((
+                        BookMetadata {
+                            id: row.get(0)?,
+                            title: row.get(1)?,
+                            author: row.get(2)?,
+                            filename: row.get(3)?,
+                        },
+                        row.get::<_, i64>(4)? != 0,
+                    ))
                 },
             )
             .optional()
             .map_err(db_error)?;
+        if current.as_ref().is_some_and(|(_, removed)| *removed) {
+            return Err(invalid_request());
+        }
+        let current = current.map(|(metadata, _)| metadata);
         if current.as_ref() != expected {
             return Ok(false);
         }
@@ -451,15 +535,29 @@ impl SyncStore {
                 params![&next.title, &next.author, &next.filename, &next.id],
             )
             .map_err(db_error)?;
+            if content_store::read_expected_content(&tx, &next.id)
+                .map_err(db_error)?
+                .is_none()
+            {
+                content_store::create_absent_content(&tx, &next.id).map_err(content_write_error)?;
+            }
         } else if let Some(bytes) = bytes {
             if previous.is_some() {
                 return Ok(false);
             }
+            if content_store::read_expected_content(&tx, &next.id)
+                .map_err(db_error)?
+                .is_some()
+            {
+                return Ok(false);
+            }
             tx.execute(
-                "INSERT INTO books (id,title,author,filename,data) VALUES (?1,?2,?3,?4,?5)",
-                params![&next.id, &next.title, &next.author, &next.filename, bytes],
+                "INSERT INTO books (id,title,author,filename) VALUES (?1,?2,?3,?4)",
+                params![&next.id, &next.title, &next.author, &next.filename],
             )
             .map_err(db_error)?;
+            content_store::install_content(&tx, &next.id, None, bytes, ContentOrigin::Import)
+                .map_err(content_write_error)?;
         }
         // The empty-outbox guard and write transaction ensure only our own echo
         // can exist here, including when metadata changes are staged by a trigger.
@@ -475,6 +573,135 @@ impl SyncStore {
         .map_err(db_error)?;
         tx.commit().map_err(db_error)?;
         Ok(true)
+    }
+
+    /// List catalog metadata, content availability, visibility and
+    /// provider-scoped recoverability without selecting publication BLOBs or
+    /// reading-state note text. Journal-only tombstones without a metadata row
+    /// are intentionally absent.
+    fn list_catalog(&mut self) -> Result<CatalogReply, SyncError> {
+        let tx = self.0.transaction().map_err(db_error)?;
+        let revision: i64 = tx
+            .query_row(
+                "SELECT revision FROM sync_document WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(db_error)?;
+        if !(0..=MAX_SAFE_INTEGER).contains(&revision) {
+            return Err(storage_error());
+        }
+        let pending_capture: bool = tx
+            .query_row("SELECT EXISTS(SELECT 1 FROM sync_outbox)", [], |row| {
+                row.get(0)
+            })
+            .map_err(db_error)?;
+        let rows: Vec<(BookMetadata, bool)> = {
+            let mut statement = tx
+                .prepare(
+                    "SELECT id, title, author, filename, removed
+                     FROM books ORDER BY title COLLATE NOCASE, id",
+                )
+                .map_err(db_error)?;
+            let mapped = statement
+                .query_map([], |row| {
+                    Ok((
+                        BookMetadata {
+                            id: row.get(0)?,
+                            title: row.get(1)?,
+                            author: row.get(2)?,
+                            filename: row.get(3)?,
+                        },
+                        row.get::<_, i64>(4)? != 0,
+                    ))
+                })
+                .map_err(db_error)?;
+            mapped
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(db_error)?
+        };
+        let mut items = Vec::with_capacity(rows.len());
+        for (metadata, removed) in rows {
+            metadata.validate().map_err(|_| storage_error())?;
+            let content = content_store::read_content_state(&tx, &metadata.id)
+                .map_err(db_error)?
+                .ok_or_else(storage_error)?;
+            let recoverability = content_store::classify_recoverability(&tx, &metadata.id, None)
+                .map_err(db_error)?;
+            items.push(CatalogItem {
+                metadata,
+                content: catalog_availability(content.availability)?,
+                origin: content.origin,
+                removed,
+                recoverability: catalog_recoverability(recoverability)?,
+            });
+        }
+        tx.commit().map_err(db_error)?;
+        Ok(CatalogReply {
+            revision,
+            pending_capture,
+            items,
+        })
+    }
+}
+
+fn content_write_error(error: ContentWriteError) -> SyncError {
+    match error {
+        ContentWriteError::InvalidContent => invalid_request(),
+        _ => storage_error(),
+    }
+}
+
+fn catalog_availability(
+    availability: ContentAvailability,
+) -> Result<CatalogAvailability, SyncError> {
+    match availability {
+        ContentAvailability::Present {
+            generation,
+            byte_length,
+        } => {
+            let max_bytes = i64::try_from(MAX_BOOK_BYTES).map_err(|_| storage_error())?;
+            if !(0..=MAX_SAFE_INTEGER).contains(&generation)
+                || !(1..=max_bytes).contains(&byte_length)
+            {
+                return Err(storage_error());
+            }
+            Ok(CatalogAvailability::Present {
+                generation,
+                byte_length,
+            })
+        }
+        ContentAvailability::Absent { generation } => {
+            if !(0..=MAX_SAFE_INTEGER).contains(&generation) {
+                return Err(storage_error());
+            }
+            Ok(CatalogAvailability::Absent { generation })
+        }
+    }
+}
+
+fn valid_uuid(raw: &str) -> bool {
+    raw.len() == 36
+        && raw.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
+        })
+}
+
+fn catalog_recoverability(
+    recoverability: Recoverability,
+) -> Result<CatalogRecoverability, SyncError> {
+    match recoverability {
+        Recoverability::Verified { evidence_id } => {
+            if !valid_uuid(&evidence_id) {
+                return Err(storage_error());
+            }
+            Ok(CatalogRecoverability::Verified { evidence_id })
+        }
+        Recoverability::EvidenceStale => Ok(CatalogRecoverability::Stale),
+        Recoverability::OnlyKnownCopy | Recoverability::NotRecoverable => {
+            Ok(CatalogRecoverability::Missing)
+        }
     }
 }
 
@@ -619,24 +846,184 @@ pub fn insert_sync_book(
     )
 }
 
+fn catalog_command(
+    input: &serde_json::Value,
+    store: &mut SyncStore,
+) -> Result<CatalogReply, SyncError> {
+    if !input.as_object().is_some_and(|object| object.is_empty()) {
+        return Err(invalid_request());
+    }
+    store.list_catalog()
+}
+
+/// List the materialization catalog without loading publication BLOBs or notes.
+///
+/// Only the trusted application window may read it.
+#[tauri::command]
+pub(crate) fn list_materialization_catalog<R: tauri::Runtime>(
+    webview: tauri::WebviewWindow<R>,
+    input: serde_json::Value,
+    store: State<'_, ManagedSyncStore>,
+) -> Result<CatalogReply, SyncError> {
+    if !WindowId::from_webview(&webview).is_trusted() {
+        return Err(SyncError::new(SyncErrorCode::CallerAuthorizationRejected));
+    }
+    let mut guard = store.lock().map_err(|_| storage_error())?;
+    catalog_command(&input, &mut guard)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
     const DOC: &str = r#"{"version":1,"journal":{"version":1,"operations":[]}}"#;
+    const LEGACY_BYTES: &[u8] = b"legacy publication bytes";
+    const MAX_SAFE: i64 = 9_007_199_254_740_991;
+
+    fn sha_hex(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    fn insert_present_book(
+        connection: &Connection,
+        id: &str,
+        title: &str,
+        author: &str,
+        filename: &str,
+        bytes: &[u8],
+    ) {
+        connection
+            .execute(
+                "INSERT INTO books (id,title,author,filename) VALUES (?1,?2,?3,?4)",
+                params![id, title, author, filename],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO publication_content
+                 (book_id, generation, status, origin, byte_length, data)
+                 VALUES (?1, 0, 'present', 'import', ?2, ?3)",
+                params![id, i64::try_from(bytes.len()).unwrap(), bytes],
+            )
+            .unwrap();
+    }
+
+    fn legacy_connection() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT, author TEXT, filename TEXT, data BLOB);
+                 CREATE TABLE reading_states (book_id TEXT PRIMARY KEY, payload TEXT NOT NULL);",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO books (id,title,author,filename,data)
+                 VALUES (?1,'Title','Author','book.epub',?2)",
+                params![sha_hex(LEGACY_BYTES), LEGACY_BYTES],
+            )
+            .unwrap();
+        connection
+    }
 
     fn store() -> SyncStore {
-        let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch(
-            "CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT, author TEXT, filename TEXT, data BLOB);
-             CREATE TABLE reading_states (book_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-             INSERT INTO books VALUES ('book','Title','Author','book.epub',X'00');"
-        ).unwrap();
-        SyncStore::initialize(connection).unwrap()
+        SyncStore::initialize(legacy_connection()).unwrap()
+    }
+
+    fn fresh_store() -> SyncStore {
+        SyncStore::initialize(Connection::open_in_memory().unwrap()).unwrap()
+    }
+
+    fn insert_evidence(
+        connection: &Connection,
+        evidence_id: &str,
+        book_id: &str,
+        configuration_id: &str,
+        epoch: i64,
+        byte_length: i64,
+    ) {
+        connection
+            .execute(
+                "INSERT INTO content_recoverability
+                 (evidence_id, book_id, configuration_id, verification_epoch,
+                  fingerprint, byte_length, verified_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '2026-12-14T00:00:00Z')",
+                params![
+                    evidence_id,
+                    book_id,
+                    configuration_id,
+                    epoch,
+                    book_id,
+                    byte_length
+                ],
+            )
+            .unwrap();
+    }
+
+    fn set_provider(
+        connection: &Connection,
+        configuration_id: &str,
+        epoch: i64,
+        active: i64,
+        verification: &str,
+    ) {
+        connection.execute("DELETE FROM sync_provider", []).unwrap();
+        connection
+            .execute(
+                "INSERT INTO sync_provider
+                 (kind, destination, approved_at, verification, active,
+                  configuration_id, content_verification_epoch)
+                 VALUES ('webdav', '/minima', '2026-12-14T00:00:00Z', ?1, ?2, ?3, ?4)",
+                params![verification, active, configuration_id, epoch],
+            )
+            .unwrap();
     }
 
     #[test]
     fn backfills_existing_data_and_acknowledges_only_once() {
         let mut store = store();
+        let id = sha_hex(LEGACY_BYTES);
+        let columns: Vec<String> = store
+            .0
+            .prepare("SELECT name FROM pragma_table_info('books')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(!columns.iter().any(|column| column == "data"));
+        let content: (String, String, i64, i64, Vec<u8>) = store
+            .0
+            .query_row(
+                "SELECT status, origin, generation, byte_length, data
+                 FROM publication_content WHERE book_id=?1",
+                [&id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(content.0, "present");
+        assert_eq!(content.1, "import");
+        assert_eq!(content.2, 0);
+        assert_eq!(content.3, i64::try_from(LEGACY_BYTES.len()).unwrap());
+        assert_eq!(content.4, LEGACY_BYTES);
+        let migrated: bool = store
+            .0
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_migrations WHERE version=2)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(migrated);
         let initial = store.read(true).unwrap();
         let pending = initial.pending.unwrap();
         assert_eq!(pending.kind, "book");
@@ -699,13 +1086,7 @@ mod tests {
             )
             .unwrap();
         let id = "a".repeat(64);
-        store
-            .0
-            .execute(
-                "INSERT INTO books VALUES (?1,'Title','Author','a.epub',X'00')",
-                [&id],
-            )
-            .unwrap();
+        insert_present_book(&store.0, &id, "Title", "Author", "a.epub", &[0]);
         let expected: ReadingState = serde_json::from_value(serde_json::json!({
             "id": id, "cfi": "epubcfi(/6/2)", "highlights": [], "wordsPerMinute": 225
         }))
@@ -838,13 +1219,7 @@ mod tests {
         assert!(!store
             .apply_highlights(revision + 1, &proposed, None, &next)
             .unwrap());
-        store
-            .0
-            .execute(
-                "INSERT INTO books VALUES (?1,'Title','Author','b.epub',X'00')",
-                [&id],
-            )
-            .unwrap();
+        insert_present_book(&store.0, &id, "Title", "Author", "b.epub", &[0]);
         let pending = store.read(true).unwrap();
         assert!(!store
             .apply_highlights(pending.revision, &proposed, None, &next)
@@ -902,13 +1277,7 @@ mod tests {
         };
         let mut next = expected.clone();
         next.title = "Remote".into();
-        store
-            .0
-            .execute(
-                "INSERT INTO books VALUES (?1,'Title','Author','a.epub',X'0102')",
-                [&id],
-            )
-            .unwrap();
+        insert_present_book(&store.0, &id, "Title", "Author", "a.epub", &[1, 2]);
         let key = format!("{}/book", id);
         let mut base = serde_json::json!({"version":1,"deviceId":"device","journal":{"version":1,"operations":[
             {"id":"old","kind":"book","bookId":id,"parents":[],"value":{"title":"Title","author":"Author","filename":"a.epub"}},
@@ -1000,11 +1369,17 @@ mod tests {
                 None
             )
             .unwrap());
-        let (title, bytes): (String, Vec<u8>) = store
+        let title: String = store
             .0
-            .query_row("SELECT title,data FROM books WHERE id=?1", [&id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row("SELECT title FROM books WHERE id=?1", [&id], |r| r.get(0))
+            .unwrap();
+        let bytes: Vec<u8> = store
+            .0
+            .query_row(
+                "SELECT data FROM publication_content WHERE book_id=?1",
+                [&id],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(title, "Remote");
         assert_eq!(bytes, vec![1, 2]);
@@ -1052,13 +1427,7 @@ mod tests {
         };
         let mut next = expected.clone();
         next.title = "Remote".into();
-        store
-            .0
-            .execute(
-                "INSERT INTO books VALUES (?1,'Title','Author','a.epub',X'0102')",
-                [&id],
-            )
-            .unwrap();
+        insert_present_book(&store.0, &id, "Title", "Author", "a.epub", &[1, 2]);
         let key = format!("{}/book", id);
         let new_id = "00000000-0000-4000-8000-000000000003";
         let mut base = serde_json::json!({"version":1,"deviceId":"device","journal":{"version":1,"operations":[
@@ -1169,11 +1538,17 @@ mod tests {
                 Some("remote")
             )
             .unwrap());
-        let (title, bytes): (String, Vec<u8>) = store
+        let title: String = store
             .0
-            .query_row("SELECT title,data FROM books WHERE id=?1", [&id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row("SELECT title FROM books WHERE id=?1", [&id], |r| r.get(0))
+            .unwrap();
+        let bytes: Vec<u8> = store
+            .0
+            .query_row(
+                "SELECT data FROM publication_content WHERE book_id=?1",
+                [&id],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(title, "Remote");
         assert_eq!(bytes, vec![1, 2]);
@@ -1318,13 +1693,7 @@ mod tests {
             .unwrap());
 
         // A concurrent import may have been captured already; absence is still mandatory.
-        store
-            .0
-            .execute(
-                "INSERT INTO books VALUES (?1,'Local','Author','a.epub',X'00')",
-                [&id],
-            )
-            .unwrap();
+        insert_present_book(&store.0, &id, "Local", "Author", "a.epub", &[0]);
         let pending = store.read(true).unwrap();
         assert!(store
             .commit(
@@ -1534,11 +1903,19 @@ mod tests {
         assert!(store
             .apply_book(revision, &document, None, &next, Some(bytes), None)
             .unwrap());
-        let stored: Vec<u8> = store
+        let stored: (String, String, i64, Vec<u8>) = store
             .0
-            .query_row("SELECT data FROM books WHERE id=?1", [&id], |r| r.get(0))
+            .query_row(
+                "SELECT status, origin, generation, data
+                 FROM publication_content WHERE book_id=?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
             .unwrap();
-        assert_eq!(stored, bytes);
+        assert_eq!(stored.0, "present");
+        assert_eq!(stored.1, "import");
+        assert_eq!(stored.2, 0);
+        assert_eq!(stored.3, bytes);
         let after = store.read(true).unwrap();
         assert_eq!(after.revision, revision + 1);
         assert_eq!(after.document.as_deref(), Some(document.as_str()));
@@ -1578,11 +1955,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sync.sqlite");
         let connection = Connection::open(&path).unwrap();
-        connection.execute_batch(
-            "CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT, author TEXT, filename TEXT, data BLOB);
-             CREATE TABLE reading_states (book_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-             INSERT INTO books VALUES ('book','Title','Author','book.epub',X'00');"
-        ).unwrap();
         let mut store = SyncStore::initialize(connection).unwrap();
         let blocker = Connection::open(&path).unwrap();
         blocker.execute_batch("BEGIN EXCLUSIVE").unwrap();
@@ -1592,6 +1964,10 @@ mod tests {
         assert_eq!(read_error, typed(SyncErrorCode::StorageError));
         assert_eq!(store.commit(0, DOC, None).err().unwrap(), read_error);
         assert_eq!(store.read(true).err().unwrap(), read_error);
+        assert_eq!(
+            store.list_catalog().err().unwrap(),
+            typed(SyncErrorCode::StorageError)
+        );
 
         let serialized = serde_json::to_string(&read_error).unwrap();
         assert_eq!(
@@ -1743,6 +2119,603 @@ mod tests {
                 .err()
                 .unwrap(),
             invalid
+        );
+    }
+
+    #[test]
+    fn empty_catalog_returns_named_envelope() {
+        let mut store = fresh_store();
+        let catalog = store.list_catalog().unwrap();
+        assert_eq!(
+            serde_json::to_value(catalog).unwrap(),
+            serde_json::json!({"revision": 0, "pendingCapture": false, "items": []})
+        );
+        assert!(catalog_command(&serde_json::json!({}), &mut store).is_ok());
+        for invalid in [serde_json::json!([]), serde_json::json!({"extra": true})] {
+            assert_eq!(
+                catalog_command(&invalid, &mut store).err().unwrap(),
+                typed(SyncErrorCode::InvalidRequest)
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_lists_present_absent_removed_without_blobs_or_notes() {
+        let mut store = fresh_store();
+        store
+            .0
+            .execute_batch(include_str!("sync_provider_schema.sql"))
+            .unwrap();
+        let config = "c".repeat(32);
+        set_provider(&store.0, &config, 3, 1, "verified");
+
+        let present_bytes = b"present publication bytes";
+        let present_id = sha_hex(present_bytes);
+        insert_present_book(
+            &store.0,
+            &present_id,
+            "Present Book",
+            "Author",
+            "present.epub",
+            present_bytes,
+        );
+        store
+            .0
+            .execute(
+                "UPDATE publication_content
+                 SET generation = 1, origin = 'download' WHERE book_id = ?1",
+                [&present_id],
+            )
+            .unwrap();
+        insert_evidence(
+            &store.0,
+            "11111111-1111-4111-8111-111111111111",
+            &present_id,
+            &config,
+            3,
+            i64::try_from(present_bytes.len()).unwrap(),
+        );
+
+        let absent_id = "b".repeat(64);
+        store
+            .0
+            .execute(
+                "INSERT INTO books (id,title,author,filename)
+                 VALUES (?1,'Absent Book','Author','absent.epub')",
+                [&absent_id],
+            )
+            .unwrap();
+        store
+            .0
+            .execute(
+                "INSERT INTO publication_content
+                 (book_id, generation, status, origin, byte_length, data)
+                 VALUES (?1, 2, 'absent', 'download', NULL, NULL)",
+                [&absent_id],
+            )
+            .unwrap();
+
+        let removed_bytes = b"removed publication bytes";
+        let removed_id = sha_hex(removed_bytes);
+        insert_present_book(
+            &store.0,
+            &removed_id,
+            "Removed Book",
+            "Author",
+            "removed.epub",
+            removed_bytes,
+        );
+        store
+            .0
+            .execute("UPDATE books SET removed = 1 WHERE id = ?1", [&removed_id])
+            .unwrap();
+        insert_evidence(
+            &store.0,
+            "22222222-2222-4222-8222-222222222222",
+            &removed_id,
+            &config,
+            2,
+            i64::try_from(removed_bytes.len()).unwrap(),
+        );
+
+        let note_payload = serde_json::json!({
+            "id": removed_id, "cfi": null, "wordsPerMinute": 225,
+            "highlights": [{
+                "id": "h", "cfi": "epubcfi(/6/2)", "section": 0, "chapter": "One",
+                "offset": 0, "text": "Quote", "note": "SENTINEL-NOTE", "createdAt": "2026-12-14"
+            }]
+        })
+        .to_string();
+        store
+            .0
+            .execute(
+                "INSERT INTO reading_states (book_id,payload) VALUES (?1,?2)",
+                params![&removed_id, &note_payload],
+            )
+            .unwrap();
+        store.0.execute("DELETE FROM sync_outbox", []).unwrap();
+
+        let tombstone_only_id = "d".repeat(64);
+        let document = serde_json::json!({
+            "version": 1, "deviceId": "device",
+            "journal": {"version": 1, "operations": [{
+                "id": "remote-tombstone", "kind": "book", "bookId": tombstone_only_id,
+                "parents": [], "value": null
+            }]},
+            "observed": {}
+        })
+        .to_string();
+        store
+            .0
+            .execute(
+                "UPDATE sync_document SET revision = 7, document = ?1 WHERE singleton = 1",
+                [&document],
+            )
+            .unwrap();
+
+        // Prove the catalog never selects publication bytes or note rows:
+        // hide the BLOB column behind a metadata-only view and rename the
+        // reading table while retaining both records for assertions.
+        store
+            .0
+            .execute_batch(
+                "ALTER TABLE publication_content RENAME TO publication_content_retained;
+                 CREATE VIEW publication_content AS
+                 SELECT book_id, generation, status, origin, byte_length
+                 FROM publication_content_retained;
+                 ALTER TABLE reading_states RENAME TO reading_states_retained;",
+            )
+            .unwrap();
+
+        let catalog = store.list_catalog().unwrap();
+        let serialized = serde_json::to_string(&catalog).unwrap();
+        assert_eq!(
+            serde_json::to_value(&catalog).unwrap(),
+            serde_json::json!({
+                "revision": 7,
+                "pendingCapture": false,
+                "items": [
+                    {
+                        "metadata": {
+                            "id": absent_id,
+                            "title": "Absent Book",
+                            "author": "Author",
+                            "filename": "absent.epub"
+                        },
+                        "content": {"kind": "absent", "generation": 2},
+                        "origin": "download",
+                        "removed": false,
+                        "recoverability": {"kind": "missing"}
+                    },
+                    {
+                        "metadata": {
+                            "id": present_id,
+                            "title": "Present Book",
+                            "author": "Author",
+                            "filename": "present.epub"
+                        },
+                        "content": {
+                            "kind": "present",
+                            "generation": 1,
+                            "byteLength": present_bytes.len()
+                        },
+                        "origin": "download",
+                        "removed": false,
+                        "recoverability": {
+                            "kind": "verified",
+                            "evidenceId": "11111111-1111-4111-8111-111111111111"
+                        }
+                    },
+                    {
+                        "metadata": {
+                            "id": removed_id,
+                            "title": "Removed Book",
+                            "author": "Author",
+                            "filename": "removed.epub"
+                        },
+                        "content": {
+                            "kind": "present",
+                            "generation": 0,
+                            "byteLength": removed_bytes.len()
+                        },
+                        "origin": "import",
+                        "removed": true,
+                        "recoverability": {"kind": "stale"}
+                    }
+                ]
+            })
+        );
+        assert!(!serialized.contains("SENTINEL-NOTE"));
+        assert!(!serialized.contains("publication bytes"));
+        assert!(!serialized.contains(&tombstone_only_id));
+
+        let retained: Vec<u8> = store
+            .0
+            .query_row(
+                "SELECT data FROM publication_content_retained WHERE book_id = ?1",
+                [&removed_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retained, removed_bytes);
+        let retained_note: String = store
+            .0
+            .query_row(
+                "SELECT payload FROM reading_states_retained WHERE book_id = ?1",
+                [&removed_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retained_note, note_payload);
+
+        store
+            .0
+            .execute(
+                "UPDATE sync_provider SET content_verification_epoch = 4 WHERE kind = 'webdav'",
+                [],
+            )
+            .unwrap();
+        let advanced = serde_json::to_value(store.list_catalog().unwrap()).unwrap();
+        assert_eq!(
+            advanced["items"][1]["recoverability"],
+            serde_json::json!({"kind": "stale"})
+        );
+        assert_eq!(
+            advanced["items"][0]["recoverability"],
+            serde_json::json!({"kind": "missing"})
+        );
+        assert_eq!(
+            advanced["items"][2]["recoverability"],
+            serde_json::json!({"kind": "stale"})
+        );
+    }
+
+    #[test]
+    fn catalog_recoverability_matches_current_provider_scope_and_epoch() {
+        let mut store = fresh_store();
+        store
+            .0
+            .execute_batch(include_str!("sync_provider_schema.sql"))
+            .unwrap();
+        let config = "a".repeat(32);
+        let other = "b".repeat(32);
+        let bytes = b"scope publication";
+        let id = sha_hex(bytes);
+        let length = i64::try_from(bytes.len()).unwrap();
+        insert_present_book(&store.0, &id, "Scope Book", "Author", "scope.epub", bytes);
+        store
+            .0
+            .execute(
+                "UPDATE publication_content SET origin = 'download' WHERE book_id = ?1",
+                [&id],
+            )
+            .unwrap();
+        store.0.execute("DELETE FROM sync_outbox", []).unwrap();
+        set_provider(&store.0, &config, 5, 1, "verified");
+
+        let recoverability = |store: &mut SyncStore| -> serde_json::Value {
+            serde_json::to_value(store.list_catalog().unwrap()).unwrap()["items"][0]
+                ["recoverability"]
+                .clone()
+        };
+
+        // No evidence row: download and import origins both map to missing.
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "missing"})
+        );
+        store
+            .0
+            .execute(
+                "UPDATE publication_content SET origin = 'import' WHERE book_id = ?1",
+                [&id],
+            )
+            .unwrap();
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "missing"})
+        );
+
+        let evidence_id = "33333333-3333-4333-8333-333333333333";
+        insert_evidence(&store.0, evidence_id, &id, &config, 5, length);
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "verified", "evidenceId": evidence_id})
+        );
+
+        set_provider(&store.0, &config, 5, 0, "unverified");
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "stale"})
+        );
+        set_provider(&store.0, &other, 5, 1, "verified");
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "stale"})
+        );
+        set_provider(&store.0, &config, 6, 1, "verified");
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "stale"})
+        );
+        set_provider(&store.0, &config, 5, 1, "verified");
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "verified", "evidenceId": evidence_id})
+        );
+
+        store
+            .0
+            .execute(
+                "UPDATE content_recoverability SET byte_length = ?1 WHERE book_id = ?2",
+                params![length + 1, &id],
+            )
+            .unwrap();
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "stale"})
+        );
+
+        store.0.execute("DELETE FROM sync_provider", []).unwrap();
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "stale"})
+        );
+        store
+            .0
+            .execute("DELETE FROM content_recoverability", [])
+            .unwrap();
+        assert_eq!(
+            recoverability(&mut store),
+            serde_json::json!({"kind": "missing"})
+        );
+
+        // A corrupt non-UUID evidence id fails closed as typed storage error.
+        set_provider(&store.0, &config, 5, 1, "verified");
+        insert_evidence(&store.0, "corrupt-evidence", &id, &config, 5, length);
+        assert_eq!(
+            store.list_catalog().err().unwrap(),
+            typed(SyncErrorCode::StorageError)
+        );
+    }
+
+    #[test]
+    fn catalog_reports_pending_capture_and_rejects_corrupt_storage() {
+        let mut store = fresh_store();
+        let bytes = b"pending book";
+        let id = sha_hex(bytes);
+        insert_present_book(&store.0, &id, "Pending", "Author", "pending.epub", bytes);
+        let pending = serde_json::to_value(store.list_catalog().unwrap()).unwrap();
+        assert_eq!(pending["pendingCapture"], true);
+
+        let missing_id = "e".repeat(64);
+        store
+            .0
+            .execute(
+                "INSERT INTO books (id,title,author,filename)
+                 VALUES (?1,'SENTINEL-MISSING','Author','missing.epub')",
+                [&missing_id],
+            )
+            .unwrap();
+        let error = store
+            .list_catalog()
+            .err()
+            .expect("missing content row must fail");
+        assert_eq!(error, typed(SyncErrorCode::StorageError));
+        let serialized = serde_json::to_string(&error).unwrap();
+        assert_eq!(
+            serialized,
+            r#"{"code":"storage-error","message":"The synchronization state could not be stored."}"#
+        );
+        for leaked in ["publication_content", "SENTINEL-MISSING", "SELECT"] {
+            assert!(!serialized.contains(leaked));
+        }
+
+        let mut corrupt = fresh_store();
+        let bytes = b"corrupt revision";
+        let id = sha_hex(bytes);
+        insert_present_book(&corrupt.0, &id, "Corrupt", "Author", "corrupt.epub", bytes);
+        corrupt
+            .0
+            .execute(
+                "UPDATE sync_document SET revision = -1 WHERE singleton = 1",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            corrupt.list_catalog().err().unwrap(),
+            typed(SyncErrorCode::StorageError)
+        );
+
+        let mut bad_state = fresh_store();
+        insert_present_book(&bad_state.0, &id, "Bad State", "Author", "bad.epub", bytes);
+        bad_state
+            .0
+            .execute_batch(
+                "PRAGMA ignore_check_constraints = ON;
+                 UPDATE publication_content
+                 SET status = 'present', byte_length = NULL, data = NULL
+                 WHERE book_id = (SELECT id FROM books LIMIT 1);",
+            )
+            .unwrap();
+        assert_eq!(
+            bad_state.list_catalog().err().unwrap(),
+            typed(SyncErrorCode::StorageError)
+        );
+    }
+
+    #[test]
+    fn legacy_sync_paths_deny_removed_identities_with_fixed_invalid_request() {
+        let mut store = fresh_store();
+        let bytes = b"hidden book bytes";
+        let id = sha_hex(bytes);
+        insert_present_book(&store.0, &id, "Hidden", "Author", "hidden.epub", bytes);
+        store
+            .0
+            .execute("UPDATE books SET removed = 1 WHERE id = ?1", [&id])
+            .unwrap();
+        store.0.execute("DELETE FROM sync_outbox", []).unwrap();
+        let base = serde_json::json!({
+            "version": 1, "deviceId": "device",
+            "journal": {"version": 1, "operations": []}, "observed": {}
+        });
+        assert!(store.commit(0, &base.to_string(), None).unwrap());
+        let revision = store.read(true).unwrap().revision;
+        let invalid = typed(SyncErrorCode::InvalidRequest);
+        let expected = BookMetadata {
+            id: id.clone(),
+            title: "Hidden".into(),
+            author: "Author".into(),
+            filename: "hidden.epub".into(),
+        };
+        let state: ReadingState = serde_json::from_value(serde_json::json!({
+            "id": id, "cfi": null, "highlights": [], "wordsPerMinute": 225
+        }))
+        .unwrap();
+        let mut proposed = base.clone();
+        proposed["observed"][format!("{}/highlight/h", id)] = serde_json::json!("remote");
+        let highlight_error = store
+            .apply_highlights(revision, &proposed.to_string(), None, &state)
+            .err()
+            .expect("removed highlight write must fail");
+        assert_eq!(highlight_error, invalid);
+        assert_eq!(
+            serde_json::to_string(&highlight_error).unwrap(),
+            r#"{"code":"invalid-request","message":"The synchronization request is not permitted."}"#
+        );
+        assert_eq!(
+            store
+                .apply_book(revision, &DOC, Some(&expected), &expected, None, None)
+                .err()
+                .unwrap(),
+            invalid
+        );
+        assert_eq!(
+            store
+                .apply_book(revision, &DOC, None, &expected, Some(bytes), None)
+                .err()
+                .unwrap(),
+            invalid
+        );
+        assert_eq!(
+            store
+                .resolve_remote_book(revision, &DOC, &id, "old", "new", ResolutionChoice::Live)
+                .err()
+                .unwrap(),
+            invalid
+        );
+        let states: i64 = store
+            .0
+            .query_row(
+                "SELECT COUNT(*) FROM reading_states WHERE book_id = ?1",
+                [&id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(states, 0);
+        let (title, stored): (String, Vec<u8>) = store
+            .0
+            .query_row(
+                "SELECT b.title, c.data FROM books b
+                 JOIN publication_content c ON c.book_id = b.id WHERE b.id = ?1",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "Hidden");
+        assert_eq!(stored, bytes);
+        let after = store.read(true).unwrap();
+        assert_eq!(after.revision, revision);
+        assert!(after.pending.is_none());
+    }
+
+    #[test]
+    fn legacy_metadata_update_writes_metadata_only_absence_when_content_missing() {
+        let mut store = fresh_store();
+        let id = "c".repeat(64);
+        store
+            .0
+            .execute(
+                "INSERT INTO books (id,title,author,filename)
+                 VALUES (?1,'Title','Author','a.epub')",
+                [&id],
+            )
+            .unwrap();
+        store.0.execute("DELETE FROM sync_outbox", []).unwrap();
+        let expected = BookMetadata {
+            id: id.clone(),
+            title: "Title".into(),
+            author: "Author".into(),
+            filename: "a.epub".into(),
+        };
+        let mut next = expected.clone();
+        next.title = "Remote".into();
+        let key = format!("{}/book", id);
+        let base = serde_json::json!({
+            "version": 1, "deviceId": "device",
+            "journal": {"version": 1, "operations": [
+                {"id":"old","kind":"book","bookId":id,"parents":[],"value":{"title":"Title","author":"Author","filename":"a.epub"}},
+                {"id":"new","kind":"book","bookId":id,"parents":["old"],"value":{"title":"Remote","author":"Author","filename":"a.epub"}}
+            ]},
+            "observed": {key.clone(): "old"}
+        });
+        let mut proposed = base.clone();
+        proposed["observed"][&key] = serde_json::json!("new");
+        assert!(store.commit(0, &base.to_string(), None).unwrap());
+        let revision = store.read(true).unwrap().revision;
+        assert!(store
+            .apply_book(
+                revision,
+                &proposed.to_string(),
+                Some(&expected),
+                &next,
+                None,
+                None
+            )
+            .unwrap());
+        let title: String = store
+            .0
+            .query_row("SELECT title FROM books WHERE id = ?1", [&id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(title, "Remote");
+        let content: (String, String, i64, Option<i64>, Option<Vec<u8>>) = store
+            .0
+            .query_row(
+                "SELECT status, origin, generation, byte_length, data
+                 FROM publication_content WHERE book_id = ?1",
+                [&id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(content, ("absent".into(), "download".into(), 0, None, None));
+    }
+
+    #[test]
+    fn catalog_item_envelope_uses_safe_integer_bounds() {
+        let mut store = fresh_store();
+        let bytes = b"bound book";
+        let id = sha_hex(bytes);
+        insert_present_book(&store.0, &id, "Bound", "Author", "bound.epub", bytes);
+        store
+            .0
+            .execute(
+                "UPDATE publication_content SET generation = ?1 WHERE book_id = ?2",
+                params![MAX_SAFE + 1, &id],
+            )
+            .unwrap();
+        assert_eq!(
+            store.list_catalog().err().unwrap(),
+            typed(SyncErrorCode::StorageError)
         );
     }
 }

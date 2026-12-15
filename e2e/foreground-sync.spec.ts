@@ -106,6 +106,8 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
       let providerRelease: (() => void) | null = null;
       let importReleased = false;
       let importRelease: (() => void) | null = null;
+      let readerLease: string | null = null;
+      let readingState: unknown = null;
 
       const providerGate = async () => {
         if (!options.gateProvider || providerReleased) return;
@@ -137,10 +139,44 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
           invoke: async (command: string, args: Record<string, unknown> = {}) => {
             commands.push(command);
             switch (command) {
+              case 'list_materialization_catalog':
+                // Nothing on this device to project after a converged run.
+                return { revision, pendingCapture: false, items: [] };
               case 'list_library':
                 return [book];
               case 'supports_obsidian_file_export':
                 return false;
+              case 'acquire_book_lease': {
+                const input = args.input as { bookId: string; mode: string };
+                if (input.bookId !== book.id || input.mode !== 'reader') {
+                  throw new Error('Unexpected book lease request');
+                }
+                if (readerLease !== null) return { kind: 'deferred', reason: 'reader-busy' };
+                readerLease = crypto.randomUUID();
+                return { kind: 'acquired', leaseId: readerLease };
+              }
+              case 'release_book_lease': {
+                const input = args.input as { bookId: string; leaseId: string };
+                if (input.bookId !== book.id || input.leaseId !== readerLease) {
+                  throw new Error('Invalid book lease release');
+                }
+                readerLease = null;
+                return { released: true };
+              }
+              case 'read_publication_v2':
+              case 'read_reading_state_v2': {
+                const input = args.input as { bookId: string };
+                if (input.bookId !== book.id) throw new Error('Unexpected book read');
+                return command === 'read_publication_v2' ? base64(fixtureBase64) : readingState;
+              }
+              case 'write_leased_reading_state': {
+                const input = args.input as { leaseId: string; state: { id: string } };
+                if (readerLease === null || input.leaseId !== readerLease || input.state.id !== book.id) {
+                  throw new Error('Invalid leased state write');
+                }
+                readingState = input.state;
+                return { saved: true };
+              }
               case 'read_publication':
                 return base64(fixtureBase64);
               case 'read_reading_state':

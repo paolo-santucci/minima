@@ -14,6 +14,9 @@ export interface NativeLibrary {
   list(): Promise<BookMetadata[]>;
   read(id: string): Promise<ArrayBuffer>;
   importIfMissing(book: BookRecord): Promise<void>;
+  /** Every publication identity native storage knows, including content-absent
+   * (evicted) and removed rows that `list` omits. */
+  identities(): Promise<string[]>;
 }
 
 export class LibraryService {
@@ -29,10 +32,15 @@ export class LibraryService {
       return result;
     }
     const known = await this.native.list();
-    const ids = new Set(known.map(book => book.id));
+    const listed = new Set(known.map(book => book.id));
+    const unlisted = (await this.legacy.ids()).filter(id => !listed.has(id));
+    if (unlisted.length === 0) return known;
+    // A legacy row may only migrate an identity native has never seen: importing
+    // an evicted one would undo the eviction and a removed one is rejected.
+    const identities = new Set(await this.native.identities());
     let imported = false;
-    for (const id of await this.legacy.ids()) {
-      if (ids.has(id)) continue;
+    for (const id of unlisted) {
+      if (identities.has(id)) continue;
       const book = await this.legacy.get(id);
       if (!book) continue;
       await this.native.importIfMissing(book);
@@ -51,6 +59,7 @@ export class LibraryService {
     }
     const existing = (await this.native.list()).find(book => book.id === id);
     if (existing) return existing;
+    if ((await this.native.identities()).includes(id)) return undefined;
     const legacy = await this.legacy.get(id);
     if (!legacy) return undefined;
     await this.native.importIfMissing(legacy);

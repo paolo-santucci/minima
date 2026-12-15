@@ -19,6 +19,9 @@ const COMMIT = '60eca289b480d88ba0f8c3fdc6ca11f464786148';
 const M3_COMMIT = '1da5badd4fbdc204245cd3dda6d73126917e7a72';
 const M3_TIERS = ['landed-component', 'product-wiring'];
 const M3_ENVIRONMENTS = ['linux-library', 'browser-simulation'];
+// M4 materialization and content lifecycle is bound to its verified code commit
+// under the same deterministic tiers and environments as M3.
+const M4_COMMIT = 'd8fe2669282649193e9c45ad3a89a75807ab7980';
 const HEX40 = /^[0-9a-f]{40}$/;
 const SHA = '4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38';
 const RUN_URL = 'https://github.com/paolo-santucci/minima/actions/runs/48957737097';
@@ -265,16 +268,17 @@ function expectInvalid(register, code, id, label) {
 }
 
 /**
- * M3 evidence policy: milestone rows are identified by the `m3-` prefix and
+ * Milestone evidence policy: rows are identified by their `m3-`/`m4-` prefix and
  * must stay at the deterministic tiers actually exercised, with no provider
  * claim and no release, installed or native-smoke substitution. The
- * schema validator accepts `verified-release` in general; this policy keeps M3
- * from using it.
+ * schema validator accepts `verified-release` in general; this policy keeps
+ * these milestones from using it. M3 and M4 exercised the same two
+ * environments, so they share the allowed tiers and environments.
  */
-function m3PolicyViolations(evidence) {
+function milestonePolicyViolations(prefix, evidence) {
   const violations = [];
   for (const record of evidence) {
-    if (typeof record.id !== 'string' || !record.id.startsWith('m3-')) {
+    if (typeof record.id !== 'string' || !record.id.startsWith(prefix)) {
       continue;
     }
     if (!M3_TIERS.includes(record.tier)) {
@@ -649,7 +653,7 @@ test('9: M3 foreground evidence uses allowed tiers, real commit and reached path
   );
 
   assert.ok(m3.length >= 1, 'the register must record at least one M3 observation');
-  assert.deepEqual(m3PolicyViolations(m3), []);
+  assert.deepEqual(milestonePolicyViolations('m3-', m3), []);
   for (const record of m3) {
     assert.equal(record.commit, M3_COMMIT, `${record.id}: only the verified code commit is bound`);
     assert.equal(record.disposition, 'pass', `${record.id}: executed verification must pass`);
@@ -679,7 +683,59 @@ test('10: a synthetic M3 verified-release record fails the M3 policy', () => {
     native: null
   };
 
-  const violations = m3PolicyViolations([synthetic]);
+  const violations = milestonePolicyViolations('m3-', [synthetic]);
   assert.ok(violations.length > 0, 'verified-release must be rejected for M3');
   assert.ok(violations.some((violation) => /verified-release|release environment/.test(violation)));
+});
+
+test('11: M4 materialization evidence uses allowed tiers, the verified commit and reached paths', () => {
+  const register = JSON.parse(readFileSync(path.join(ROOT, REGISTER), 'utf8'));
+  const m4 = register.evidence.filter(
+    (record) => typeof record.id === 'string' && record.id.startsWith('m4-')
+  );
+
+  assert.ok(m4.length >= 1, 'the register must record at least one M4 observation');
+  assert.deepEqual(milestonePolicyViolations('m4-', m4), []);
+  for (const record of m4) {
+    assert.equal(record.commit, M4_COMMIT, `${record.id}: only the verified code commit is bound`);
+    assert.equal(record.disposition, 'pass', `${record.id}: executed verification must pass`);
+  }
+
+  assert.ok(
+    m4.some((record) => record.environment === 'linux-library'
+      && /materialization|content_store|reader_lease/.test(record.reachedPath)),
+    'native library execution of the new modules must be recorded'
+  );
+  assert.ok(
+    m4.some((record) => record.environment === 'browser-simulation'
+      && record.tier === 'product-wiring'
+      && /materialization|content-lifecycle|resume-review|annotation-review/.test(record.reachedPath)),
+    'browser product wiring of the new modules must be recorded'
+  );
+});
+
+test('12: a synthetic M4 verified-release or commit-less record fails the M4 policy', () => {
+  const synthetic = {
+    id: 'm4-synthetic-release',
+    artifact: { ref: RUN_URL, sha256: null },
+    commit: M4_COMMIT,
+    tier: 'verified-release',
+    environment: 'release',
+    runtime: runtime(),
+    provider: 'n/a',
+    disposition: 'pass',
+    reachedPath: 'src/lib/sync/materialization-session.ts',
+    blocker: null,
+    native: null
+  };
+
+  const violations = milestonePolicyViolations('m4-', [synthetic]);
+  assert.ok(violations.some((violation) => /verified-release/.test(violation)));
+  assert.ok(violations.some((violation) => /release environment/.test(violation)));
+
+  const { commit, ...uncommitted } = synthetic;
+  assert.ok(
+    milestonePolicyViolations('m4-', [uncommitted]).some((violation) => /commit/.test(violation)),
+    'a row without a commit must be rejected'
+  );
 });

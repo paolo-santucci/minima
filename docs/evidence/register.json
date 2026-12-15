@@ -1128,6 +1128,50 @@
       "reachedPath": "src/App.svelte -> src/lib/sync/foreground-session.ts -> src/lib/sync/foreground-status.ts",
       "blocker": null,
       "native": null
+    },
+    {
+      "id": "m4-native-materialization-store",
+      "artifact": {
+        "ref": "src-tauri/src/materialization_store.rs",
+        "sha256": "7e67d4613f58fd3b6d954c390269e67ed1045f7d0c806903aaa905b07281d0eb"
+      },
+      "commit": "d8fe2669282649193e9c45ad3a89a75807ab7980",
+      "tier": "landed-component",
+      "environment": "linux-library",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "container",
+        "webview": "unknown: library tests do not launch a WebView"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src-tauri/src/materialization_store.rs -> src-tauri/src/materialization_commands.rs -> src-tauri/src/lib.rs -> src/lib/sync/native-repository.ts",
+      "blocker": null,
+      "native": null
+    },
+    {
+      "id": "m4-materialization-lifecycle-wiring",
+      "artifact": {
+        "ref": "docs/evidence/reports/m4-materialization.md",
+        "sha256": null
+      },
+      "commit": "d8fe2669282649193e9c45ad3a89a75807ab7980",
+      "tier": "product-wiring",
+      "environment": "browser-simulation",
+      "runtime": {
+        "os": "Linux",
+        "version": "Ubuntu 24.04.5 LTS",
+        "arch": "x86_64",
+        "deviceClass": "browser",
+        "webview": "Chromium revision 1259 and WebKit revision 2405 (Playwright 1.66.0)"
+      },
+      "provider": "n/a",
+      "disposition": "pass",
+      "reachedPath": "src/App.svelte -> src/lib/storage.ts -> src/lib/sync/materialization-session.ts -> src/lib/sync/resume-review.ts",
+      "blocker": null,
+      "native": null
     }
   ]
 }

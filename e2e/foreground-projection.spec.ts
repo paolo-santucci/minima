@@ -1,0 +1,297 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { test, expect, type Page, type Frame } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { zipSync, strToU8 } from 'fflate';
+
+/** The publication the reader opens after a synchronization. */
+const fixture = () =>
+  Buffer.from(
+    zipSync({
+      mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+      'META-INF/container.xml': strToU8(
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+      ),
+      'book.opf': strToU8(
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-fixture</dc:identifier><dc:title>Minima Fixture</dc:title><dc:language>en</dc:language><dc:creator>Test Author</dc:creator><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>',
+      ),
+      'nav.xhtml': strToU8(
+        '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li><li><a href="two.xhtml">Chapter 2</a></li></ol></nav></body></html>',
+      ),
+      'one.xhtml': strToU8(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p></body></html>',
+      ),
+      'two.xhtml': strToU8(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two</title></head><body><h1>Chapter 2</h1><p>Another quiet page.</p></body></html>',
+      ),
+    }),
+  );
+
+const FIXTURE = fixture();
+const DESTINATION = 'https://dav.example.test/books';
+const METADATA = { title: 'Minima Fixture', author: 'Test Author', filename: 'fixture.epub' };
+const BOOK = { id: createHash('sha256').update(FIXTURE).digest('hex'), ...METADATA };
+const OTHER = { id: 'f'.repeat(64), title: 'Second Book', author: 'Test Author', filename: 'second.epub' };
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+const highlight = (n: number) => ({
+  id: uuid(100 + n),
+  cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:7)',
+  section: 0,
+  chapter: 'Chapter 1',
+  offset: 0,
+  text: 'Remote highlight ' + n,
+  note: 'Written on another device.',
+  createdAt: '2026-01-01T00:00:00Z',
+});
+
+type MockOptions = {
+  books: { id: string; title: string; author: string; filename: string }[];
+  /** The provider journal read is held until the test releases it. */
+  gateProvider?: boolean;
+  /** The first publication commit is held until the test releases it. */
+  gateApply?: boolean;
+};
+
+/**
+ * Strict native mock: a command outside this list fails the test. The provider
+ * journal holds one remote highlight per book that this device has not observed.
+ */
+async function installNativeMock(page: Page, options: MockOptions) {
+  const local = options.books.map((book, index) => ({
+    id: uuid(index + 1), parents: [], kind: 'book', bookId: book.id,
+    value: { title: book.title, author: book.author, filename: book.filename },
+  }));
+  const remote = options.books.map((book, index) => ({
+    id: uuid(50 + index), parents: [], kind: 'highlight', bookId: book.id,
+    highlightId: highlight(index).id, value: highlight(index),
+  }));
+  await page.addInitScript(
+    ({ options, local, remote, destination, fixtureBase64 }) => {
+      const commands: string[] = [];
+      let revision = 1;
+      let documentText = JSON.stringify({
+        version: 1,
+        deviceId: '00000000-0000-4000-8000-0000000000d1',
+        observed: Object.fromEntries(local.map(op => [op.bookId + '/book', op.id])),
+        journal: { version: 1, operations: local },
+      });
+      const states = new Map<string, unknown>(options.books.map(book =>
+        [book.id, { id: book.id, cfi: null, highlights: [], wordsPerMinute: 225 }]));
+      const leases = new Map<string, string>();
+      let releaseProvider: () => void = () => {};
+      const providerHeld = new Promise<void>(resolve => { releaseProvider = resolve; });
+      let releaseApply: () => void = () => {};
+      const applyHeld = new Promise<void>(resolve => { releaseApply = resolve; });
+      let applies = 0;
+
+      const invoke = async (command: string, args: Record<string, unknown> = {}) => {
+        commands.push(command);
+        const input = args.input as Record<string, any>;
+        switch (command) {
+          case 'list_library':
+            return options.books;
+          case 'supports_obsidian_file_export':
+            return false;
+          case 'read_sync_settings':
+            return {
+              secureStorage: 'available',
+              provider: {
+                kind: 'webdav', destination, verification: 'verified', active: true,
+                appKey: null, webdavAuthMode: 'basic', credentialPresent: true,
+              },
+              consent: {
+                destination, disclosureVersion: 1,
+                categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files'],
+              },
+              lastSuccess: null,
+              admissionWatermark: '0',
+            };
+          case 'acquire_sync_session':
+            return {
+              requestId: input.requestId,
+              runId: 'run-1',
+              provider: { kind: 'webdav', session: 1, destination },
+              scope: { configurationId: 'configuration-1', kind: 'webdav', destination },
+              lastSuccess: null,
+            };
+          case 'cancel_sync_run':
+            return { cancelRequested: true };
+          case 'finish_sync_run':
+            return input.terminal === 'reconciled'
+              ? {
+                  terminal: 'reconciled',
+                  lastSuccess: {
+                    scope: { configurationId: 'configuration-1', kind: 'webdav', destination },
+                    completedAt: '2026-01-02T03:04:05Z',
+                  },
+                }
+              : { terminal: input.terminal };
+          case 'sync_provider_request':
+            if ((args.request as { method: string }).method !== 'GET') {
+              throw new Error('The remote journal already holds every local operation');
+            }
+            if (options.gateProvider) await providerHeld;
+            return {
+              status: 200,
+              headers: { etag: '"1"' },
+              body: JSON.stringify({ version: 1, operations: [...local, ...remote] }),
+            };
+          case 'read_sync_snapshot':
+            return { revision, document: documentText, pending: null };
+          case 'commit_sync_snapshot':
+            if (args.revision !== revision) return false;
+            documentText = String(args.document);
+            revision += 1;
+            return true;
+          case 'list_materialization_catalog':
+            return {
+              revision,
+              pendingCapture: false,
+              items: options.books.map(({ id, title, author, filename }) => ({
+                metadata: { id, title, author, filename },
+                content: { kind: 'present', generation: 1, byteLength: atob(fixtureBase64).length },
+                removed: false,
+                recoverability: { kind: 'missing' },
+                origin: 'import',
+              })),
+            };
+          case 'acquire_book_lease': {
+            if (leases.has(input.bookId)) return { kind: 'deferred', reason: 'reader-busy' };
+            const leaseId = crypto.randomUUID();
+            leases.set(input.bookId, leaseId);
+            return { kind: 'acquired', leaseId };
+          }
+          case 'release_book_lease':
+            leases.delete(input.bookId);
+            return { released: true };
+          case 'read_reading_state_v2':
+            return states.get(input.bookId) ?? null;
+          case 'write_leased_reading_state':
+            states.set(input.state.id, input.state);
+            return { saved: true };
+          case 'read_publication_v2':
+            return Uint8Array.from(atob(fixtureBase64), char => char.charCodeAt(0)).buffer;
+          case 'apply_sync_publication': {
+            if (input.leaseId !== leases.get(input.bookId) || input.revision !== revision) {
+              throw new Error('Unguarded publication commit');
+            }
+            applies += 1;
+            if (options.gateApply && applies === 1) await applyHeld;
+            const document = JSON.parse(documentText);
+            for (const head of input.highlightHeads) {
+              document.observed[input.bookId + '/highlight/' + head.highlightId] = head.operationId;
+            }
+            documentText = JSON.stringify(document);
+            states.set(input.bookId, input.nextState);
+            revision += 1;
+            const outcome = { kind: 'applied', revision };
+            return {
+              bookId: input.bookId,
+              outcome,
+              entities: input.highlightHeads.map((head: { highlightId: string }) =>
+                ({ entityKey: input.bookId + '/highlight/' + head.highlightId, outcome })),
+            };
+          }
+          default:
+            throw new Error('Unexpected native command: ' + command);
+        }
+      };
+
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_INTERNALS__: { invoke },
+        __commands: commands,
+        __releaseProvider: () => releaseProvider(),
+        __releaseApply: () => releaseApply(),
+      });
+    },
+    { options, local, remote, destination: DESTINATION, fixtureBase64: FIXTURE.toString('base64') },
+  );
+}
+
+async function commandCount(page: Page, command: string): Promise<number> {
+  return page.evaluate(name =>
+    (window as unknown as { __commands: string[] }).__commands.filter(value => value === name).length, command);
+}
+
+const release = (page: Page, name: '__releaseProvider' | '__releaseApply') =>
+  page.evaluate(key => (window as unknown as Record<string, () => void>)[key](), name);
+
+const publicationRow = (page: Page, status: string) =>
+  page.locator(`[data-sync-materialization-row="publication"][data-sync-materialization-status="${status}"]`);
+
+async function openHighlights(page: Page): Promise<void> {
+  let frame: Frame | undefined;
+  await expect.poll(async () => {
+    for (const candidate of page.frames()) {
+      if (candidate === page.mainFrame()) continue;
+      try {
+        if (await candidate.getByText('Reading is the quiet beginning.').isVisible()) frame = candidate;
+      } catch {
+        /* a paginator frame may have been replaced */
+      }
+    }
+    return frame !== undefined;
+  }, { timeout: 15000 }).toBe(true);
+  await page.getByRole('button', { name: 'Toggle reading controls' }).click();
+  await page.getByRole('button', { name: 'Highlights', exact: true }).click();
+}
+
+const synchronize = (page: Page) => page.getByRole('button', { name: 'Synchronize now', exact: true });
+const bookEntry = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ });
+
+test('a remote highlight appears in the reader only after a user-started synchronization', async ({ page }) => {
+  await installNativeMock(page, { books: [BOOK] });
+  await page.goto('/');
+  await expect(bookEntry(page)).toBeVisible();
+  await expect(synchronize(page)).toBeEnabled();
+  for (const command of ['acquire_sync_session', 'sync_provider_request', 'acquire_book_lease', 'apply_sync_publication']) {
+    expect(await commandCount(page, command)).toBe(0);
+  }
+
+  await synchronize(page).click();
+
+  await expect(publicationRow(page, 'applied')).toHaveCount(1);
+  await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
+  await expect(page.locator('[data-sync-outcome="application"]')).toHaveText('Not applied');
+  expect(await commandCount(page, 'apply_sync_publication')).toBe(1);
+  // The stage reads no publication bytes.
+  expect(await commandCount(page, 'read_publication_v2')).toBe(0);
+  expect(await commandCount(page, 'read_publication')).toBe(0);
+
+  await bookEntry(page).click();
+  await openHighlights(page);
+  await expect(page.getByRole('button', { name: 'Remote highlight 0' })).toBeVisible();
+});
+
+test('a publication open in the reader is reported deferred and left unchanged', async ({ page }) => {
+  await installNativeMock(page, { books: [BOOK], gateProvider: true });
+  await page.goto('/');
+  await synchronize(page).click();
+  await bookEntry(page).click();
+  await openHighlights(page);
+
+  await release(page, '__releaseProvider');
+  await expect.poll(() => commandCount(page, 'finish_sync_run')).toBe(1);
+  await expect(page.getByText('No highlights yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+
+  await expect(publicationRow(page, 'deferred')).toHaveText('Close the reader and start a fresh action.');
+  expect(await commandCount(page, 'apply_sync_publication')).toBe(0);
+});
+
+test('cancelling stops further publications and keeps the committed one', async ({ page }) => {
+  await installNativeMock(page, { books: [BOOK, OTHER], gateApply: true });
+  await page.goto('/');
+  await synchronize(page).click();
+  await expect.poll(() => commandCount(page, 'apply_sync_publication')).toBe(1);
+
+  await page.getByRole('button', { name: 'Cancel synchronization', exact: true }).click();
+  await release(page, '__releaseApply');
+
+  await expect(publicationRow(page, 'applied')).toHaveCount(1);
+  await expect(publicationRow(page, 'refused')).toHaveText('Action cancelled. Nothing was committed.');
+  await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
+  expect(await commandCount(page, 'apply_sync_publication')).toBe(1);
+  expect(await commandCount(page, 'cancel_sync_run')).toBe(0);
+});

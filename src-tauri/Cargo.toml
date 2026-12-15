@@ -19,12 +19,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 sha2 = "0.10"
+# Raw DEFLATE and CRC-32 for the native EPUB preflight (MIT OR Apache-2.0).
+flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 # PKCE state/verifier entropy for the native Dropbox authorization core. Portable
 # across desktop and mobile; the crate has no system library dependency.
 getrandom = "0.4"
 
 [dev-dependencies]
+# Mock runtime, to drive the registered IPC handlers with their real arguments.
+tauri = { version = "2", features = ["test"] }
 # Loopback provider fixture servers for the native authorization/verification tests.
 tiny_http = "0.12"
 

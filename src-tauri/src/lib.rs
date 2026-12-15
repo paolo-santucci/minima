@@ -1,7 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 mod book_conflict;
+mod content_store;
+mod epub_preflight;
 mod library_store;
+mod materialization_commands;
+mod materialization_store;
 mod obsidian_file;
+mod reader_lease;
 mod reading_store;
 mod sync_auth;
 mod sync_foreground;
@@ -10,11 +15,21 @@ mod sync_provider;
 mod sync_secret;
 mod sync_store;
 mod sync_verify;
-use library_store::{import_publication, list_library, read_publication, LibraryStore};
+use library_store::{
+    import_publication, list_library, read_publication, read_publication_v2, LibraryStore,
+};
+use materialization_commands::{
+    adopt_sync_resume, apply_sync_publication, evict_sync_content, install_sync_content,
+    redownload_sync_content, remove_sync_publication, resolve_sync_annotation,
+};
 use obsidian_file::{
     choose_obsidian_note, supports_obsidian_file_export, write_obsidian_note, ExportSession,
 };
-use reading_store::{migrate_reading_state, read_reading_state, write_reading_state, ReadingStore};
+use reader_lease::{acquire_book_lease, release_book_lease, BookLeaseRegistry, WindowId};
+use reading_store::{
+    migrate_reading_state, read_reading_state, read_reading_state_v2, write_leased_reading_state,
+    write_reading_state, ReadingStore,
+};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use sync_auth::NativeTokenSender;
@@ -22,7 +37,8 @@ use sync_foreground::{
     acquire_sync_session, cancel_sync_run, finish_sync_run, SyncForegroundState,
 };
 use sync_http::{
-    sync_provider_binary, sync_provider_request, SyncRequestState, SyncSessionCounter,
+    sync_provider_binary, sync_provider_request, verify_sync_recoverability, RecoverabilityState,
+    SyncRequestState, SyncSessionCounter,
 };
 use sync_provider::{
     cancel_sync_connect, connect_sync_provider, disconnect_sync_provider, platform_seams,
@@ -32,9 +48,10 @@ use sync_provider::{
 use sync_secret::SecretStore;
 use sync_store::{
     apply_sync_book_metadata, apply_sync_highlights, commit_sync_snapshot, insert_sync_book,
-    read_sync_snapshot, resolve_sync_book_conflict, resolve_sync_remote_book_conflict, SyncStore,
+    list_materialization_catalog, read_sync_snapshot, resolve_sync_book_conflict,
+    resolve_sync_remote_book_conflict, SyncStore,
 };
-use tauri::Manager;
+use tauri::{webview::PageLoadEvent, Manager};
 
 /// Non-secret native state shared by the provider-scoped commands.
 ///
@@ -52,6 +69,7 @@ struct NativeState<P: ProbeFactory, F: AuthorizationFlow> {
     settings: Arc<SyncSettingsState>,
     lifecycle: Arc<ProviderLifecycle<P, F>>,
     foreground: Arc<SyncForegroundState>,
+    recoverability: Arc<RecoverabilityState>,
 }
 
 /// Construct the provider-scoped state from the database path, an explicit
@@ -107,7 +125,12 @@ where
         session.clone(),
         settings.admission_watermark(),
     ));
+    let recoverability = Arc::new(
+        RecoverabilityState::open(db, Arc::clone(&foreground))
+            .map_err(|_| "the recoverability store could not be opened")?,
+    );
     Ok(NativeState {
+        recoverability,
         session,
         secrets,
         requests,
@@ -115,6 +138,55 @@ where
         lifecycle,
         foreground,
     })
+}
+
+/// Register every state a command resolves at run time; a missing entry would
+/// only surface when that command is invoked.
+///
+/// The one lease registry created here is what makes reader saves and
+/// materialization of a book mutually exclusive.
+fn manage_state<M, Run, P, F>(
+    app: &M,
+    db: &Path,
+    state: NativeState<P, F>,
+) -> Result<(), Box<dyn std::error::Error>>
+where
+    M: Manager<Run>,
+    Run: tauri::Runtime,
+    P: ProbeFactory + Send + Sync + 'static,
+    F: AuthorizationFlow + Send + Sync + 'static,
+{
+    app.manage(Mutex::new(ReadingStore::open(db)?));
+    app.manage(Mutex::new(LibraryStore::open(db)?));
+    app.manage(Mutex::new(SyncStore::open(db)?));
+    app.manage(materialization_commands::open(db)?);
+    app.manage(Arc::new(BookLeaseRegistry::new()));
+    app.manage(state.session);
+    app.manage(state.secrets);
+    app.manage(state.requests);
+    app.manage(state.settings);
+    app.manage(state.lifecycle);
+    app.manage(Arc::clone(&state.foreground));
+    app.manage(state.recoverability);
+    Ok(())
+}
+
+/// Revoke the leases held by one webview's current document.
+///
+/// Never waits: a book with a transaction in flight is freed when it settles.
+fn release_webview_leases<M, R>(manager: &M, label: &str)
+where
+    M: Manager<R>,
+    R: tauri::Runtime,
+{
+    let owner = WindowId::from_parts(label, None);
+    // Setup may still be migrating: nothing can be leased before the registry
+    // is managed, so there is nothing to revoke.
+    let Some(registry) = manager.try_state::<Arc<BookLeaseRegistry>>() else {
+        return;
+    };
+    // A poisoned registry already refuses every later admission.
+    let _ = registry.teardown_window(&owner);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -130,20 +202,12 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db = dir.join("minima.sqlite3");
-            app.manage(Mutex::new(ReadingStore::open(&db)?));
-            app.manage(Mutex::new(LibraryStore::open(&db)?));
-            app.manage(Mutex::new(SyncStore::open(&db)?));
             // The token client is built here but sends nothing; a missing
             // credential backend still starts the application.
             let seams =
                 platform_seams().map_err(|_| "the token exchange client could not be built")?;
             let state = native_state(&db, Arc::new(SecretStore::platform()), seams)?;
-            app.manage(state.session);
-            app.manage(state.secrets);
-            app.manage(state.requests);
-            app.manage(state.settings);
-            app.manage(state.lifecycle);
-            app.manage(Arc::clone(&state.foreground));
+            manage_state(app, &db, state)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -172,8 +236,34 @@ pub fn run() {
             cancel_sync_run,
             finish_sync_run,
             sync_provider_request,
-            sync_provider_binary
+            sync_provider_binary,
+            acquire_book_lease,
+            release_book_lease,
+            write_leased_reading_state,
+            read_publication_v2,
+            read_reading_state_v2,
+            list_materialization_catalog,
+            apply_sync_publication,
+            resolve_sync_annotation,
+            install_sync_content,
+            redownload_sync_content,
+            verify_sync_recoverability,
+            evict_sync_content,
+            remove_sync_publication,
+            adopt_sync_resume
         ])
+        // Lease tokens belong to one document: revoke them when the webview
+        // loads a new one (a reload reuses the window) or the window goes away.
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                release_webview_leases(webview, webview.label());
+            }
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                release_webview_leases(window, window.label());
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error running Minima");
 }
@@ -184,10 +274,9 @@ mod tests {
     //!
     //! The tests build the same bundle `run()` manages, with an injected
     //! in-memory credential backend, so the real gate order runs without a
-    //! session bus, provider server or WebView. `tauri::test` is not enabled for
-    //! this crate (the manifest belongs to TASK-06), so the tests call the
-    //! command cores that the registered commands delegate to, and assert the
-    //! single compiled handler list against this file's own source.
+    //! session bus, provider server or WebView. The M4 handlers are also driven
+    //! on Tauri's mock runtime; the compiled production list is asserted against
+    //! this file's own source.
 
     use super::*;
     use crate::sync_auth::{AccessTokenCache, SystemClock};
@@ -204,6 +293,9 @@ mod tests {
     use std::time::Duration;
 
     const DAV: &str = "https://dav.example.test/books";
+    /// The exact arguments the TypeScript adapter sends, pinned on that side by
+    /// `src/lib/sync/native-wire.test.ts`.
+    const M4_FIXTURES: &str = include_str!("m4_wire_fixtures.json");
     const DAV_PASSWORD: &str = "SENTINEL-PASSWORD";
 
     /// Resolve the credential address the current row publishes.
@@ -350,6 +442,34 @@ mod tests {
                 handlers.matches(command).count(),
                 1,
                 "foreground handler must be registered exactly once: {command}"
+            );
+        }
+        // Each M4 command is one exact list entry, beside the legacy ones.
+        let entries: Vec<&str> = handlers
+            .split_once('[')
+            .expect("handler list opens")
+            .1
+            .split(',')
+            .map(str::trim)
+            .collect();
+        let fixtures: serde_json::Value = serde_json::from_str(M4_FIXTURES).expect("fixtures");
+        let m4 = fixtures.as_object().expect("fixture object");
+        assert_eq!(m4.len(), 14);
+        for command in m4.keys().map(String::as_str).chain([
+            "read_reading_state",
+            "write_reading_state",
+            "migrate_reading_state",
+            "list_library",
+            "read_publication",
+            "import_publication",
+        ]) {
+            let count = entries
+                .iter()
+                .filter(|entry| entry.rsplit("::").next() == Some(command))
+                .count();
+            assert_eq!(
+                count, 1,
+                "handler must be registered exactly once: {command}"
             );
         }
         assert!(!handlers.contains("sync_http_request"));
@@ -624,10 +744,16 @@ mod tests {
         let connection = rusqlite::Connection::open(&db).expect("connection");
         connection
             .execute(
-                "INSERT INTO books (id, title, author, filename, data) VALUES ('b1','T','A','b.epub', x'00')",
+                "INSERT INTO books (id, title, author, filename, removed) VALUES ('b1','T','A','b.epub', 0)",
                 [],
             )
             .expect("book row");
+        connection
+            .execute(
+                "INSERT INTO publication_content (book_id, generation, status, origin, byte_length, data) VALUES ('b1', 0, 'present', 'import', 1, x'00')",
+                [],
+            )
+            .expect("content row");
         connection
             .execute(
                 "INSERT INTO reading_states (book_id, payload) VALUES ('b1','{}')",
@@ -641,7 +767,14 @@ mod tests {
                 })
                 .expect("count")
         };
-        let before = ["books", "reading_states", "sync_document", "sync_outbox"].map(count);
+        let tables = [
+            "books",
+            "publication_content",
+            "reading_states",
+            "sync_document",
+            "sync_outbox",
+        ];
+        let before = tables.map(count);
 
         let backend = FakeBackend::new();
         let secrets: Arc<SecretStore> = Arc::new(SecretStore::with_backend(
@@ -658,8 +791,330 @@ mod tests {
         tauri::async_runtime::block_on(state.lifecycle.disconnect(ProviderKind::Webdav))
             .expect("disconnect");
 
-        let after = ["books", "reading_states", "sync_document", "sync_outbox"].map(count);
+        let after = tables.map(count);
         assert_eq!(before, after);
         assert_eq!(before[0], 1, "the fixture row is observable");
+    }
+    /// Invoke one registered command and return its JSON reply, or the JSON
+    /// rejection value.
+    fn invoke(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        command: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, serde_json::Value> {
+        let url = if cfg!(any(windows, target_os = "android")) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        tauri::test::get_ipc_response(
+            webview,
+            tauri::webview::InvokeRequest {
+                cmd: command.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: url.parse().expect("app url"),
+                body: tauri::ipc::InvokeBody::Json(args.clone()),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|body| body.deserialize().expect("JSON reply"))
+    }
+
+    #[test]
+    fn the_adapter_payloads_reach_every_m4_handler_with_its_managed_state() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                acquire_book_lease,
+                release_book_lease,
+                write_leased_reading_state,
+                read_publication_v2,
+                read_reading_state_v2,
+                list_materialization_catalog,
+                apply_sync_publication,
+                resolve_sync_annotation,
+                install_sync_content,
+                redownload_sync_content,
+                verify_sync_recoverability,
+                evict_sync_content,
+                remove_sync_publication,
+                adopt_sync_resume
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let window = |label: &str| {
+            tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .expect("webview")
+        };
+        let main = window("main");
+        // Reader saves require a visible catalog row for the fixture identity.
+        let connection = rusqlite::Connection::open(&db).expect("connection");
+        connection
+            .execute(
+                "INSERT INTO books (id, title, author, filename, removed)
+                 VALUES (?1, 'Title', 'Author', 'book.epub', 0)",
+                ["a".repeat(64)],
+            )
+            .expect("book row");
+        assert!(
+            crate::content_store::create_absent_content(&connection, &"a".repeat(64)).is_ok(),
+            "content row"
+        );
+        let fixtures: serde_json::Value = serde_json::from_str(M4_FIXTURES).expect("fixtures");
+        // Lease tokens are native-generated, so the pinned placeholder is the
+        // only value replaced.
+        let leased = |command: &str, lease: &serde_json::Value| {
+            let mut args = fixtures[command].clone();
+            args["input"]["leaseId"] = lease.clone();
+            args
+        };
+        let call = |command: &str| invoke(&main, command, &fixtures[command]);
+
+        let reader = call("acquire_book_lease").expect("reader lease");
+        assert_eq!(reader["kind"], "acquired");
+        assert_eq!(
+            invoke(
+                &main,
+                "write_leased_reading_state",
+                &leased("write_leased_reading_state", &reader["leaseId"]),
+            ),
+            Ok(serde_json::json!({ "saved": true }))
+        );
+        assert_eq!(
+            call("read_reading_state_v2"),
+            Ok(fixtures["write_leased_reading_state"]["input"]["state"].clone())
+        );
+
+        // One registry: the reader blocks a mutation of the same book, and its
+        // token authorizes no mutation command.
+        let mut mutation = fixtures["acquire_book_lease"].clone();
+        mutation["input"]["mode"] = "mutation".into();
+        assert_eq!(
+            invoke(&main, "acquire_book_lease", &mutation),
+            Ok(serde_json::json!({ "kind": "deferred", "reason": "reader-busy" }))
+        );
+        let rejected = invoke(
+            &main,
+            "evict_sync_content",
+            &leased("evict_sync_content", &reader["leaseId"]),
+        )
+        .expect_err("a reader token cannot mutate");
+        assert_eq!(rejected["code"], "invalid-request");
+
+        assert_eq!(
+            invoke(
+                &main,
+                "release_book_lease",
+                &leased("release_book_lease", &reader["leaseId"]),
+            ),
+            Ok(serde_json::json!({ "released": true }))
+        );
+        let owner = invoke(&main, "acquire_book_lease", &mutation).expect("mutation lease");
+
+        // Every mutation reaches its guarded transaction and returns that
+        // command's own closed outcome: the fixtures review revision 7 while
+        // the store is at 0, and "AAAA" is not the fingerprinted EPUB.
+        let stale = serde_json::json!({ "kind": "deferred", "reason": "stale-revision" });
+        let stale_review = serde_json::json!({ "kind": "refused", "reason": "stale-review" });
+        let unsupported = serde_json::json!({ "kind": "refused", "reason": "unsupported-content" });
+        let mutate = |command: &str| {
+            invoke(&main, command, &leased(command, &owner["leaseId"]))
+                .unwrap_or_else(|error| panic!("{command}: {error}"))
+        };
+        assert_eq!(mutate("apply_sync_publication")["outcome"], stale);
+        assert_eq!(mutate("resolve_sync_annotation"), stale_review);
+        assert_eq!(mutate("install_sync_content"), unsupported);
+        assert_eq!(mutate("redownload_sync_content"), unsupported);
+        assert_eq!(mutate("evict_sync_content"), stale);
+        assert_eq!(mutate("remove_sync_publication"), stale_review);
+        assert_eq!(mutate("adopt_sync_resume"), stale_review);
+
+        let catalog = call("list_materialization_catalog").expect("catalog");
+        assert_eq!(catalog["revision"], 0);
+        let missing = call("read_publication_v2").expect_err("no cached bytes");
+        assert!(missing["code"].is_string(), "{missing}");
+        // No run is admitted; a typed rejection proves the arguments decoded
+        // and the verification state resolved.
+        let unadmitted = call("verify_sync_recoverability").expect_err("no admitted run");
+        assert!(unadmitted["code"].is_string(), "{unadmitted}");
+
+        let other = window("secondary");
+        let commands = fixtures.as_object().expect("fixture object");
+        assert_eq!(commands.len(), 14);
+        for (command, args) in commands {
+            let rejected =
+                invoke(&other, command, args).expect_err("only the application window is trusted");
+            assert_eq!(
+                rejected["code"], "caller-authorization-rejected",
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_load_frees_the_previous_documents_leases() {
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![acquire_book_lease])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        app.manage(Arc::new(BookLeaseRegistry::new()));
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+        let fixtures: serde_json::Value = serde_json::from_str(M4_FIXTURES).expect("fixtures");
+        let acquire = || {
+            invoke(&main, "acquire_book_lease", &fixtures["acquire_book_lease"])
+                .expect("lease reply")["kind"]
+                .clone()
+        };
+        assert_eq!(acquire(), "acquired");
+        assert_eq!(acquire(), "deferred", "the live document still owns it");
+
+        release_webview_leases(&app, "main");
+
+        assert_eq!(acquire(), "acquired");
+        // The hook itself only fires in a real WebView, so its wiring is read
+        // from the production source.
+        const SOURCE: &str = include_str!("lib.rs");
+        let production = &SOURCE[..SOURCE.find("#[cfg(test)]").expect("test module")];
+        assert!(production.contains(".on_page_load("));
+        assert!(production.contains("PageLoadEvent::Started"));
+    }
+
+    /// Setup runs migrations before it manages state; a page load or a window
+    /// teardown can reach the hooks first.
+    #[test]
+    fn releasing_leases_before_state_is_managed_does_nothing() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+
+        release_webview_leases(&app, "main");
+    }
+
+    /// Dispatch one command as the WebView does and report whether the
+    /// dispatching thread came back without waiting for the command's work.
+    fn dispatch(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        command: &str,
+        args: serde_json::Value,
+    ) -> (bool, std::sync::mpsc::Receiver<()>) {
+        let url = if cfg!(any(windows, target_os = "android")) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        let request = tauri::webview::InvokeRequest {
+            cmd: command.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: url.parse().expect("app url"),
+            body: tauri::ipc::InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        };
+        let webview = webview.clone();
+        let (returned_tx, returned_rx) = std::sync::mpsc::channel();
+        let (replied_tx, replied_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            webview.on_message(
+                request,
+                Box::new(move |_window, _cmd, _response, _callback, _error| {
+                    let _ = replied_tx.send(());
+                }),
+            );
+            let _ = returned_tx.send(());
+        });
+        let returned = returned_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        (returned, replied_rx)
+    }
+
+    #[test]
+    fn commands_that_wait_on_admitted_work_leave_the_dispatch_thread_free() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                acquire_book_lease,
+                release_book_lease,
+                write_leased_reading_state,
+                read_publication_v2,
+                read_reading_state_v2
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+        let fixtures: serde_json::Value = serde_json::from_str(M4_FIXTURES).expect("fixtures");
+        let lease = invoke(&main, "acquire_book_lease", &fixtures["acquire_book_lease"])
+            .expect("lease reply")["leaseId"]
+            .clone();
+        let leased = |command: &str| {
+            let mut args = fixtures[command].clone();
+            args["input"]["leaseId"] = lease.clone();
+            args
+        };
+        let settled = |replied: std::sync::mpsc::Receiver<()>| {
+            replied
+                .recv_timeout(Duration::from_secs(5))
+                .expect("command settles");
+        };
+
+        let reading = app.state::<Mutex<ReadingStore>>();
+        let library = app.state::<Mutex<LibraryStore>>();
+        for (command, args) in [
+            (
+                "write_leased_reading_state",
+                leased("write_leased_reading_state"),
+            ),
+            (
+                "read_reading_state_v2",
+                fixtures["read_reading_state_v2"].clone(),
+            ),
+            (
+                "read_publication_v2",
+                fixtures["read_publication_v2"].clone(),
+            ),
+        ] {
+            let reading_guard = reading.lock().expect("reading store");
+            let library_guard = library.lock().expect("library store");
+            let (returned, replied) = dispatch(&main, command, args);
+            drop((reading_guard, library_guard));
+            assert!(returned, "{command} blocked the dispatch thread");
+            settled(replied);
+        }
+
+        let registry = app.state::<Arc<BookLeaseRegistry>>();
+        let owner = WindowId::from_webview(&main);
+        let book = fixtures["acquire_book_lease"]["input"]["bookId"]
+            .as_str()
+            .expect("book id");
+        let admission = registry
+            .admit_reader(&owner, book, lease.as_str().expect("lease id"))
+            .expect("admission");
+        let (returned, replied) =
+            dispatch(&main, "release_book_lease", leased("release_book_lease"));
+        drop(admission);
+        assert!(returned, "release_book_lease blocked the dispatch thread");
+        settled(replied);
     }
 }

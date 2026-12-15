@@ -1,0 +1,348 @@
+{
+  "acquire_book_lease": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mode": "reader"
+    }
+  },
+  "release_book_lease": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "leaseId": "00000000-0000-4000-8000-000000000099"
+    }
+  },
+  "write_leased_reading_state": {
+    "input": {
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "state": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cfi": "epubcfi(/6/4!/4/2)",
+        "highlights": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "cfi": "epubcfi(/6/4!/4/2)",
+            "section": 1,
+            "chapter": "Chapter",
+            "offset": 3,
+            "text": "Quoted passage",
+            "note": "Note",
+            "createdAt": "2026-12-14T10:00:00.000Z"
+          }
+        ],
+        "wordsPerMinute": 240
+      }
+    }
+  },
+  "read_publication_v2": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "read_reading_state_v2": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "list_materialization_catalog": {
+    "input": {}
+  },
+  "apply_sync_publication": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "expected": {
+        "metadata": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "Title",
+          "author": "Author",
+          "filename": "book.epub"
+        },
+        "state": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "cfi": "epubcfi(/6/4!/4/2)",
+          "highlights": [
+            {
+              "id": "00000000-0000-4000-8000-000000000020",
+              "cfi": "epubcfi(/6/4!/4/2)",
+              "section": 1,
+              "chapter": "Chapter",
+              "offset": 3,
+              "text": "Quoted passage",
+              "note": "Note",
+              "createdAt": "2026-12-14T10:00:00.000Z"
+            }
+          ],
+          "wordsPerMinute": 240
+        },
+        "content": {
+          "kind": "present",
+          "generation": 0,
+          "byteLength": 4
+        },
+        "removed": false
+      },
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "kind": "live",
+      "bookHeadId": "00000000-0000-4000-8000-000000000001",
+      "highlightHeads": [
+        {
+          "highlightId": "00000000-0000-4000-8000-000000000020",
+          "operationId": "00000000-0000-4000-8000-000000000002"
+        }
+      ],
+      "nextMetadata": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "title": "Title",
+        "author": "Author",
+        "filename": "book.epub"
+      },
+      "nextState": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cfi": "epubcfi(/6/4!/4/2)",
+        "highlights": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "cfi": "epubcfi(/6/4!/4/2)",
+            "section": 1,
+            "chapter": "Chapter",
+            "offset": 3,
+            "text": "Quoted passage",
+            "note": "Note",
+            "createdAt": "2026-12-14T10:00:00.000Z"
+          }
+        ],
+        "wordsPerMinute": 240
+      }
+    }
+  },
+  "resolve_sync_annotation": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "expected": {
+        "metadata": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "Title",
+          "author": "Author",
+          "filename": "book.epub"
+        },
+        "state": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "cfi": "epubcfi(/6/4!/4/2)",
+          "highlights": [
+            {
+              "id": "00000000-0000-4000-8000-000000000020",
+              "cfi": "epubcfi(/6/4!/4/2)",
+              "section": 1,
+              "chapter": "Chapter",
+              "offset": 3,
+              "text": "Quoted passage",
+              "note": "Note",
+              "createdAt": "2026-12-14T10:00:00.000Z"
+            }
+          ],
+          "wordsPerMinute": 240
+        },
+        "content": {
+          "kind": "present",
+          "generation": 0,
+          "byteLength": 4
+        },
+        "removed": false
+      },
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "bookHeads": [
+        "00000000-0000-4000-8000-000000000001"
+      ],
+      "highlightId": "00000000-0000-4000-8000-000000000020",
+      "reviewedHeads": [
+        "00000000-0000-4000-8000-000000000002",
+        "00000000-0000-4000-8000-000000000003"
+      ],
+      "resolution": {
+        "operationId": "00000000-0000-4000-8000-000000000004",
+        "value": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "cfi": "epubcfi(/6/4!/4/2)",
+          "section": 1,
+          "chapter": "Chapter",
+          "offset": 3,
+          "text": "Quoted passage",
+          "note": "Note",
+          "createdAt": "2026-12-14T10:00:00.000Z"
+        }
+      }
+    }
+  },
+  "install_sync_content": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "expected": {
+        "metadata": null,
+        "state": null,
+        "content": null,
+        "removed": false
+      },
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "bookHeadId": "00000000-0000-4000-8000-000000000001",
+      "encoded": "AAAA"
+    }
+  },
+  "redownload_sync_content": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "expected": {
+        "metadata": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "Title",
+          "author": "Author",
+          "filename": "book.epub"
+        },
+        "state": null,
+        "content": {
+          "kind": "absent",
+          "generation": 1
+        },
+        "removed": false
+      },
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "bookHeadId": "00000000-0000-4000-8000-000000000001",
+      "encoded": "AAAA"
+    }
+  },
+  "verify_sync_recoverability": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "bookHeadId": "00000000-0000-4000-8000-000000000001",
+      "runId": "foreground-1"
+    }
+  },
+  "evict_sync_content": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "expected": {
+        "metadata": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "Title",
+          "author": "Author",
+          "filename": "book.epub"
+        },
+        "state": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "cfi": "epubcfi(/6/4!/4/2)",
+          "highlights": [
+            {
+              "id": "00000000-0000-4000-8000-000000000020",
+              "cfi": "epubcfi(/6/4!/4/2)",
+              "section": 1,
+              "chapter": "Chapter",
+              "offset": 3,
+              "text": "Quoted passage",
+              "note": "Note",
+              "createdAt": "2026-12-14T10:00:00.000Z"
+            }
+          ],
+          "wordsPerMinute": 240
+        },
+        "content": {
+          "kind": "present",
+          "generation": 0,
+          "byteLength": 4
+        },
+        "removed": false
+      },
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "evidenceId": "00000000-0000-4000-8000-000000000005"
+    }
+  },
+  "remove_sync_publication": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "expected": {
+        "metadata": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "Title",
+          "author": "Author",
+          "filename": "book.epub"
+        },
+        "state": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "cfi": "epubcfi(/6/4!/4/2)",
+          "highlights": [
+            {
+              "id": "00000000-0000-4000-8000-000000000020",
+              "cfi": "epubcfi(/6/4!/4/2)",
+              "section": 1,
+              "chapter": "Chapter",
+              "offset": 3,
+              "text": "Quoted passage",
+              "note": "Note",
+              "createdAt": "2026-12-14T10:00:00.000Z"
+            }
+          ],
+          "wordsPerMinute": 240
+        },
+        "content": {
+          "kind": "present",
+          "generation": 0,
+          "byteLength": 4
+        },
+        "removed": false
+      },
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "reviewedHeads": [
+        "00000000-0000-4000-8000-000000000001"
+      ],
+      "operationId": "00000000-0000-4000-8000-000000000006"
+    }
+  },
+  "adopt_sync_resume": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "expected": {
+        "metadata": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "Title",
+          "author": "Author",
+          "filename": "book.epub"
+        },
+        "state": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "cfi": "epubcfi(/6/4!/4/2)",
+          "highlights": [
+            {
+              "id": "00000000-0000-4000-8000-000000000020",
+              "cfi": "epubcfi(/6/4!/4/2)",
+              "section": 1,
+              "chapter": "Chapter",
+              "offset": 3,
+              "text": "Quoted passage",
+              "note": "Note",
+              "createdAt": "2026-12-14T10:00:00.000Z"
+            }
+          ],
+          "wordsPerMinute": 240
+        },
+        "content": {
+          "kind": "present",
+          "generation": 0,
+          "byteLength": 4
+        },
+        "removed": false
+      },
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "deviceId": "00000000-0000-4000-8000-000000000007",
+      "progressId": "00000000-0000-4000-8000-000000000008",
+      "deviceHeads": [
+        "00000000-0000-4000-8000-000000000008"
+      ],
+      "cfi": "epubcfi(/6/4!/4/2)"
+    }
+  }
+}

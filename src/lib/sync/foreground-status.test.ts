@@ -4,13 +4,25 @@ import { describe, expect, it } from 'vitest';
 
 import { SYNC_ERROR_CODES } from './provider-session';
 import {
+  APPLIED_MESSAGE,
+  DEFERRED_REASONS,
+  REASON_MESSAGES,
+  REFUSED_REASONS,
+  UNCHANGED_MESSAGE,
+  type MaterializationReport,
+} from './materialization-contract';
+import {
   LOCAL_RETENTION_COPY,
+  MATERIALIZATION_ERROR_MESSAGE,
+  MATERIALIZATION_NOT_EVALUATED,
   STATUS_REASONS,
   SYNC_DISPLAY_STATES,
   currentJournalSuccess,
   foregroundDetailMessage,
   foregroundReasonMessage,
+  formatForegroundResult,
   formatLastSuccess,
+  formatMaterialization,
   formatOutcome,
   mapForegroundStatus,
   type ForegroundOutcomeView,
@@ -328,6 +340,320 @@ describe('formatOutcome', () => {
   });
 });
 
+describe('materialization results', () => {
+  const BOOK_A = 'a'.repeat(64);
+  const BOOK_C = 'c'.repeat(64);
+  const HIGHLIGHT_ID = '22222222-2222-4222-8222-222222222222';
+
+  const MIXED_REPORT: MaterializationReport = {
+    reviewedRevision: 7,
+    publications: [
+      {
+        bookId: BOOK_A,
+        outcome: { kind: 'applied', revision: 8 },
+        entities: [
+          { entityKey: `${BOOK_A}/book`, outcome: { kind: 'applied', revision: 8 } },
+          {
+            entityKey: `${BOOK_A}/highlight/${HIGHLIGHT_ID}`,
+            outcome: { kind: 'applied', revision: 8 },
+          },
+        ],
+      },
+      {
+        bookId: BOOK_C,
+        outcome: { kind: 'deferred', reason: 'annotation-conflict' },
+        entities: [
+          {
+            entityKey: `${BOOK_C}/highlight/${HIGHLIGHT_ID}`,
+            outcome: { kind: 'deferred', reason: 'annotation-conflict' },
+          },
+        ],
+      },
+    ],
+  };
+
+  it('formats per-publication and entity rows from outcomes without changing M3 fields', () => {
+    const rows = formatMaterialization(MIXED_REPORT);
+    const publicationA = rows.find(row => row.row === 'publication' && row.bookId === BOOK_A);
+    expect(publicationA).toMatchObject({
+      row: 'publication',
+      status: 'applied',
+      label: 'Publication',
+      value: APPLIED_MESSAGE,
+      revision: 8,
+      reason: null,
+    });
+    const publicationC = rows.find(row => row.row === 'publication' && row.bookId === BOOK_C);
+    expect(publicationC).toMatchObject({
+      row: 'publication',
+      status: 'deferred',
+      value: REASON_MESSAGES['annotation-conflict'],
+      reason: 'annotation-conflict',
+      revision: null,
+    });
+    expect(rows.filter(row => row.row === 'entity' && row.bookId === BOOK_A)).toHaveLength(2);
+    const entityC = rows.find(row => row.row === 'entity' && row.bookId === BOOK_C);
+    expect(entityC).toMatchObject({
+      status: 'deferred',
+      value: REASON_MESSAGES['annotation-conflict'],
+      reason: 'annotation-conflict',
+    });
+
+    const composed = formatForegroundResult(
+      outcome({
+        journal: 'converged',
+        content: { status: 'prepared', verifiedObjects: 2, scope: 'new-references-only' },
+        materialization: MIXED_REPORT,
+      }),
+    );
+    expect(composed.outcomes.map(row => row.outcome)).toEqual([
+      'journal',
+      'content',
+      'application',
+    ]);
+    expect(composed.outcomes[0]?.value).toBe('Synchronized (journal only)');
+    expect(composed.outcomes[2]?.value).toBe('Not applied');
+    expect(composed.materialization).toEqual(rows);
+    expect(outcome({ materialization: MIXED_REPORT }).application).toBe('not-applied');
+  });
+
+  it('lists every deferred entity with its named reason and zero applied rows', () => {
+    const allDeferred: MaterializationReport = {
+      reviewedRevision: 10,
+      publications: [
+        {
+          bookId: BOOK_A,
+          outcome: { kind: 'deferred', reason: 'reader-busy' },
+          entities: [
+            { entityKey: `${BOOK_A}/book`, outcome: { kind: 'deferred', reason: 'contention' } },
+            {
+              entityKey: `${BOOK_A}/highlight/${HIGHLIGHT_ID}`,
+              outcome: { kind: 'deferred', reason: 'annotation-conflict' },
+            },
+          ],
+        },
+        {
+          bookId: BOOK_C,
+          outcome: { kind: 'deferred', reason: 'local-divergence' },
+          entities: [
+            {
+              entityKey: `${BOOK_C}/highlight/${HIGHLIGHT_ID}`,
+              outcome: { kind: 'deferred', reason: 'pending-capture' },
+            },
+          ],
+        },
+      ],
+    };
+    const rows = formatMaterialization(allDeferred);
+    expect(rows.filter(row => row.status === 'applied')).toHaveLength(0);
+    expect(
+      rows
+        .filter(row => row.row === 'entity')
+        .map(row => [row.entityKey, row.reason, row.value]),
+    ).toEqual([
+      [`${BOOK_A}/book`, 'contention', REASON_MESSAGES.contention],
+      [
+        `${BOOK_A}/highlight/${HIGHLIGHT_ID}`,
+        'annotation-conflict',
+        REASON_MESSAGES['annotation-conflict'],
+      ],
+      [
+        `${BOOK_C}/highlight/${HIGHLIGHT_ID}`,
+        'pending-capture',
+        REASON_MESSAGES['pending-capture'],
+      ],
+    ]);
+    for (const row of rows) {
+      expect(row.status).toBe('deferred');
+      expect(row.reason).not.toBeNull();
+      if (row.reason !== null) expect(row.value).toBe(REASON_MESSAGES[row.reason]);
+    }
+    expect(rows.filter(row => row.row === 'publication').map(row => row.reason)).toEqual([
+      'reader-busy',
+      'local-divergence',
+    ]);
+
+    const composed = formatForegroundResult(
+      outcome({
+        journal: 'converged',
+        content: { status: 'prepared', verifiedObjects: 1, scope: 'new-references-only' },
+        materialization: allDeferred,
+      }),
+    );
+    expect(composed.outcomes[0]?.value).toBe('Synchronized (journal only)');
+    expect(composed.outcomes[2]?.value).toBe('Not applied');
+    expect(composed.materialization.filter(row => row.status === 'applied')).toHaveLength(0);
+  });
+
+  it('treats an absent materialization report as not evaluated', () => {
+    const withoutMaterialization = outcome();
+    const composed = formatForegroundResult(withoutMaterialization);
+    expect(withoutMaterialization.application).toBe('not-applied');
+    expect(composed.outcomes.map(row => row.outcome)).toEqual([
+      'journal',
+      'content',
+      'application',
+    ]);
+    expect(composed.outcomes[2]?.value).toBe('Not applied');
+    expect(composed.materialization).toEqual([
+      {
+        row: 'summary',
+        status: 'not-evaluated',
+        label: 'Materialization',
+        value: MATERIALIZATION_NOT_EVALUATED,
+        bookId: null,
+        entityKey: null,
+        revision: null,
+        reason: null,
+      },
+    ]);
+    expect(formatMaterialization(undefined)).toEqual(composed.materialization);
+    expect(formatMaterialization(null)).toEqual(composed.materialization);
+  });
+
+  it('formats unchanged outcomes and every closed deferred/refused reason with fixed copy', () => {
+    const unchanged = formatMaterialization({
+      reviewedRevision: 2,
+      publications: [
+        { bookId: BOOK_A, outcome: { kind: 'unchanged', revision: 2 }, entities: [] },
+      ],
+    });
+    expect(unchanged).toHaveLength(1);
+    expect(unchanged[0]).toMatchObject({
+      row: 'publication',
+      status: 'unchanged',
+      value: UNCHANGED_MESSAGE,
+      revision: 2,
+      reason: null,
+    });
+
+    for (const reason of DEFERRED_REASONS) {
+      const rows = formatMaterialization({
+        reviewedRevision: 1,
+        publications: [
+          {
+            bookId: BOOK_A,
+            outcome: { kind: 'deferred', reason },
+            entities: [{ entityKey: `${BOOK_A}/book`, outcome: { kind: 'deferred', reason } }],
+          },
+        ],
+      });
+      expect(rows.map(row => row.status), reason).toEqual(['deferred', 'deferred']);
+      for (const row of rows) {
+        expect(row.reason, reason).toBe(reason);
+        expect(row.value, reason).toBe(REASON_MESSAGES[reason]);
+        expect(row.revision, reason).toBeNull();
+      }
+    }
+    for (const reason of REFUSED_REASONS) {
+      const rows = formatMaterialization({
+        reviewedRevision: 1,
+        publications: [
+          {
+            bookId: BOOK_A,
+            outcome: { kind: 'refused', reason },
+            entities: [{ entityKey: `${BOOK_A}/book`, outcome: { kind: 'refused', reason } }],
+          },
+        ],
+      });
+      expect(rows.map(row => row.status), reason).toEqual(['refused', 'refused']);
+      for (const row of rows) {
+        expect(row.reason, reason).toBe(reason);
+        expect(row.value, reason).toBe(REASON_MESSAGES[reason]);
+        expect(row.revision, reason).toBeNull();
+      }
+    }
+  });
+
+  it('maps unknown variants, reasons and malformed reports to sanitized error rows', () => {
+    const sentinels = [
+      "'; DROP TABLE books; --",
+      '<img src=x onerror=alert(1)>',
+      '/home/minima/.local/share/minima/minima.sqlite3',
+      'PRIVATE-NOTE-TEXT',
+      'Bearer SECRET-TOKEN',
+    ];
+    const withOutcome = (value: unknown) =>
+      ({
+        reviewedRevision: 3,
+        publications: [
+          {
+            bookId: BOOK_A,
+            outcome: value,
+            entities: [{ entityKey: `${BOOK_A}/book`, outcome: value }],
+          },
+        ],
+      }) as unknown as MaterializationReport;
+
+    for (const sentinel of sentinels) {
+      for (const suspicious of [
+        { kind: sentinel },
+        { kind: 'deferred', reason: sentinel },
+        { kind: 'refused', reason: sentinel },
+        { kind: 'applied', revision: sentinel },
+      ]) {
+        const rows = formatMaterialization(withOutcome(suspicious));
+        expect(rows).toHaveLength(2);
+        for (const row of rows) {
+          expect(row.status).toBe('error');
+          expect(row.value).toBe(MATERIALIZATION_ERROR_MESSAGE);
+          expect(row.reason).toBeNull();
+          expect(row.revision).toBeNull();
+        }
+        expect(JSON.stringify(rows)).not.toContain(sentinel);
+      }
+
+      const badBook = formatMaterialization({
+        reviewedRevision: 1,
+        publications: [
+          { bookId: sentinel, outcome: { kind: 'applied', revision: 1 }, entities: [] },
+        ],
+      } as unknown as MaterializationReport);
+      expect(badBook).toHaveLength(1);
+      expect(badBook[0]).toMatchObject({
+        row: 'publication',
+        status: 'error',
+        bookId: null,
+        entityKey: null,
+        value: MATERIALIZATION_ERROR_MESSAGE,
+        reason: null,
+        revision: null,
+      });
+      expect(JSON.stringify(badBook)).not.toContain(sentinel);
+
+      const badEntityKey = formatMaterialization({
+        reviewedRevision: 1,
+        publications: [
+          {
+            bookId: BOOK_A,
+            outcome: { kind: 'applied', revision: 1 },
+            entities: [{ entityKey: sentinel, outcome: { kind: 'applied', revision: 1 } }],
+          },
+        ],
+      } as unknown as MaterializationReport);
+      expect(badEntityKey).toHaveLength(2);
+      const entityRow = badEntityKey.find(row => row.row === 'entity');
+      expect(entityRow?.value).toBe(APPLIED_MESSAGE);
+      expect(entityRow?.entityKey).toBeNull();
+      expect(JSON.stringify(badEntityKey)).not.toContain(sentinel);
+    }
+
+    const malformed = formatMaterialization('not-a-report' as unknown as MaterializationReport);
+    expect(malformed).toEqual([
+      {
+        row: 'summary',
+        status: 'error',
+        label: 'Materialization',
+        value: MATERIALIZATION_ERROR_MESSAGE,
+        bookId: null,
+        entityKey: null,
+        revision: null,
+        reason: null,
+      },
+    ]);
+  });
+});
+
 describe('last success scoping', () => {
   it('labels a matching historical completion with destination, scope and the journal-only phrase', () => {
     const label = formatLastSuccess(SUCCESS, SCOPE);
@@ -460,11 +786,12 @@ describe('purity', () => {
   it('has no runtime platform or provider import and cannot read a book-opening busy flag', () => {
     const source = readFileSync(new URL('./foreground-status.ts', import.meta.url), 'utf8');
     const importStatements = source.match(/^import .*;$/gm) ?? [];
-    expect(importStatements).toHaveLength(2);
+    expect(importStatements).toHaveLength(3);
     expect(source).toMatch(/^import type .* from '\.\/provider-session';$/m);
+    expect(source).toMatch(/^import .* from '\.\/materialization-contract';$/m);
     expect(source).toMatch(/^import \{ messageFor \} from '\.\/settings';$/m);
     const specifiers = [...source.matchAll(/from '([^']+)'/g)].map(match => match[1]);
-    expect(specifiers).toEqual(['./provider-session', './settings']);
+    expect(specifiers).toEqual(['./provider-session', './materialization-contract', './settings']);
     for (const specifier of specifiers) {
       expect(specifier).not.toMatch(/svelte|@tauri-apps|sqlite|native-|publication-providers|foreground-session/);
     }

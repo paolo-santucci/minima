@@ -110,6 +110,7 @@ pub(crate) struct SyncProviderRow {
     pub(crate) consent_destination: Option<String>,
     pub(crate) consent_categories: Option<String>,
     pub(crate) journal_completed_at: Option<String>,
+    pub(crate) content_verification_epoch: i64,
 }
 
 /// The provider row columns in the order [`provider_row`] maps. The same list
@@ -117,7 +118,8 @@ pub(crate) struct SyncProviderRow {
 /// wrote instead of observing the table again afterwards.
 const PROVIDER_ROW_COLUMNS: &str = "kind, destination, approved_at, verification, active, app_key,
      attempt_revision, grant_id, configuration_id, consent_version,
-     consent_destination, consent_categories, journal_completed_at";
+     consent_destination, consent_categories, journal_completed_at,
+     content_verification_epoch";
 
 /// Map one selected/RETURNING provider row.
 fn provider_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncProviderRow> {
@@ -135,7 +137,101 @@ fn provider_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncProviderRow> {
         consent_destination: row.get(10)?,
         consent_categories: row.get(11)?,
         journal_completed_at: row.get(12)?,
+        content_verification_epoch: row.get(13)?,
     })
+}
+
+/// The exact provider scope under which remote-copy recoverability evidence is
+/// current.
+///
+/// Evidence is valid only while both the never-reused `configuration_id` and
+/// the monotonic `verification_epoch` match the active, approved and verified
+/// provider row. There is no constructor from a caller boolean: the scope is
+/// read from native provider state, and any configuration or verification
+/// transition advances the epoch or replaces the identity atomically.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContentVerificationScope {
+    pub(crate) kind: ProviderKind,
+    pub(crate) configuration_id: String,
+    pub(crate) verification_epoch: i64,
+    pub(crate) active: bool,
+    pub(crate) verification: Verification,
+    pub(crate) approved_at: String,
+    pub(crate) destination: String,
+}
+
+impl ContentVerificationScope {
+    /// Whether this snapshot itself carries the active, verified, approved
+    /// shape required for evidence.
+    fn is_eligible(&self) -> bool {
+        self.active
+            && self.verification == Verification::Verified
+            && !self.approved_at.is_empty()
+            && !self.configuration_id.is_empty()
+    }
+}
+
+/// Read the current approved, verified and active provider scope on
+/// `connection`.
+///
+/// Pass the same connection or transaction that will write evidence so another
+/// SQLite connection cannot change provider configuration between the guard
+/// and the commit. An absent row, an inactive/unverified row, an M2 row
+/// without a configuration identity, or an empty approval yields `None`, so
+/// absent provider state can never grant recoverability.
+///
+/// # Errors
+///
+/// Returns the underlying SQLite error when the read fails.
+pub(crate) fn content_verification_scope(
+    connection: &Connection,
+) -> rusqlite::Result<Option<ContentVerificationScope>> {
+    connection
+        .query_row(
+            "SELECT kind, configuration_id, content_verification_epoch, active,
+                    verification, approved_at, destination
+             FROM sync_provider
+             WHERE active = 1 AND verification = 'verified'
+               AND configuration_id IS NOT NULL AND approved_at <> ''
+             ORDER BY kind
+             LIMIT 1",
+            [],
+            |row| {
+                Ok(ContentVerificationScope {
+                    kind: row.get(0)?,
+                    configuration_id: row.get(1)?,
+                    verification_epoch: row.get(2)?,
+                    active: row.get(3)?,
+                    verification: row.get(4)?,
+                    approved_at: row.get(5)?,
+                    destination: row.get(6)?,
+                })
+            },
+        )
+        .optional()
+}
+
+/// Whether `observed` is still the exact current active, approved and verified
+/// provider scope.
+///
+/// This is the late-evidence admission guard: a snapshot captured before a
+/// configuration or verification transition can never match afterwards, even
+/// when the visible provider destination is unchanged. Call it on the same
+/// connection or transaction as the evidence write. Journal completion and
+/// upload acknowledgements never alter the scope, and a caller boolean cannot
+/// mint a matching snapshot.
+///
+/// # Errors
+///
+/// Returns the underlying SQLite error when the read fails.
+pub(crate) fn content_scope_admits_evidence(
+    connection: &Connection,
+    observed: &ContentVerificationScope,
+) -> rusqlite::Result<bool> {
+    if !observed.is_eligible() {
+        return Ok(false);
+    }
+    Ok(content_verification_scope(connection)?.as_ref() == Some(observed))
 }
 
 // --- Disclosure consent and scoped journal completion ----------------------
@@ -320,6 +416,33 @@ impl SyncProviderStore {
         let mut statement = self.0.prepare(&sql)?;
         let rows = statement.query_map([], provider_row)?;
         rows.collect()
+    }
+
+    /// Read the current approved, verified and active provider scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the read fails.
+    pub(crate) fn content_verification_scope(
+        &self,
+    ) -> rusqlite::Result<Option<ContentVerificationScope>> {
+        content_verification_scope(&self.0)
+    }
+
+    /// Whether an observed provider scope still admits recoverability evidence.
+    ///
+    /// For an evidence transaction opened on the caller's own connection, call
+    /// [`content_scope_admits_evidence`] with that connection or transaction
+    /// instead so the guard and write share one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying SQLite error when the read fails.
+    pub(crate) fn content_scope_admits_evidence(
+        &self,
+        observed: &ContentVerificationScope,
+    ) -> rusqlite::Result<bool> {
+        content_scope_admits_evidence(&self.0, observed)
     }
 
     /// The single configuration a foreground run may acquire, if one is
@@ -607,9 +730,10 @@ impl SyncProviderStore {
             }
             (Some(expected), None) => {
                 let next = next_revision(expected)?;
-                // The credential pointer, configuration identity, consent and
-                // completion all belong to the replaced configuration, so a new
-                // approval never inherits them.
+                let next_epoch = next_epoch(expected)?;
+                // The credential pointer, configuration identity, consent,
+                // completion and verification epoch all belong to the replaced
+                // configuration, so a new approval never inherits them.
                 let sql = format!(
                     "UPDATE sync_provider
                      SET destination = ?2, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
@@ -618,8 +742,9 @@ impl SyncProviderStore {
                          grant_id = lower(hex(randomblob(16))),
                          configuration_id = lower(hex(randomblob(16))),
                          consent_version = ?5, consent_destination = ?6,
-                         consent_categories = ?7, journal_completed_at = NULL
-                     WHERE kind = ?1 AND attempt_revision = ?8
+                         consent_categories = ?7, journal_completed_at = NULL,
+                         content_verification_epoch = ?8
+                     WHERE kind = ?1 AND attempt_revision = ?9
                      RETURNING {PROVIDER_ROW_COLUMNS}"
                 );
                 tx.query_row(
@@ -632,6 +757,7 @@ impl SyncProviderStore {
                         consent_version,
                         consent_destination,
                         consent_categories,
+                        next_epoch,
                         expected.attempt_revision,
                     ],
                     provider_row,
@@ -640,6 +766,7 @@ impl SyncProviderStore {
             }
             (Some(expected), Some(grant)) => {
                 let next = next_revision(expected)?;
+                let next_epoch = next_epoch(expected)?;
                 let sql = format!(
                     "UPDATE sync_provider
                      SET destination = ?2, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
@@ -647,8 +774,9 @@ impl SyncProviderStore {
                          attempt_revision = ?4, grant_id = ?5,
                          configuration_id = lower(hex(randomblob(16))),
                          consent_version = ?6, consent_destination = ?7,
-                         consent_categories = ?8, journal_completed_at = NULL
-                     WHERE kind = ?1 AND attempt_revision = ?9
+                         consent_categories = ?8, journal_completed_at = NULL,
+                         content_verification_epoch = ?9
+                     WHERE kind = ?1 AND attempt_revision = ?10
                      RETURNING {PROVIDER_ROW_COLUMNS}"
                 );
                 tx.query_row(
@@ -662,6 +790,7 @@ impl SyncProviderStore {
                         consent_version,
                         consent_destination,
                         consent_categories,
+                        next_epoch,
                         expected.attempt_revision,
                     ],
                     provider_row,
@@ -901,6 +1030,7 @@ impl SyncProviderStore {
         replacement: bool,
     ) -> rusqlite::Result<Option<SyncProviderRow>> {
         let next = next_revision(expected)?;
+        let next_epoch = next_epoch(expected)?;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -920,14 +1050,15 @@ impl SyncProviderStore {
                 "UPDATE sync_provider
                  SET verification = 'verified', active = 1, attempt_revision = ?2, grant_id = ?3,
                      configuration_id = lower(hex(randomblob(16))),
-                     journal_completed_at = NULL
+                     journal_completed_at = NULL, content_verification_epoch = ?5
                  WHERE kind = ?1 AND attempt_revision = ?4
                  RETURNING {PROVIDER_ROW_COLUMNS}"
             )
         } else {
             format!(
                 "UPDATE sync_provider
-                 SET verification = 'verified', active = 1, attempt_revision = ?2, grant_id = ?3
+                 SET verification = 'verified', active = 1, attempt_revision = ?2, grant_id = ?3,
+                     content_verification_epoch = ?5
                  WHERE kind = ?1 AND attempt_revision = ?4
                  RETURNING {PROVIDER_ROW_COLUMNS}"
             )
@@ -940,6 +1071,7 @@ impl SyncProviderStore {
                     next,
                     grant_id,
                     expected.attempt_revision,
+                    next_epoch,
                 ],
                 provider_row,
             )
@@ -1008,6 +1140,7 @@ impl SyncProviderStore {
         retire_grant: bool,
     ) -> rusqlite::Result<Option<SyncProviderRow>> {
         let next = next_revision(expected)?;
+        let next_epoch = next_epoch(expected)?;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1027,14 +1160,19 @@ impl SyncProviderStore {
              SET verification = 'unverified', active = 0, attempt_revision = ?2,
                  grant_id = NULL, consent_version = NULL,
                  consent_destination = NULL, consent_categories = NULL,
-                 journal_completed_at = NULL
+                 journal_completed_at = NULL, content_verification_epoch = ?4
              WHERE kind = ?1 AND attempt_revision = ?3
              RETURNING {PROVIDER_ROW_COLUMNS}"
         );
         let row = tx
             .query_row(
                 &sql,
-                params![expected.kind.as_str(), next, expected.attempt_revision],
+                params![
+                    expected.kind.as_str(),
+                    next,
+                    expected.attempt_revision,
+                    next_epoch,
+                ],
                 provider_row,
             )
             .optional()?;
@@ -1157,6 +1295,7 @@ impl SyncProviderStore {
         clear_authority: bool,
     ) -> rusqlite::Result<Option<SyncProviderRow>> {
         let next = next_revision(expected)?;
+        let next_epoch = next_epoch(expected)?;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1166,14 +1305,15 @@ impl SyncProviderStore {
                  SET verification = ?2, active = ?3, attempt_revision = ?4,
                      grant_id = NULL, consent_version = NULL,
                      consent_destination = NULL, consent_categories = NULL,
-                     journal_completed_at = NULL
+                     journal_completed_at = NULL, content_verification_epoch = ?6
                  WHERE kind = ?1 AND attempt_revision = ?5
                  RETURNING {PROVIDER_ROW_COLUMNS}"
             )
         } else {
             format!(
                 "UPDATE sync_provider
-                 SET verification = ?2, active = ?3, attempt_revision = ?4
+                 SET verification = ?2, active = ?3, attempt_revision = ?4,
+                     content_verification_epoch = ?6
                  WHERE kind = ?1 AND attempt_revision = ?5
                  RETURNING {PROVIDER_ROW_COLUMNS}"
             )
@@ -1187,6 +1327,7 @@ impl SyncProviderStore {
                     active,
                     next,
                     expected.attempt_revision,
+                    next_epoch,
                 ],
                 provider_row,
             )
@@ -1227,6 +1368,10 @@ const ADDED_PROVIDER_COLUMNS: &[(&str, &str)] = &[
     (
         "journal_completed_at",
         "TEXT CHECK (journal_completed_at IS NULL OR length(journal_completed_at) BETWEEN 1 AND 64)",
+    ),
+    (
+        "content_verification_epoch",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (content_verification_epoch >= 0)",
     ),
 ];
 
@@ -1300,6 +1445,23 @@ fn next_revision(expected: &SyncProviderRow) -> rusqlite::Result<i64> {
             Some("provider attempt revision overflow".to_owned()),
         )
     })
+}
+
+/// The content verification epoch a scope-changing transition reserves for
+/// itself, or a local storage failure when the counter cannot advance.
+///
+/// Checked before any statement, so an exhausted epoch writes nothing and can
+/// never wrap to an old scope's value.
+fn next_epoch(expected: &SyncProviderRow) -> rusqlite::Result<i64> {
+    expected
+        .content_verification_epoch
+        .checked_add(1)
+        .ok_or_else(|| {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+                Some("provider content verification epoch overflow".to_owned()),
+            )
+        })
 }
 
 /// Availability of the platform credential backend as the settings surface
@@ -3602,6 +3764,35 @@ mod tests {
         CREATE UNIQUE INDEX sync_provider_one_active ON sync_provider(active) WHERE active = 1;
     ";
 
+    /// The M3 provider DDL before `content_verification_epoch` existed, frozen
+    /// so the pre-epoch migration test proves every existing row, flag,
+    /// pointer, consent and completion value survives untouched.
+    const M3_PROVIDER_SCHEMA_WITHOUT_EPOCH: &str = "
+        CREATE TABLE sync_provider (
+            kind TEXT PRIMARY KEY CHECK (kind IN ('dropbox','webdav')),
+            destination TEXT NOT NULL CHECK (length(destination) BETWEEN 1 AND 4096),
+            approved_at TEXT NOT NULL,
+            verification TEXT NOT NULL CHECK (verification IN ('unverified','verified','failed')),
+            active INTEGER NOT NULL CHECK (active IN (0,1)),
+            app_key TEXT CHECK (kind <> 'dropbox' OR (app_key IS NOT NULL AND length(app_key) BETWEEN 1 AND 256)),
+            attempt_revision INTEGER NOT NULL DEFAULT 0 CHECK (attempt_revision >= 0),
+            grant_id TEXT CHECK (grant_id IS NULL OR length(grant_id) = 32),
+            configuration_id TEXT CHECK (configuration_id IS NULL OR length(configuration_id) = 32),
+            consent_version INTEGER CHECK (consent_version IS NULL OR consent_version = 1),
+            consent_destination TEXT CHECK (consent_destination IS NULL OR length(consent_destination) BETWEEN 1 AND 4096),
+            consent_categories TEXT,
+            journal_completed_at TEXT CHECK (journal_completed_at IS NULL OR length(journal_completed_at) BETWEEN 1 AND 64),
+            CHECK (active = 0 OR verification = 'verified')
+        );
+        CREATE UNIQUE INDEX sync_provider_one_active ON sync_provider(active) WHERE active = 1;
+        CREATE TABLE sync_retired_credential (
+            credential_id TEXT PRIMARY KEY CHECK (length(credential_id) BETWEEN 1 AND 256),
+            kind TEXT NOT NULL CHECK (kind IN ('dropbox','webdav')),
+            cleanup_eligible INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_eligible IN (0,1)),
+            owner_id TEXT CHECK (owner_id IS NULL OR length(owner_id) BETWEEN 1 AND 128)
+        );
+    ";
+
     fn store() -> SyncProviderStore {
         SyncProviderStore::initialize(Connection::open_in_memory().unwrap()).unwrap()
     }
@@ -3717,6 +3908,7 @@ mod tests {
             "consent_destination",
             "consent_categories",
             "journal_completed_at",
+            "content_verification_epoch",
         ] {
             assert!(
                 names.iter().any(|name| name == added),
@@ -3750,6 +3942,7 @@ mod tests {
         assert_eq!(migrated.consent_destination, None);
         assert_eq!(migrated.consent_categories, None);
         assert_eq!(migrated.journal_completed_at, None);
+        assert_eq!(migrated.content_verification_epoch, 0);
         let title: String = store
             .0
             .query_row("SELECT title FROM books WHERE id='book-1'", [], |row| {
@@ -4431,7 +4624,8 @@ mod tests {
                 "consent_version",
                 "consent_destination",
                 "consent_categories",
-                "journal_completed_at"
+                "journal_completed_at",
+                "content_verification_epoch"
             ]
         );
         let forbidden = [
@@ -6996,5 +7190,588 @@ mod tests {
         let legacy = store();
         insert_raw(&legacy, "webdav", DAV, "verified", 1, None).expect("legacy row");
         assert!(legacy.foreground_candidate().expect("candidate").is_none());
+    }
+
+    // --- TASK-02: content verification epoch and configuration invalidation ---
+
+    const LEGACY_GRANT: &str = "11111111111111111111111111111111";
+    const LEGACY_CONFIGURATION: &str = "22222222222222222222222222222222";
+    const OTHER_GRANT: &str = "33333333333333333333333333333333";
+    const OTHER_CONFIGURATION: &str = "44444444444444444444444444444444";
+
+    fn approve_and_verify(
+        store: &mut SyncProviderStore,
+        kind: ProviderKind,
+        destination: &str,
+        app_key: Option<&str>,
+    ) -> SyncProviderRow {
+        assert!(store
+            .approve(kind, destination, app_key, None)
+            .expect("approve"));
+        let approved = snapshot(store)
+            .into_iter()
+            .find(|row| row.kind == kind)
+            .expect("approved row");
+        assert!(store
+            .record_verification_success(&approved)
+            .expect("verify"));
+        snapshot(store)
+            .into_iter()
+            .find(|row| row.kind == kind && row.active)
+            .expect("active row")
+    }
+
+    fn active_content_scope(
+        store: &mut SyncProviderStore,
+        kind: ProviderKind,
+        destination: &str,
+        app_key: Option<&str>,
+    ) -> ContentVerificationScope {
+        approve_and_verify(store, kind, destination, app_key);
+        store
+            .content_verification_scope()
+            .expect("scope read")
+            .expect("active verified scope")
+    }
+
+    #[test]
+    fn migrates_a_pre_epoch_provider_schema_additively_preserving_rows() {
+        let path = temp_path("pre-epoch-migration");
+        {
+            let connection = Connection::open(&path).expect("open legacy database");
+            connection
+                .execute_batch(M3_PROVIDER_SCHEMA_WITHOUT_EPOCH)
+                .expect("legacy schema");
+            connection
+                .execute(
+                    "INSERT INTO sync_provider
+                     (kind,destination,approved_at,verification,active,app_key,
+                      attempt_revision,grant_id,configuration_id,consent_version,
+                      consent_destination,consent_categories,journal_completed_at)
+                     VALUES ('webdav',?1,?2,'verified',1,NULL,
+                             7,?3,?4,1,?1,?5,?2)",
+                    params![
+                        DAV,
+                        OLD_APPROVAL,
+                        LEGACY_GRANT,
+                        LEGACY_CONFIGURATION,
+                        DISCLOSURE_CATEGORIES_JSON,
+                    ],
+                )
+                .expect("legacy active row");
+            connection
+                .execute(
+                    "INSERT INTO sync_provider
+                     (kind,destination,approved_at,verification,active,app_key,
+                      attempt_revision,grant_id,configuration_id)
+                     VALUES ('dropbox',?1,?2,'failed',0,'legacy-key',
+                             3,?3,?4)",
+                    params![
+                        DROPBOX_FOLDER,
+                        OLD_APPROVAL,
+                        OTHER_GRANT,
+                        OTHER_CONFIGURATION
+                    ],
+                )
+                .expect("legacy inactive row");
+        }
+
+        let mut migrated = SyncProviderStore::open(&path).expect("migrated store");
+        let names = column_names(&migrated);
+        assert!(
+            names
+                .iter()
+                .any(|name| name == "content_verification_epoch"),
+            "migration did not add the verification epoch column"
+        );
+        assert_eq!(
+            names,
+            column_names(&store()),
+            "migrated and fresh provider tables must have the same column order"
+        );
+
+        let rows = snapshot(&mut migrated);
+        assert_eq!(rows.len(), 2);
+        let legacy_webdav = rows
+            .iter()
+            .find(|row| row.kind == ProviderKind::Webdav)
+            .expect("webdav row")
+            .clone();
+        assert_eq!(legacy_webdav.destination, DAV);
+        assert_eq!(legacy_webdav.approved_at, OLD_APPROVAL);
+        assert_eq!(legacy_webdav.verification, Verification::Verified);
+        assert!(legacy_webdav.active);
+        assert_eq!(legacy_webdav.app_key, None);
+        assert_eq!(legacy_webdav.attempt_revision, 7);
+        assert_eq!(legacy_webdav.grant_id.as_deref(), Some(LEGACY_GRANT));
+        assert_eq!(
+            legacy_webdav.configuration_id.as_deref(),
+            Some(LEGACY_CONFIGURATION)
+        );
+        assert_eq!(legacy_webdav.consent_version, Some(1));
+        assert_eq!(legacy_webdav.consent_destination.as_deref(), Some(DAV));
+        assert_eq!(
+            legacy_webdav.consent_categories.as_deref(),
+            Some(DISCLOSURE_CATEGORIES_JSON)
+        );
+        assert_eq!(
+            legacy_webdav.journal_completed_at.as_deref(),
+            Some(OLD_APPROVAL)
+        );
+        assert_eq!(legacy_webdav.content_verification_epoch, 0);
+
+        let legacy_dropbox = rows
+            .iter()
+            .find(|row| row.kind == ProviderKind::Dropbox)
+            .expect("dropbox row")
+            .clone();
+        assert_eq!(legacy_dropbox.destination, DROPBOX_FOLDER);
+        assert_eq!(legacy_dropbox.approved_at, OLD_APPROVAL);
+        assert_eq!(legacy_dropbox.verification, Verification::Failed);
+        assert!(!legacy_dropbox.active);
+        assert_eq!(legacy_dropbox.app_key.as_deref(), Some("legacy-key"));
+        assert_eq!(legacy_dropbox.attempt_revision, 3);
+        assert_eq!(legacy_dropbox.grant_id.as_deref(), Some(OTHER_GRANT));
+        assert_eq!(
+            legacy_dropbox.configuration_id.as_deref(),
+            Some(OTHER_CONFIGURATION)
+        );
+        assert_eq!(legacy_dropbox.consent_version, None);
+        assert_eq!(legacy_dropbox.consent_destination, None);
+        assert_eq!(legacy_dropbox.consent_categories, None);
+        assert_eq!(legacy_dropbox.journal_completed_at, None);
+        assert_eq!(legacy_dropbox.content_verification_epoch, 0);
+
+        let scope = migrated
+            .content_verification_scope()
+            .expect("scope read")
+            .expect("active legacy scope");
+        assert_eq!(scope.kind, ProviderKind::Webdav);
+        assert_eq!(scope.configuration_id, LEGACY_CONFIGURATION);
+        assert_eq!(scope.verification_epoch, 0);
+        assert!(scope.active);
+        assert_eq!(scope.verification, Verification::Verified);
+        assert_eq!(scope.approved_at, OLD_APPROVAL);
+        assert_eq!(scope.destination, DAV);
+        assert!(migrated
+            .content_scope_admits_evidence(&scope)
+            .expect("admission"));
+        drop(migrated);
+
+        let mut reopened = SyncProviderStore::open(&path).expect("reopen migrated store");
+        assert_eq!(column_names(&reopened), names);
+        assert_eq!(snapshot(&mut reopened), rows);
+        std::fs::remove_file(&path).expect("remove file");
+    }
+
+    #[test]
+    fn connect_activation_captures_configuration_identity_and_epoch() {
+        let (setup, _backend) = fake::plain(
+            "content-scope-connect",
+            fake::ScriptedProbes::new(fake::webdav_connect_script()),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        let session = fake::block(setup.lifecycle.connect(dav_input(DAV, PROVIDER_PASSWORD)))
+            .expect("connect activates");
+        assert_eq!(session.kind, ProviderKind::Webdav);
+
+        let mut provider = SyncProviderStore::open(&setup.path).expect("provider store");
+        let row = one(&mut provider);
+        let scope = provider
+            .content_verification_scope()
+            .expect("scope read")
+            .expect("active verified provider");
+        assert_eq!(scope.kind, ProviderKind::Webdav);
+        assert_eq!(
+            scope.configuration_id,
+            row.configuration_id.clone().expect("configuration id")
+        );
+        assert_eq!(scope.verification_epoch, row.content_verification_epoch);
+        assert_eq!(scope.verification_epoch, 1);
+        assert!(scope.active);
+        assert_eq!(scope.verification, Verification::Verified);
+        assert_eq!(scope.approved_at, row.approved_at);
+        assert_eq!(scope.destination, DAV);
+        assert!(provider
+            .content_scope_admits_evidence(&scope)
+            .expect("admission"));
+    }
+
+    #[test]
+    fn reauthorization_invalidates_the_previous_content_scope() {
+        let mut store = store();
+        let previous = active_content_scope(&mut store, ProviderKind::Webdav, DAV, None);
+        let active = one(&mut store);
+
+        let deactivated = store
+            .deactivate_owned(&active)
+            .expect("deactivate")
+            .expect("reserved attempt");
+        assert_eq!(deactivated.configuration_id, active.configuration_id);
+        assert!(deactivated.content_verification_epoch > active.content_verification_epoch);
+        assert!(store.content_verification_scope().expect("scope").is_none());
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+
+        let grant = store.allocate_grant_id().expect("grant id");
+        let replacement = store
+            .activate_replacement_owned(&deactivated, &grant)
+            .expect("activate replacement")
+            .expect("replacement wins");
+        assert_ne!(replacement.configuration_id, active.configuration_id);
+        assert!(replacement.content_verification_epoch > deactivated.content_verification_epoch);
+        let current = store
+            .content_verification_scope()
+            .expect("scope")
+            .expect("replacement scope");
+        assert_eq!(
+            Some(current.configuration_id.clone()),
+            replacement.configuration_id
+        );
+        assert_eq!(
+            current.verification_epoch,
+            replacement.content_verification_epoch
+        );
+        assert_ne!(current, previous);
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+        assert!(store
+            .content_scope_admits_evidence(&current)
+            .expect("admission"));
+    }
+
+    #[test]
+    fn disconnect_advances_the_epoch_and_invalidates_the_previous_content_scope() {
+        let mut store = store();
+        let previous = active_content_scope(&mut store, ProviderKind::Webdav, DAV, None);
+        let active = one(&mut store);
+
+        assert!(store.disconnect(&active).expect("disconnect"));
+        let disconnected = one(&mut store);
+        assert!(!disconnected.active);
+        assert!(disconnected.content_verification_epoch > active.content_verification_epoch);
+        assert!(store.content_verification_scope().expect("scope").is_none());
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+    }
+
+    #[test]
+    fn revocation_advances_the_epoch_and_invalidates_the_previous_content_scope() {
+        let mut store = store();
+        let previous = active_content_scope(&mut store, ProviderKind::Webdav, DAV, None);
+        let active = one(&mut store);
+
+        let revoked = store
+            .revoke_owned(&active)
+            .expect("revoke")
+            .expect("owned row");
+        assert_eq!(revoked.configuration_id, active.configuration_id);
+        assert!(revoked.content_verification_epoch > active.content_verification_epoch);
+        assert!(store.content_verification_scope().expect("scope").is_none());
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+    }
+
+    #[test]
+    fn provider_switch_invalidates_the_previous_content_scope() {
+        let mut store = store();
+        let previous = active_content_scope(
+            &mut store,
+            ProviderKind::Dropbox,
+            DROPBOX_FOLDER,
+            Some(DROPBOX_KEY),
+        );
+        let old_active = snapshot(&mut store)
+            .into_iter()
+            .find(|row| row.kind == ProviderKind::Dropbox)
+            .expect("dropbox row");
+        assert!(store
+            .disconnect(&old_active)
+            .expect("disconnect old provider"));
+
+        let current = active_content_scope(&mut store, ProviderKind::Webdav, DAV, None);
+        let rows = snapshot(&mut store);
+        assert_eq!(rows.len(), 2);
+        let active = rows.iter().find(|row| row.active).expect("active row");
+        assert_eq!(active.kind, ProviderKind::Webdav);
+        let switched_off = rows
+            .iter()
+            .find(|row| row.kind == ProviderKind::Dropbox)
+            .expect("dropbox row");
+        assert!(switched_off.content_verification_epoch > old_active.content_verification_epoch);
+        assert_ne!(current.kind, previous.kind);
+        assert_ne!(current.configuration_id, previous.configuration_id);
+        assert_ne!(current, previous);
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+        assert!(store
+            .content_scope_admits_evidence(&current)
+            .expect("admission"));
+    }
+
+    #[test]
+    fn destination_replacement_invalidates_the_previous_content_scope() {
+        let mut store = store();
+        let previous = active_content_scope(&mut store, ProviderKind::Webdav, DAV, None);
+        let active = one(&mut store);
+        let replaced_destination = "https://dav.example.test/replaced";
+
+        let approved = store
+            .approve_owned(
+                ProviderKind::Webdav,
+                replaced_destination,
+                None,
+                Some(&active),
+            )
+            .expect("replace destination")
+            .expect("owned row");
+        assert_ne!(approved.configuration_id, active.configuration_id);
+        assert!(approved.content_verification_epoch > active.content_verification_epoch);
+        assert!(!approved.active);
+        assert!(store.content_verification_scope().expect("scope").is_none());
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+
+        assert!(store
+            .record_verification_success(&approved)
+            .expect("verify replacement"));
+        let current = store
+            .content_verification_scope()
+            .expect("scope")
+            .expect("replacement scope");
+        assert_eq!(current.destination, replaced_destination);
+        assert_ne!(current.configuration_id, previous.configuration_id);
+        assert!(current.verification_epoch > previous.verification_epoch);
+        assert!(store
+            .content_scope_admits_evidence(&current)
+            .expect("admission"));
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+    }
+
+    #[test]
+    fn verification_failure_invalidates_the_previous_content_scope() {
+        let mut store = store();
+        let previous = active_content_scope(&mut store, ProviderKind::Webdav, DAV, None);
+        let active = one(&mut store);
+
+        assert!(store
+            .record_verification_failure(&active)
+            .expect("verification failure"));
+        let failed = one(&mut store);
+        assert_eq!(failed.verification, Verification::Failed);
+        assert!(!failed.active);
+        assert_eq!(failed.configuration_id, active.configuration_id);
+        assert!(failed.content_verification_epoch > active.content_verification_epoch);
+        assert!(store.content_verification_scope().expect("scope").is_none());
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+
+        // Re-verifying the same configuration receives a new epoch, so the
+        // evidence recorded before the verification loss stays stale.
+        assert!(store
+            .record_verification_success(&failed)
+            .expect("re-verify"));
+        let recovered = one(&mut store);
+        assert_eq!(recovered.configuration_id, active.configuration_id);
+        assert!(recovered.content_verification_epoch > failed.content_verification_epoch);
+        let current = store
+            .content_verification_scope()
+            .expect("scope")
+            .expect("recovered scope");
+        assert!(store
+            .content_scope_admits_evidence(&current)
+            .expect("admission"));
+        assert!(!store
+            .content_scope_admits_evidence(&previous)
+            .expect("admission"));
+    }
+
+    #[test]
+    fn late_old_scope_evidence_admission_is_rejected_as_stale() {
+        let path = temp_path("content-scope-late-evidence");
+        let mut provider = SyncProviderStore::open(&path).expect("provider store");
+        let stale = active_content_scope(&mut provider, ProviderKind::Webdav, DAV, None);
+        let active = one(&mut provider);
+        assert!(provider
+            .record_verification_failure(&active)
+            .expect("verification failure"));
+
+        let mut observer = Connection::open(&path).expect("observer connection");
+        observer
+            .busy_timeout(Duration::from_secs(5))
+            .expect("busy timeout");
+        {
+            let tx = observer
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .expect("immediate transaction");
+            assert!(content_verification_scope(&tx).expect("scope").is_none());
+            assert!(!content_scope_admits_evidence(&tx, &stale).expect("admission"));
+            tx.commit().expect("commit observer");
+        }
+
+        let failed = one(&mut provider);
+        assert!(provider
+            .record_verification_success(&failed)
+            .expect("re-verify"));
+        let current = provider
+            .content_verification_scope()
+            .expect("scope")
+            .expect("current verified scope");
+        assert_ne!(current, stale);
+        assert!(current.verification_epoch > stale.verification_epoch);
+
+        {
+            let tx = observer
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .expect("immediate transaction");
+            assert_eq!(
+                content_verification_scope(&tx).expect("scope"),
+                Some(current.clone())
+            );
+            assert!(content_scope_admits_evidence(&tx, &current).expect("admission"));
+            assert!(!content_scope_admits_evidence(&tx, &stale).expect("admission"));
+
+            let mut wrong_epoch = current.clone();
+            wrong_epoch.verification_epoch = stale.verification_epoch;
+            let mut wrong_configuration = current.clone();
+            wrong_configuration.configuration_id = "ffffffffffffffffffffffffffffffff".to_string();
+            let mut wrong_active = current.clone();
+            wrong_active.active = false;
+            let mut wrong_verification = current.clone();
+            wrong_verification.verification = Verification::Failed;
+            let mut wrong_destination = current.clone();
+            wrong_destination.destination = format!("{DAV}/other");
+            let mut wrong_approval = current.clone();
+            wrong_approval.approved_at = OLD_APPROVAL.to_string();
+            let mut wrong_kind = current.clone();
+            wrong_kind.kind = ProviderKind::Dropbox;
+            for candidate in [
+                wrong_epoch,
+                wrong_configuration,
+                wrong_active,
+                wrong_verification,
+                wrong_destination,
+                wrong_approval,
+                wrong_kind,
+            ] {
+                assert!(
+                    !content_scope_admits_evidence(&tx, &candidate).expect("admission"),
+                    "a mismatched scope must not admit evidence"
+                );
+            }
+            tx.commit().expect("commit observer");
+        }
+        drop(observer);
+        std::fs::remove_file(&path).expect("remove file");
+    }
+
+    #[test]
+    fn verification_epoch_overflow_is_a_storage_error_without_a_write() {
+        let mut store = store();
+        approve_and_verify(&mut store, ProviderKind::Webdav, DAV, None);
+        store
+            .0
+            .execute(
+                "UPDATE sync_provider SET content_verification_epoch = ?1",
+                [i64::MAX],
+            )
+            .expect("seed exhausted epoch");
+        let exhausted = one(&mut store);
+        let before = snapshot(&mut store);
+
+        let error = cas_outcome(store.disconnect(&exhausted))
+            .expect_err("an exhausted verification epoch cannot wrap");
+        assert_eq!(error.code, SyncErrorCode::StorageError);
+        assert_eq!(snapshot(&mut store), before);
+        assert_eq!(one(&mut store).content_verification_epoch, i64::MAX);
+
+        store
+            .0
+            .execute(
+                "UPDATE sync_provider SET content_verification_epoch = 0",
+                [],
+            )
+            .expect("reset epoch");
+        let reset = one(&mut store);
+        assert!(store.disconnect(&reset).expect("disconnect"));
+        assert_eq!(one(&mut store).verification, Verification::Unverified);
+    }
+
+    #[test]
+    fn journal_completion_cannot_mint_or_change_content_scope() {
+        let mut provider = store();
+        let active = consented_active(&mut provider);
+        let scope = provider
+            .content_verification_scope()
+            .expect("scope")
+            .expect("active consented scope");
+        let completed = provider
+            .complete_journal(&ownership(&active))
+            .expect("complete")
+            .expect("current ownership completes");
+        assert_eq!(completed.configuration_id, active.configuration_id);
+        assert_eq!(
+            completed.content_verification_epoch,
+            active.content_verification_epoch
+        );
+        let after = provider
+            .content_verification_scope()
+            .expect("scope")
+            .expect("scope remains current");
+        assert_eq!(after, scope);
+        assert!(provider
+            .content_scope_admits_evidence(&scope)
+            .expect("admission"));
+
+        // An approved but unverified row has no current scope, and journal
+        // completion writes nothing and cannot create one.
+        let mut unverified = store();
+        assert!(unverified
+            .approve(ProviderKind::Webdav, DAV, None, None)
+            .expect("approve"));
+        let approved = one(&mut unverified);
+        assert!(unverified
+            .complete_journal(&ownership(&approved))
+            .expect("unconsented completion")
+            .is_none());
+        assert_eq!(
+            one(&mut unverified).content_verification_epoch,
+            approved.content_verification_epoch
+        );
+        assert!(unverified
+            .content_verification_scope()
+            .expect("scope")
+            .is_none());
+
+        // The production half exposes only scope reads/admission; it cannot
+        // write evidence from an upload acknowledgement, journal completion or
+        // caller-supplied boolean.
+        const SOURCE: &str = include_str!("sync_provider.rs");
+        let (production, _) = SOURCE
+            .split_once("\n#[cfg(test)]\npub(crate) mod fake")
+            .expect("production half boundary");
+        for forbidden in [
+            "content_recoverability",
+            "evidence_id",
+            "record_evidence",
+            "grant_evidence",
+            "admit_evidence(connection: &Connection, verified: bool",
+        ] {
+            assert!(
+                !production.contains(forbidden),
+                "sync_provider.rs production half references {forbidden}"
+            );
+        }
+        assert!(production.contains("fn content_scope_admits_evidence"));
+        assert!(production.contains("content_verification_epoch"));
     }
 }

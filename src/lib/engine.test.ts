@@ -1,0 +1,483 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { strToU8, zipSync } from 'fflate';
+import { readFileSync } from 'node:fs';
+
+const mocks = vi.hoisted(() => ({
+  makeBook: vi.fn(async (_file: File): Promise<unknown> => {
+    throw new Error('makeBook mock not configured');
+  }),
+}));
+const fetchSpy = vi.hoisted(() =>
+  vi.fn(async () => {
+    throw new Error('network disabled');
+  }),
+);
+
+vi.mock('@foliate/view.js', () => ({ makeBook: mocks.makeBook }));
+vi.mock('@foliate/overlayer.js', () => ({
+  Overlayer: class {
+    static highlight() {
+      return undefined;
+    }
+  },
+}));
+
+import { FoliateLocatorValidator } from './engine';
+
+function epubBytes(): ArrayBuffer {
+  const data = zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8('<container/>'),
+  });
+  return new Uint8Array(data).buffer;
+}
+
+const VALID_CFI = 'epubcfi(/6/4[chap01]!/4/2/1:0)';
+
+type FakeNode = {
+  nodeType: number;
+  nodeValue?: string;
+  childNodes: FakeNode[];
+  parentNode: FakeNode | null;
+  id?: string;
+};
+
+function makeDocument() {
+  const text: FakeNode = { nodeType: 3, nodeValue: 'Hello world', childNodes: [], parentNode: null };
+  const paragraph: FakeNode = {
+    nodeType: 1,
+    childNodes: [text],
+    parentNode: null,
+    id: 'para05',
+  };
+  text.parentNode = paragraph;
+  const body: FakeNode = { nodeType: 1, childNodes: [paragraph], parentNode: null };
+  paragraph.parentNode = body;
+  const html: FakeNode = { nodeType: 1, childNodes: [body], parentNode: null };
+  body.parentNode = html;
+  const doc = {
+    documentElement: html,
+    getElementById(id: string) {
+      return id === 'para05' ? paragraph : null;
+    },
+  };
+  return { doc: doc as unknown as Document, html, body, paragraph, text };
+}
+
+function fakeRange(
+  startContainer: unknown,
+  startOffset: number,
+  endContainer: unknown = startContainer,
+  endOffset: number = startOffset,
+) {
+  return { startContainer, startOffset, endContainer, endOffset };
+}
+
+interface FakeBookConfig {
+  dom?: ReturnType<typeof makeDocument>;
+  anchor?: (cfi: string, doc: Document) => unknown;
+  resolveCFI?: (cfi: string) => unknown;
+  createDocument?: (() => Promise<unknown>) | null;
+  sectionCfi?: string | null;
+  layout?: string;
+  transformTarget?: EventTarget;
+  omitResolveCFI?: boolean;
+}
+
+function makeFakeBook(config: FakeBookConfig = {}) {
+  const dom = config.dom ?? makeDocument();
+  const anchorCalls: { cfi: string; doc: Document }[] = [];
+  let activeCfi = '';
+  const anchor = vi.fn((doc: Document) => {
+    anchorCalls.push({ cfi: activeCfi, doc });
+    return config.anchor ? config.anchor(activeCfi, doc) : fakeRange(dom.paragraph, 0);
+  });
+  const resolveCFI = vi.fn((cfi: string) => {
+    if (config.resolveCFI) return config.resolveCFI(cfi);
+    activeCfi = cfi;
+    return { index: 0, anchor };
+  });
+  const createDocument = vi.fn(config.createDocument ?? (async () => dom.doc));
+  const unload = vi.fn();
+  const destroy = vi.fn();
+  const goTo = vi.fn(async () => true);
+  const section: Record<string, unknown> = { id: 'chapter1.xhtml', unload, goTo };
+  if (config.createDocument !== null) section.createDocument = createDocument;
+  const sectionCfi =
+    config.sectionCfi === undefined ? 'epubcfi(/6/4[chap01])' : config.sectionCfi;
+  if (sectionCfi !== null) section.cfi = sectionCfi;
+  const book: Record<string, unknown> = { sections: [section], destroy, goTo };
+  if (!config.omitResolveCFI) book.resolveCFI = resolveCFI;
+  if (config.layout) book.rendition = { layout: config.layout };
+  if (config.transformTarget) book.transformTarget = config.transformTarget;
+  return {
+    book,
+    dom,
+    anchor,
+    anchorCalls,
+    resolveCFI,
+    createDocument,
+    unload,
+    destroy,
+    goTo,
+  };
+}
+
+const bytes = epubBytes();
+
+beforeEach(() => {
+  mocks.makeBook.mockReset();
+  fetchSpy.mockClear();
+  vi.stubGlobal('fetch', fetchSpy);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('FoliateLocatorValidator', () => {
+  it('resolves valid point and range CFIs against the exact spine document target', async () => {
+    const point = 'epubcfi(/6/4[chap01]!/4/2/1:3)';
+    const range = 'epubcfi(/6/4[chap01]!/4/2,/1:0,/1:5)';
+    const dom = makeDocument();
+    const pointBook = makeFakeBook({
+      dom,
+      anchor: (cfi, doc) => {
+        expect(cfi).toBe(point);
+        expect(doc).toBe(dom.doc);
+        return fakeRange(dom.text, 3, dom.text, 3);
+      },
+    });
+    mocks.makeBook.mockResolvedValueOnce(pointBook.book);
+    const validator = new FoliateLocatorValidator();
+
+    expect(await validator.resolveLocator(bytes, point)).toEqual({ kind: 'resolved', cfi: point });
+    expect(pointBook.resolveCFI).toHaveBeenCalledWith(point);
+    expect(pointBook.anchor).toHaveBeenCalledWith(dom.doc);
+    expect(pointBook.anchorCalls).toEqual([{ cfi: point, doc: dom.doc }]);
+    expect(pointBook.createDocument).toHaveBeenCalledTimes(1);
+    expect(pointBook.goTo).not.toHaveBeenCalled();
+    expect(pointBook.destroy).toHaveBeenCalledTimes(1);
+
+    const rangeBook = makeFakeBook({
+      dom,
+      anchor: (cfi, doc) => {
+        expect(cfi).toBe(range);
+        expect(doc).toBe(dom.doc);
+        return fakeRange(dom.text, 0, dom.text, 5);
+      },
+    });
+    mocks.makeBook.mockResolvedValueOnce(rangeBook.book);
+
+    expect(await validator.resolveLocator(bytes, range)).toEqual({ kind: 'resolved', cfi: range });
+    expect(rangeBook.resolveCFI).toHaveBeenCalledWith(range);
+    expect(rangeBook.anchorCalls).toEqual([{ cfi: range, doc: dom.doc }]);
+    expect(rangeBook.goTo).not.toHaveBeenCalled();
+    expect(rangeBook.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'epubcfi(/6/4[chap01]!/4,,/2/1:5)',
+    'epubcfi(/6/4[chap01]!/4/2,,/1:5)',
+    'epubcfi(/6/4[chap01]!/4/2,/1:0,)',
+  ])('resolves the engine range shape with an empty side %s', async cfi => {
+    const dom = makeDocument();
+    const book = makeFakeBook({ dom, anchor: () => fakeRange(dom.text, 0, dom.text, 5) });
+    mocks.makeBook.mockResolvedValueOnce(book.book);
+    const validator = new FoliateLocatorValidator();
+
+    expect(await validator.resolveLocator(bytes, cfi)).toEqual({ kind: 'resolved', cfi });
+    expect(book.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'not-a-cfi',
+    'epubcfi()',
+    'epubcfi(/6/4!/4/2,,)',
+    'epubcfi(/6/4!/4/2/1:0,/6/4!/4/2/1:5)',
+    'epubcfi(/6)',
+    'epubcfi(/6/4:0)',
+    'epubcfi(/6!/4/2/1:0)',
+    'epubcfi(/6/4!/4/2/1:abc)',
+    'epubcfi(/6/4!/4/2/1:0[unclosed)',
+    'epubcfi(/6/4!/4/2,/1:0)',
+    'epubcfi(/6/4!/4/2/1:0[;s=z])',
+  ])('returns invalid for malformed CFI syntax %s without loading the engine', async cfi => {
+    const validator = new FoliateLocatorValidator();
+    expect(await validator.resolveLocator(bytes, cfi)).toEqual({ kind: 'invalid' });
+    expect(mocks.makeBook).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  // The fixed-layout renderer relocates without a range, so view.getCFI emits a bare spine step.
+  it('resolves a bare spine locator of a pre-paginated publication without a content anchor', async () => {
+    const cfi = 'epubcfi(/6/4[chap01])';
+    const fake = makeFakeBook({ layout: 'pre-paginated' });
+    mocks.makeBook.mockResolvedValueOnce(fake.book);
+
+    expect(await new FoliateLocatorValidator().resolveLocator(bytes, cfi)).toEqual({ kind: 'resolved', cfi });
+    expect(fake.resolveCFI).toHaveBeenCalledWith(cfi);
+    expect(fake.anchor).not.toHaveBeenCalled();
+    expect(fake.createDocument).not.toHaveBeenCalled();
+    expect(fake.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    // The paginator needs a content path to restore a position.
+    { name: 'a reflowable publication', cfi: 'epubcfi(/6/4[chap01])', config: {} },
+    { name: 'a false assertion', cfi: 'epubcfi(/6/4[wrong])', config: { layout: 'pre-paginated' } },
+    {
+      name: 'a missing spine item',
+      cfi: 'epubcfi(/6/40)',
+      config: { layout: 'pre-paginated', resolveCFI: () => ({ index: -1, anchor: vi.fn() }) },
+    },
+  ])('refuses a bare spine locator with $name', async ({ cfi, config }) => {
+    const fake = makeFakeBook(config);
+    mocks.makeBook.mockResolvedValueOnce(fake.book);
+
+    expect(await new FoliateLocatorValidator().resolveLocator(bytes, cfi)).toEqual({ kind: 'invalid' });
+    expect(fake.anchor).not.toHaveBeenCalled();
+    expect(fake.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns invalid for unresolved package, DOM, offset or assertion targets and releases the book', async () => {
+    const cases: {
+      name: string;
+      cfi?: string;
+      config: (dom: ReturnType<typeof makeDocument>) => FakeBookConfig;
+    }[] = [
+      {
+        name: 'unresolved package/spine index',
+        config: dom => ({ dom, resolveCFI: () => ({ index: -1, anchor: vi.fn() }) }),
+      },
+      {
+        name: 'spine index outside sections',
+        config: dom => ({ dom, resolveCFI: () => ({ index: 3, anchor: vi.fn() }) }),
+      },
+      {
+        name: 'mismatched package assertion',
+        cfi: 'epubcfi(/6/4[wrong]!/4/2/1:0)',
+        config: dom => ({ dom, sectionCfi: 'epubcfi(/6/4[chap01])' }),
+      },
+      {
+        name: 'missing DOM target',
+        config: dom => ({ dom, anchor: () => null }),
+      },
+      {
+        name: 'section-start fallback number',
+        config: dom => ({ dom, anchor: () => 0 }),
+      },
+      {
+        name: 'thrown DOM target error',
+        config: dom => ({
+          dom,
+          anchor: () => {
+            throw new Error('unsupported DOM target');
+          },
+        }),
+      },
+      {
+        name: 'text offset beyond node length',
+        config: dom => ({ dom, anchor: () => fakeRange(dom.text, 12) }),
+      },
+      {
+        name: 'negative offset',
+        config: dom => ({ dom, anchor: () => fakeRange(dom.text, -1) }),
+      },
+      {
+        name: 'element offset beyond child count',
+        config: dom => ({ dom, anchor: () => fakeRange(dom.paragraph, 2) }),
+      },
+      {
+        name: 'missing content assertion target',
+        cfi: 'epubcfi(/6/4[chap01]!/4/2[missing]/1:0)',
+        config: dom => ({ dom }),
+      },
+    ];
+    for (const item of cases) {
+      const dom = makeDocument();
+      const fake = makeFakeBook({ ...item.config(dom), dom });
+      mocks.makeBook.mockResolvedValueOnce(fake.book);
+      const validator = new FoliateLocatorValidator();
+      expect(await validator.resolveLocator(bytes, item.cfi ?? VALID_CFI), item.name).toEqual({
+        kind: 'invalid',
+      });
+      expect(fake.destroy, item.name).toHaveBeenCalledTimes(1);
+      expect(fake.goTo, item.name).not.toHaveBeenCalled();
+      expect(fetchSpy, item.name).not.toHaveBeenCalled();
+    }
+  });
+
+  it('returns invalid for empty or non-EPUB bytes without loading an engine', async () => {
+    const validator = new FoliateLocatorValidator();
+    expect(await validator.resolveLocator(new ArrayBuffer(0), VALID_CFI)).toEqual({
+      kind: 'invalid',
+    });
+    expect(mocks.makeBook).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns unavailable when the engine or spine document is unavailable and releases loaded books', async () => {
+    const validator = new FoliateLocatorValidator();
+
+    mocks.makeBook.mockRejectedValueOnce(new Error('engine unavailable'));
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'unavailable' });
+
+    const noResolver = makeFakeBook({ omitResolveCFI: true });
+    mocks.makeBook.mockResolvedValueOnce(noResolver.book);
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'unavailable' });
+    expect(noResolver.destroy).toHaveBeenCalledTimes(1);
+
+    const noDocumentFactory = makeFakeBook({ createDocument: null });
+    mocks.makeBook.mockResolvedValueOnce(noDocumentFactory.book);
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'unavailable' });
+    expect(noDocumentFactory.destroy).toHaveBeenCalledTimes(1);
+
+    const nullDocument = makeFakeBook({ createDocument: async () => null });
+    mocks.makeBook.mockResolvedValueOnce(nullDocument.book);
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'unavailable' });
+    expect(nullDocument.destroy).toHaveBeenCalledTimes(1);
+
+    const failedDocument = makeFakeBook({
+      createDocument: async () => {
+        throw new Error('document unavailable');
+      },
+    });
+    mocks.makeBook.mockResolvedValueOnce(failedDocument.book);
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'unavailable' });
+    expect(failedDocument.destroy).toHaveBeenCalledTimes(1);
+
+    const noAnchor = makeFakeBook({
+      resolveCFI: () => ({ index: 0, anchor: null }),
+    });
+    mocks.makeBook.mockResolvedValueOnce(noAnchor.book);
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'unavailable' });
+    expect(noAnchor.destroy).toHaveBeenCalledTimes(1);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('loads exact bytes offline, denies external loads and makes zero fetch calls', async () => {
+    const target = new EventTarget();
+    let observedAllow = true;
+    const dom = makeDocument();
+    const fake = makeFakeBook({
+      dom,
+      transformTarget: target,
+      createDocument: async () => {
+        const event = new CustomEvent('load', { detail: { isScript: true, allow: true } });
+        target.dispatchEvent(event);
+        observedAllow = event.detail.allow;
+        return dom.doc;
+      },
+    });
+    mocks.makeBook.mockResolvedValueOnce(fake.book);
+    const validator = new FoliateLocatorValidator();
+
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({
+      kind: 'resolved',
+      cfi: VALID_CFI,
+    });
+    expect(observedAllow).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(mocks.makeBook).toHaveBeenCalledTimes(1);
+    const candidate = mocks.makeBook.mock.calls[0]?.[0];
+    expect(candidate).toBeInstanceOf(File);
+    expect(typeof candidate).not.toBe('string');
+    const file = candidate as File;
+    expect(file.name).toMatch(/\.epub$/i);
+    expect(Array.from(new Uint8Array(await file.arrayBuffer()))).toEqual(
+      Array.from(new Uint8Array(bytes)),
+    );
+
+    const after = new CustomEvent('load', { detail: { isScript: true, allow: true } });
+    target.dispatchEvent(after);
+    expect(after.detail.allow).toBe(true);
+  });
+
+  it('releases listeners and document resources before returning even when teardown throws', async () => {
+    const target = new EventTarget();
+    const fake = makeFakeBook({ transformTarget: target });
+    fake.destroy.mockImplementation(() => {
+      throw new Error('teardown failed');
+    });
+    mocks.makeBook.mockResolvedValueOnce(fake.book);
+    const validator = new FoliateLocatorValidator();
+
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({
+      kind: 'resolved',
+      cfi: VALID_CFI,
+    });
+    expect(fake.unload).toHaveBeenCalledTimes(1);
+    expect(fake.destroy).toHaveBeenCalledTimes(1);
+
+    const event = new CustomEvent('load', { detail: { isScript: true, allow: true } });
+    target.dispatchEvent(event);
+    expect(event.detail.allow).toBe(true);
+
+    validator.destroy();
+    validator.destroy();
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'unavailable' });
+    expect(mocks.makeBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('never treats goTo success as proof of locator resolution', async () => {
+    const validator = new FoliateLocatorValidator();
+
+    const noResolver = makeFakeBook({ omitResolveCFI: true });
+    noResolver.goTo.mockResolvedValue(true);
+    mocks.makeBook.mockResolvedValueOnce(noResolver.book);
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'unavailable' });
+    expect(noResolver.goTo).not.toHaveBeenCalled();
+
+    const invalidTarget = makeFakeBook({ anchor: () => null });
+    invalidTarget.goTo.mockResolvedValue(true);
+    mocks.makeBook.mockResolvedValueOnce(invalidTarget.book);
+    expect(await validator.resolveLocator(bytes, VALID_CFI)).toEqual({ kind: 'invalid' });
+    expect(invalidTarget.goTo).not.toHaveBeenCalled();
+  });
+
+  it('matches the §5.1 LocatorValidator contract without a cancellation method', async () => {
+    const validator = new FoliateLocatorValidator();
+    const methods = Object.getOwnPropertyNames(FoliateLocatorValidator.prototype)
+      .filter(name => name !== 'constructor')
+      .sort();
+    expect(methods).toEqual(['destroy', 'resolveLocator']);
+    expect('cancel' in validator).toBe(false);
+    validator.destroy();
+  });
+});
+
+describe('locator validator source boundaries', () => {
+  function runtimeSpecifiers(source: string): string[] {
+    const statements = source.match(/^(?:import|export)\s[^;\n]*;$/gm) ?? [];
+    const result: string[] = [];
+    for (const statement of statements) {
+      if (/^(?:import|export)\s+type\b/.test(statement)) continue;
+      const from = statement.match(/\bfrom\s+['"]([^'"]+)['"]/);
+      if (from) {
+        result.push(from[1] as string);
+        continue;
+      }
+      const sideEffect = statement.match(/^import\s+['"]([^'"]+)['"]\s*;$/);
+      if (sideEffect) result.push(sideEffect[1] as string);
+    }
+    return result;
+  }
+
+  it('imports only the pinned engine and local modules, with type-only contract types', () => {
+    const source = readFileSync(new URL('./engine.ts', import.meta.url), 'utf8');
+    const runtime = runtimeSpecifiers(source);
+    for (const specifier of runtime) {
+      expect(specifier).toMatch(/^\.\/|^@foliate\/(?:view|overlayer)\.js$/);
+    }
+    expect(runtime).not.toContain('@foliate/epubcfi.js');
+    expect(runtime).not.toContain('./sync/materialization-contract');
+    expect(source).not.toMatch(/@tauri-apps|from ['"]svelte|provider-sdk|node:http/i);
+    expect(source).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon/);
+    expect(source).toMatch(
+      /^import type \{ LocatorResolution, LocatorValidator \} from '\.\/sync\/materialization-contract';$/m,
+    );
+  });
+});

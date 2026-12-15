@@ -3,8 +3,9 @@
      SyncSettings.svelte shape (a section with its own accessible name, a role="status"
      announcement region, a labelled action row) and to the shared button and text rules in
      src/style.css. No traced baseline covers the nine-state label set, the three separately
-     labelled outcome rows, the scoped last-success line or the foreground action: those
-     follow the approved foreground status contract, not a token. -->
+     labelled outcome rows, the additive M4 materialization rows, the scoped last-success
+     line or the foreground action: those follow the approved foreground status contract,
+     not a token. -->
 <script lang="ts">
   import {
     LOCAL_RETENTION_COPY,
@@ -15,6 +16,8 @@
     type ForegroundStatusView,
     type StatusReason,
   } from './lib/sync/foreground-status';
+  import { formatMaterialization } from './lib/sync/foreground-status';
+  import type { MaterializationReport } from './lib/sync/materialization-contract';
 
   interface Props {
     /** The single derived state of the library; an unknown outcome is displayed as error. */
@@ -27,11 +30,16 @@
     running: boolean;
     /** Why the explicit action is unavailable; null when every prerequisite holds. */
     disabledReason: StatusReason | null;
+    /**
+     * The latest additive M4 report (synchronization projection or lifecycle action).
+     * It is independent of the M3 outcome rows and never replaces them.
+     */
+    materialization?: MaterializationReport | null;
     onstart: () => void;
     oncancel: () => void;
   }
 
-  let { status, outcome, progress, running, disabledReason, onstart, oncancel }: Props = $props();
+  let { status, outcome, progress, running, disabledReason, materialization = null, onstart, oncancel }: Props = $props();
 
   /**
    * One visible label per displayed state. The state itself stays machine readable on
@@ -53,6 +61,9 @@
   const reasonMessage = $derived(foregroundReasonMessage(status.reason));
   const detailMessage = $derived(foregroundDetailMessage(status.detail));
   const outcomeRows = $derived(outcome ? formatOutcome(outcome) : []);
+  // The M4 region is additive: the M3 journal, content and application rows keep
+  // their own values and the materialization rows never replace them.
+  const materializationRows = $derived(formatMaterialization(materialization ?? outcome?.materialization));
 </script>
 
 <section class="sync-status" aria-label="Synchronization status">
@@ -71,6 +82,14 @@
       {/each}
     </dl>
   {/if}
+  <dl class="sync-materialization" data-sync-materialization>
+    {#each materializationRows as row (row.row + ':' + (row.bookId ?? '') + ':' + (row.entityKey ?? ''))}
+      <div>
+        <dt>{row.label}</dt>
+        <dd data-sync-materialization-row={row.row} data-sync-materialization-status={row.status}>{row.value}</dd>
+      </div>
+    {/each}
+  </dl>
   {#if status.lastSuccess}
     <p class="sync-last-success" data-sync-last-success>{status.lastSuccess}</p>
   {/if}

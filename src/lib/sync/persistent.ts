@@ -2,8 +2,15 @@
 import { planBookConflict, type BookConflictPlan, type BookConflictSelection } from './book-conflict';
 import type { CatalogDownloadSelection } from './catalog-availability';
 import { emptyState, type BookMetadata, type ReadingState } from '../model';
-import type { JournalRepository } from './engine';
-import { projectBook, type BookProjection } from './book-materialization';
+import type { CycleControl, JournalRepository } from './engine';
+import {
+  planPublicationProjection,
+  projectBook,
+  type BookProjection,
+  type PublicationProjectionBody,
+  type PublicationProjectionPlan,
+} from './book-materialization';
+import type { Expected, Guard, Outcome, PublicationResult } from './materialization-contract';
 import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
@@ -21,6 +28,24 @@ export interface StorageSnapshot {
   document: string | null;
   pending: PendingSnapshot | null;
 }
+/** Revision, expected-row guard shared by persistent combined publication calls. */
+export type PublicationGuard = Pick<Guard, 'bookId' | 'revision' | 'expected'>;
+/** Guarded combined-publication write at the storage boundary. */
+export interface PublicationStorageRequest extends PublicationGuard {
+  projection: PublicationProjectionBody;
+  /** Next local document carrying only the plan's observed-version updates. */
+  document: string;
+}
+/** Deferred reasons a persistent storage guard can report without writing. */
+export type PublicationDeferredReason =
+  | 'stale-revision'
+  | 'local-divergence'
+  | 'pending-capture'
+  | 'contention';
+/** Closed result of one guarded storage attempt; failures commit nothing. */
+export type PublicationCommitResult =
+  | { kind: 'applied'; revision: number }
+  | { kind: 'deferred'; reason: PublicationDeferredReason };
 export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
@@ -29,6 +54,8 @@ export interface SyncStorage {
   resolveRemoteBookConflict?(revision: number, document: string, bookId: string, candidateId: string, selectedId: string, choice: 'live' | 'deletion'): Promise<boolean>;
   applyBookMetadata?(revision: number, document: string, expected: BookMetadata, next: BookMetadata): Promise<boolean>;
   applyHighlights?(revision: number, document: string, expected: ReadingState | null, next: ReadingState): Promise<boolean>;
+  /** Atomically compare and commit metadata, reading state and observations. */
+  applyPublication?(request: PublicationStorageRequest): Promise<PublicationCommitResult>;
 }
 interface Document {
   version: 1;
@@ -53,6 +80,42 @@ function decode(raw: string | null, createId: () => string): Document {
     if (!op || entityKey(op) !== key) throw new Error('Invalid local observed version');
   }
   return doc;
+}
+
+/** Pure combined-publication planning over a stored snapshot.
+ * Pending local captures defer; nothing is written or observed here. */
+export function planPublicationSnapshot(
+  snapshot: StorageSnapshot,
+  bookId: string,
+  expected: Expected,
+  highlightHeads?: readonly { highlightId: string; operationId: string }[],
+  createId: () => string = () => crypto.randomUUID(),
+): { revision: number; plan: PublicationProjectionPlan } | null {
+  if (snapshot.pending) return null;
+  const doc = decode(snapshot.document, createId);
+  return {
+    revision: snapshot.revision,
+    plan: planPublicationProjection({
+      journal: doc.journal,
+      bookId,
+      revision: snapshot.revision,
+      expected,
+      observed: doc.observed,
+      highlightHeads,
+    }),
+  };
+}
+
+function deferredPublicationResult(
+  plan: PublicationProjectionPlan,
+  reason: PublicationDeferredReason,
+): PublicationResult {
+  const outcome: Outcome = { kind: 'deferred', reason };
+  return {
+    bookId: plan.bookId,
+    outcome,
+    entities: plan.result.entities.map(entity => ({ entityKey: entity.entityKey, outcome })),
+  };
 }
 
 function equalPayload(a: unknown, b: unknown): boolean {
@@ -114,6 +177,24 @@ export class PersistentJournalRepository implements JournalRepository {
 
   async load(): Promise<Journal> {
     return decode((await this.storage.read(false)).document,this.createId).journal;
+  }
+
+  /** Device identity of the local sync document, which resume review marks as
+   * the keep-local session. Read-only: an absent document yields an unpersisted
+   * identity, which matches no journal progress. */
+  async loadDeviceId(): Promise<string> {
+    return decode((await this.storage.read(false)).document,this.createId).deviceId;
+  }
+
+  /** One revision of the journal with its complete observed-version map (book,
+   * highlight and progress keys), which materialization planning compares
+   * against. Read-only; `pending` reports uncaptured local work. */
+  async loadObserved(): Promise<{
+    revision: number; journal: Journal; observed: Readonly<Record<string,string>>; pending: boolean;
+  }> {
+    const snapshot = await this.storage.read(true);
+    const {journal,observed} = decode(snapshot.document,this.createId);
+    return {revision:snapshot.revision,journal,observed,pending:Boolean(snapshot.pending)};
   }
 
   async merge(incoming: Journal): Promise<Journal> {
@@ -195,6 +276,19 @@ export class PersistentJournalRepository implements JournalRepository {
     return {revision:snapshot.revision,projection:projectBook(doc.journal,bookId,local,doc.observed)};
   }
 
+  /** Read-only combined publication plan for metadata and every annotation.
+   * Pending local captures defer; no rows, observations or echoes are written.
+   * Apply only with the same revision and expected canonical rows; a rejected
+   * attempt requires a fresh read and plan rather than automatic retry. */
+  async planPublication(
+    bookId: string,
+    expected: Expected,
+    highlightHeads?: readonly { highlightId: string; operationId: string }[],
+  ): Promise<{ revision: number; plan: PublicationProjectionPlan } | null> {
+    const snapshot = await this.storage.read(true);
+    return planPublicationSnapshot(snapshot, bookId, expected, highlightHeads, this.createId);
+  }
+
   /** Apply only an existing catalog entry; downloads need a separate verified
    * byte insertion path. Null indicates contention or unavailable storage.
    * Deferred/unchanged projections never write observations. */
@@ -207,6 +301,51 @@ export class PersistentJournalRepository implements JournalRepository {
     if (projection.kind !== 'update') return projection;
     const document = encode({...doc,observed:{...doc.observed,[local.id+'/book']:projection.observedOperation}});
     return await this.storage.applyBookMetadata(snapshot.revision,document,local,projection.book) ? projection : null;
+  }
+
+  /** Apply one reviewed combined publication plan atomically through the
+   * storage port. The storage compares revision, pending capture and every
+   * expected canonical row semantically before committing metadata, reading
+   * state and observed versions once and suppressing only its own echoes.
+   * Blocked or unchanged plans never write; a deferred result writes nothing
+   * and requires a fresh read and plan, never an automatic retry. */
+  async applyPublication(
+    guard: PublicationGuard,
+    plan: PublicationProjectionPlan,
+  ): Promise<PublicationResult | null> {
+    if (!this.storage.applyPublication) return null;
+    if (!fingerprint.test(guard.bookId) || !Number.isSafeInteger(guard.revision) || guard.revision < 0) {
+      throw new Error('Invalid publication guard');
+    }
+    if (guard.bookId !== plan.bookId) throw new Error('Publication plan identity mismatch');
+    if (plan.projection === null) return plan.result;
+    const plannedOutcome = plan.result.outcome;
+    if (plannedOutcome.kind !== 'applied' || plannedOutcome.revision !== guard.revision + 1) {
+      return deferredPublicationResult(plan, 'stale-revision');
+    }
+    const snapshot = await this.storage.read(true);
+    if (snapshot.revision !== guard.revision) return deferredPublicationResult(plan, 'stale-revision');
+    if (snapshot.pending) return deferredPublicationResult(plan, 'pending-capture');
+    if (snapshot.document === null) return deferredPublicationResult(plan, 'local-divergence');
+    const doc = decode(snapshot.document, this.createId);
+    const document = encode({
+      ...doc,
+      observed: { ...doc.observed, ...plan.observedUpdates },
+    });
+    const result = await this.storage.applyPublication({
+      bookId: guard.bookId,
+      revision: guard.revision,
+      expected: guard.expected,
+      projection: plan.projection,
+      document,
+    });
+    if (result.kind === 'applied') {
+      if (result.revision !== plannedOutcome.revision) {
+        throw new Error('Invalid publication revision');
+      }
+      return plan.result;
+    }
+    return deferredPublicationResult(plan, result.reason);
   }
 
   /** Explicitly selected download only. Verify format, rights and identity
@@ -267,16 +406,22 @@ export class PersistentJournalRepository implements JournalRepository {
   }
 
   /** Materialize at most maxSnapshots coalesced local snapshots. Call before sync.
-   * Bounded work avoids blocking normal reading on a large initial library. */
-  async capture(maxSnapshots = 128): Promise<{captured:number; pending:boolean}> {
+   * Bounded work avoids blocking normal reading on a large initial library. An
+   * optional control checkpointed around each per-snapshot read/commit lets a
+   * foreground cancellation stop between them; the pending snapshot (and every
+   * other staged snapshot) stays durable because nothing is acknowledged early. */
+  async capture(maxSnapshots = 128, control?: CycleControl): Promise<{captured:number; pending:boolean}> {
     let captured = 0, conflicts = 0;
     while (captured < maxSnapshots) {
+      control?.checkpoint();
       const snapshot = await this.storage.read(true);
+      control?.checkpoint();
       if (!snapshot.pending) return {captured,pending:false};
       const next = applyPending(decode(snapshot.document,this.createId),snapshot.pending,this.createId);
       if (await this.storage.commit(snapshot.revision,encode(next),snapshot.pending.sequence)) {
         captured++; conflicts=0;
       } else if (++conflicts >= 8) throw new Error('Local sync contention; pending changes retained');
+      control?.checkpoint();
     }
     return {captured,pending:Boolean((await this.storage.read(true)).pending)};
   }

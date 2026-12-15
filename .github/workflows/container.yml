@@ -17,6 +17,13 @@ name: Container image
 # (paolo-santucci/common-container); Dependabot updates it with a pull request,
 # which this workflow tests like any other change.
 #
+# Both dependency lockfiles (package-lock.json, src-tauri/Cargo.lock) and the
+# Foliate preparer (scripts/prepare-foliate.mjs) are part of the path filters:
+# a lock-only or pin/preparation-only change rebuilds and tests the image,
+# whose seeds resolve only from the locks and whose bootstrap prepares Foliate
+# from the pinned archive below. The container never fetches it. The
+# image-level smoke test needs no archive.
+#
 # This workflow verifies the ENVIRONMENT; ci.yml verifies the code.
 # Guide: CONTAINER.md.
 
@@ -82,6 +89,28 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
+      # Foliate is never fetched by the image or the checkout: it is prepared
+      # from one explicit archive whose revision and SHA-256 are the constants
+      # of scripts/prepare-foliate.mjs (provenance:
+      # docs/evidence/reports/foliate-source.md). The download happens here,
+      # once, and is verified before the bootstrap step mounts it read-only.
+      - name: Provision pinned Foliate source
+        run: |
+          set -euo pipefail
+          revision=78914aef4466eb960965702401634c2cb348e9b1
+          sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
+          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
+            --output "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --strict
+          # The image's dev user (uid 1000) reads the archive through a
+          # read-only mount: fix the mode so the runner's umask cannot make it
+          # unreadable to the container.
+          chmod 0444 "$archive"
+          echo "Verified Foliate archive $sha256 (revision $revision)"
+          echo "MINIMA_FOLIATE_ARCHIVE=$archive" >> "$GITHUB_ENV"
+
       # GHCR image names must be lowercase; repository owners need not be.
       - name: Resolve image name
         id: image
@@ -135,10 +164,13 @@ jobs:
         run: docker run --rm "$TEST_TAG" minima-smoke-test
 
       # Level 2: the image against this checkout, the way a developer uses it:
-      # bootstrap (non-interactive; npm install, Playwright browsers, crates),
-      # then svelte-check, the unit tests, the build and the native tests. The checkout is handed to uid
-      # 1000 (the image's user) first; on a developer machine
-      # --userns=keep-id or airtight-box does that.
+      # bootstrap (non-interactive; npm ci from package-lock.json, Foliate from
+      # the verified archive, Playwright browsers, locked crates), then
+      # svelte-check, the unit tests, the build and the native tests. The
+      # checkout is handed to uid 1000 (the image's user) first; on a developer
+      # machine --userns=keep-id or airtight-box does that. The archive is
+      # mounted read-only: the bootstrap fails with MISSING_FOLIATE_SOURCE if
+      # the mount or variable is absent.
       - name: Smoke test (bootstrap + project build)
         env:
           FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.full_check }}
@@ -149,6 +181,8 @@ jobs:
           [ "$FULL_CHECK" = "true" ] && level=full
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$MINIMA_FOLIATE_ARCHIVE:/opt/minima/foliate.tar.gz:ro" \
+            -e MINIMA_FOLIATE_SOURCE=/opt/minima/foliate.tar.gz \
             -w /workspace \
             "$TEST_TAG" \
             minima-bootstrap --non-interactive --smoke-level "$level"

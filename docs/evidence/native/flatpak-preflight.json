@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "kind": "minima-native-lane-preflight-evidence",
+  "target": "flatpak",
+  "commitUnderTest": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+  "capturedAt": "2026-12-12T14:38:36Z",
+  "invocation": {
+    "command": "scripts/native/flatpak.sh preflight <ephemeral-output-dir>",
+    "environment": {
+      "MINIMA_NATIVE_COMMIT": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "MINIMA_FOLIATE_SOURCE": "unset",
+      "MINIMA_ANDROID_SERIAL": "unset (not set for this run; no device id recorded)",
+      "MINIMA_IOS_UDID": "unset (not set for this run; no simulator id recorded)",
+      "ANDROID_SDK_ROOT": "unset",
+      "ANDROID_HOME": "unset"
+    },
+    "exitCode": 2,
+    "outputDirectory": "ephemeral temporary directory outside the repository, removed after capture; replaced by <output> in provenance",
+    "notes": "Requested action was preflight. Exit 2 means blocked prerequisite, not installed smoke."
+  },
+  "adapterSourceState": {
+    "note": "The lane adapter is uncommitted worktree code from the M1 build. It is NOT part of the tested commit and was not asserted to be in 60eca. git ls-files leaves it untracked and git cat-file confirms it is absent from the tested commit tree.",
+    "files": [
+      {
+        "ref": "scripts/native/flatpak.sh",
+        "presentInTestedCommit": false,
+        "trackedInIndex": false,
+        "worktreeSha256": "986c2489044313782cc79bb4fdefcf24e9d6c5a27f3e43b293e0236ef88d5016"
+      },
+      {
+        "ref": "scripts/native/lib.sh",
+        "presentInTestedCommit": false,
+        "trackedInIndex": false,
+        "worktreeSha256": "7c7df0b2c7de744a253345b5616c62d97560feca56a51b6cc36cc58c54813868"
+      },
+      {
+        "ref": "packaging/flatpak/com.paolosantucci.minima.yml",
+        "presentInTestedCommit": false,
+        "trackedInIndex": false,
+        "worktreeSha256": "488486124f3450533e01688d4990b5806bd84cce5a7799bfe9b7357fa225f7e8"
+      }
+    ]
+  },
+  "adapterProvenance": {
+    "schemaVersion": 1,
+    "target": "flatpak",
+    "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+    "generation": {
+      "command": "scripts/native/flatpak.sh preflight <output> 60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tools": {},
+      "inputs": []
+    },
+    "hostPrerequisites": [
+      "tracked Flatpak manifest at the tested commit"
+    ],
+    "runtime": {
+      "os": "unknown: not provided by adapter",
+      "version": "unknown: not provided by adapter",
+      "arch": "unknown: not provided by adapter",
+      "deviceClass": "unknown: not provided by adapter",
+      "webview": "unknown: not provided by adapter"
+    },
+    "tools": {},
+    "runnerImage": "unknown: not provided by adapter",
+    "commands": [],
+    "lockProof": null,
+    "result": {
+      "id": "native-flatpak-preflight",
+      "artifact": {
+        "ref": "provenance.json",
+        "sha256": null
+      },
+      "commit": "60eca289b480d88ba0f8c3fdc6ca11f464786148",
+      "tier": "landed-component",
+      "environment": "source-review",
+      "runtime": {
+        "os": "unknown: not provided by adapter",
+        "version": "unknown: not provided by adapter",
+        "arch": "unknown: not provided by adapter",
+        "deviceClass": "unknown: not provided by adapter",
+        "webview": "unknown: not provided by adapter"
+      },
+      "provider": "n/a",
+      "disposition": "blocked",
+      "reachedPath": null,
+      "blocker": {
+        "missingTools": [
+          "packaging/flatpak/com.paolosantucci.minima.yml at MINIMA_NATIVE_COMMIT"
+        ],
+        "prerequisite": "tracked Flatpak manifest at the tested commit",
+        "affectedIds": [
+          "G1",
+          "LINUX-14.3",
+          "AC-01"
+        ]
+      },
+      "native": null
+    }
+  },
+  "independentObservations": {
+    "note": "Recorded separately by the operator on the same host. These probes are NOT adapter output and do not alter the adapter provenance above. The flatpak adapter stops at the missing tracked manifest at the tested commit before probing Flatpak tooling, so the actual Flatpak tool absence below is observed independently.",
+    "host": {
+      "kernel": "7.3.8-300.fc45.x86_64",
+      "sysname": "Linux",
+      "arch": "x86_64",
+      "osName": "Ubuntu",
+      "osVersion": "24.04",
+      "osPretty": "Ubuntu 24.04.5 LTS"
+    },
+    "toolAbsence": [
+      {
+        "tool": "java",
+        "probe": "command -v java",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "sdkmanager",
+        "probe": "command -v sdkmanager",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "adb",
+        "probe": "command -v adb",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "emulator",
+        "probe": "command -v emulator",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcodebuild",
+        "probe": "command -v xcodebuild",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcrun",
+        "probe": "command -v xcrun",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "xcodegen",
+        "probe": "command -v xcodegen",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "pod",
+        "probe": "command -v pod",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "flatpak",
+        "probe": "command -v flatpak",
+        "exitCode": 1,
+        "present": false
+      },
+      {
+        "tool": "flatpak-builder",
+        "probe": "command -v flatpak-builder",
+        "exitCode": 1,
+        "present": false
+      }
+    ],
+    "toolPresence": [
+      {
+        "command": "node --version",
+        "exitCode": 0,
+        "output": "v22.24.0"
+      },
+      {
+        "command": "npm --version",
+        "exitCode": 0,
+        "output": "10.9.9"
+      },
+      {
+        "command": "git --version",
+        "exitCode": 0,
+        "output": "git version 2.43.0"
+      },
+      {
+        "command": "rustup --version",
+        "exitCode": 0,
+        "output": "rustup 1.29.3 (edbc831ce 2026-11-02)"
+      },
+      {
+        "command": "node_modules/.bin/tauri --version",
+        "exitCode": 0,
+        "output": "tauri-cli 2.13.0"
+      }
+    ]
+  },
+  "promotion": {
+    "disposition": "blocked",
+    "passClaimed": false,
+    "lockProof": null,
+    "nativeStepsPassed": 0,
+    "nativeStepsObserved": null,
+    "mc03": "open (MC-03 needs all three installed smoke results; none exist)",
+    "gates": "G1-G7 stay open; no closing evidence added"
+  }
+}

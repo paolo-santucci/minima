@@ -1,0 +1,20 @@
+# M3 assessment — foreground synchronization
+
+Parent: [Milestone 3](../../plans/lp-20261212-implement-minima-specification-plan.md#milestone-3--foreground-orchestration-and-status), FR-10, FR-11, FR-12 and FR-25. Assessed branch: `feature/m2-native-trust-boundary`, revision `c74b098`, from draft [PR #5](https://github.com/paolo-santucci/minima/pull/5). M2 is available in this checkout; `main` at `60eca28` does not contain it.
+
+## Spec Inputs
+
+- **Ownership:** `src/App.svelte` mounts `SyncSettings.svelte` inside the library branch, so opening a reader destroys that view. Keep the session above that view; reopening the library must observe the same run and outcome.
+- **Ordering:** Reuse `SyncCoordinator`, `SyncEngine`, `PublicationTransfer` and `PersistentJournalRepository`. The existing coordinator admits one run per instance and captures at most 128 snapshots before returning deferred. If capture is incomplete, issue no provider request. On retry, reuse durable staged work and preserve sequence-aware acknowledgments and immutable preparation before journal publication.
+- **Lifecycle:** Consent, verification, active state and credentials already belong to native storage. `read_sync_settings` is descriptive; the provider session returned by connect or reauthorize is authorizing. Define an explicit native acquisition contract for a persisted eligible configuration without prompting again, and keep acquisition separate from spawning any network work on startup.
+- **Upgrade and account identity:** The M2 provider row predates the reached foreground publication path. Preserve it and staged changes; do not make an upgrade or selecting/restoring a provider a trigger to upload. A Dropbox app-folder path and, for WebDAV, even a canonical URL can be shared by different identities. Do not attribute a former grant's completion timestamp to a replacement authorization merely because the display path is unchanged.
+- **Cancellation and destination change:** Use one app-level admission guard, keep ownership until bounded in-flight work settles, and check cancellation before subsequent stages and after awaited operations. A request dispatched to a provider may already have committed; discard stale completions and retry by reading and reconciling, never by rolling back a remote write. Generation, active configuration and approved destination must all remain authoritative. Changing the provider cannot imply permission to publish the shared journal's existing history; consent must disclose what the next explicit sync may send.
+- **Trust-boundary blockers:** The native review found two races that must be resolved before enabling a production cycle: a pending provider setup or compensation can undo disconnect if the prior and revoked rows have identical fields, and a late Dropbox refresh can mutate the replacement grant's token cache. Require barrier-controlled regressions and keep the path disabled until both invariants hold.
+- **Truthful outcomes:** Journal convergence applies to the reconciled snapshot, not to edits made while it ran. Immutable preparation proves availability for the new references it verified, not for all remote content; M3 does not apply reader state. Label the success timestamp with its actual scope and exclude request acceptance, failure, deferral, cancellation and stale completions from advancing it. Render closed, actionable reasons and never show raw rejection text.
+- **Evidence:** Existing baseline passes Svelte checks, production build, 185 Vitest tests, 175 Rust library tests, 28 Chromium/WebKit browser tests, 205 tooling tests and the evidence validator. Whole-tree Rust format check reports 80 pre-existing difference hunks. These checks do not prove installed or live-provider behavior. The UI and product canon paths are absent; follow existing presentation patterns and document the gap rather than writing canon deltas against missing slices.
+
+## Module reviews
+
+- [Native provider lifecycle and storage](native-review.md)
+- [Coordinator, capture and immutable preparation](coordinator-review.md)
+- [Library and settings presentation](library-review.md)

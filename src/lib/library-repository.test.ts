@@ -12,8 +12,28 @@ const native = (): NativeLibrary => ({
   list: vi.fn(async () => [metadataOf(record)]),
   read: vi.fn(async () => record.data as ArrayBuffer),
   importIfMissing: vi.fn(async () => {}),
+  identities: vi.fn(async (): Promise<string[]> => []),
 });
 describe('library persistence', () => {
+  it('never re-imports a legacy row whose identity native already knows but does not list', async () => {
+    const browser = legacy();
+    const sqlite = native();
+    vi.mocked(sqlite.list).mockResolvedValue([]);
+    vi.mocked(sqlite.identities).mockResolvedValue([record.id]);
+    vi.mocked(sqlite.importIfMissing).mockRejectedValue(new Error('removed identity'));
+    const service = new LibraryService(browser, sqlite);
+    await expect(service.list()).resolves.toEqual([]);
+    await expect(service.getMetadata(record.id)).resolves.toBeUndefined();
+    expect(sqlite.importIfMissing).not.toHaveBeenCalled();
+    expect(browser.get).not.toHaveBeenCalled();
+  });
+  it('does not migrate when the known identities cannot be read', async () => {
+    const sqlite = native();
+    vi.mocked(sqlite.list).mockResolvedValue([]);
+    vi.mocked(sqlite.identities).mockRejectedValue(new Error('storage down'));
+    await expect(new LibraryService(legacy(), sqlite).list()).rejects.toThrow('storage down');
+    expect(sqlite.importIfMissing).not.toHaveBeenCalled();
+  });
   it('lists only metadata in browser preview and reads bytes on demand', async () => {
     const browser = legacy();
     const service = new LibraryService(browser);

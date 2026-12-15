@@ -1,10 +1,52 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { BookMetadata } from './model';
+import type { BookMetadata, BookRecord } from './model';
 import { metadataOf, type NativeLibrary } from './library-repository';
+import { nativeMaterializationIpc } from './sync/native-repository';
+import { MAX_PUBLICATION_BYTES } from './sync/publications';
+import { syncFailure, syncRejection } from './sync/provider-session';
+
+/** Native library adapter with additive M4 v2 publication reads. */
+export interface NativeMaterializationLibrary extends NativeLibrary {
+  /** Reads bytes through the typed `read_publication_v2` command. */
+  readV2(id: string): Promise<ArrayBuffer>;
+}
+
+const FINGERPRINT = /^[a-f0-9]{64}$/;
+const EPUB_FILENAME = /\.epub$/i;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function decodeBookMetadata(value: unknown): BookMetadata | null {
+  if (!isRecord(value)) return null;
+  const { id, title, author, filename } = value;
+  if (typeof id !== 'string' || !FINGERPRINT.test(id)) return null;
+  if (typeof title !== 'string' || title.length > 4096) return null;
+  if (typeof author !== 'string' || author.length > 4096) return null;
+  if (typeof filename !== 'string' || filename.length > 1024 || !EPUB_FILENAME.test(filename)) {
+    return null;
+  }
+  return { id, title, author, filename };
+}
+
+function decodeBytes(value: unknown): ArrayBuffer {
+  if (
+    !(value instanceof ArrayBuffer) ||
+    value.byteLength <= 0 ||
+    value.byteLength > MAX_PUBLICATION_BYTES
+  ) {
+    throw syncFailure('storage-error');
+  }
+  return value;
+}
 
 async function encode(data: Blob | ArrayBuffer): Promise<string> {
   const bytes = new Uint8Array(data instanceof Blob ? await data.arrayBuffer() : data);
+  if (bytes.length === 0 || bytes.length > MAX_PUBLICATION_BYTES) {
+    throw syncFailure('invalid-request');
+  }
   // Divisible by three, so independently encoded pieces can be concatenated.
   const chunkSize = 24 * 1024;
   const parts: string[] = [];
@@ -13,13 +55,57 @@ async function encode(data: Blob | ArrayBuffer): Promise<string> {
   }
   return parts.join('');
 }
-export function nativeLibrary(): NativeLibrary | undefined {
+
+async function listLibrary(): Promise<BookMetadata[]> {
+  let value: unknown;
+  try {
+    value = await invoke<unknown>('list_library');
+  } catch (error) {
+    throw syncRejection(error, 'storage-error');
+  }
+  if (!Array.isArray(value)) throw syncFailure('storage-error');
+  const books: BookMetadata[] = [];
+  for (const item of value) {
+    const metadata = decodeBookMetadata(item);
+    if (metadata === null) throw syncFailure('storage-error');
+    books.push(metadata);
+  }
+  return books;
+}
+
+async function readLegacyPublication(id: string): Promise<ArrayBuffer> {
+  let value: unknown;
+  try {
+    value = await invoke<unknown>('read_publication', { id });
+  } catch (error) {
+    throw syncRejection(error, 'storage-error');
+  }
+  return decodeBytes(value);
+}
+
+async function importBook(book: BookRecord): Promise<void> {
+  const metadata = decodeBookMetadata(metadataOf(book));
+  if (metadata === null) throw syncFailure('invalid-request');
+  const encoded = await encode(book.data);
+  let value: unknown;
+  try {
+    value = await invoke<unknown>('import_publication', { book: metadata, encoded });
+  } catch (error) {
+    throw syncRejection(error, 'storage-error');
+  }
+  if (value !== null && value !== undefined) throw syncFailure('storage-error');
+}
+
+export function nativeLibrary(): NativeMaterializationLibrary | undefined {
   if (!isTauri()) return undefined;
+  const materialization = nativeMaterializationIpc();
+  if (!materialization) return undefined;
   return {
-    list: () => invoke<BookMetadata[]>('list_library'),
-    read: id => invoke<ArrayBuffer>('read_publication', { id }),
-    importIfMissing: async book => {
-      await invoke<void>('import_publication', { book: metadataOf(book), encoded: await encode(book.data) });
-    },
+    list: listLibrary,
+    read: readLegacyPublication,
+    readV2: id => materialization.readPublicationV2({ bookId: id }),
+    importIfMissing: importBook,
+    identities: async () =>
+      (await materialization.listMaterializationCatalog()).items.map(item => item.metadata.id),
   };
 }

@@ -1,3 +1,34 @@
+---
+docs-root: docs
+---
+
+<!-- status-discipline-block:v3 BEGIN — managed by bootstrap-status-discipline skill; do not edit between sentinels -->
+
+## ⭐️ Session Boot — MANDATORY
+
+Before responding to the user's first message in any session:
+
+1. Obtain the current state. If a `[status-inject]` section already appeared in this conversation, that **is** `./STATUS.yaml` — use it and do not read the file again. Otherwise read `./STATUS.yaml` yourself; if only the legacy `./STATUS.md` exists, read that instead — the next `/update-status` will migrate it to YAML.
+2. Summarise it in **one line** before any other action: the active plan (if any), the most recent completion, and the most relevant in-progress item or blocker.
+3. **If `pending-consolidation` is a non-empty array**, append a second line right after the summary: `⚠ <N> plan(s) archived with unconsolidated spec deltas — see pending-consolidation in STATUS.yaml`. This is a visibility signal, not a blocker — never refuse to proceed because of it.
+4. If nothing was injected and no status file exists, ask the user for current project context before proceeding.
+
+## ⚠️ Status Discipline — MANDATORY
+
+Invoke the `update-status` skill (`/update-status`) **proactively**, without waiting to be asked, at every one of these:
+
+- a completed task or logical group of changes;
+- a `git commit`;
+- a milestone, phase transition, or workflow handoff;
+- a significant blocker;
+- an explicit user signal: `"stop"`, `"checkpoint"`, `"save progress"`, `"end of session"`, `"that's it"`, `"talk to you tomorrow"`.
+
+A `[status-freshness]` reminder in the conversation means unrecorded commits have already accumulated — act on it at the next natural break. Its **absence proves nothing**: that counter lives in the plugin process and does not survive a one-shot `opencode run`, so the triggers above hold whether or not the sidekick plugins are deployed here.
+
+Do **not** defer to session-end. `STATUS.yaml` is the source of truth between sessions and must reflect reality at every checkpoint.
+
+<!-- status-discipline-block:v3 END -->
+
 # Instructions for coding agents
 
 This file defines repository-specific instructions for all coding agents working on minima. It applies to the entire repository, including application code, native commands, tests, scripts and documentation. Follow explicit owner instructions and preserve the approved product scope and architecture.
@@ -198,12 +229,12 @@ Reference setup: Git, Node.js 22+, npm, stable Rust and the Tauri platform prere
 Commands (from the repository root, unless indicated):
 
 ```sh
-npm install
+MINIMA_FOLIATE_SOURCE="$HOME/.cache/minima/foliate.tar.gz" npm ci  # archive: docs/development.md
 npm run check
 npm test
-npm test -- src/lib/sync
+npx vitest run src/lib/sync   # subset; `npm test -- <path>` still runs the whole suite
 npm run build
-cargo test --manifest-path src-tauri/Cargo.toml --lib
+cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 npx playwright install --with-deps chromium webkit
 npm run test:e2e
@@ -222,7 +253,7 @@ Use the approved roadmap and `DEVELOPMENT.md`; advance the next dependency-order
 1. Discover the Git/GitHub tools actually available and their capabilities. Read the repository, current branch and HEAD, applicable instructions, roadmap, specifications, current code, open issues/PRs and relevant CI status/logs.
 2. Resume from the actual HEAD, including work by other contributors. Fix the first relevant reproducible CI failure or, where CI is pending/unavailable, select a safe independent increment if possible. Do not let a pending CI run by itself prevent concrete work.
 3. Implement a coherent, testable increment, add regression coverage, run available checks, and update the existing progress/design documents when justified by evidence.
-4. Commit atomically, on the established development branch. At the time this file is introduced the branch is `automation/minima-development` and the open draft PR is #1 targeting `main`; verify that these are still current rather than recreating them. Respect any later owner-approved branch and protection changes. Do not commit directly to `main`, force-push, merge, or publish a release without authorization.
+4. Commit atomically, on the feature branch for the current increment (for example `feature/m4-materialization`), and publish it through a pull request targeting `main`. Check the existing branches and open PRs first rather than recreating them. Respect any owner-approved branch and protection changes. Do not commit directly to `main`, force-push, merge, or publish a release without authorization.
 5. Check the expected HEAD before publishing, use a fast-forward/expected-SHA guarded update when the tool supports it, and verify the resulting HEAD and PR. If HEAD changed, reread and reconcile rather than overwriting work. Check whether a failed write was applied before any bounded retry. Never bypass approvals or permissions.
 6. Inspect GitHub Actions for the new commit and report observed results. Do not create fake commits or cosmetic changes to fulfill a schedule. If genuinely blocked, attempt an independent approved increment or report the exact blocker and minimal next action. Do not modify secrets, permissions, external services or licensing without owner authorization.
 

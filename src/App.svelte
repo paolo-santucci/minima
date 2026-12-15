@@ -2,9 +2,64 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
-  import RemoteCatalog from './RemoteCatalog.svelte';
+  import RemoteCatalog, { lifecycleRowActions, type AnnotationFlow, type LifecycleRequest } from './RemoteCatalog.svelte';
+  import ResumeReview from './ResumeReview.svelte';
+  import { conflictedHighlights } from './lib/sync/annotation-review';
+  import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
+  import SyncSettings from './SyncSettings.svelte';
+  import SyncStatus from './SyncStatus.svelte';
   import { openPublication, ReaderEngine, metadataText, type Selection } from './lib/engine';
-  import { fingerprint, getState, listBooks, readBook, saveBook, saveState, readerSessionGate, nativeCatalogAvailability, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
+  import { nativeLibrary } from './lib/native-library';
+  import { nativeStateRepository } from './lib/native-state';
+  import {
+    admissionRequestIds,
+    syncForeground,
+    syncSettings,
+    type SyncSettingsSnapshot,
+  } from './lib/sync/provider-session';
+  import {
+    listCatalogAvailability,
+    type CatalogAvailability,
+    type CatalogAvailabilityEntry,
+  } from './lib/sync/catalog-availability';
+  import {
+    planLifecycleConfirmation,
+    type LifecycleAction,
+    type LifecycleConfirmationPlan,
+  } from './lib/sync/content-lifecycle';
+  import {
+    reasonMessage,
+    UNCHANGED_MESSAGE,
+    type Expected,
+    type MaterializationReport,
+    type Outcome,
+  } from './lib/sync/materialization-contract';
+  import {
+    MATERIALIZATION_REFRESH_MESSAGE,
+    MATERIALIZATION_RELEASE_MESSAGE,
+    type MaterializationSession,
+  } from './lib/sync/materialization-session';
+  import { readCancellablePublication } from './lib/sync/publication-read';
+  import { nativeBinaryTransport } from './lib/sync/native-http';
+  import { DropboxPublicationObjects, WebDavPublicationObjects } from './lib/sync/publication-providers';
+  import {
+    ForegroundSessionOwner,
+    type ForegroundStateSnapshot,
+  } from './lib/sync/foreground-session';
+  import { nativeForegroundPorts } from './lib/sync/native-coordinator';
+  import { projectForeground, type ProjectionControl } from './lib/sync/foreground-projection';
+  import {
+    mapForegroundStatus,
+    type ForegroundProviderView,
+    type ForegroundRunView,
+    type ForegroundStatusSnapshot,
+    type ForegroundStatusView,
+    type JournalScope,
+    type JournalSuccessView,
+    type StatusReason,
+  } from './lib/sync/foreground-status';
+  import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
+  import { fingerprint, listBooks, saveBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
@@ -45,26 +100,317 @@
   let pace = new ReadingPace();
   const resetPace = () => pace.reset();
 
+  // The application-owned foreground session of this library lives above the
+  // library/reader branch: opening a book or closing the settings surface neither
+  // destroys nor restarts the run (`FR-01`).
+  //
+  // The seam for the settings lifecycle is deliberately narrow: `refreshForegroundSettings`
+  // re-reads the credential-free snapshot after a setup change, `syncStatusView` carries the
+  // single derived state, `syncDisabledReason` carries the reason the explicit action is
+  // unavailable, and `startForegroundSync`/`cancelForegroundSync` are the only two actions.
+  // The settings panel never owns a run.
+  let syncSnapshot = $state<SyncSettingsSnapshot | null>(null);
+  let syncSnapshotReady = $state(false);
+  // A settings lifecycle operation is in flight: the foreground action is gated
+  // so no acquisition can race the revocation of the changing configuration.
+  let syncTransition = $state(false);
+  let settingsGeneration = 0;
+  let foregroundState = $state<ForegroundStateSnapshot | null>(null);
+  let preparationComposed = $state(false);
+  let foregroundOwner: ForegroundSessionOwner | null = null;
+  let foregroundUnsubscribe: (() => void) | null = null;
+
+  // The M4 content lifecycle. The application owns the materialization session: the
+  // catalog surface raises a request, the confirmation is consumed here, and the
+  // committed result is reported to the synchronization status.
+  let catalog = $state<CatalogAvailability | null>(null);
+  let lifecyclePlan = $state<LifecycleConfirmationPlan | null>(null);
+  let lifecycleBookId = $state('');
+  let lifecycleTrigger = $state<HTMLElement | null>(null);
+  let lifecycleBusy = $state(false);
+  let lifecycleSettled: Promise<void> | null = null;
+  let lifecycleMessage = $state('');
+  let lifecyclePanel = $state<HTMLElement>();
+  let lifecycleStatus = $state<HTMLElement>();
+  let remoteCatalog = $state<{ refreshAfterLifecycle(): Promise<boolean> }>();
+  let lifecycleReport = $state<MaterializationReport | null>(null);
+  let materialization: MaterializationSession | undefined;
+  let lifecycleRequestIds: (() => string) | undefined;
+  let admissionWatermark = '0';
+  // A pending resume choice blocks opening until it is adopted, kept or cancelled.
+  let resume = $state.raw<{
+    book: BookMetadata;
+    result: ResumeReviewResult;
+    session: MaterializationSession;
+    flow: ReviewFlow;
+  } | null>(null);
+  let annotationConflicts = $state.raw<Record<string, string[]>>({});
+  let readerSurface = $state<HTMLElement>();
+  /** The library rows, so the focus can move to the row that survived a refresh. */
+  const libraryRows: Record<string, HTMLElement | undefined> = {};
+
+  const foregroundRun = $derived.by<ForegroundRunView | null>(() => {
+    const state = foregroundState;
+    if (!state) return null;
+    if (state.phase === 'admitted') {
+      return { phase: 'admitted', cancelRequested: state.cancelRequested };
+    }
+    if (state.phase === 'finished' && state.outcome) {
+      return { phase: 'finished', outcome: state.outcome };
+    }
+    return null;
+  });
+
+  const foregroundProvider = $derived.by<ForegroundProviderView | null>(() => {
+    const record = syncSnapshot?.provider;
+    if (!record) return null;
+    return {
+      kind: record.kind,
+      destination: record.destination,
+      active: record.active,
+      verification: record.verification,
+      credentialPresent: record.credentialPresent,
+    };
+  });
+
+  // The scope of the current configuration: the acquired run owns it, and before the
+  // first run the persisted completion carries it (`FR-16`).
+  const foregroundScope = $derived.by<JournalScope | null>(() =>
+    foregroundState?.scope ?? syncSnapshot?.lastSuccess?.scope ?? null,
+  );
+
+  const foregroundLastSuccess = $derived.by<JournalSuccessView | null>(() =>
+    foregroundState?.outcome?.lastSuccess ?? syncSnapshot?.lastSuccess ?? null,
+  );
+
+  const foregroundStatus = $derived.by<ForegroundStatusSnapshot>(() => ({
+    runtime: isTauri() ? 'supported' : 'unsupported',
+    secureStorage: syncSnapshot?.secureStorage ?? 'unavailable',
+    provider: foregroundProvider,
+    consent: syncSnapshot?.consent ? 'recorded' : 'missing',
+    preparation: preparationComposed ? 'composed' : 'missing',
+    run: foregroundRun,
+    pending: foregroundState?.progress?.pending === true,
+    currentScope: foregroundScope,
+    lastSuccess: foregroundLastSuccess,
+  }));
+
+  const syncStatusView = $derived.by<ForegroundStatusView>(() => {
+    const view = mapForegroundStatus(foregroundStatus);
+    // A lifecycle transition is not a state of its own: the action is gated and
+    // the fixed reason says why, without claiming a configuration that is
+    // being replaced.
+    if (!syncTransition) return view;
+    return { ...view, reason: 'contention' };
+  });
+
+  /** The reason the explicit action is unavailable, or null when it may be used. */
+  const syncDisabledReason = $derived.by<StatusReason | null>(() => {
+    // A transition in flight gates the action even when the configuration
+    // behind it still looks eligible.
+    if (syncTransition || lifecycleBusy || lifecyclePlan) return 'contention';
+    const view = syncStatusView;
+    if (view.state === 'disabled' || view.state === 'needs authorization') return view.reason;
+    return null;
+  });
+
   function fail(e: unknown) { console.error('Minima:', e); error = e instanceof Error ? e.message : String(e); }
   function persist() {
     if (!reading || !readerSession || destroyed) return;
     const snapshot = $state.snapshot(reading) as ReadingState;
-    readerSession.enqueue(() => saveState(snapshot), fail);
+    readerSession.enqueueState(snapshot, fail);
   }
   onMount(() => {
     typography = loadTypography();
     nativeExportAvailable().then(value => { if (!destroyed) nativeExport = value; }).catch(fail);
     listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
+    // The immutable publication preparation is composed by the native coordinator, so
+    // its local source decides whether the foreground action can be offered at all.
+    preparationComposed = nativeJournalRepository() !== undefined && nativeLibrary() !== undefined;
+    void refreshForegroundSettings();
+    // The catalog is a local read: it starts no provider traffic and it gives the
+    // library rows the actions they may offer.
+    void refreshCatalog();
     document.addEventListener('visibilitychange', resetPace);
     window.addEventListener('blur', resetPace);
     return () => {
       destroyed = true;
       // Opening may still be migrating a legacy row; its finally block owns cleanup.
       if (!openingReader) void stopReader().catch(fail);
+      foregroundUnsubscribe?.();
+      foregroundUnsubscribe = null;
+      // Disposal invalidates the observers, requests cancellation and awaits the
+      // settlement of the admitted run.
+      void foregroundOwner?.dispose();
+      materialization?.dismiss();
+      resume?.flow.cancel();
       document.removeEventListener('visibilitychange', resetPace);
       window.removeEventListener('blur', resetPace);
     };
   });
+
+  /**
+   * Reads the credential-free settings snapshot. Native only: the browser preview
+   * never reaches a synchronization command. The read starts no provider traffic; it
+   * exists so the status can tell an absent setup from a retained inactive one and
+   * so the admission watermark survives a restart.
+   */
+  async function refreshForegroundSettings(): Promise<void> {
+    if (!isTauri()) return;
+    const result = await syncSettings.read();
+    if (destroyed) return;
+    if (result.status === 'unavailable') return;
+    if (result.status === 'error') {
+      // Without a snapshot no provider state is known, so the surface stays closed
+      // instead of claiming a state it cannot read.
+      syncSnapshotReady = false;
+      return;
+    }
+    syncSnapshot = result.value;
+    syncSnapshotReady = true;
+    admissionWatermark = result.value.admissionWatermark ?? '0';
+    ensureForegroundOwner(admissionWatermark);
+  }
+
+  /**
+   * Constructs the one application-owned session of this library. The owner and its
+   * ports are built once, never per click or per render: the admission correlation
+   * generator advances above the native watermark it was created with.
+   */
+  function ensureForegroundOwner(admissionWatermark: string): void {
+    if (foregroundOwner) return;
+    // The foreground session and the lifecycle actions share one admission
+    // generator, so two admitted runs never claim the same request id.
+    const ports = {
+      ...nativeForegroundPorts(admissionWatermark),
+      nextRequestId: nextAdmissionRequestId,
+      projection: projectSynchronized,
+    };
+    const owner = new ForegroundSessionOwner(ports);
+    foregroundOwner = owner;
+    foregroundUnsubscribe = owner.subscribe(snapshot => { foregroundState = snapshot; });
+  }
+
+  /**
+   * The one admission generator of this library. It advances above the watermark the
+   * native settings reported, so a request id is never reused across a restart.
+   */
+  function nextAdmissionRequestId(): string {
+    if (!lifecycleRequestIds) lifecycleRequestIds = admissionRequestIds(admissionWatermark);
+    return lifecycleRequestIds();
+  }
+
+  /** Starts the one explicit foreground action; a duplicate start coalesces. */
+  function startForegroundSync(): void {
+    const owner = foregroundOwner;
+    // A lifecycle transition gates the action: an acquisition now would race
+    // the revocation of the configuration that is changing.
+    if (!owner || syncTransition || lifecycleBusy || lifecyclePlan) return;
+    // The status region shows the latest report: this run replaces any earlier one.
+    lifecycleReport = null;
+    void owner.start().catch((reason: unknown) => {
+      // The owner resolves every run with a terminal outcome; a rejection here means
+      // the session was disposed, so the surface keeps its last snapshot.
+      console.error('Minima:', reason);
+    });
+  }
+
+  /**
+   * The projection stage of the user-started run: apply the merged journal to the
+   * publications of this device, then reread what the library displays. It runs
+   * nowhere else.
+   */
+  async function projectSynchronized(control: ProjectionControl): Promise<MaterializationReport | undefined> {
+    const session = materializationSession();
+    const ipc = nativeMaterializationIpc();
+    const journal = nativeJournalRepository();
+    if (!session || !ipc || !journal) return undefined;
+    let report: MaterializationReport | undefined;
+    let notice = '';
+    try {
+      const result = await projectForeground({
+        session,
+        read: async () => {
+          const { revision, items } = await ipc.listMaterializationCatalog();
+          const local = await journal.loadObserved();
+          return { revision, items, journal: local.journal, observed: local.observed };
+        },
+      }, control);
+      report = result.report;
+      lifecycleReport = report;
+      if (result.refreshFailed) notice = MATERIALIZATION_REFRESH_MESSAGE;
+      if (result.leaseReleaseFailed) notice = MATERIALIZATION_RELEASE_MESSAGE;
+    } catch (reason) {
+      console.error('Minima:', reason);
+      notice = 'Synchronized changes could not be applied on this device. Synchronize again to retry.';
+    }
+    if (destroyed) return report;
+    try {
+      await refreshLibrary();
+    } catch (reason) {
+      console.error('Minima:', reason);
+      notice ||= MATERIALIZATION_REFRESH_MESSAGE;
+    }
+    if (notice) lifecycleMessage = notice;
+    return report;
+  }
+
+  /** Rereads the catalog, the library rows and an open catalog review. */
+  async function refreshLibrary(): Promise<void> {
+    catalog = await loadCatalog();
+    books = await listBooks();
+    if (remoteCatalog && !(await remoteCatalog.refreshAfterLifecycle())) throw new Error('Catalog refresh failed');
+  }
+
+  /** Requests cooperative cancellation of the admitted run. */
+  function cancelForegroundSync(): void {
+    foregroundOwner?.cancel();
+  }
+
+  /**
+   * Begins a settings lifecycle change.
+   *
+   * The foreground action is gated synchronously, before the native operation
+   * runs, so no acquisition can be admitted against the configuration that is
+   * about to be revoked. The observers are detached and the admitted run is
+   * cancelled and settled before the native operation changes the
+   * configuration, so a stale completion cannot report success or write the
+   * status (`FR-13`, `FR-26`).
+   */
+  async function beginSyncSettingsChange(): Promise<void> {
+    syncTransition = true;
+    settingsGeneration += 1;
+    materialization?.dismiss();
+    if (lifecyclePlan && !lifecycleBusy) await closeLifecyclePanel();
+    const owner = foregroundOwner;
+    foregroundUnsubscribe?.();
+    foregroundUnsubscribe = null;
+    foregroundOwner = null;
+    foregroundState = null;
+    if (owner) await owner.dispose();
+    if (lifecycleSettled) await lifecycleSettled;
+  }
+
+  /**
+   * Ends a settings lifecycle change.
+   *
+   * The native settings are re-read on every terminal, including a native
+   * error, so a revoked or half-applied setup is never left on the surface as
+   * an active one. The transition is cleared afterwards, so the action is
+   * offered again against the configuration the native reports.
+   */
+  async function endSyncSettingsChange(): Promise<void> {
+    try {
+      await refreshForegroundSettings();
+    } catch (reason) {
+      // Without a snapshot no provider state is known, so the surface stays
+      // closed instead of claiming a state it cannot read.
+      console.error('Minima:', reason);
+      syncSnapshotReady = false;
+    } finally {
+      syncTransition = false;
+    }
+  }
   function toggle() { resetPace(); controls = !controls; if (!controls) panel = null; }
   function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
     return items.flatMap(item => [{ item, depth }, ...flatten(item.subitems ?? [], depth + 1)]);
@@ -72,7 +418,7 @@
   async function importFile(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (input) input.value = '';
-    if (!file || busy || closingReader) return;
+    if (!file || busy || closingReader || resume) return;
     busy = true; error = '';
     try {
       const publication = await openPublication(file).catch(e => { throw new Error('EPUB preflight/open: ' + String(e), { cause: e }); });
@@ -91,12 +437,12 @@
   async function showBook(book: BookMetadata) {
     error = '';
     if (destroyed) return;
-    const session = ReaderSession.tryOpen(readerSessionGate, book.id);
-    if (!session) throw new Error('Book is being synchronized; please retry.');
-    readerSession = session;
     openingReader = true;
     try {
-      const state = await getState(book.id);
+      const session = await openReaderSession(book.id);
+      if (!session) throw new Error('Book is being synchronized; please retry.');
+      readerSession = session;
+      const state = await session.readState();
       if (destroyed) return;
       current = book;
       reading = state;
@@ -104,7 +450,7 @@
       selection = null; controls = false; panel = null; minutes = null;
       await tick();
       if (destroyed) return;
-      const bytes = await readBook(book.id);
+      const bytes = await session.readBook();
       if (destroyed) return;
       const publication = await openPublication(new File([bytes], book.filename, { type: 'application/epub+zip' }));
       if (destroyed) { publication.destroy?.(); return; }
@@ -168,11 +514,380 @@
     try { return await resolver.resolve(selection); }
     finally { busy = false; }
   }
+
+  /**
+   * Reads the M4 catalog: the merged journal, the native content availability and the
+   * legacy candidates. The read is local, it selects no publication body and it starts
+   * no provider traffic.
+   */
+  async function loadCatalog(): Promise<CatalogAvailability | null> {
+    const advisory = await nativeCatalogAvailability();
+    const ipc = nativeMaterializationIpc();
+    const journal = nativeJournalRepository();
+    if (!advisory || !ipc || !journal) return null;
+    annotationConflicts = conflictedHighlights((await journal.loadObserved()).journal);
+    // The existing advisory composition exposes legacy candidates without importing
+    // them. Replace its metadata-only native view with the M4 availability reply.
+    return listCatalogAvailability(
+      {listRemoteCatalog: async () => advisory},
+      {listCatalog: () => ipc.listMaterializationCatalog()},
+      {ids: async () => advisory.entries.filter(entry => entry.local === 'legacy-candidate').map(entry => entry.bookId)},
+    );
+  }
+
+  /**
+   * Refreshes the catalog the library rows offer their actions from. A failed read
+   * keeps the last known snapshot: the catalog surface reports the failure with its
+   * own fixed sentence, and the library never claims a state it cannot read.
+   */
+  async function refreshCatalog(): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      catalog = await loadCatalog();
+    } catch { /* The catalog remains advisory until the next successful local read. */ }
+  }
+
+  /**
+   * The expected native row of one catalog entry. It is derived from the displayed
+   * entry only, so a plan stays bound to what the user actually saw.
+   */
+  function expectedOf(entry: CatalogAvailabilityEntry): Expected {
+    const content = entry.content.kind === 'present'
+      ? { kind: 'present' as const, generation: entry.content.generation, byteLength: entry.content.byteLength }
+      : entry.content.kind === 'absent' && entry.content.generation !== null
+        ? { kind: 'absent' as const, generation: entry.content.generation }
+        : null;
+    return {
+      metadata: entry.local === 'native' ? entry.localMetadata : null,
+      state: null,
+      content,
+      removed: entry.removed,
+    };
+  }
+
+  /**
+   * The one materialization session of this library. It is built once and never per
+   * click: the session owns the native lease, the transfer port and the foreground
+   * ticket of every lifecycle action.
+   */
+  function materializationSession(): MaterializationSession | undefined {
+    if (materialization) return materialization;
+    materialization = nativeMaterializationSession({
+      read: readRemotePublication,
+      nextRequestId: nextAdmissionRequestId,
+      // Without the local identity the session composes no resume review.
+      localDeviceId: async () => {
+        const journal = nativeJournalRepository();
+        if (!journal) throw new Error('Native journal unavailable');
+        return journal.loadDeviceId();
+      },
+    });
+    return materialization;
+  }
+
+  /**
+   * Reads one publication body from the approved provider.
+   *
+   * The body transfer is the only provider work a lifecycle action performs and it
+   * runs after the confirmation was consumed. Dismissing the flow aborts it, so a
+   * settings change does not wait for the download.
+   */
+  function readRemotePublication(id: string, signal?: AbortSignal): Promise<ArrayBuffer | null> {
+    return readCancellablePublication({
+      foreground: syncForeground,
+      nextRequestId: nextAdmissionRequestId,
+      open: provider => {
+        const binary = nativeBinaryTransport(provider);
+        return provider.kind === 'dropbox'
+          ? new DropboxPublicationObjects(binary, provider.destination)
+          : new WebDavPublicationObjects(binary, provider.destination);
+      },
+    }, id, signal);
+  }
+
+  /**
+   * Raises one lifecycle action from a catalog row or a library row. A refusal or a
+   * deferral is reported with its fixed sentence and opens no confirmation, so no
+   * transfer can start before the user confirmed one.
+   */
+  async function requestLifecycle(request: LifecycleRequest): Promise<void> {
+    if (lifecycleBusy || lifecyclePlan || syncTransition || resume) return;
+    lifecycleMessage = '';
+    const generation = settingsGeneration;
+    lifecycleBusy = true;
+    let expected: Expected;
+    try {
+      expected = expectedOf(request.entry);
+      if (request.entry.local === 'native') {
+        const state = nativeStateRepository();
+        if (!state) throw new Error('Native state unavailable');
+        expected = {...expected, state: (await state.getV2(request.entry.bookId)) ?? null};
+      }
+    } catch {
+      lifecycleMessage = 'Could not read the current book state. Refresh and try again.';
+      return;
+    } finally {
+      lifecycleBusy = false;
+    }
+    if (destroyed || syncTransition || generation !== settingsGeneration) return;
+    const decision = planLifecycleConfirmation(request.action, {
+      entry: request.entry,
+      revision: request.revision,
+      expected,
+    });
+    if (decision.kind !== 'confirm') {
+      lifecycleMessage = decision.kind === 'unchanged' ? UNCHANGED_MESSAGE : decision.message;
+      return;
+    }
+    lifecyclePlan = decision.plan;
+    lifecycleBookId = request.entry.bookId;
+    lifecycleTrigger = request.trigger;
+    void focusLifecyclePanel();
+  }
+
+  /** Raises one lifecycle action for a library row of this catalog. */
+  function requestLibraryLifecycle(action: LifecycleAction, bookId: string, trigger: EventTarget | null): void {
+    const entry = catalog?.entries.find(candidate => candidate.bookId === bookId);
+    if (!entry || !catalog) return;
+    void requestLifecycle({
+      action,
+      entry,
+      revision: catalog.revision,
+      trigger: trigger instanceof HTMLElement ? trigger : null,
+    });
+  }
+
+  /** The lifecycle controls a library row may offer, or null when it offers none. */
+  function libraryActions(bookId: string): { evict: boolean; remove: boolean; verify: boolean } | null {
+    const entry = catalog?.entries.find(candidate => candidate.bookId === bookId);
+    if (!entry) return null;
+    const actions = lifecycleRowActions(entry);
+    return actions.evict || actions.remove || actions.verify ? actions : null;
+  }
+
+  async function focusLifecyclePanel(): Promise<void> {
+    await tick();
+    lifecyclePanel?.focus();
+  }
+
+  /**
+   * Runs one confirmed lifecycle action and reports its fixed outcome. The committed
+   * result survives a failed refresh: the refresh error is added to it instead of
+   * replacing it.
+   */
+  async function runLifecycle(plan: LifecycleConfirmationPlan): Promise<{ message: string; outcome: Outcome }> {
+    const session = materializationSession();
+    if (!session) {
+      return { message: reasonMessage('unavailable'), outcome: { kind: 'refused', reason: 'unavailable' } };
+    }
+    const result = await session.confirmLifecycle({ plan });
+    if (result.kind === 'ignored') {
+      return { message: reasonMessage('cancelled'), outcome: { kind: 'refused', reason: 'cancelled' } };
+    }
+    const outcome = result.outcome;
+    const message = outcome.kind === 'applied'
+      ? lifecycleSuccessCopy(plan.action)
+      : outcome.kind === 'unchanged'
+        ? UNCHANGED_MESSAGE
+        : reasonMessage(outcome.reason);
+    const refresh = outcome.kind === 'applied' && result.refresh.kind === 'failed'
+      ? ` ${MATERIALIZATION_REFRESH_MESSAGE}`
+      : '';
+    const release = result.leaseReleaseFailed ? ` ${MATERIALIZATION_RELEASE_MESSAGE}` : '';
+    return { message: `${message}${refresh}${release}`, outcome };
+  }
+
+  /** The fixed sentence of a committed lifecycle action. */
+  function lifecycleSuccessCopy(action: LifecycleConfirmationPlan['action']): string {
+    if (action === 'download') return 'Book downloaded to this device.';
+    if (action === 'redownload') return 'Book downloaded again on this device.';
+    if (action === 'evict') return 'Cached bytes removed from this device.';
+    if (action === 'remove') return 'Book removed from the synchronized library.';
+    return 'Remote copy verified.';
+  }
+
+  async function confirmLifecycle(): Promise<void> {
+    const plan = lifecyclePlan;
+    if (!plan || lifecycleBusy || syncTransition) return;
+    lifecycleBusy = true;
+    let settle: () => void = () => {};
+    lifecycleSettled = new Promise<void>(resolve => { settle = resolve; });
+    lifecycleMessage = '';
+    try {
+      const result = await runLifecycle(plan);
+      lifecycleMessage = result.message;
+      lifecycleReport = {
+        reviewedRevision: plan.revision,
+        publications: [{ bookId: plan.bookId, outcome: result.outcome, entities: [] }],
+      };
+      try {
+        await refreshLibrary();
+      } catch {
+        if (result.outcome.kind === 'applied' && !lifecycleMessage.includes(MATERIALIZATION_REFRESH_MESSAGE)) {
+          lifecycleMessage += ` ${MATERIALIZATION_REFRESH_MESSAGE}`;
+        }
+      }
+    } catch {
+      lifecycleMessage = 'The action did not complete. Review the catalog and start a fresh action.';
+    } finally {
+      lifecycleBusy = false;
+      await closeLifecyclePanel();
+      settle();
+      lifecycleSettled = null;
+    }
+  }
+
+  /**
+   * Closes the confirmation. The focus returns to the control that raised it, or to
+   * the row that survived the refresh, or to the announced result.
+   */
+  async function closeLifecyclePanel(): Promise<void> {
+    const trigger = lifecycleTrigger;
+    const bookId = lifecycleBookId;
+    lifecyclePlan = null;
+    lifecycleTrigger = null;
+    await tick();
+    if (trigger && trigger.isConnected) {
+      trigger.focus();
+      return;
+    }
+    const row = libraryRows[bookId];
+    if (row && row.isConnected) {
+      row.focus();
+      return;
+    }
+    lifecycleStatus?.focus();
+  }
+
+  /** Dismisses an unconfirmed review: nothing was written and nothing was started. */
+  async function cancelLifecycle(): Promise<void> {
+    if (lifecycleBusy) return;
+    lifecycleMessage = reasonMessage('cancelled');
+    await closeLifecyclePanel();
+  }
+
+  function onLifecycleKeydown(event: KeyboardEvent): void {
+    if (!lifecyclePlan || event.key !== 'Escape') return;
+    event.preventDefault();
+    void cancelLifecycle();
+  }
+  /**
+   * One review's own cancellation token. It composes the session generation, so
+   * both a panel dismissal and a session dismissal invalidate late callbacks.
+   */
+  function reviewFlow(session: MaterializationSession) {
+    let cancelled = false;
+    return {
+      generation: () => session.generation(),
+      isCurrent: (value: number) => !cancelled && session.isCurrent(value),
+      cancelled: () => cancelled,
+      cancel: () => { cancelled = true; },
+    };
+  }
+  type ReviewFlow = ReturnType<typeof reviewFlow>;
+
+  /** Opens a library book, asking first when several reading positions are usable. */
   async function openExisting(book: BookMetadata) {
-    if (busy || closingReader) return;
+    if (busy || closingReader || resume) return;
     busy = true;
-    try { await showBook(book); } catch (e) { fail(e); }
+    try {
+      const session = materializationSession();
+      if (session) {
+        const flow = reviewFlow(session);
+        const result = await session.loadResumeReview(book.id, flow);
+        if (destroyed) return;
+        // A refused or deferred review changes nothing: the local position opens.
+        if (!('kind' in result) && result.requiresChoice) {
+          resume = { book, result, session, flow };
+          return;
+        }
+      }
+      await showBook(book);
+    } catch (e) { fail(e); }
     finally { busy = false; }
+  }
+
+  /** Opens the reader from the committed state once the resume choice is made. */
+  async function openChosen(book: BookMetadata) {
+    resume = null;
+    busy = true;
+    try {
+      await showBook(book);
+      await tick();
+      readerSurface?.focus();
+    } catch (e) { fail(e); }
+    finally { busy = false; }
+  }
+
+  async function confirmResume(selection: ResumeSelection): Promise<{ message: string } | null> {
+    if (!resume) return null;
+    const { book, result, session, flow } = resume;
+    const confirmed = await session.confirmResumeAdoption({ review: result.review, selection, flow });
+    if (confirmed.kind === 'ignored') return null;
+    const outcome = confirmed.outcome;
+    lifecycleReport = {
+      reviewedRevision: result.review.revision,
+      publications: [{ bookId: book.id, outcome, entities: [] }],
+    };
+    if (flow.cancelled()) return null;
+    if (outcome.kind === 'deferred' || outcome.kind === 'refused') {
+      return { message: reasonMessage(outcome.reason) };
+    }
+    if (confirmed.leaseReleaseFailed) return { message: MATERIALIZATION_RELEASE_MESSAGE };
+    await openChosen(book);
+    return null;
+  }
+
+  function keepLocalPosition() {
+    if (!resume) return;
+    const { book, flow } = resume;
+    flow.cancel();
+    void openChosen(book);
+  }
+
+  async function cancelResume() {
+    if (!resume) return;
+    const { book, flow } = resume;
+    flow.cancel();
+    resume = null;
+    await tick();
+    libraryRows[book.id]?.focus();
+  }
+
+  /** The calls of one annotation review raised from the remote catalog. */
+  function annotationFlow(bookId: string, highlightId: string): AnnotationFlow {
+    const session = materializationSession();
+    if (!session) {
+      const unavailable = { kind: 'refused', reason: 'unavailable' } as const;
+      return {
+        load: async () => unavailable,
+        confirm: async () => ({ applied: false, message: reasonMessage(unavailable.reason) }),
+        cancel: () => {},
+      };
+    }
+    const flow = reviewFlow(session);
+    return {
+      load: () => session.loadAnnotationReview(bookId, highlightId, flow),
+      confirm: async (review, value) => {
+        const confirmed = await session.confirmAnnotationResolution({ review, value, flow });
+        // A settings change dismisses the session while this panel stays open.
+        if (confirmed.kind === 'ignored') {
+          return flow.cancelled() ? null : { applied: false, message: reasonMessage('cancelled') };
+        }
+        const outcome = confirmed.outcome;
+        lifecycleReport = {
+          reviewedRevision: review.revision,
+          publications: [{ bookId, outcome, entities: [] }],
+        };
+        if (outcome.kind === 'deferred' || outcome.kind === 'refused') {
+          return { applied: false, message: reasonMessage(outcome.reason) };
+        }
+        const refresh = confirmed.refresh.kind === 'failed' ? ` ${MATERIALIZATION_REFRESH_MESSAGE}` : '';
+        const release = confirmed.leaseReleaseFailed ? ` ${MATERIALIZATION_RELEASE_MESSAGE}` : '';
+        return { applied: true, message: `Annotation conflict resolved on this device.${refresh}${release}` };
+      },
+      cancel: flow.cancel,
+    };
   }
   async function stopReader() {
     const session = readerSession;
@@ -189,6 +904,9 @@
     closingReader = true;
     try { await stopReader(); } catch (e) { fail(e); }
     finally { closingReader = false; }
+    // The library surface is visible again: re-read the credential-free snapshot so
+    // the status cannot contradict a setup change made while the reader was open.
+    void refreshForegroundSettings();
   }
   function changeTypography(change: Partial<Typography>) {
     resetPace();
@@ -239,6 +957,8 @@
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; controls = false; }).catch(fail); }
   function key(event: KeyboardEvent) {
+    onLifecycleKeydown(event);
+    if (event.defaultPrevented) return;
     if (!current || (event.target as HTMLElement)?.matches('input, textarea, select, button')) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); nav(event.key === 'ArrowLeft' ? -1 : 1); }
     else if (event.key === 'Escape') toggle();
@@ -246,19 +966,68 @@
 </script>
 
 <svelte:window onkeydown={key} />
+
 <main class:dark>
   {#if !current}
     <section class="library">
-      <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy || closingReader}>Import EPUB</button></header>
+      <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}>Import EPUB</button></header>
       <input type="file" accept=".epub,application/epub+zip" bind:this={input} onchange={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
       {#each books as book (book.id)}
-        <button class="book" onclick={() => openExisting(book)} disabled={busy || closingReader}><strong>{book.title}</strong><span>{book.author}</span></button>
+        {@const actions = libraryActions(book.id)}
+        <div class="library-row">
+          <button class="book" bind:this={libraryRows[book.id]} onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}><strong>{book.title}</strong><span>{book.author}</span></button>
+          <!-- The lifecycle controls sit outside the whole-row opening control. -->
+          {#if actions}
+            <div class="lifecycle-actions">
+              {#if actions.evict}
+                <button onclick={event => requestLibraryLifecycle('evict', book.id, event.currentTarget)} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}>Remove downloaded copy</button>
+              {/if}
+              {#if actions.remove}
+                <button onclick={event => requestLibraryLifecycle('remove', book.id, event.currentTarget)} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}>Remove from synchronized library</button>
+              {/if}
+              {#if actions.verify}
+                <button onclick={event => requestLibraryLifecycle('verify-copy', book.id, event.currentTarget)} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}>Verify remote copy</button>
+              {/if}
+            </div>
+          {/if}
+        </div>
       {/each}
-      {#if isTauri()}<RemoteCatalog load={nativeCatalogAvailability} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} disabled={busy || closingReader} />{/if}
+      {#if resume}
+        <ResumeReview result={resume.result} confirm={confirmResume} keepLocal={keepLocalPosition} cancel={cancelResume} />
+      {/if}
+      {#if lifecyclePlan}
+        <section class="lifecycle-confirmation" aria-label={lifecyclePlan.title} tabindex="-1" bind:this={lifecyclePanel} data-lifecycle-confirmation>
+          <h3>{lifecyclePlan.title}</h3>
+          <p>{lifecyclePlan.consequence}</p>
+          <div class="actions">
+            <button onclick={confirmLifecycle} disabled={lifecycleBusy}>{lifecyclePlan.confirmLabel}</button>
+            <button onclick={cancelLifecycle} disabled={lifecycleBusy}>Cancel</button>
+          </div>
+        </section>
+      {/if}
+      {#if lifecycleMessage}<p role="status" tabindex="-1" bind:this={lifecycleStatus} data-lifecycle-status>{lifecycleMessage}</p>{/if}
+      {#if isTauri()}<RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} />{/if}
+      <SyncSettings
+        foregroundReason={syncDisabledReason}
+        onbeforechange={beginSyncSettingsChange}
+        onchanged={endSyncSettingsChange}
+      />
+      {#if !isTauri() || syncSnapshotReady}
+        <SyncStatus
+          status={syncStatusView}
+          outcome={foregroundState?.outcome ?? null}
+          progress={foregroundState?.progress ?? null}
+          running={foregroundState?.phase === 'admitted'}
+          disabledReason={syncDisabledReason}
+          materialization={lifecycleReport}
+          onstart={startForegroundSync}
+          oncancel={cancelForegroundSync}
+        />
+      {/if}
     </section>
   {:else}
-    <section class="reader" aria-label="Reader">
+    <section class="reader" aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
       <div class="publication" bind:this={host}></div>
       <button class="status" onclick={toggle} aria-label="Toggle reading controls">{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
       {#if controls}

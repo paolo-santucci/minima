@@ -1,15 +1,55 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
 import type { HttpResponse, HttpTransport } from './http';
+import type { ProviderSession } from './provider-session';
 import type { BinaryTransport } from './publication-providers';
 import { MAX_PUBLICATION_BYTES } from './publications';
 
-export type SyncScope = {kind:'dropbox'|'webdav';folder:string};
-/** Credentials are supplied per request by the adapter. No storage or logging here. */
-export function nativeHttpTransport(scope: SyncScope): HttpTransport {
-  if (!isTauri()) throw new Error('Native sync HTTP is unavailable in browser preview');
+/** Fixed sentence for a native reply outside the documented transport shape. */
+const INVALID_RESPONSE = 'Invalid native response';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A decoded transport status is a complete HTTP code, never a native message. */
+function isHttpStatus(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 100 && value <= 599;
+}
+
+function isHeaderMap(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every(header => typeof header === 'string');
+}
+
+/** Validates a JSON transport reply and drops any field outside the contract. */
+function decodeJsonResponse(value: unknown): HttpResponse | null {
+  if (!isRecord(value)) return null;
+  const { status, headers, body } = value;
+  if (!isHttpStatus(status) || typeof body !== 'string' || !isHeaderMap(headers)) return null;
+  return { status, headers: { ...headers }, body };
+}
+
+/**
+ * JSON transport for one approved provider session. Native resolves the
+ * authoritative kind, destination and credential; this module never holds or
+ * forwards a credential, so a request built here carries no authorization
+ * header. A reply outside the bounded shape rejects instead of forwarding
+ * untrusted fields. Availability is decided by the `provider-session` gate.
+ */
+export function nativeHttpTransport(session: ProviderSession): HttpTransport {
   return {
-    request: request => invoke<HttpResponse>('sync_http_request',{scope,request}),
+    request: async request => {
+      const reply = decodeJsonResponse(
+        await invoke<unknown>('sync_provider_request', {
+          kind: session.kind,
+          session: session.session,
+          destination: session.destination,
+          request,
+        }),
+      );
+      if (reply === null) throw new Error(INVALID_RESPONSE);
+      return reply;
+    },
   };
 }
 
@@ -40,14 +80,25 @@ export function decodeBinary(encoded: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-export function nativeBinaryTransport(scope: SyncScope): BinaryTransport {
-  if (!isTauri()) throw new Error('Native binary sync HTTP is unavailable in browser preview');
+/**
+ * Binary transport for one approved provider session. Only the body is
+ * encoded across IPC; native injects the credential, so the outbound request
+ * must never contain an authorization header. The reply status and encoded
+ * body are validated before the existing publication byte bound is applied.
+ */
+export function nativeBinaryTransport(session: ProviderSession): BinaryTransport {
   return {
     request: async ({body, ...request}) => {
-      const result = await invoke<{status:number;encoded:string}>('sync_binary_request', {
-        scope, request: {...request, body: body === undefined ? undefined : encodeBinary(body)},
+      const reply = await invoke<unknown>('sync_provider_binary', {
+        kind: session.kind,
+        session: session.session,
+        destination: session.destination,
+        request: {...request, body: body === undefined ? undefined : encodeBinary(body)},
       });
-      return {status:result.status, body:decodeBinary(result.encoded)};
+      if (!isRecord(reply) || !isHttpStatus(reply.status) || typeof reply.encoded !== 'string') {
+        throw new Error(INVALID_RESPONSE);
+      }
+      return {status:reply.status, body:decodeBinary(reply.encoded)};
     },
   };
 }

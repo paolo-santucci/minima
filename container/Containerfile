@@ -16,18 +16,20 @@
 #   - the system libraries Playwright's Chromium and WebKit need
 #   - Xvfb and D-Bus for headless runs, wayland-info
 #   - seeds the bootstrap copies into the user's home: the npm cache for
-#     package.json and the crate cache for src-tauri/Cargo.toml
+#     package-lock.json and the crate cache for src-tauri/Cargo.lock
 #   - a non-root user `dev` (uid/gid 1000), without sudo
 #
-# The repository commits no lockfiles yet, so Node 22 and Rust follow the
-# latest release, as CI does; the weekly rebuild picks them up. Playwright's
-# browsers depend on the @playwright/test version npm resolves, so
-# minima-bootstrap installs them per checkout. Android and iOS are not
-# initialised in the project yet and have no toolchain here.
+# Both dependency locks are tracked (package-lock.json, src-tauri/Cargo.lock)
+# and drive the seeds: npm ci installs exactly the locked tree and the crates
+# are fetched with --locked. The toolchains themselves still follow the
+# latest Node.js 22 and stable Rust, as CI does; the weekly rebuild picks
+# them up. Playwright's browsers depend on the @playwright/test version npm
+# installs, so minima-bootstrap installs them per checkout. Android and iOS
+# are not initialised in the project yet and have no toolchain here.
 #
 # Build context is the REPOSITORY ROOT, with the container/common submodule
-# checked out; .dockerignore lets only the manifests, the container scripts
-# and the common parts through:
+# checked out; .dockerignore lets only the manifests and locks, the container
+# scripts and the common parts through:
 #   git submodule update --init
 #   podman build -f container/Containerfile -t minima .
 
@@ -94,23 +96,24 @@ RUN /tmp/rust-install.sh --toolchain stable --component rustfmt --component clip
  && rm /tmp/rust-install.sh
 
 # ---------------------------------------------------------------------------
-# Seeds, copied into the user's home by minima-bootstrap:
-#   npm:    the packages package.json resolves to (--ignore-scripts: no
-#           project code runs here)
-#   crates: what src-tauri/Cargo.toml needs, fetched against stub targets
+# Seeds, copied into the user's home by minima-bootstrap.
+#   npm:    the exact tree package-lock.json pins (--ignore-scripts: no project
+#           code runs here)
+#   crates: what src-tauri/Cargo.lock pins, fetched with --locked against stub
+#           targets (a manifest/lock mismatch fails the build here, not later)
 # ---------------------------------------------------------------------------
-COPY --chown=1000:1000 package.json /tmp/npm-warmup/package.json
+COPY --chown=1000:1000 package.json package-lock.json /tmp/npm-warmup/
 RUN cd /tmp/npm-warmup \
- && npm install --ignore-scripts --no-audit --no-fund --cache /opt/npm-cache-seed \
+ && npm ci --ignore-scripts --no-audit --no-fund --cache /opt/npm-cache-seed \
  && cd / \
  && rm -rf /tmp/npm-warmup /opt/npm-cache-seed/_logs
 
 COPY --chown=1000:1000 container/common/stacks/rust/cargo-seed.sh /tmp/cargo-seed.sh
-COPY --chown=1000:1000 src-tauri/Cargo.toml /tmp/cargo-warmup/Cargo.toml
+COPY --chown=1000:1000 src-tauri/Cargo.toml src-tauri/Cargo.lock /tmp/cargo-warmup/
 RUN mkdir /tmp/cargo-warmup/src \
  && touch /tmp/cargo-warmup/src/lib.rs \
  && printf 'fn main() {}\n' > /tmp/cargo-warmup/src/main.rs \
- && /tmp/cargo-seed.sh /tmp/cargo-warmup \
+ && /tmp/cargo-seed.sh /tmp/cargo-warmup --locked \
  && rm -rf /tmp/cargo-warmup /tmp/cargo-seed.sh
 
 # ---------------------------------------------------------------------------

@@ -10,9 +10,17 @@
 #
 #   - caches: the npm and crate caches, copied from the image's seeds into
 #     ~/.npm and ~/.cargo
-#   - the checkout: npm install (which prepares the Foliate engine in
-#     vendor/), the Playwright browsers for the @playwright/test version it
-#     installed, the src-tauri crates
+#   - the checkout: npm ci (which installs package-lock.json and prepares the
+#     Foliate engine in vendor/ from an explicit, verified archive), the
+#     Playwright browsers for the @playwright/test version it installed, and
+#     the src-tauri crates with --locked
+#
+# The Foliate engine is never fetched: image and bootstrap only accept an
+# explicit MINIMA_FOLIATE_SOURCE archive that scripts/prepare-foliate.mjs
+# verifies against its pinned revision and SHA-256. CI downloads the pinned
+# archive itself (.github/workflows/container.yml) and mounts it read-only.
+# Without the variable the checkout step fails closed with
+# MISSING_FOLIATE_SOURCE instead of reusing an old vendor/foliate-js.
 #
 # No signing material or credential is set up here or stored in the image.
 #
@@ -38,7 +46,32 @@ minima_caches_step() {
     cc_seed_step "crate cache" /opt/cargo-seed "${CARGO_HOME:-$HOME/.cargo}"
 }
 
-# The checkout: dependencies, Foliate, Playwright browsers, crates.
+# The verified Foliate archive is the only accepted engine source. The digest
+# check happens in scripts/prepare-foliate.mjs (npm ci runs it as postinstall);
+# this guard only ensures a regular, non-symlink archive was supplied and is
+# readable, so a missing or wrong value fails before any dependency install.
+# The messages stay generic: the source path is never written to the log.
+minima_require_foliate_source() {
+    if [[ -z "${MINIMA_FOLIATE_SOURCE:-}" ]]; then
+        cc_error "MISSING_FOLIATE_SOURCE: the verified Foliate archive is required (pinned revision and SHA-256 in docs/evidence/reports/foliate-source.md)"
+        return 1
+    fi
+    if [[ -L "$MINIMA_FOLIATE_SOURCE" || ! -f "$MINIMA_FOLIATE_SOURCE" ]]; then
+        cc_error "MISSING_FOLIATE_SOURCE: the supplied Foliate source is invalid: expected a regular archive file, not a symlink or special file"
+        return 1
+    fi
+    if [[ ! -r "$MINIMA_FOLIATE_SOURCE" ]]; then
+        cc_error "MISSING_FOLIATE_SOURCE: the supplied Foliate source is unreadable"
+        return 1
+    fi
+    cc_info "Foliate source: archive supplied"
+    # npm ci runs the postinstall in a child process: it must inherit the
+    # archive path, not just see it in this shell.
+    export MINIMA_FOLIATE_SOURCE
+}
+
+# The checkout: locked dependencies, Foliate from that source, Playwright
+# browsers, locked crates.
 minima_checkout_step() {
     local out
     cc_step "Checkout set-up"
@@ -46,10 +79,12 @@ minima_checkout_step() {
         cc_info "skipped (no checkout)"
         return 0
     fi
-    # --prefer-offline uses the seeded cache first; no lockfile is committed,
-    # so npm still resolves the ranges in package.json.
-    if out=$(cd "$CC_REPO_DIR" && npm install --prefer-offline --no-audit --no-fund 2>&1); then
-        cc_info "npm install: dependencies installed, Foliate engine prepared in vendor/"
+    minima_require_foliate_source || return 0
+    # npm ci installs exactly package-lock.json; its postinstall prepares
+    # vendor/foliate-js from MINIMA_FOLIATE_SOURCE. --prefer-offline uses the
+    # seeded cache first without letting it change the resolved tree.
+    if out=$(cd "$CC_REPO_DIR" && npm ci --prefer-offline --no-audit --no-fund 2>&1); then
+        cc_info "npm ci: locked dependencies installed, Foliate engine prepared in vendor/"
         # The browser builds belong to the @playwright/test version just
         # installed, so they are installed per checkout, into
         # ~/.cache/ms-playwright (persistent with the home).
@@ -60,13 +95,13 @@ minima_checkout_step() {
             cc_show_tail "$out" 10
         fi
     else
-        cc_error "npm install failed:"
+        cc_error "npm ci failed:"
         cc_show_tail "$out"
     fi
-    if (cd "$CC_REPO_DIR" && cargo fetch --manifest-path src-tauri/Cargo.toml --quiet); then
-        cc_info "src-tauri crates fetched: native builds work offline"
+    if (cd "$CC_REPO_DIR" && cargo fetch --manifest-path src-tauri/Cargo.toml --locked --quiet); then
+        cc_info "src-tauri crates fetched from Cargo.lock (--locked): native builds work offline"
     else
-        cc_error "cargo fetch failed (network?)"
+        cc_error "cargo fetch --locked failed (network, or Cargo.lock out of date)"
     fi
 }
 

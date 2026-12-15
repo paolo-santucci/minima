@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 
-async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
+async function installNativeCatalogMock(page: Page, reject: boolean, remote = false) {
   await page.addInitScript(({reject,remote}) => {
     const id = 'a'.repeat(64);
     const uuid = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
@@ -21,7 +21,19 @@ async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
         switch (command) {
           case 'supports_obsidian_file_export': return false;
           case 'list_library': return remote ? [] : [book];
+          // The library reads the credential-free settings snapshot at startup; the
+          // foreground surface stays disabled without a stored provider row.
+          case 'read_sync_settings': return {secureStorage:'available',provider:null};
           case 'read_sync_snapshot': return {revision,document:documentText,pending:null};
+          // The M4 catalog carries the content availability of every native row. The
+          // remote-only fixture has no native row at all.
+          case 'list_materialization_catalog':
+            return {revision,pendingCapture:false,items:remote ? [] : [{
+              metadata: book,
+              content: {kind:'present',generation:1,byteLength:1024},
+              removed: false,
+              recoverability: {kind:'missing'},
+            }]};
           case 'resolve_sync_book_conflict':
           case 'resolve_sync_remote_book_conflict':
             if ((command === 'resolve_sync_remote_book_conflict') !== remote) throw new Error('Wrong resolution scope');
@@ -32,11 +44,17 @@ async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
             documentText = String(args.document);
             revision++;
             return true;
+          // The provider-scoped seam removed `sync_http_request`/`sync_binary_request`;
+          // an unknown or stale command must fail loudly instead of silently succeeding.
           default: throw new Error('Unexpected native command: ' + command);
         }
       },
     }});
   },{reject,remote});
+}
+
+async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
+  await installNativeCatalogMock(page,reject,remote);
   await page.goto('/');
   if (!remote) await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
   await page.getByRole('button',{name:'Remote catalog',exact:true}).click();
@@ -57,6 +75,23 @@ test('native catalog requires explicit confirmation and refreshes resolved metad
   await expect(page.getByText('Journal revision 8')).toBeVisible();
   await expect(page.getByRole('button',{name:'Reviewed title Author'})).toBeVisible();
   await expect(review).toHaveCount(0);
+});
+
+test('catalog and conflict review move focus and Escape returns to the invoking controls', async ({page}) => {
+  await installNativeCatalogMock(page, false);
+  await page.goto('/');
+  const trigger = page.getByRole('button', {name:'Remote catalog', exact:true});
+  await trigger.click();
+  const catalog = page.getByRole('region', {name:'Remote catalog'});
+  await expect(catalog).toBeFocused();
+  const review = catalog.getByRole('button', {name:'Review this version'});
+  await review.click();
+  await expect(page.getByRole('region', {name:'Review selected version'})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(review).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('html')).not.toHaveAttribute('data-resolution-attempts', /.+/);
 });
 
 test('native catalog does not silently retry a rejected conflict review', async ({page}) => {
@@ -94,4 +129,26 @@ test('remote-only rejected review requires fresh confirmation', async ({page}) =
   await expect(page.getByText('Review no longer applicable. Review the refreshed catalog.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByRole('button',{name:'Confirm selected version'})).toHaveCount(0);
+});
+
+test('native mock rejects the removed caller-scoped sync commands', async ({page}) => {
+  await installNativeCatalogMock(page,false);
+  await page.goto('/');
+  const outcome = await page.evaluate(async () => {
+    const {invoke} = (window as unknown as {
+      __TAURI_INTERNALS__: {invoke: (command: string, args: Record<string, unknown>) => Promise<unknown>};
+    }).__TAURI_INTERNALS__;
+    const observe = async (command: string, args: Record<string, unknown>) => {
+      try { await invoke(command,args); return 'resolved'; }
+      catch (error) { return error instanceof Error ? error.message : String(error); }
+    };
+    const removed = {scope:{kind:'webdav',folder:'/'},request:{url:'https://example.invalid/',method:'GET',headers:[]}};
+    return {
+      http: await observe('sync_http_request',removed),
+      binary: await observe('sync_binary_request',removed),
+    };
+  });
+  // The seam deleted both commands; a mock that still answered them would hide the break.
+  expect(outcome.http).toBe('Unexpected native command: sync_http_request');
+  expect(outcome.binary).toBe('Unexpected native command: sync_binary_request');
 });

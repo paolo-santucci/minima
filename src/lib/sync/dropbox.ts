@@ -25,15 +25,17 @@ function pathError(response: HttpResponse, tag: string): boolean {
     return error?.['.tag'] === 'path' && error.path?.['.tag'] === tag;
   } catch { return false; }
 }
+/** Dropbox journal adapter. Native injects the credential, so requests carry
+ * no authorization header and the adapter holds no token. */
 export class DropboxJournalProvider implements JournalProvider {
   private path: string;
-  constructor(private transport: HttpTransport, folder: string, private token: string) {
+  constructor(private transport: HttpTransport, folder: string) {
     this.path = journalPath(folder);
   }
   async read(): Promise<RemoteSnapshot | null> {
     const response = await this.transport.request({
       method:'POST',url:HOST+'download',headers:{
-        Authorization:'Bearer '+this.token,'Dropbox-API-Arg':apiArg({path:this.path}),
+        'Dropbox-API-Arg':apiArg({path:this.path}),
       },
     });
     if (pathError(response,'not_found')) return null;
@@ -49,7 +51,7 @@ export class DropboxJournalProvider implements JournalProvider {
     const mode = expectedRevision === null ? 'add' : {'.tag':'update',update:revision(expectedRevision)};
     const response = await this.transport.request({
       method:'POST',url:HOST+'upload',headers:{
-        Authorization:'Bearer '+this.token,'Content-Type':'application/octet-stream',
+        'Content-Type':'application/octet-stream',
         'Dropbox-API-Arg':apiArg({path:this.path,mode,autorename:false,strict_conflict:true}),
       },body:content,
     });

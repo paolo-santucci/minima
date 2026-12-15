@@ -19,8 +19,37 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 sha2 = "0.10"
+# Raw DEFLATE and CRC-32 for the native EPUB preflight (MIT OR Apache-2.0).
+flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# PKCE state/verifier entropy for the native Dropbox authorization core. Portable
+# across desktop and mobile; the crate has no system library dependency.
+getrandom = "0.4"
+
+[dev-dependencies]
+# Mock runtime, to drive the registered IPC handlers with their real arguments.
+tauri = { version = "2", features = ["test"] }
+# Loopback provider fixture servers for the native authorization/verification tests.
+tiny_http = "0.12"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Linux Secret Service backend for the native credential port. `crypto-rust`
+# keeps the Diffie-Hellman session pure Rust (no OpenSSL system dependency).
+secret-service = { version = "6", features = ["crypto-rust"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+# Apple Keychain backend for the native credential port. Only the generic
+# password API is used, which is not feature-gated; the defaults pull TLS
+# (alpn/session-tickets) and a macOS deployment-target flag we do not need.
+security-framework = { version = "3", default-features = false }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+# Mobile-only `minima://` callback transport; desktop uses the loopback listener
+# and must not register a deep-link scheme.
+tauri-plugin-deep-link = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-dialog = "2"
+# Desktop external-browser launch for the Dropbox PKCE authorization URL.
+tauri-plugin-opener = "2"
 tempfile = "3"

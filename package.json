@@ -9,9 +9,11 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check:evidence": "node scripts/check-evidence.mjs",
     "test": "vitest run src",
     "tauri": "tauri",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:tooling": "node --test scripts/*.test.mjs scripts/native/*.test.mjs"
   },
   "dependencies": {
     "svelte": "^5.0.0",

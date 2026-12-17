@@ -355,10 +355,16 @@ Podman reads too).
 
 | Trigger | Builds and tests | Publishes |
 | --- | --- | --- |
-| Push to `main` touching `container/**`, `.dockerignore`, `.gitmodules`, `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `scripts/prepare-foliate.mjs` or the workflow | yes | `latest`, `sha-<commit>` |
+| Push to `main` touching `container/**`, `.dockerignore`, `.gitmodules` or the workflow | yes | `latest`, `sha-<commit>` |
 | Pull request to `main` touching the same paths | yes | no |
 | Weekly schedule (Monday 05:17 UTC): Ubuntu security fixes, new Node.js 22 and Rust releases | yes | `latest`, `sha-<commit>`, `YYYYMMDD` |
 | Manual run (**Actions → Container image → Run workflow**) | yes | when run on `main` |
+
+The image is the environment, not the application: a change to the sources,
+to `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`,
+`src-tauri/Cargo.lock`, `scripts/` or any other file outside the paths above
+does not rebuild it. The seeds catch up at the weekly rebuild; until then the
+bootstrap, npm and Cargo fetch what is missing.
 
 Every run lints the scripts in `container/` with shellcheck (following the
 common frameworks), provisions and verifies the pinned Foliate archive, mounts

@@ -119,18 +119,28 @@ test('the project smoke test runs Cargo locked', () => {
   assert.match(invocations[0], /--lib --locked/);
 });
 
-test('lock-only or preparer changes trigger the container workflow', () => {
+test('only container changes, the weekly run and manual runs trigger the container workflow', () => {
+  // container/common/RULES.md, section 11: the image is the environment, not
+  // the application. Locks, manifests and the Foliate preparer are tested by
+  // ci.yml; the image's seeds catch up at the weekly rebuild.
   const workflow = read(WORKFLOW);
   for (const event of ['push', 'pull_request']) {
     const paths = eventPaths(workflow, event);
-    assert.ok(paths.includes('package-lock.json'), `${event} filters package-lock.json`);
-    assert.ok(paths.includes('src-tauri/Cargo.lock'), `${event} filters src-tauri/Cargo.lock`);
-    assert.ok(
-      paths.includes('scripts/prepare-foliate.mjs'),
-      `${event} filters the Foliate preparer`,
-    );
-    assert.ok(paths.includes('container/**'), `${event} still covers container changes`);
+    for (const path of ['container/**', '.dockerignore', '.gitmodules', '.github/workflows/container.yml']) {
+      assert.ok(paths.includes(path), `${event} filters ${path}`);
+    }
+    for (const path of [
+      'package.json',
+      'package-lock.json',
+      'src-tauri/Cargo.toml',
+      'src-tauri/Cargo.lock',
+      'scripts/prepare-foliate.mjs',
+    ]) {
+      assert.ok(!paths.includes(path), `${event} does not rebuild the image for ${path}`);
+    }
   }
+  assert.match(workflow, /\n  schedule:\n(?:    #[^\n]*\n)*    - cron: /, 'a weekly schedule rebuilds the image');
+  assert.match(workflow, /\n  workflow_dispatch:/, 'the workflow can be run by hand');
 });
 
 test('CI makes the provisioned archive readable before the mount', () => {

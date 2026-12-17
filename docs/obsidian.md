@@ -4,7 +4,7 @@ Minima creates one Markdown note per publication fingerprint. Export filenames i
 
 ## Updating
 
-- Export Markdown downloads a new managed note.
+- Export Markdown downloads a new managed note. It and Update Markdown copy are not offered where Save to vault is available: they deliver by browser download, which the native WebView does not handle.
 - Update Markdown copy reads an existing .md selected by the user and downloads an updated copy. It never writes the original; inspect the result before replacing it.
 - Save to vault opens the native desktop save dialog. Select the Markdown file in the Obsidian vault (the same file for future exports). A new file is created if absent. Existing notes are read, merged, checked for changes and replaced via a temporary file. The command accepts no arbitrary path from JavaScript; the dialog grants a one-use selection. Direct mobile vault writing is not implemented and the desktop-only control is hidden on mobile. File-copy updates require valid UTF-8 and preserve the original BOM and line endings outside the managed section.
 

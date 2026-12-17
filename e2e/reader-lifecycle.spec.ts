@@ -118,6 +118,25 @@ async function setTextSize(page: Page, size: number) {
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Hide', exact: true }).click();
 }
+test.describe('tap zones follow the visible page, not the whole section (UX-012)', () => {
+  test('centre toggles controls and the outer edges turn pages, anywhere in a long section', async ({ page }) => {
+    await importFixture(page);
+    await goToMiddle(page);
+    const host = (await page.locator('.publication').boundingBox())!;
+    const clickAt = (ratio: number) => page.mouse.click(host.x + host.width * ratio, host.y + host.height / 2);
+    const start = (await storedState(page))?.cfi;
+    await clickAt(0.9);
+    await expect.poll(async () => (await storedState(page))?.cfi, { message: 'right edge turns forward' }).not.toBe(start);
+    const forward = await visibleFraction(page);
+    await clickAt(0.5);
+    await expect(page.getByRole('button', { name: 'Library', exact: true })).toBeVisible();
+    expect(await visibleFraction(page)).toBe(forward);
+    await page.getByRole('button', { name: 'Hide', exact: true }).click();
+    await clickAt(0.1);
+    await expect.poll(() => visibleFraction(page), { message: 'left edge turns back' }).toBeLessThan(forward);
+  });
+});
+
 const nextFrame = (page: Page) => page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 
 test.describe('reflow keeps the logical position (FR-18, EC-30)', () => {

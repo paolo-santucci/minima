@@ -166,8 +166,11 @@ export class ReaderEngine {
     }, options);
     doc.addEventListener('click', e => {
       if (doc.getSelection()?.toString().trim() || (e.target as Element | null)?.closest?.('a')) return;
-      const width = doc.defaultView?.innerWidth ?? 1;
-      const ratio = e.clientX / width;
+      // The paginator makes the frame as wide as the whole section and scrolls it, so the
+      // event's coordinates only become a place on the visible page once offset by the frame.
+      const page = this.host.getBoundingClientRect();
+      const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+      const ratio = ((frame?.left ?? page.left) + e.clientX - page.left) / (page.width || 1);
       if (ratio < 0.18 || ratio > 0.82) this.navigate(ratio < 0.18 ? -1 : 1).catch(this.events.error);
       else this.events.toggle();
     }, options);

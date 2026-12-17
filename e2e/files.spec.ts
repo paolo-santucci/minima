@@ -31,7 +31,7 @@ const STATUS_NAME = /(min left in chapter|End of chapter|Chapter time unavailabl
 const readerStatus = (page: Page) => page.getByRole('button', { name: STATUS_NAME });
 
 async function epubInput(page: Page, name: string, buffer: Buffer) {
-  await page.locator('input[type=file][accept*=epub]').setInputFiles({ name, mimeType: 'application/epub+zip', buffer });
+  await page.locator('.library input[type=file]').setInputFiles({ name, mimeType: 'application/epub+zip', buffer });
 }
 
 /** Counts rows of the browser-preview store; the app has opened the database before the first call. */
@@ -102,7 +102,7 @@ test.describe('browser-preview import', () => {
 
   test('an empty FileList is the cancel path and leaves the library unchanged', async ({ page }) => {
     await seededLibrary(page);
-    await page.locator('input[type=file][accept*=epub]').setInputFiles([]);
+    await page.locator('.library input[type=file]').setInputFiles([]);
     await expectUnchanged(page);
   });
 
@@ -110,7 +110,7 @@ test.describe('browser-preview import', () => {
     // OQ-19: WebKit does not reliably emit the chooser cancel event under Playwright.
     test.skip(browserName === 'webkit', 'WebKit asserts only the empty-FileList cancel path (OQ-19)');
     await seededLibrary(page);
-    await page.locator('input[type=file][accept*=epub]').evaluate(input => input.dispatchEvent(new Event('cancel')));
+    await page.locator('.library input[type=file]').evaluate(input => input.dispatchEvent(new Event('cancel')));
     await expectUnchanged(page);
   });
 });
@@ -187,6 +187,13 @@ const callsOf = (page: Page, command: string) => page.evaluate(name =>
     .filter(call => call.command === name).map(call => call.args), command);
 
 test.describe('native-mocked import', () => {
+  test('the native file picker gets no type filter, which the portal shows as invalid text', async ({ page }) => {
+    await installNativeMock(page, {});
+    await page.goto('/');
+    await expect(page.getByText('Nothing but the book')).toBeVisible();
+    await expect(page.locator('input[type=file]')).not.toHaveAttribute('accept');
+  });
+
   test('imported opens the new book', async ({ page }) => {
     await installNativeMock(page, { importResult: 'imported' });
     await page.goto('/');
@@ -356,6 +363,14 @@ test.describe('export outcomes', () => {
     expect(Buffer.from(await readDownload(await second))).toEqual(source);
     expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(0);
     expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
+  });
+
+  test('with native export the download-only Markdown actions are not offered', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({}));
+    await openReaderWithControls(page);
+    await expect(saveToVault(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Export Markdown' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Update Markdown copy' })).toHaveCount(0);
   });
 
   test('two exports in a row write only with the second selection token', async ({ page }) => {

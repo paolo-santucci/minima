@@ -961,3 +961,13 @@ test('launch reports execution failure when flatpak run exits without a new inst
   assert.equal(provenance.result.disposition, 'fail');
   assert.equal(provenance.result.native.steps.launch, 'not-run');
 });
+
+test('the manifest installs a real icon at the size its hicolor path declares', () => {
+  const manifest = readFileSync(REAL_MANIFEST, 'utf8');
+  const png = readFileSync(join(REPO, 'src-tauri/icons/icon.png'));
+  // IHDR: width and height are the big-endian words at bytes 16 and 20.
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [512, 512]);
+  assert.match(manifest, new RegExp(`src-tauri/icons/icon\\.png /app/share/icons/hicolor/512x512/apps/${APP_ID}\\.png`));
+  // flatpak refuses to export icons over 512 px, and the washi SVG declares 1254.
+  assert.doesNotMatch(manifest, /hicolor\/scalable/);
+});

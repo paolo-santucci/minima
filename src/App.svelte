@@ -1040,7 +1040,7 @@
   {#if !current}
     <section class="library">
       <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}>Import EPUB</button></header>
-      <input type="file" accept=".epub,application/epub+zip" bind:this={input} onchange={importFile} oncancel={importFile} hidden />
+      <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
       {#each books as book (book.id)}
         {@const actions = libraryActions(book.id)}
@@ -1118,10 +1118,14 @@
           <button onclick={() => panel = panel === 'highlights' ? null : 'highlights'}>Highlights</button>
           <button onclick={() => panel = panel === 'typography' ? null : 'typography'}>Typography</button>
           <button onclick={() => { resetPace(); dark = !dark; engine?.setAppearance(dark, $state.snapshot(typography)); }}>Theme</button>
-          <button onclick={() => exportNote('snapshot')} disabled={exportBusy}>Export Markdown</button>
-          <button onclick={() => noteInput?.click()} disabled={exportBusy}>Update Markdown copy</button>
-          {#if nativeExport}<button onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>{/if}
-          <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
+          <!-- The copy actions deliver by browser download, which the native WebView ignores. -->
+          {#if nativeExport}
+            <button onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>
+          {:else}
+            <button onclick={() => exportNote('snapshot')} disabled={exportBusy}>Export Markdown</button>
+            <button onclick={() => noteInput?.click()} disabled={exportBusy}>Update Markdown copy</button>
+            <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
+          {/if}
         </nav>
       {/if}
       {#if selection}

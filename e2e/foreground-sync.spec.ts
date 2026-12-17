@@ -474,7 +474,7 @@ test.describe('foreground synchronization session', () => {
     const action = page.getByRole('button', { name: 'Synchronize now', exact: true });
     await expect(action).toBeEnabled();
     await page
-      .locator('input[accept=".epub,application/epub+zip"]')
+      .locator('input[type="file"]')
       .setInputFiles({ name: 'fixture.epub', mimeType: 'application/epub+zip', buffer: fixture() });
 
     // The import is held at the native store, so the library is busy.

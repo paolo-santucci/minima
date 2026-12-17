@@ -291,8 +291,6 @@ describe('lifecycle refusals and deferrals', () => {
       ['evict',present,{readerBusy:true},'deferred','reader-busy'],
       ['evict',present,{contention:true},'deferred','contention'],
       ['evict',present,{expected:{content:{kind:'present',generation:0,byteLength:10}}},'deferred','local-divergence'],
-      ['remove',makeEntry({local:'legacy-candidate',localMetadata:null,content:{kind:'legacy-candidate'}}),{},'refused','unavailable'],
-      ['download',makeEntry({local:'legacy-candidate',localMetadata:null,content:{kind:'legacy-candidate'}}),{},'refused','unavailable'],
     ];
     for (const [action, entry, overrides, kind, reason] of cases) {
       const decision = planLifecycleConfirmation(action,inputFor(entry,overrides));

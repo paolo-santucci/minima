@@ -78,7 +78,7 @@ describe('native state repository adapter', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('keeps the legacy read, write and migration contracts validated', async () => {
+  it('keeps the v1 read and write contracts validated', async () => {
     const open = idbSpy();
     const repo = repository();
 
@@ -93,15 +93,11 @@ describe('native state repository adapter', () => {
     await repo.save(state);
     expect(host.invoke).toHaveBeenLastCalledWith('write_reading_state', { state });
 
-    host.invoke.mockResolvedValueOnce(state);
-    expect(await repo.importIfMissing(state)).toEqual(state);
-    expect(host.invoke).toHaveBeenLastCalledWith('migrate_reading_state', { state });
-
     host.invoke.mockResolvedValueOnce({ ...state, wordsPerMinute: 9999 });
     assertSanitized(await rejection(repo.get(BOOK)), 'storage-error');
 
     host.invoke.mockResolvedValueOnce({ ...state, id: SENTINEL });
-    assertSanitized(await rejection(repo.importIfMissing(state)), 'storage-error');
+    assertSanitized(await rejection(repo.get(BOOK)), 'storage-error');
 
     host.invoke.mockResolvedValueOnce({ unexpected: true });
     assertSanitized(await rejection(repo.save(state)), 'storage-error');

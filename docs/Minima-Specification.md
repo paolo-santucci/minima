@@ -218,7 +218,7 @@ This diagram describes target states. The current implementation keeps much of t
 
 **UX-013.** The reader SHALL respect safe-area insets, orientation changes, resizing, virtual keyboards, system back gestures and screen-reader access. Transient controls SHALL remain usable on small displays without overlapping selected text or obscuring an unrecoverable action. Native system status/navigation bars may remain as required by OS policy; the minimal UI principle concerns application chrome.
 
-**UX-014.** Controls SHALL have accessible labels, visible focus, sufficient contrast and appropriate touch targets. Proposed mobile design target: at least 44 pt on iOS and 48 dp on Android for core interactive controls, with spacing to avoid accidental actions. Screen-reader and dynamic-text acceptance must be measured on each platform.
+**UX-014.** Controls SHALL have accessible labels, visible focus, sufficient contrast and appropriate touch targets. The owner adopted a minimum touch target of 48 CSS px for reader and library controls on every platform, with spacing to avoid accidental actions; checkbox, radio, range and textarea controls are not yet covered. Screen-reader and dynamic-text acceptance, and the target size on physical devices, must still be measured on each platform.
 
 ### 4.4 Typography and appearance
 
@@ -749,9 +749,9 @@ erDiagram
 
 Relationships in the diagram are logical, not a claim that SQL foreign-key constraints currently enforce them. Remote-only books, conflict projections and transactionally suppressed remote application require schema evolution. Use explicit versioned migrations for future changes. Migration must preserve data and tolerate application interruption; never use destructive reset as a normal upgrade path.
 
-### 12.3 Browser preview and legacy migration
+### 12.3 Browser preview storage
 
-The browser development preview uses IndexedDB database `minima-poc`, version 1, with `books` and `states` object stores keyed by `id`. It is not a separate supported cloud client. Native code uses SQLite through Tauri IPC. Missing native catalog entries are conditionally imported from the legacy IndexedDB store, one at a time; missing native reading state is lazily imported when needed. Existing native rows win. Legacy data is retained. A native error propagates rather than silently switching to browser storage. Native on-device migration, storage-origin stability and large-book IPC have yet to be verified.
+The browser development preview uses IndexedDB database `minima-poc`, version 1, with `books` and `states` object stores keyed by `id`. It is not a separate supported cloud client. Native code uses SQLite through Tauri IPC. The native app never reads, imports or deletes IndexedDB data: books, highlights or notes that exist only in IndexedDB are no longer shown by the native app, the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded". A native error propagates rather than silently switching to browser storage. Native storage-origin stability and large-book IPC have yet to be verified.
 
 **DAT-001.** Import operations SHALL be idempotent by publication fingerprint. A second import of identical bytes shall not replace existing native metadata or state. Imported bytes are immutable. Native code verifies SHA-256 and bounds metadata/size; do not trust a caller-provided digest without recomputation.
 
@@ -821,7 +821,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 | `src/lib/reading-time.ts`, `reading-pace.ts` | Time conversion and adaptive estimate. |
 | `src/lib/typography.ts` | Normalized device preferences and constrained CSS. |
 | `src/lib/model.ts` | Shared local data contracts. |
-| `src/lib/storage.ts`, `library-repository.ts`, `state-repository.ts` | Browser storage, native routing and safe migration. |
+| `src/lib/storage.ts`, `library-repository.ts`, `state-repository.ts` | Browser storage, native or preview store composition. |
 | `src/lib/native-library.ts`, `native-state.ts` | Tauri IPC adapters. |
 | `src/lib/export.ts`, `obsidian-note.ts`, `obsidian-export.ts` | Markdown rendering, managed note merge, export surfaces. |
 | `src/lib/sync/journal.ts`, `engine.ts` | Protocol validation, causal merge, heads and conditional reconciliation. |
@@ -838,16 +838,15 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes currently registered commands, not proposed arbitrary filesystem or network access.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 39 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
 | `list_library` | none | Array of book metadata, without BLOBs. |
 | `read_publication` | book fingerprint | Binary EPUB bytes; missing/invalid identity is an error. |
-| `import_publication` | metadata, Base64 bytes | Conditional insert after metadata/size/hash validation. |
+| `import_local_publication` | metadata, Base64 bytes | `imported`, `duplicate` or a code-only refusal after size, hash and EPUB preflight validation. |
 | `read_reading_state` | book fingerprint | Typed state or null. |
 | `write_reading_state` | typed state | Upsert validated reading snapshot and transactionally stage change. |
-| `migrate_reading_state` | legacy state | Conditional insertion; returns canonical existing or inserted state. |
 | `supports_obsidian_file_export` | none | Desktop capability boolean. |
 | `choose_obsidian_note` | proposed filename | Cancel or one-use token, existing content and selected filename. |
 | `write_obsidian_note` | token, merged content | Guarded native write; no arbitrary path argument. |
@@ -1040,7 +1039,7 @@ Errors SHALL be actionable and non-destructive. Preserve the last known committe
 | AC-13: auth lifecycle | Authorize, expire/revoke token, reauthorize and disconnect. | No secret leakage or automatic data removal; offline reading unaffected. |
 | AC-14: malicious EPUB | Import fixtures with scripts, event handlers, remote URLs, unsafe archive and protection markers. | Invalid inputs refused; legitimate inert content has no privileged or unsolicited network access. |
 | AC-15: corrupt remote | Return malformed journal or mismatched EPUB hash. | No destructive materialization; clear recoverable status. |
-| AC-16: migration and contention | Upgrade existing library; simulate disk failure and concurrent state change. | Existing canonical state retained; no stale acknowledgement deletes newer local edits. |
+| AC-16: migration and contention | Upgrade an existing native SQLite library across a content schema version; simulate disk failure and concurrent state change. | Existing canonical state retained; no stale acknowledgement deletes newer local edits. |
 
 AC-01 through AC-16 are release acceptance scenarios, not a claim that the current tests cover every step. Each primary platform must have recorded evidence for applicable scenarios. Run sync cases independently for Dropbox and WebDAV; do not treat one provider as evidence for the other.
 

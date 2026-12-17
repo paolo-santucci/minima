@@ -3,12 +3,10 @@ import type { ReadingState } from './model';
 import { emptyState } from './model';
 import { DEFAULT_WORDS_PER_MINUTE } from './reading-time';
 
+/** One persisted reading-state store, chosen by the composition root. */
 export interface StateRepository {
   get(id: string): Promise<ReadingState | undefined>;
   save(state: ReadingState): Promise<void>;
-}
-export interface MigratableStateRepository extends StateRepository {
-  importIfMissing(state: ReadingState): Promise<ReadingState>;
 }
 
 function normalize(state: ReadingState): ReadingState {
@@ -18,24 +16,19 @@ function normalize(state: ReadingState): ReadingState {
 }
 
 export class ReadingStateService {
-  constructor(private legacy: StateRepository, private native?: MigratableStateRepository) {}
+  constructor(private repository: StateRepository) {}
 
-  /** Resolve legacy migration without inventing a persisted default row. */
+  /** Normalized persisted row or undefined; never invents a default row. Errors propagate. */
   async getPersisted(id: string): Promise<ReadingState | undefined> {
-    const current = await (this.native ?? this.legacy).get(id);
-    if (current) return normalize(current);
-    if (this.native) {
-      const old = await this.legacy.get(id);
-      if (old) return this.native.importIfMissing(normalize(old));
-    }
-    return undefined;
+    const current = await this.repository.get(id);
+    return current ? normalize(current) : undefined;
   }
 
   async get(id: string): Promise<ReadingState> {
     return (await this.getPersisted(id)) ?? emptyState(id);
   }
 
-  save(state: ReadingState) {
-    return (this.native ?? this.legacy).save(normalize(state));
+  save(state: ReadingState): Promise<void> {
+    return this.repository.save(normalize(state));
   }
 }

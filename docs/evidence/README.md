@@ -251,9 +251,10 @@ What each milestone row does and does not prove:
   manifest, including `--share=network`, `--socket=session-bus` and
   `--talk-name=org.freedesktop.secrets`, with the retained denials. Only the
   manifest source was reviewed; no sandbox was built or launched.
-- **`native-capability-file`** records `capabilities/default.json` granting
-  `core:default` scoped to the `main` window, with no app-level `permissions/`
-  directory.
+- **`native-capability-file`** records `capabilities/default.json` as reviewed at
+  `5e41b45`: `core:default` scoped to the `main` window, with no app-level
+  `permissions/` directory. The file has since gained the per-command allowlist
+  of the application manifest; no register row is bound to that version yet.
 - **`native-platform-wiring`** records exactly one `minima` scheme/host entry in
   `Info.ios.plist` and the Android intent filter. Both files were reviewed as
   source; neither platform was compiled.

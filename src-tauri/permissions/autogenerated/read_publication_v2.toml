@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-publication-v2"
+description = "Enables the read_publication_v2 command without any pre-configured scope."
+commands.allow = ["read_publication_v2"]
+
+[[permission]]
+identifier = "deny-read-publication-v2"
+description = "Denies the read_publication_v2 command without any pre-configured scope."
+commands.deny = ["read_publication_v2"]

@@ -22,7 +22,7 @@ PoC baseline `c835026` passed [CI](https://github.com/paolo-santucci/minima/acti
 
 Reading Core: adaptive reading pace per book, with bounded samples from deliberate page turns in the same spine section; no background, long pauses, jumps or reverse samples. The estimate persists with reading state. Time now uses primary TOC boundaries, including fragment anchors and multiple spine sections, with section fallback. Swipe-based learning is not yet implemented. Tests added; current CI must be checked.
 
-Native reading state now uses Rust/SQLite through typed commands; lazy migration from IndexedDB is conditional and non-destructive. Native library metadata and immutable EPUB bytes now use SQLite too, with conditional import of missing legacy books and SHA-256 verification. Browser preview retains IndexedDB. Catalog queries exclude book BLOBs; native import uses bounded Base64 and binary reads, pending on-device validation. Rust and TypeScript tests added; check current CI and exercise native IPC on a real device.
+Native reading state now uses Rust/SQLite through typed commands. Native library metadata and immutable EPUB bytes use SQLite too, with SHA-256 verification. Browser preview retains IndexedDB. The IndexedDB migration path this increment originally added has since been removed (see 2026-12-17). Catalog queries exclude book BLOBs; native import uses bounded Base64 and binary reads, pending on-device validation. Rust and TypeScript tests added; check current CI and exercise native IPC on a real device.
 
 Typography is configurable through temporary controls (serif/sans, size, spacing, margins) with device-local persistence. Added chapter-boundary and typography domain tests. CI 48120033901: native Rust job and both Obsidian reader flows passed; both typography E2E tests timed out on the Font label. Added explicit accessible name and corrected panel heading; frontend CI 48156870933 passed, including all four E2E tests. Native job for 9db0115 had already passed.
 
@@ -35,6 +35,20 @@ Native SQLite sync outbox now captures actual book/state writes transactionally,
 Immutable EPUB object transfer added: content-addressed flat filenames, 50 MiB bound, SHA-256 and DRM/ZIP preflight on send/download, create-only Dropbox/WebDAV binary adapter contracts, verification after creation conflict, journal prepublication hook. Full CI 48173610330 passed on 0b866b2. Native binary transport now supports scoped content-addressed EPUB downloads and create-only uploads, with bounded Base64 IPC, raw HTTP bytes and strict provider reply limits. Validation and codec tests added; this new increment is pending CI. Authorized scope, credential storage, remote materialization and live tests remain open. No production cloud traffic enabled.
 
 Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md, container.yml) provides Node.js 22, stable Rust, the Tauri 2 Linux prerequisites, Playwright system libraries and the developer CLI tools for rootless Podman, airtight-box or Docker; `minima-bootstrap` installs dependencies, Foliate and the Playwright browsers per checkout, `minima-smoke-test` checks image, project (check, unit tests, build, cargo lib tests) and full (Playwright) levels. Checked at authoring only with `bash -n` and runs outside the image; the image build and smoke tests run in the new workflow.
+
+## Owner decisions (2026-12-17) — M5
+
+- The app declares a Tauri AppManifest: its 39 commands are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
+- Reader and library controls have a 48 CSS px minimum touch target on every platform.
+- The native app never reads, imports or deletes IndexedDB data. Books, highlights or notes that exist only there are no longer shown by the native app; the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded" instead of "Possible legacy copy". Browser preview is unchanged.
+- No installed-runtime, physical-device or live-provider evidence is claimed for these changes. Rubric v1 values are unchanged.
+
+Follow-ups:
+
+- FU-1: remove `read_reading_state` and `write_reading_state` (unleased whole-state write, no production caller) with their adapters and `reading_store.rs` functions.
+- FU-2: 48 px for checkbox, radio, range and textarea.
+- FU-3: NFR-02 installed-runtime isolation test (M6).
+- FU-4: add an evidence register row for the allowlist capability once a commit exists to bind it to.
 
 ## Work remaining
 

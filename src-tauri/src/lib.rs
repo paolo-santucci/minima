@@ -16,9 +16,7 @@ mod sync_provider;
 mod sync_secret;
 mod sync_store;
 mod sync_verify;
-use library_store::{
-    import_publication, list_library, read_publication, read_publication_v2, LibraryStore,
-};
+use library_store::{list_library, read_publication, read_publication_v2, LibraryStore};
 use local_import::import_local_publication;
 use materialization_commands::{
     adopt_sync_resume, apply_sync_publication, evict_sync_content, install_sync_content,
@@ -29,8 +27,8 @@ use obsidian_file::{
 };
 use reader_lease::{acquire_book_lease, release_book_lease, BookLeaseRegistry, WindowId};
 use reading_store::{
-    migrate_reading_state, read_reading_state, read_reading_state_v2, write_leased_reading_state,
-    write_reading_state, ReadingStore,
+    read_reading_state, read_reading_state_v2, write_leased_reading_state, write_reading_state,
+    ReadingStore,
 };
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -215,10 +213,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_reading_state,
             write_reading_state,
-            migrate_reading_state,
             list_library,
             read_publication,
-            import_publication,
             import_local_publication,
             choose_obsidian_note,
             write_obsidian_note,
@@ -293,6 +289,7 @@ mod tests {
     use crate::sync_secret::{
         BackendError, CredentialAddress, ProviderKey, SecretBackend, SecretOutcome,
     };
+    use std::collections::BTreeSet;
     use std::time::Duration;
 
     const DAV: &str = "https://dav.example.test/books";
@@ -461,10 +458,8 @@ mod tests {
         for command in m4.keys().map(String::as_str).chain([
             "read_reading_state",
             "write_reading_state",
-            "migrate_reading_state",
             "list_library",
             "read_publication",
-            "import_publication",
             "import_local_publication",
         ]) {
             let count = entries
@@ -482,6 +477,81 @@ mod tests {
         // The foreground ticket state is managed by the composition root; the
         // same source scan proves the managed bundle carries it.
         assert!(production.contains("app.manage(Arc::clone(&state.foreground))"));
+    }
+
+    /// Command names listed in the production `generate_handler!` macro.
+    fn registered_commands() -> Vec<&'static str> {
+        const SOURCE: &str = include_str!("lib.rs");
+        let production = &SOURCE[..SOURCE.find("#[cfg(test)]").expect("test module")];
+        let (_, list) = production
+            .split_once("tauri::generate_handler![")
+            .expect("handler macro present");
+        list[..list.find(']').expect("handler list closes")]
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn handler_list_excludes_legacy_migration_commands() {
+        let handlers = registered_commands();
+        assert!(!handlers.contains(&"migrate_reading_state"));
+        assert!(!handlers.contains(&"import_publication"));
+    }
+
+    /// Once an AppManifest exists, a registered command it does not list is
+    /// rejected for every window, so the two lists must match.
+    #[test]
+    fn build_manifest_lists_every_registered_command() {
+        const BUILD: &str = include_str!("../build.rs");
+        let (_, declaration) = BUILD
+            .split_once("const COMMANDS: &[&str] = &[")
+            .expect("COMMANDS declaration");
+        let manifest: Vec<&str> = declaration[..declaration.find("];").expect("list closes")]
+            .split(',')
+            .map(|entry| entry.trim().trim_matches('"'))
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        let handlers = registered_commands();
+
+        assert_eq!(manifest.len(), 39);
+        assert_eq!(handlers.len(), 39);
+        assert_eq!(
+            manifest.into_iter().collect::<BTreeSet<_>>(),
+            handlers.into_iter().collect::<BTreeSet<_>>()
+        );
+    }
+
+    /// Unit-level check of the compiled capability on the mock runtime, unlike
+    /// `mock_context`, which carries no ACL. It is not installed-app evidence.
+    #[test]
+    fn app_acl_allows_main_and_rejects_other_windows() {
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![supports_obsidian_file_export])
+            .build(tauri::generate_context!(test = true))
+            .expect("app with the compiled capability");
+        let window = |label: &str| {
+            tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .expect("webview")
+        };
+        let arguments = serde_json::json!({});
+
+        assert_eq!(
+            invoke(&window("main"), "supports_obsidian_file_export", &arguments),
+            Ok(serde_json::json!(cfg!(desktop)))
+        );
+        let rejection = invoke(
+            &window("secondary"),
+            "supports_obsidian_file_export",
+            &arguments,
+        )
+        .expect_err("the capability names only the main window");
+        assert!(
+            rejection.to_string().contains("not allowed"),
+            "rejected by something other than the ACL: {rejection}"
+        );
     }
 
     #[test]

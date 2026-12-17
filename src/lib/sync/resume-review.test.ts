@@ -148,7 +148,6 @@ function adoptionSnapshot(overrides: Partial<ResumeAdoptionSnapshot> = {}): Resu
     leaseId: LEASE,
     pendingCapture: false,
     readerBusy: false,
-    migrationSettled: true,
     ...overrides,
   };
 }
@@ -411,16 +410,6 @@ describe('planResumeAdoption', () => {
     expect(adopted.nextState).toEqual({ ...emptyState(BOOK), cfi: remoteCfiA });
     expect(adopted.nextState.wordsPerMinute).toBe(225);
     expect(adopted.nextState.highlights).toEqual([]);
-
-    const unmigrated = planResumeAdoption(adoptionInput({
-      review: reviewOf(reviewJournal(), absentState),
-      snapshot: adoptionSnapshot({ expected: absentState, migrationSettled: false }),
-    }));
-    expect(unmigrated).toEqual({
-      kind: 'outcome',
-      outcome: { kind: 'refused', reason: 'unavailable' },
-    });
-    expect(Object.hasOwn(unmigrated, 'request')).toBe(false);
   });
 
   it.each([

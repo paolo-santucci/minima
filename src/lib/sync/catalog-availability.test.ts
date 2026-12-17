@@ -78,8 +78,6 @@ describe('catalog availability eligibility matrix', () => {
       {content:{kind:'absent' as const,generation:1}},
       {removed:true},
       {status:'tombstone' as const},
-      {content:{kind:'legacy-candidate' as const}},
-      {local:'legacy-candidate' as const,content:{kind:'present' as const,generation:1,byteLength:10}},
       {content:{kind:'unknown' as const}},
     ]) {
       expect(catalogEntryEligibility(facts(overrides)).canOpen).toBe(false);
@@ -123,7 +121,6 @@ describe('catalog availability eligibility matrix', () => {
       [{status:'tombstone'}, 'removed'],
       [{status:'conflict'}, 'book-conflict'],
       [{content:{kind:'present',generation:1,byteLength:10}}, 'already-present'],
-      [{local:'legacy-candidate',localMetadata:null,content:{kind:'legacy-candidate'}}, 'unavailable'],
       [{content:{kind:'unknown'}}, 'unavailable'],
     ];
     for (const [overrides, reason] of cases) {
@@ -135,16 +132,6 @@ describe('catalog availability eligibility matrix', () => {
     }
   });
 
-  it('never opens or downloads a legacy candidate even when observed and live', () => {
-    const legacy = makeEntry({
-      local:'legacy-candidate',localMetadata:null,content:{kind:'legacy-candidate'},
-      observedOperation:OTHER_HEAD,
-    });
-    expect(legacy.canOpen).toBe(false);
-    expect(legacy.transfer).toMatchObject({kind:'none',reason:'unavailable'});
-    expect(legacy.canRequestDownload).toBe(false);
-  });
-
   it('uses the general invalid-selection copy for non-annotation actions', () => {
     expect(catalogReasonMessage('invalid-selection')).toBe('This selection is invalid. Review again.');
   });
@@ -152,9 +139,9 @@ describe('catalog availability eligibility matrix', () => {
 
 describe('remote catalog availability listing', () => {
   it('combines journal causes with separate content availability and recoverability', async () => {
-    const ids = ['native','legacy','remote','evicted','conflict','deleted','removed'];
+    const ids = ['native','journal-only','remote','evicted','conflict','deleted','removed'];
     const entries = [
-      entry('native'),entry('legacy'),entry('remote'),
+      entry('native'),entry('journal-only'),entry('remote'),
       entry('evicted','live','old'),entry('conflict','conflict'),
       entry('deleted','tombstone'),entry('removed'),
     ];
@@ -177,8 +164,7 @@ describe('remote catalog availability listing', () => {
     const reply: CatalogReply = {revision:7,pendingCapture:false,items};
     const journal = {listRemoteCatalog:vi.fn(async () => ({revision:7,entries}))};
     const native = {listCatalog:vi.fn(async () => reply),list:vi.fn(async () => []),read,provider};
-    const legacy = {ids:vi.fn(async () => ['native','legacy'])};
-    const result = await listCatalogAvailability(journal,native,legacy);
+    const result = await listCatalogAvailability(journal,native);
     expect(result?.revision).toBe(7);
     const byId = new Map(result?.entries.map(value => [value.bookId,value]));
     expect(byId.get('native')).toMatchObject({
@@ -186,9 +172,9 @@ describe('remote catalog availability listing', () => {
       recoverability:{kind:'verified',evidenceId:EVIDENCE},canOpen:true,
       transfer:{kind:'none',reason:'already-present'},canRequestDownload:false,
     });
-    expect(byId.get('legacy')).toMatchObject({
-      local:'legacy-candidate',content:{kind:'legacy-candidate'},canOpen:false,
-      transfer:{kind:'none',reason:'unavailable'},canRequestDownload:false,
+    expect(byId.get('journal-only')).toMatchObject({
+      local:'absent',content:{kind:'absent',generation:null},canOpen:false,
+      transfer:{kind:'download',bookHeadId:HEAD},canRequestDownload:true,
     });
     expect(byId.get('remote')).toMatchObject({
       local:'absent',content:{kind:'absent',generation:null},canOpen:false,
@@ -226,41 +212,22 @@ describe('remote catalog availability listing', () => {
     const result = await listCatalogAvailability(
       {listRemoteCatalog:async () => ({revision:4,entries,pendingCapture:true})},
       {listCatalog:async () => reply},
-      {ids:async () => []},
     );
     expect(result?.entries.every(value => value.pendingCapture)).toBe(true);
     expect(result?.entries.every(value => value.transfer.kind === 'none' &&
       value.transfer.reason === 'pending-capture')).toBe(true);
   });
 
-  it('treats metadata-only legacy native listings as unverified availability', async () => {
-    const result = await listCatalogAvailability(
-      {listRemoteCatalog:async () => ({revision:1,entries:[entry('native')]})},
-      {list:vi.fn(async () => [book('native')])},
-      {ids:vi.fn(async () => [])},
-    );
-    expect(result?.entries[0]).toMatchObject({
-      local:'native',content:{kind:'unknown'},canOpen:false,
-      transfer:{kind:'none',reason:'unavailable'},canRequestDownload:false,
-    });
-  });
-
   it('defers without consulting local storage when capture is pending', async () => {
-    const native = {list:vi.fn(async () => [])};
-    const legacy = {ids:vi.fn(async () => [])};
-    expect(await listCatalogAvailability({listRemoteCatalog:async () => null},native,legacy)).toBeNull();
-    expect(native.list).not.toHaveBeenCalled();
-    expect(legacy.ids).not.toHaveBeenCalled();
+    const native = {listCatalog:vi.fn(async () => ({revision:1,pendingCapture:false,items:[]}))};
+    expect(await listCatalogAvailability({listRemoteCatalog:async () => null},native)).toBeNull();
+    expect(native.listCatalog).not.toHaveBeenCalled();
   });
 
   it('propagates unavailable local storage instead of offering unsafe downloads', async () => {
     const journal = {listRemoteCatalog:async () => ({revision:1,entries:[entry('remote')]})};
-    await expect(listCatalogAvailability(journal,{listCatalog:async () => {throw new Error('native unavailable');}},
-      {ids:async () => []})).rejects.toThrow('native unavailable');
-    await expect(listCatalogAvailability(journal,{list:async () => {throw new Error('native unavailable');}},
-      {ids:async () => []})).rejects.toThrow('native unavailable');
-    await expect(listCatalogAvailability(journal,{list:async () => []},
-      {ids:async () => {throw new Error('legacy unavailable');}})).rejects.toThrow('legacy unavailable');
+    await expect(listCatalogAvailability(journal,{listCatalog:async () => {throw new Error('native unavailable');}}))
+      .rejects.toThrow('native unavailable');
   });
 
   it('retains conflicts even for locally present books without granting transfers', async () => {
@@ -269,7 +236,7 @@ describe('remote catalog availability listing', () => {
       {listCatalog:async () => ({revision:2,pendingCapture:false,items:[{
         metadata:book('native'),content:{kind:'present',generation:1,byteLength:10},removed:false,
         recoverability:{kind:'missing'},
-      }]})},{ids:async () => []});
+      }]})});
     expect(result?.entries[0]).toMatchObject({
       ...conflict,local:'native',canOpen:true,
       transfer:{kind:'none',reason:'book-conflict'},canRequestDownload:false,
@@ -286,8 +253,6 @@ describe('explicit catalog transfer selection', () => {
       makeEntry({bookId:'conflict',status:'conflict',observedOperation:OTHER_HEAD}),
       makeEntry({bookId:'deleted',status:'tombstone',content:{kind:'absent',generation:null}}),
       makeEntry({bookId:'removed',removed:true,content:{kind:'absent',generation:2}}),
-      makeEntry({bookId:'legacy',local:'legacy-candidate',localMetadata:null,
-        content:{kind:'legacy-candidate'}}),
       makeEntry({bookId:'pending',pendingCapture:true,local:'absent',localMetadata:null,
         content:{kind:'absent',generation:null}}),
     ];
@@ -300,7 +265,7 @@ describe('explicit catalog transfer selection', () => {
     expect(selectCatalogTransfer(catalog,'evicted')).toEqual({
       bookId:'evicted',revision:7,operationId:HEAD,kind:'redownload',
     });
-    for (const id of ['present','conflict','deleted','removed','legacy','pending','missing']) {
+    for (const id of ['present','conflict','deleted','removed','pending','missing']) {
       expect(selectCatalogDownload(catalog,id)).toBeNull();
       expect(selectCatalogTransfer(catalog,id)).toBeNull();
     }
@@ -327,12 +292,10 @@ describe('explicit live conflict selection', () => {
       versions:[{operationId:HEAD,metadata:book('native')},{operationId:OTHER_HEAD,metadata:null}],
     })]},'native',HEAD)).toBeNull();
   });
-  it('does not offer pending, removed, legacy-only or non-conflicting entries', () => {
+  it('does not offer pending, removed or non-conflicting entries', () => {
     for (const overrides of [
       {bookId:'native',status:'conflict' as const,observedOperation:'old',pendingCapture:true},
       {bookId:'native',status:'conflict' as const,observedOperation:'old',removed:true},
-      {bookId:'native',status:'conflict' as const,observedOperation:'old',
-        local:'legacy-candidate' as const,localMetadata:null,content:{kind:'legacy-candidate' as const}},
       {bookId:'native',status:'live' as const,observedOperation:'old'},
     ]) {
       expect(selectCatalogConflict({...catalog,entries:[makeEntry({
@@ -355,12 +318,10 @@ describe('explicit remote-only conflict selection', () => {
       bookId:'remote',revision:12,headIds:[HEAD,OTHER_HEAD],selectedId:HEAD,
     });
   });
-  it('refuses deletion, prior observations, possible legacy copies and unobserved native rows', () => {
+  it('refuses deletion, prior observations and unobserved native rows', () => {
     expect(selectCatalogConflict(catalog,'remote',OTHER_HEAD)).toBeNull();
     for (const candidate of [makeEntry({
       ...remote,observedOperation:'old',
-    }),makeEntry({
-      ...remote,local:'legacy-candidate',content:{kind:'legacy-candidate'},
     }),makeEntry({
       ...remote,local:'native',localMetadata:book('remote'),content:{kind:'present',generation:1,byteLength:10},
     })]) {

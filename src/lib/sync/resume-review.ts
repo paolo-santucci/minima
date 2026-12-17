@@ -56,7 +56,6 @@ export interface ResumeAdoptionSnapshot {
   leaseId: string;
   pendingCapture: boolean;
   readerBusy: boolean;
-  migrationSettled: boolean;
 }
 
 /** Review, explicit selection and current snapshot for adoption planning. */
@@ -293,7 +292,6 @@ export function planResumeAdoption(input: ResumeAdoptionInput): ResumeAdoptionRe
   if (review.bookId !== snapshot.bookId) return refused('stale-review');
   if (snapshot.revision !== review.revision) return refused('stale-review');
   if (snapshot.pendingCapture) return deferred('pending-capture');
-  if (!snapshot.migrationSettled) return refused('unavailable');
 
   const validated = mergeJournals(snapshot.journal);
   const allHeads = heads(validated);

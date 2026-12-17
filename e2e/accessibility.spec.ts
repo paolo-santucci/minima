@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { test, expect, type Page, type Frame } from '@playwright/test';
+import { test, expect, type Page, type Frame, type Locator } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 
 /**
@@ -7,10 +7,10 @@ import { zipSync, strToU8 } from 'fflate';
  *
  * Scope: Chromium and WebKit on the Linux CI host. This is not a screen-reader
  * pass and not installed-device evidence: VoiceOver, TalkBack, NVDA and Orca
- * walkthroughs are recorded as OPEN and are never claimed here. The touch-target
- * figures are measured against a PROPOSED 44 px minimum that is NOT ADOPTED
- * pending owner approval; they are logged for the owner, not asserted as a
- * requirement. CANON GAP: no ui-design-bible exists, so the existing
+ * walkthroughs are recorded as OPEN and are never claimed here. A 48 CSS px
+ * minimum touch target is adopted on every platform and asserted here for
+ * buttons, selects and text inputs, together with the overlaps the reader layout
+ * must avoid at that size. CANON GAP: no ui-design-bible exists, so the existing
  * src/style.css conventions apply.
  */
 
@@ -305,7 +305,7 @@ test.describe('panel dismissal by keyboard', () => {
   });
 });
 
-test.describe('touch-target measurement (proposed, not adopted)', () => {
+test.describe('touch targets (48 CSS px adopted on every platform)', () => {
   test('every library and reader control is at least the computed --minima-touch-target', async ({ page }) => {
     const status = await openFixture(page);
     const all: Measure[] = [];
@@ -329,13 +329,71 @@ test.describe('touch-target measurement (proposed, not adopted)', () => {
     const library = await collect('library');
     const excluded = library.excluded;
 
-    expect(token).toBeGreaterThan(0);
-    // Logged for the owner: the value and every size, labelled proposed and not adopted.
-    console.log('touch-target PROPOSED minimum (not adopted, pending owner approval): ' + token + 'px; device:false; environment: linux-browser-preview');
-    console.log('touch-target measured (CSS px, proposed ' + token + ' px, not adopted): ' + JSON.stringify(all));
-    console.log('controls outside the stylesheet minimum (ranges, checkboxes, textarea; PROPOSED, not asserted): ' + JSON.stringify(excluded));
+    expect(token).toBe(48);
+    console.log('touch-target minimum (adopted): ' + token + 'px; device:false; environment: linux-browser-preview');
+    console.log('touch-target measured (CSS px): ' + JSON.stringify(all));
+    console.log('controls outside the stylesheet minimum (ranges, checkboxes, textarea; not asserted): ' + JSON.stringify(excluded));
 
     const undersized = all.filter(m => m.width < token || m.height < token);
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
+  });
+});
+
+/** True when the topmost element at a viewport point is the target or inside it. */
+async function isTopmost(target: Locator, at: 'top' | 'centre' | 'bottom'): Promise<boolean> {
+  return target.evaluate((el, position) => {
+    const box = el.getBoundingClientRect();
+    const y = position === 'top' ? box.top + 2 : position === 'bottom' ? box.bottom - 2 : box.top + box.height / 2;
+    return el.contains(document.elementFromPoint(box.left + box.width / 2, y));
+  }, at);
+}
+
+async function boxOf(target: Locator) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error('Element has no box');
+  return box;
+}
+
+test.describe('reader layout at the adopted touch target', () => {
+  test('at 360x640 the toolbar and panel leave the chapter time and Hide uncovered', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await openFixture(page);
+    const status = page.locator('.status');
+    await status.click();
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    const panel = page.locator('aside.panel');
+    await expect(panel).toBeVisible();
+
+    for (const at of ['top', 'centre'] as const) expect(await isTopmost(status, at), 'status ' + at).toBe(true);
+    const hide = page.getByRole('button', { name: 'Hide', exact: true });
+    for (const at of ['centre', 'bottom'] as const) expect(await isTopmost(hide, at), 'Hide ' + at).toBe(true);
+    const header = await boxOf(page.locator('.reader-top'));
+    expect((await boxOf(panel)).y).toBeGreaterThanOrEqual(header.y + header.height);
+  });
+
+  test('a panel ends above a single-row toolbar', async ({ page }) => {
+    await openFixture(page);
+    await page.locator('.status').click();
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    const panel = await boxOf(page.locator('aside.panel'));
+    expect(panel.y + panel.height).toBeLessThanOrEqual((await boxOf(page.locator('.reader-tools'))).y);
+  });
+
+  test('at 360x640 a second reader notice sits below the first one and its button', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto('/');
+    // Both notices need a failed save and a failed resume at once, so their markup
+    // (ReaderNotices.svelte) is injected to measure the stylesheet rule alone.
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend',
+        '<div class="notice reader-notice error" role="alert"><span>Reading position could not be saved.</span><button type="button">Retry</button></div>'
+        + '<div class="notice reader-notice" role="status"><span>Your saved position could not be restored. The book opened at a nearby position.</span><button type="button">Dismiss</button></div>');
+    });
+    const first = page.locator('.reader-notice').first();
+    const second = await boxOf(page.locator('.reader-notice').nth(1));
+    const retry = await boxOf(first.getByRole('button'));
+    const notice = await boxOf(first);
+    expect(second.y).toBeGreaterThanOrEqual(retry.y + retry.height);
+    expect(second.y).toBeGreaterThanOrEqual(notice.y + notice.height);
   });
 });

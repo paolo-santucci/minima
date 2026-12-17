@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { BookMetadata, BookRecord } from './model';
-import { metadataOf, type NativeLibrary } from './library-repository';
+import { metadataOf, type LibraryStore } from './library-repository';
 import { nativeMaterializationIpc } from './sync/native-repository';
 import { MAX_PUBLICATION_BYTES } from './sync/publications';
 import { syncFailure, syncRejection } from './sync/provider-session';
 import { NATIVE_IMPORT_CODES, PublicationImportFailure, type NativeImportCode } from './publication-import';
 
 /** Native library adapter with additive M4 v2 publication reads. */
-export interface NativeMaterializationLibrary extends NativeLibrary {
+export interface NativeMaterializationLibrary extends LibraryStore {
+  /** Reads bytes through the `read_publication` command. */
+  read(id: string): Promise<ArrayBuffer>;
   /** Reads bytes through the typed `read_publication_v2` command. */
   readV2(id: string): Promise<ArrayBuffer>;
 }
@@ -74,7 +76,7 @@ async function listLibrary(): Promise<BookMetadata[]> {
   return books;
 }
 
-async function readLegacyPublication(id: string): Promise<ArrayBuffer> {
+async function readPublication(id: string): Promise<ArrayBuffer> {
   let value: unknown;
   try {
     value = await invoke<unknown>('read_publication', { id });
@@ -82,19 +84,6 @@ async function readLegacyPublication(id: string): Promise<ArrayBuffer> {
     throw syncRejection(error, 'storage-error');
   }
   return decodeBytes(value);
-}
-
-async function importBook(book: BookRecord): Promise<void> {
-  const metadata = decodeBookMetadata(metadataOf(book));
-  if (metadata === null) throw syncFailure('invalid-request');
-  const encoded = await encode(book.data);
-  let value: unknown;
-  try {
-    value = await invoke<unknown>('import_publication', { book: metadata, encoded });
-  } catch (error) {
-    throw syncRejection(error, 'storage-error');
-  }
-  if (value !== null && value !== undefined) throw syncFailure('storage-error');
 }
 
 function importCodeOf(error: unknown): NativeImportCode | undefined {
@@ -126,11 +115,8 @@ export function nativeLibrary(): NativeMaterializationLibrary | undefined {
   if (!materialization) return undefined;
   return {
     list: listLibrary,
-    read: readLegacyPublication,
+    read: readPublication,
     readV2: id => materialization.readPublicationV2({ bookId: id }),
-    importIfMissing: importBook,
     importLocal: importLocalBook,
-    identities: async () =>
-      (await materialization.listMaterializationCatalog()).items.map(item => item.metadata.id),
   };
 }

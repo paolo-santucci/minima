@@ -1,57 +1,41 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it, vi } from 'vitest';
-import { ReadingStateService, type MigratableStateRepository, type StateRepository } from './state-repository';
-import { emptyState } from './model';
+import { ReadingStateService, type StateRepository } from './state-repository';
+import { emptyState, type ReadingState } from './model';
 const old = { ...emptyState('book'), cfi: 'old-cfi' };
 const newer = { ...old, cfi: 'new-cfi' };
-const legacy = (value = old): StateRepository => ({ get: vi.fn(async () => value), save: vi.fn(async () => {}) });
-const native = (value?: typeof old): MigratableStateRepository => ({
-  get: vi.fn(async () => value),
-  save: vi.fn(async () => {}),
-  importIfMissing: vi.fn(async state => state),
+const repository = (value?: ReadingState) => ({
+  get: vi.fn<StateRepository['get']>(async () => value),
+  save: vi.fn<StateRepository['save']>(async () => {}),
 });
 describe('reading state storage', () => {
-  it('uses the browser repository without a native runtime', async () => {
-    const browser = legacy();
-    const service = new ReadingStateService(browser);
+  it('reads and writes through the single repository', async () => {
+    const store = repository(old);
+    const service = new ReadingStateService(store);
     expect(await service.get('book')).toEqual(old);
     await service.save(newer);
-    expect(browser.save).toHaveBeenCalledWith(newer);
+    expect(store.save).toHaveBeenCalledWith(newer);
   });
-  it('imports legacy data only when SQLite has no record', async () => {
-    const browser = legacy();
-    const sqlite = native();
-    const service = new ReadingStateService(browser, sqlite);
-    expect(await service.get('book')).toEqual(old);
-    expect(sqlite.importIfMissing).toHaveBeenCalledWith(old);
-    expect(browser.save).not.toHaveBeenCalled();
-    await service.save(newer);
-    expect(sqlite.save).toHaveBeenCalledWith(newer);
+  it('reports an absent row as undefined and defaults only on get, without writing', async () => {
+    const store = repository();
+    const service = new ReadingStateService(store);
+    expect(await service.getPersisted('absent')).toBeUndefined();
+    expect(await service.get('absent')).toEqual(emptyState('absent'));
+    expect(store.save).not.toHaveBeenCalled();
   });
-  it('does not overwrite a newer native state', async () => {
-    const browser = legacy();
-    const sqlite = native(newer);
-    expect(await new ReadingStateService(browser, sqlite).get('book')).toEqual(newer);
-    expect(browser.get).not.toHaveBeenCalled();
-    expect(sqlite.importIfMissing).not.toHaveBeenCalled();
+  it('normalizes an invalid speed on read and on write', async () => {
+    const store = repository({ ...old, wordsPerMinute: NaN });
+    const service = new ReadingStateService(store);
+    expect((await service.get('book')).wordsPerMinute).toBe(225);
+    await service.save({ ...old, wordsPerMinute: 5000 });
+    expect(store.save).toHaveBeenCalledWith({ ...old, wordsPerMinute: 225 });
   });
-  it('returns the canonical state if migration races with a write', async () => {
-    const sqlite = native();
-    sqlite.importIfMissing = vi.fn(async () => newer);
-    expect(await new ReadingStateService(legacy(), sqlite).get('book')).toEqual(newer);
-  });
-  it('never silently falls back after a native failure', async () => {
-    const browser = legacy();
-    const sqlite = native();
-    sqlite.get = vi.fn(async () => { throw new Error('disk error'); });
-    await expect(new ReadingStateService(browser, sqlite).get('book')).rejects.toThrow('disk error');
-    expect(browser.get).not.toHaveBeenCalled();
-  });
-  it('normalizes invalid legacy speed and provides defaults for missing books', async () => {
-    const browser = legacy({ ...old, wordsPerMinute: NaN });
-    const sqlite = native();
-    expect((await new ReadingStateService(browser, sqlite).get('book')).wordsPerMinute).toBe(225);
-    const empty = { get: vi.fn(async () => undefined), save: vi.fn(async () => {}) };
-    expect(await new ReadingStateService(empty, sqlite).get('absent')).toEqual(emptyState('absent'));
+  it('propagates repository failures', async () => {
+    const store = repository();
+    store.get.mockRejectedValue(new Error('disk error'));
+    store.save.mockRejectedValue(new Error('disk full'));
+    const service = new ReadingStateService(store);
+    await expect(service.get('book')).rejects.toThrow('disk error');
+    await expect(service.save(old)).rejects.toThrow('disk full');
   });
 });

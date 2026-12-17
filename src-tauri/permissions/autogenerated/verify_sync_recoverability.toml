@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-verify-sync-recoverability"
+description = "Enables the verify_sync_recoverability command without any pre-configured scope."
+commands.allow = ["verify_sync_recoverability"]
+
+[[permission]]
+identifier = "deny-verify-sync-recoverability"
+description = "Denies the verify_sync_recoverability command without any pre-configured scope."
+commands.deny = ["verify_sync_recoverability"]

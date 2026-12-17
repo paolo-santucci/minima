@@ -12,18 +12,15 @@ import {
 } from './selected-book';
 
 const id = 'a'.repeat(64);
-const record: BookRecord = {id,title:'Legacy',author:'Author',filename:'book.epub',data:new ArrayBuffer(1)};
+const record: BookRecord = {id,title:'Book',author:'Author',filename:'book.epub',data:new ArrayBuffer(1)};
 const canonical = {...metadataOf(record),title:'Native'};
 const downloaded: BookProjection = {kind:'download',book:canonical,observedOperation:'remote-op'};
 
-function fixture(legacy?: BookRecord, existing = false) {
-  const browser = {ids:vi.fn(async () => [id]),get:vi.fn(async (_id:string) => legacy),save:vi.fn(async () => {})};
+function fixture(existing = false) {
   const sqlite = {
     list:vi.fn(async () => existing ? [canonical] : []),
     read:vi.fn(async () => new ArrayBuffer(1)),
-    importIfMissing:vi.fn(async (_book:BookRecord) => {}),
     importLocal:vi.fn(async (_book:BookRecord) => 'imported' as const),
-    identities:vi.fn(async (): Promise<string[]> => []),
   };
   const journal = {downloadBook:vi.fn(async (_id:string, read:(id:string) => Promise<ArrayBuffer | null>): Promise<BookProjection | null> => {
     await read(_id);
@@ -31,54 +28,37 @@ function fixture(legacy?: BookRecord, existing = false) {
   })};
   const read = vi.fn(async (_id:string) => new ArrayBuffer(1));
   const gate = new ReaderSessionGate();
-  const materializer = new SelectedBookMaterializer(gate,new LibraryService(browser,sqlite),journal,read);
-  return {browser,sqlite,journal,read,gate,materializer};
+  const materializer = new SelectedBookMaterializer(gate,new LibraryService(sqlite),journal,read);
+  return {sqlite,journal,read,gate,materializer};
 }
 
 describe('explicit selected publication download', () => {
-  it('uses native metadata without consulting legacy bytes or remote storage', async () => {
-    const f = fixture(record,true);
+  it('uses native metadata without consulting remote storage', async () => {
+    const f = fixture(true);
     expect(await f.materializer.download(id)).toEqual({status:'already-local',book:canonical});
-    expect(f.browser.get).not.toHaveBeenCalled();
-    expect(f.journal.downloadBook).not.toHaveBeenCalled();
-    expect(f.read).not.toHaveBeenCalled();
-  });
-  it('migrates only the selected legacy book and reloads canonical metadata', async () => {
-    const f = fixture(record);
-    f.sqlite.list.mockResolvedValueOnce([]).mockResolvedValueOnce([canonical]);
-    expect(await f.materializer.download(id)).toEqual({status:'already-local',book:canonical});
-    expect(f.sqlite.importIfMissing).toHaveBeenCalledWith(record);
-    expect(f.browser.ids).not.toHaveBeenCalled();
     expect(f.journal.downloadBook).not.toHaveBeenCalled();
     expect(f.read).not.toHaveBeenCalled();
   });
   it('invokes the guarded download only for genuine local absence', async () => {
     const f = fixture();
     expect(await f.materializer.download(id)).toEqual({status:'projected',projection:downloaded});
-    expect(f.browser.get).toHaveBeenCalledWith(id);
     expect(f.journal.downloadBook).toHaveBeenCalledWith(id,f.read);
     expect(f.read).toHaveBeenCalledWith(id);
-    expect(f.sqlite.importIfMissing).not.toHaveBeenCalled();
   });
-  it('forwards a catalog-bound request through the migration-aware gate', async () => {
+  it('forwards a catalog-bound request through the gate', async () => {
     const f = fixture();
     const selection = {bookId:id,revision:7,operationId:'remote-op'};
     expect(await f.materializer.download(id,selection)).toEqual({status:'projected',projection:downloaded});
     expect(f.journal.downloadBook).toHaveBeenCalledWith(id,f.read,selection);
   });
-  it('propagates migration failure without contacting the provider', async () => {
-    const f = fixture(record);
-    f.sqlite.importIfMissing.mockRejectedValueOnce(new Error('disk full'));
+  it('propagates a catalog failure without contacting the provider', async () => {
+    const f = fixture();
+    f.sqlite.list.mockRejectedValueOnce(new Error('disk full'));
     await expect(f.materializer.download(id)).rejects.toThrow('disk full');
     expect(f.journal.downloadBook).not.toHaveBeenCalled();
     const release = f.gate.tryAcquire(id);
     expect(release).not.toBeNull();
     release?.();
-  });
-  it('does not interpret a missing post-migration row as download permission', async () => {
-    const f = fixture(record);
-    await expect(f.materializer.download(id)).rejects.toThrow('Migrated publication unavailable');
-    expect(f.journal.downloadBook).not.toHaveBeenCalled();
   });
   it('excludes readers and overlapping selection until the guarded call settles', async () => {
     const f = fixture();
@@ -165,18 +145,11 @@ async function transferFixture(
   const local = options.local === undefined
     ? (kind === 'redownload' ? metadata : undefined)
     : options.local ?? undefined;
-  const browser = {
-    ids: vi.fn(async () => []),
-    get: vi.fn(async (_id: string) => undefined as BookRecord | undefined),
-    save: vi.fn(async () => {}),
-  };
   const sqlite = {
     // list_library omits content-absent rows, so an evicted publication is not listed.
     list: vi.fn(async () => kind === 'download' && local ? [local] : []),
     read: vi.fn(async () => bytes),
-    importIfMissing: vi.fn(async () => {}),
     importLocal: vi.fn(async () => 'imported' as const),
-    identities: vi.fn(async () => local ? [local.id] : []),
   };
   const retained = {getMetadata: vi.fn(async (_id: string) => local)};
   const journal = {
@@ -198,7 +171,7 @@ async function transferFixture(
   const gate = new ReaderSessionGate();
   const materializer = new SelectedBookMaterializer(
     gate,
-    new LibraryService(browser,sqlite),
+    new LibraryService(sqlite),
     journal,
     read,
     {leases,transfer,retained},
@@ -211,7 +184,7 @@ async function transferFixture(
   };
   const selection = {bookId:id, revision:7, operationId:TRANSFER_OP, kind};
   return {
-    id, bytes, metadata, local, browser, sqlite, retained, journal, read, leases, transfer, gate,
+    id, bytes, metadata, local, sqlite, retained, journal, read, leases, transfer, gate,
     materializer, expected, selection,
     flow: options.flow ?? flowControl().control,
   };
@@ -412,14 +385,12 @@ describe('explicit confirmed initial download and redownload', () => {
     release?.();
   });
 
-  it('redownloads an evicted publication that list_library omits, without reimporting its legacy row', async () => {
+  it('redownloads an evicted publication that list_library omits, through retained metadata', async () => {
     const f = await transferFixture('redownload');
-    f.browser.get.mockResolvedValue({...f.metadata, data:f.bytes});
     expect(await f.materializer.transfer({
       selection:f.selection, expected:f.expected, flow:f.flow,
     })).toEqual({status:'outcome',outcome:{kind:'applied',revision:9}});
     expect(f.retained.getMetadata).toHaveBeenCalledWith(f.id);
-    expect(f.sqlite.importIfMissing).not.toHaveBeenCalled();
   });
 
   it('keeps a committed transfer when the lease release fails and reports it', async () => {

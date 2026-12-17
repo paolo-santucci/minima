@@ -39,8 +39,8 @@ interface HeldEntry {
 export class ReaderSessionGate {
   private held = new Map<string, HeldEntry>();
 
-  /** Acquire only the in-process JS gate. Legacy composition keeps this
-   * synchronous, mode-agnostic behaviour; new composition uses `acquire`. */
+  /** Acquire only the in-process JS gate. Mode-agnostic callers keep this
+   * synchronous behaviour; session composition uses `acquire`. */
   tryAcquire(bookId: string, mode: LeaseMode = 'reader'): (() => void) | null {
     if (this.held.has(bookId)) return null;
     const entry: HeldEntry = { mode };
@@ -145,7 +145,7 @@ export type InactiveHighlightResult =
   | {status:'deferred'; reason:'reader-busy' | 'storage-contention'}
   | {status:'projected'; projection:HighlightProjection};
 
-/** Resolves legacy migration before choosing the existing or absent-row CAS.
+/** Reads the persisted native row before choosing the existing or absent-row CAS.
  * The same gate must be used by every reader session in the composition.
  * Neither network access nor production scheduling is enabled here. */
 export class InactiveHighlightMaterializer {

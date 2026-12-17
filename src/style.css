@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 :root { font-family: system-ui, sans-serif; color: #292923; background: #f5f2e9;
-  /* Minimum size of reader and library controls. Proposed value, not adopted: it is
-     measured on device before it becomes a requirement. */
-  --minima-touch-target: 44px; }
+  /* Adopted minimum size of reader and library controls on every platform. Reader
+     overlays are offset by it, so they stay clear of the controls they sit beside. */
+  --minima-touch-target: 48px; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 main { height: 100dvh; color: #292923; background: #f5f2e9; }
@@ -28,8 +28,11 @@ h1 { font: 2.4rem Georgia, serif; margin: 0; }
 .dark .reader-top, .dark .reader-tools, .dark .panel, .dark .selection, .dark .notice { background: #20211f; color: #e7e4da; }
 .reader-top { top: 0; left: 0; right: 0; padding: .5rem; }
 .reader-top span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reader-tools { bottom: 1.8rem; left: 0; right: 0; display: flex; flex-wrap: wrap; justify-content: center; padding: .5rem; gap: .4rem; }
-.panel { top: 3.2rem; bottom: 6rem; right: 0; width: min(100%, 24rem); overflow: auto; padding: 1rem; }
+/* The toolbar starts above the chapter-time control, which is one target high. */
+.reader-tools { bottom: calc(var(--minima-touch-target) + env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; flex-wrap: wrap; justify-content: center; padding: .5rem; gap: .4rem; }
+/* A panel sits between .reader-top (one target plus padding and border) and the
+   chapter time plus one toolbar row. A wrapped toolbar is still overlapped. */
+.panel { top: calc(var(--minima-touch-target) + 1rem + 2px); bottom: calc(2 * var(--minima-touch-target) + 1rem + 2px + env(safe-area-inset-bottom)); right: 0; width: min(100%, 24rem); overflow: auto; padding: 1rem; }
 .panel h2 { font-size: 1rem; }
 .toc, .quote { display: block; width: 100%; border: 0; text-align: left; }
 .highlight { border-bottom: 1px solid #9997; padding: .8rem 0; }
@@ -40,7 +43,8 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .notice { position: fixed; top: .5rem; left: .5rem; right: .5rem; z-index: 6; padding: .8rem; }
 .error { border-color: #b64e3e; display: flex; justify-content: space-between; gap: 1rem; }
 .reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.reader-notice + .reader-notice { top: 4.5rem; }
+/* The first notice is one target high plus its padding, border and top offset. */
+.reader-notice + .reader-notice { top: calc(var(--minima-touch-target) + 2.6rem); }
 .save-line { margin: 0; font-size: .75rem; opacity: .75; text-align: center; }
 
 .typography { display: grid; gap: 1rem; }

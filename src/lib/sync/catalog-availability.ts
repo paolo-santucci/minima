@@ -24,8 +24,7 @@ interface MergedCatalog {
 export type CatalogContentState =
   | { kind: 'present'; generation: number; byteLength: number }
   | { kind: 'absent'; generation: number | null }
-  | { kind: 'unknown' }
-  | { kind: 'legacy-candidate' };
+  | { kind: 'unknown' };
 
 /** Transfer allowed by the explicit catalog row, bound to the displayed head. */
 export type CatalogTransfer =
@@ -50,7 +49,7 @@ export interface CatalogEligibilityFacts {
   status: RemoteCatalogEntry['status'];
   versions: readonly CatalogVersion[];
   observedOperation: string | null;
-  local: 'native' | 'legacy-candidate' | 'absent';
+  local: 'native' | 'absent';
   content: CatalogContentState;
   removed: boolean;
   pendingCapture: boolean;
@@ -58,7 +57,7 @@ export interface CatalogEligibilityFacts {
 }
 
 export interface CatalogAvailabilityEntry extends RemoteCatalogEntry {
-  local: 'native' | 'legacy-candidate' | 'absent';
+  local: 'native' | 'absent';
   localMetadata: BookMetadata | null;
   content: CatalogContentState;
   removed: boolean;
@@ -96,19 +95,16 @@ function suppressed(reason: OutcomeReason): CatalogTransferSuppression {
 /** Pure eligibility matrix over availability, causal status, observation and
  * pending capture. Present nonremoved verified content may open; transfers are
  * offered only for live sole-head absent content with the right observation.
- * Hidden, removed, conflicted, legacy/unknown and pending-capture states grant
+ * Hidden, removed, conflicted, unknown and pending-capture states grant
  * no transfer and carry a fixed reason. No body or provider is consulted. */
 export function catalogEntryEligibility(facts: CatalogEligibilityFacts): CatalogEntryEligibility {
   const canOpen = facts.content.kind === 'present' &&
-    !facts.removed && facts.status !== 'tombstone' &&
-    facts.local !== 'legacy-candidate';
+    !facts.removed && facts.status !== 'tombstone';
   let transfer: CatalogTransferEligibility;
   if (facts.pendingCapture) transfer = suppressed('pending-capture');
   else if (facts.removed || facts.status === 'tombstone') transfer = suppressed('removed');
   else if (facts.status === 'conflict') transfer = suppressed('book-conflict');
-  else if (facts.local === 'legacy-candidate' || facts.content.kind === 'legacy-candidate') {
-    transfer = suppressed('unavailable');
-  } else if (facts.content.kind === 'unknown') transfer = suppressed('unavailable');
+  else if (facts.content.kind === 'unknown') transfer = suppressed('unavailable');
   else if (facts.content.kind === 'present') transfer = suppressed('already-present');
   else {
     const version = facts.versions.length === 1 ? facts.versions[0] : undefined;
@@ -124,61 +120,37 @@ export function catalogEntryEligibility(facts: CatalogEligibilityFacts): Catalog
   return {canOpen,transfer};
 }
 
-/** Combine the last merged journal with read-only local catalog information.
- * Legacy keys indicate possible copies, not verified bytes. Native catalog
- * items win and carry independent content availability and recoverability.
+/** Combine the last merged journal with read-only native catalog information.
+ * Native catalog items carry independent content availability and recoverability.
  * The result is advisory across storage snapshots; explicit selection must
- * recheck migration, reader leases, journal revision and outbox atomically.
- * No metadata migration, EPUB reads, provider calls or writes occur here.
+ * recheck reader leases, journal revision and outbox atomically.
+ * No EPUB reads, provider calls or writes occur here.
  * Null means pending local capture; storage errors propagate. */
 export async function listCatalogAvailability(
   journal: {listRemoteCatalog(): Promise<MergedCatalog | null>},
-  native: {listCatalog?(): Promise<CatalogReply>; list?(): Promise<BookMetadata[]>},
-  legacy: {ids(): Promise<string[]>},
+  native: {listCatalog(): Promise<CatalogReply>},
 ): Promise<CatalogAvailability | null> {
   const snapshot = await journal.listRemoteCatalog();
   if (snapshot === null) return null;
   const rows = new Map<string, LocalCatalogRow>();
-  let nativePending = false;
-  if (native.listCatalog) {
-    const reply = await native.listCatalog();
-    nativePending = reply.pendingCapture;
-    for (const item of reply.items) {
-      rows.set(item.metadata.id,{
-        metadata:item.metadata,
-        content:item.content,
-        removed:item.removed,
-        recoverability:item.recoverability,
-        origin:item.origin,
-      });
-    }
-  } else if (native.list) {
-    const books = await native.list();
-    for (const metadata of books) {
-      rows.set(metadata.id,{
-        metadata,
-        content:{kind:'unknown'},
-        removed:false,
-        recoverability:{kind:'missing'},
-      });
-    }
-  } else {
-    throw new Error('Native catalog unavailable');
+  const reply = await native.listCatalog();
+  for (const item of reply.items) {
+    rows.set(item.metadata.id,{
+      metadata:item.metadata,
+      content:item.content,
+      removed:item.removed,
+      recoverability:item.recoverability,
+      origin:item.origin,
+    });
   }
-  const legacyIds = new Set(await legacy.ids());
-  const pendingCapture = snapshot.pendingCapture === true || nativePending;
+  const pendingCapture = snapshot.pendingCapture === true || reply.pendingCapture;
   return {
     revision:snapshot.revision,
     // Preserve all causal heads, including tombstones and conflicts, in order.
     entries:snapshot.entries.map(entry => {
       const row = rows.get(entry.bookId);
-      const local = row ? 'native'
-        : legacyIds.has(entry.bookId) ? 'legacy-candidate' : 'absent';
-      const content: CatalogContentState = row
-        ? row.content
-        : local === 'legacy-candidate'
-          ? {kind:'legacy-candidate'}
-          : {kind:'absent',generation:null};
+      const local = row ? 'native' : 'absent';
+      const content: CatalogContentState = row?.content ?? {kind:'absent',generation:null};
       const localMetadata = row?.metadata ?? null;
       const removed = row?.removed ?? false;
       const eligibility = catalogEntryEligibility({
@@ -240,7 +212,7 @@ export function selectCatalogTransfer(
   };
 }
 
-/** Legacy selection shape for explicit download or redownload. The new
+/** Selection shape without the action kind, for explicit download or redownload. The new
  * `selectCatalogTransfer` exposes which action the native command should run. */
 export function selectCatalogDownload(
   catalog: CatalogAvailability,
@@ -254,7 +226,7 @@ export function selectCatalogDownload(
 /** Bind an explicit live-version choice to the complete displayed conflict.
  * Eligible scopes are observed native rows and unobserved remote-only rows.
  * This is advisory: the corresponding native transaction revalidates the full review.
- * Tombstone, hidden, pending-capture, possible legacy copies and previously
+ * Tombstone, hidden, pending-capture and previously
  * observed absences cannot authorize resolution. */
 export function selectCatalogConflict(catalog: CatalogAvailability, bookId: string,
   selectedId: string): BookConflictSelection | null {

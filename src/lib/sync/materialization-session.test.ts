@@ -287,8 +287,8 @@ function fixture(options: FixtureOptions = {}) {
   const ports = {
     gate,
     leases,
-    migrate: vi.fn(async () => {
-      log.push('migrate');
+    settleCatalog: vi.fn(async () => {
+      log.push('settle');
     }),
     capture: vi.fn(async (maxSnapshots: number) => {
       log.push('capture:' + maxSnapshots);
@@ -314,7 +314,7 @@ describe('foreground projection orchestration', () => {
     const result = await f.session.projectPublication(BOOK);
     expect(f.log).toEqual([
       'lease-acquire',
-      'migrate',
+      'settle',
       'capture:' + CAPTURE_SETTLEMENT_LIMIT,
       'snapshot',
       'apply',
@@ -359,9 +359,9 @@ describe('foreground projection orchestration', () => {
     const f = fixture();
     f.ports.capture.mockResolvedValueOnce({captured: 4, pending: true});
     const result = await f.session.projectPublication(BOOK);
-    expect(f.ports.migrate).toHaveBeenCalledTimes(1);
+    expect(f.ports.settleCatalog).toHaveBeenCalledTimes(1);
     expect(f.ports.capture).toHaveBeenCalledTimes(1);
-    expect(f.ports.migrate.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(f.ports.settleCatalog.mock.invocationCallOrder[0]).toBeLessThan(
       f.ports.capture.mock.invocationCallOrder[0],
     );
     expect(f.ports.snapshot).not.toHaveBeenCalled();
@@ -414,9 +414,9 @@ describe('foreground projection orchestration', () => {
     expect(pendingSnapshot.ports.refresh).not.toHaveBeenCalled();
   });
 
-  it('maps migration failure to fixed sanitized outcome copy without touching later ports', async () => {
+  it('maps catalog settlement failure to fixed sanitized outcome copy without touching later ports', async () => {
     const f = fixture();
-    f.ports.migrate.mockRejectedValueOnce(new Error(SENTINEL));
+    f.ports.settleCatalog.mockRejectedValueOnce(new Error(SENTINEL));
     const result = await f.session.projectPublication(BOOK);
     expect(result).toMatchObject({
       kind: 'report',
@@ -444,7 +444,7 @@ describe('foreground projection orchestration', () => {
       },
     });
     expect(readerBusy.leases.acquireBookLease).not.toHaveBeenCalled();
-    expect(readerBusy.ports.migrate).not.toHaveBeenCalled();
+    expect(readerBusy.ports.settleCatalog).not.toHaveBeenCalled();
     expect(readerBusy.commands.applySyncPublication).not.toHaveBeenCalled();
     releaseReader();
 
@@ -458,7 +458,7 @@ describe('foreground projection orchestration', () => {
       kind: 'report',
       report: {publications: [{outcome: {kind: 'deferred', reason: 'contention'}}]},
     });
-    expect(contention.ports.migrate).not.toHaveBeenCalled();
+    expect(contention.ports.settleCatalog).not.toHaveBeenCalled();
     expect(contention.commands.applySyncPublication).not.toHaveBeenCalled();
     expect(contention.leases.releaseBookLease).not.toHaveBeenCalled();
 
@@ -556,7 +556,7 @@ describe('annotation review load and exact-head confirmation', () => {
     expect(review).toEqual(conflictReview());
     expect(f.log).toEqual([
       'lease-acquire',
-      'migrate',
+      'settle',
       'capture:' + CAPTURE_SETTLEMENT_LIMIT,
       'snapshot',
       'lease-release',
@@ -638,7 +638,7 @@ describe('annotation review load and exact-head confirmation', () => {
     expect(f.ports.refresh).toHaveBeenCalledWith(BOOK);
     expect(f.log).toEqual([
       'lease-acquire',
-      'migrate',
+      'settle',
       'capture:' + CAPTURE_SETTLEMENT_LIMIT,
       'snapshot',
       'resolve',
@@ -979,8 +979,8 @@ function lifecycleFixture(options: LifecycleFixtureOptions = {}) {
   const ports = {
     gate,
     leases,
-    migrate: vi.fn(async () => {
-      log.push('migrate');
+    settleCatalog: vi.fn(async () => {
+      log.push('settle');
     }),
     capture: vi.fn(async (maxSnapshots: number) => {
       log.push('capture:' + maxSnapshots);
@@ -1078,7 +1078,7 @@ async function transferFixture(kind: 'download' | 'redownload') {
   const ports = {
     gate,
     leases,
-    migrate: vi.fn(async () => {}),
+    settleCatalog: vi.fn(async () => {}),
     capture: vi.fn(async () => ({captured: 0, pending: false})),
     snapshot: vi.fn(async () => snapshot()),
     commands,
@@ -1434,7 +1434,7 @@ describe('eviction and global removal orchestration', () => {
     const evictResult = await eviction.session.confirmLifecycle({plan: evictPlan});
     expect(eviction.log).toEqual([
       'lease-acquire',
-      'migrate',
+      'settle',
       'capture:' + CAPTURE_SETTLEMENT_LIMIT,
       'snapshot',
       'evict',
@@ -1584,7 +1584,7 @@ describe('eviction and global removal orchestration', () => {
       outcome: {kind: 'deferred', reason: 'contention'},
       refresh: {kind: 'not-needed'},
     });
-    expect(contended.ports.migrate).not.toHaveBeenCalled();
+    expect(contended.ports.settleCatalog).not.toHaveBeenCalled();
     expect(contended.commands.evictSyncContent).not.toHaveBeenCalled();
     expect(contended.leases.releaseBookLease).not.toHaveBeenCalled();
   });
@@ -1806,8 +1806,8 @@ async function resumeFixture(options: ResumeFixtureOptions = {}) {
   const ports = {
     gate,
     leases,
-    migrate: vi.fn(async () => {
-      log.push('migrate');
+    settleCatalog: vi.fn(async () => {
+      log.push('settle');
     }),
     capture: vi.fn(async (maxSnapshots: number) => {
       log.push('capture:' + maxSnapshots);
@@ -1896,7 +1896,7 @@ describe('resume review load and adoption orchestration', () => {
     expect(Object.hasOwn(result.review, 'preselected')).toBe(false);
     expect(f.log).toEqual([
       'lease-acquire',
-      'migrate',
+      'settle',
       'capture:' + CAPTURE_SETTLEMENT_LIMIT,
       'snapshot',
       'lease-release',
@@ -1913,8 +1913,8 @@ describe('resume review load and adoption orchestration', () => {
     pending.ports.capture.mockResolvedValueOnce({captured: 2, pending: true});
     expect(await pending.session.loadResumeReview(pending.id))
       .toEqual({kind: 'deferred', reason: 'pending-capture'});
-    expect(pending.ports.migrate).toHaveBeenCalledTimes(1);
-    expect(pending.ports.migrate.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(pending.ports.settleCatalog).toHaveBeenCalledTimes(1);
+    expect(pending.ports.settleCatalog.mock.invocationCallOrder[0]).toBeLessThan(
       pending.ports.capture.mock.invocationCallOrder[0],
     );
     expect(pending.ports.snapshot).not.toHaveBeenCalled();
@@ -1965,7 +1965,7 @@ describe('resume review load and adoption orchestration', () => {
     });
     expect(f.log).toEqual([
       'lease-acquire',
-      'migrate',
+      'settle',
       'capture:' + CAPTURE_SETTLEMENT_LIMIT,
       'snapshot',
       'read-body',
@@ -2057,8 +2057,8 @@ describe('resume review load and adoption orchestration', () => {
         },
       },
     });
-    expect(absent.ports.migrate).toHaveBeenCalledTimes(2);
-    expect(absent.ports.migrate.mock.invocationCallOrder.at(-1))
+    expect(absent.ports.settleCatalog).toHaveBeenCalledTimes(2);
+    expect(absent.ports.settleCatalog.mock.invocationCallOrder.at(-1))
       .toBeLessThan(absent.ports.snapshot.mock.invocationCallOrder.at(-1) as number);
     expect(absent.commands.adoptSyncResume.mock.calls[0][0].expected.state).toBeNull();
   });
@@ -2345,7 +2345,7 @@ describe('resume review load and adoption orchestration', () => {
       reason: 'contention',
     });
     contended.leases.releaseBookLease.mockClear();
-    contended.ports.migrate.mockClear();
+    contended.ports.settleCatalog.mockClear();
     expect(await contended.session.confirmResumeAdoption({
       review: contendedReview.review,
       selection: contendedSelection,
@@ -2354,7 +2354,7 @@ describe('resume review load and adoption orchestration', () => {
       outcome: {kind: 'deferred', reason: 'contention'},
       refresh: {kind: 'not-needed'},
     });
-    expect(contended.ports.migrate).not.toHaveBeenCalled();
+    expect(contended.ports.settleCatalog).not.toHaveBeenCalled();
     expect(contended.readBody).not.toHaveBeenCalled();
     expect(contended.commands.adoptSyncResume).not.toHaveBeenCalled();
     expect(contended.leases.releaseBookLease).not.toHaveBeenCalled();
@@ -2597,27 +2597,11 @@ describe('native materialization session factory', () => {
   });
 
   it.each([
-    'canonical', 'legacy', 'absent', 'migration-failure',
+    'canonical', 'absent', 'settle-failure',
     'native-state-failure', 'local-read-failure',
-  ] as const)('composes offline resume with %s state and settles migration before capture', async scenario => {
-    const legacyGet = vi.fn();
+  ] as const)('composes offline resume with %s state and settles the catalog before capture', async scenario => {
     const open = vi.fn(() => {
-      const request = {
-        result: {
-          transaction: vi.fn(() => ({
-            objectStore: () => ({
-              get: (id: string) => {
-                const readRequest = {result: legacyGet(id), onsuccess: () => {}};
-                queueMicrotask(() => readRequest.onsuccess());
-                return readRequest;
-              },
-            }),
-          })),
-        },
-        onsuccess: () => {},
-      };
-      queueMicrotask(() => request.onsuccess());
-      return request;
+      throw new Error('IndexedDB must not be accessed');
     });
     vi.stubGlobal('indexedDB', {open});
     nativeHost.isTauri.mockReturnValue(true);
@@ -2652,10 +2636,6 @@ describe('native materialization session factory', () => {
       highlights: [],
       wordsPerMinute: 280,
     };
-    const legacyState = {...localState, wordsPerMinute: 310};
-    legacyGet.mockReturnValue(scenario === 'absent' ? undefined : legacyState);
-    let canonicalState = scenario === 'legacy' || scenario === 'absent' ||
-      scenario === 'migration-failure' ? null : localState;
     const expectedState = scenario === 'absent' ? null : localState;
     const document = JSON.stringify({
       version: 1,
@@ -2669,9 +2649,10 @@ describe('native materialization session factory', () => {
     }));
     const destroy = vi.fn();
     const readProvider = vi.fn(async (_bookId: string): Promise<ArrayBuffer | null> => bytes);
-    nativeHost.invoke.mockImplementation((command, args) => {
+    nativeHost.invoke.mockImplementation(command => {
       switch (command) {
         case 'list_materialization_catalog':
+          if (scenario === 'settle-failure') return Promise.reject(new Error(SENTINEL));
           return Promise.resolve({
             revision: 7,
             pendingCapture: false,
@@ -2687,15 +2668,7 @@ describe('native materialization session factory', () => {
         case 'read_reading_state_v2':
           return scenario === 'native-state-failure'
             ? Promise.reject(new Error(SENTINEL))
-            : Promise.resolve(canonicalState);
-        case 'migrate_reading_state':
-          if (scenario === 'migration-failure') {
-            return Promise.reject(new Error(SENTINEL));
-          }
-          expect(args).toEqual({state: legacyState});
-          // A competing native row wins over stale legacy pace and position.
-          canonicalState = localState;
-          return Promise.resolve(canonicalState);
+            : Promise.resolve(expectedState);
         case 'read_publication_v2':
           return scenario === 'local-read-failure'
             ? Promise.reject(new Error(SENTINEL))
@@ -2725,18 +2698,15 @@ describe('native materialization session factory', () => {
     expect(open).not.toHaveBeenCalled();
 
     const reviewResult = await session.loadResumeReview(id);
-    if (scenario === 'migration-failure' || scenario === 'native-state-failure') {
+    if (scenario === 'settle-failure' || scenario === 'native-state-failure') {
       expect(reviewResult).toEqual({kind: 'refused', reason: 'unavailable'});
       const commands = nativeHost.invoke.mock.calls.map(([command]) => command);
-      if (scenario === 'migration-failure') {
-        expect(commands).toContain('migrate_reading_state');
-        expect(legacyGet).toHaveBeenCalledTimes(1);
-      } else {
-        expect(commands).not.toContain('migrate_reading_state');
-        expect(open).not.toHaveBeenCalled();
-        expect(legacyGet).not.toHaveBeenCalled();
+      if (scenario === 'settle-failure') {
+        // Settlement fails before capture, so no journal or state is read.
+        expect(commands).not.toContain('read_sync_snapshot');
+        expect(commands).not.toContain('read_reading_state_v2');
       }
-      expect(commands).not.toContain('read_sync_snapshot');
+      expect(open).not.toHaveBeenCalled();
       expect(commands).not.toContain('adopt_sync_resume');
       expect(commands).not.toContain('write_leased_reading_state');
       expect(readProvider).not.toHaveBeenCalled();
@@ -2761,17 +2731,8 @@ describe('native materialization session factory', () => {
     ]);
     expect(readProvider).not.toHaveBeenCalled();
     expect(resolveLocator).not.toHaveBeenCalled();
-    if (scenario === 'legacy' || scenario === 'absent') {
-      expect(legacyGet).toHaveBeenCalledWith(id);
-    } else {
-      expect(open).not.toHaveBeenCalled();
-    }
+    expect(open).not.toHaveBeenCalled();
     const reviewCommands = nativeHost.invoke.mock.calls.map(([command]) => command);
-    if (scenario === 'legacy') {
-      expect(reviewCommands.indexOf('migrate_reading_state')).toBeLessThan(
-        reviewCommands.indexOf('read_sync_snapshot'),
-      );
-    }
     expect(reviewCommands).not.toContain('acquire_sync_session');
     expect(reviewCommands).not.toContain('verify_sync_recoverability');
     expect(reviewCommands).not.toContain('read_publication_v2');

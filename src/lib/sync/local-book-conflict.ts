@@ -17,7 +17,7 @@ export type LocalBookConflictResult =
 
 /** Coordinate an explicitly confirmed live conflict choice for a native row.
  * Hold the shared reader lease through the atomic repository call. A native
- * catalog read never migrates legacy bytes or starts network access; revision,
+ * catalog read never starts network access; revision,
  * outbox and catalog CAS remain authoritative across processes. */
 export class LocalBookConflictResolver {
   constructor(private gate: ReaderSessionGate, private catalog: NativeCatalog,

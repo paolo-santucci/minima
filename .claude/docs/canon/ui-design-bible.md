@@ -147,7 +147,7 @@ The chrome takes its colours from the active appearance, so there is no separate
 | `target.min` | 48 × 48 CSS px for every control (UX-014; the existing `--minima-touch-target`) |
 | `radius.control` | 14 px for rows and list items; 16 px pills; icon buttons are circles. The same in E-ink. |
 | `radius.overlay` | 24 px on the top corners of a sheet; 16–20 px for cards; 8 px for covers. The same in E-ink. |
-| `icon` | **Literary icons**, drawn from book objects: a bookshelf for Library, an open book with dotted leaders for Contents, a pen nib for Highlights, a sealed letter for Export, a ribbon bookmark for sync, an open book with + for Import, an asterism (∴) for more. Appearance is the glyphs "Aa" set in the page serif (italic *a*), not a drawing. 24 px, 1.5 px stroke (E-ink 1.9 px), `currentColor`, round caps and joins. Always with a visible label, except the four universal ones: back, close, more (⋯) and add (+), which carry an accessible name |
+| `icon` | **Fine line + typographic** (owner choice, 2026-12-17). Objects are drawn as 24 px line icons, 1.5 px stroke (E-ink 1.9 px), `currentColor`, round caps and joins: a bookshelf for Library, a cloud for sync (its mark shows the state), a half-open book with + for Import, the same half-open book with → for Export, and × for close. Reading actions are marks from the page, set in the page serif: § for Contents, “ ” for Highlights, "A*a*" for Appearance and … (ellipsis) for more. The stroke weight matches the serif strokes so the two halves read as one set. Always with a visible label, except the four universal ones: back, close, more (…) and add, which carry an accessible name |
 | `panel.width` | `min(100%, 24rem)` |
 
 The `danger` ratios were computed against the respective sheets on 2026-12-17.
@@ -182,16 +182,27 @@ The design applies four wiki rules. [Hick](../../../docs/references/hicks-law.md
 
 - **Top bar:** the library icon (back to the library), then two centred lines: the book title in the page serif, and under it the chapter and sync state in `page.ink-muted`, for example `Chapter 1 · Synced`. This line is P5's sync status. Its states are `Synced`, `Not synced yet`, `Syncing…` and `Sync off`, and tapping it opens the sync detail.
 - **Position row**, above the bottom bar: a 2 px track with the reader's position in the book, and under it `Chapter 1 of 61` on the left and the status line value on the right. It is read-only and gives the spatial cue a printed book gives ([paper vs screen](../../../docs/references/paper-vs-screen.md)).
-- **Bottom bar**, four tab items: `Contents`, `Highlights`, `Appearance`, `Export`. Each opens its sheet (§6.3). The export sheet lists the actions this platform supports, with "Save to vault" first where it exists (PR #17).
+- **Bottom bar**, four tab items: § `Contents`, “ ” `Highlights`, A*a* `Appearance`, `Export`. Contents and Highlights open the book map (§6.3); Appearance and Export open their sheet. The export sheet lists the actions this platform supports, with "Save to vault" first where it exists (PR #17).
 - **No Previous and Next buttons.** Pages turn with the tap zones, swipes and keys (§9). Screen readers get "Next page" and "Previous page" as accessibility actions on the publication, so no one loses a way to turn pages.
 - In Italian the four labels are `Indice`, `Evidenziazioni`, `Aspetto` and `Esporta`. All four fit a 390 px phone at 12 px.
 
-### 6.3 Sheets: Contents, Highlights, Appearance, Export (UX-006, UX-007)
+### 6.3 Book map: Contents and Highlights (UX-006, UX-007)
 
-- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, so the reader stays located. Its surface is `page.card` with 24 px top corners, a small grab handle and a 1 px `page.rule` edge, no shadow or scrim (E-ink: white with a 1.5 px black edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`. The header holds the title and a close icon.
-- The bottom bar stays visible under a sheet, with the open sheet's item marked, so switching sheets takes one tap.
-- **Contents:** volume or part headings as small uppercase labels, then chapters as rows in the page serif. The estimated time for each chapter is on the right in `page.ink-muted`. Volume headings are italic serif. The current chapter sits in a rounded `page.sheet` row (E-ink: black row, white text), semibold, says `Reading`, and has `aria-current`.
-- **Highlights:** each item has its chapter as a small label, a more (⋯) icon for `Edit note` and `Delete`, each item is a rounded card (`page.sheet` on the sheet, 16 px), the quote in the page serif underlined with `page.highlight-mark`, and the note below in the chrome font. Tapping the quote jumps to it. Delete shows an undo toast rather than a confirmation ([Raskin](../../../docs/references/raskin-humane-interface.md)).
+Contents and highlights are one screen, the **book map** (owner choice, 2026-12-17). It opens **full screen**: keeping a strip of the page under it adds nothing, and the whole height goes to the book.
+
+- **Two doors.** § Contents opens the map on `Everything`, scrolled to the current chapter. “ ” Highlights opens it filtered to `Highlights`. The reader bar is not shown on the map; the filters do the switching.
+- **Header:** a close icon (back to the page, same position as the page's library icon), the book title in the page serif at 24 px, the author, and one muted line: `Chapter 2 of 61 · 4% read · 3 highlights`.
+- **Filters:** three pills, `Everything`, `Chapters`, `Highlights` (IT: `Tutto`, `Capitoli`, `Evidenziazioni`). The selected one is filled `page.ink` with `page.sheet` text (E-ink: black, white text).
+- **Rail:** a 1.5 px vertical line down the leading edge, `page.ink` for the part already read and `page.rule` after it (E-ink: black throughout). Each chapter is a node: a filled dot when read, an 18 px `page.accent` ring where the reader is now with `You are here · 12 min left` under the title, a hollow dot when unread. The chapter title is in the page serif, with its first line in italics under it.
+- **Highlights on the rail:** each sits under its chapter, marked on the rail with a “ in `page.highlight-mark`. It's a rounded `page.card` (E-ink: white with a 1.5 px black edge), the passage in italic page serif, the note under it in the chrome font. Tapping it jumps to the passage; long-press offers `Edit note` and `Delete`, with an undo toast rather than a confirmation ([Raskin](../../../docs/references/raskin-humane-interface.md)).
+- With `Highlights`, chapters without highlights are left out, and the chapter rows lose their first lines.
+- **Scrolling and pages:** Paper and Night scroll. E-ink pages the map (§8.2).
+- The current chapter has `aria-current`; the rail is decoration and hidden from screen readers, which read a plain list of chapters and highlights.
+
+### 6.3.1 Sheets: Appearance and Export
+
+- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, because changing type or theme needs the page in view. Its surface is `page.card` with 24 px top corners, a small grab handle and a 1 px `page.rule` edge, no shadow or scrim (E-ink: white with a 1.5 px black edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`. The header holds the title and a close icon.
+- The bottom bar stays visible under a sheet, with the open sheet's item marked.
 
 ### 6.4 Selection bar
 
@@ -276,7 +287,7 @@ minima's Android build is also used on e-ink devices; the owner's test device is
 | Pressed and selected state | Instant inversion (black fill, white text and icon), so the reader sees the tap register even while the panel is slow. |
 | Volume keys | On by default (owner decision 7). |
 | Images | Unchanged. The panel's own rendering decides how they look. |
-| Lists in panels | They scroll, but a tap target never moves while it's being pressed. Long lists show their position ("12 of 40"). |
+| Long lists | The book map and other long lists are **paged, not scrolled**. A page ends on a whole item, never half of one. Under the list: a plain ‹ and › (page serif, 48 px targets, no border, no rule above) around `Page 1 of 11`. A button that can't be used is hidden, its space kept, never dimmed, since E-ink has no greys. Volume keys turn list pages too. |
 
 ### 8.3 Refresh
 
@@ -341,6 +352,7 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
   4. UX-016: from proposed to required, with E-ink.
   5. LIB-003: covers move from "optional future catalog extension" to required: a cover thumbnail is extracted at import and stored with the catalog row, so catalog reads still exclude book BLOBs (LIB-004).
   6. §4.3 touch table: "Turn page" loses the temporary Previous and Next buttons; screen readers use accessibility actions.
+  7. UX-006 and UX-007: the table of contents and the highlights list become one full-screen book map with filters (§6.3); in E-ink its lists are paged (§8.2).
 
 ## 13. Open points
 

@@ -42,10 +42,6 @@ fn caller_authorization_rejected() -> SyncError {
     SyncError::new(SyncErrorCode::CallerAuthorizationRejected)
 }
 
-fn hidden_access_message() -> String {
-    invalid_request().message.to_owned()
-}
-
 pub(crate) fn validate_id(id: &str) -> Result<(), String> {
     if id.len() == 64
         && id
@@ -108,45 +104,6 @@ impl ReadingStore {
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         content_store::migrate(&mut connection)?;
         Ok(Self(connection))
-    }
-
-    fn get(&mut self, id: &str) -> Result<Option<ReadingState>, String> {
-        validate_id(id)?;
-        let tx = self.0.transaction().map_err(|e| e.to_string())?;
-        if book_removed(&tx, id).map_err(|e| e.to_string())? == Some(true) {
-            return Err(hidden_access_message());
-        }
-        let payload: Option<String> = tx
-            .query_row(
-                "SELECT payload FROM reading_states WHERE book_id = ?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        payload
-            .map(|value| serde_json::from_str(&value).map_err(|e| e.to_string()))
-            .transpose()
-    }
-
-    fn save(&mut self, state: &ReadingState) -> Result<(), String> {
-        let payload = encode(state)?;
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|e| e.to_string())?;
-        if book_removed(&tx, &state.id).map_err(|e| e.to_string())? == Some(true) {
-            return Err(hidden_access_message());
-        }
-        tx.execute(
-            "INSERT INTO reading_states (book_id, payload) VALUES (?1, ?2)
-             ON CONFLICT(book_id) DO UPDATE SET payload = excluded.payload",
-            params![&state.id, payload],
-        )
-        .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
     }
 
     fn read_reading_state_v2(&mut self, id: &str) -> Result<Option<ReadingState>, SyncError> {
@@ -212,28 +169,6 @@ impl ReadingStore {
 }
 
 pub type ManagedReadingStore = Mutex<ReadingStore>;
-
-#[tauri::command]
-pub fn read_reading_state(
-    id: String,
-    store: State<'_, ManagedReadingStore>,
-) -> Result<Option<ReadingState>, String> {
-    let mut store = store
-        .lock()
-        .map_err(|_| "Reading store lock poisoned".to_string())?;
-    store.get(&id)
-}
-
-#[tauri::command]
-pub fn write_reading_state(
-    state: ReadingState,
-    store: State<'_, ManagedReadingStore>,
-) -> Result<(), String> {
-    let mut store = store
-        .lock()
-        .map_err(|_| "Reading store lock poisoned".to_string())?;
-    store.save(&state)
-}
 
 /// Command core for `read_reading_state_v2`, testable without a WebView.
 pub(crate) fn read_reading_state_v2_for(
@@ -418,31 +353,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_state_and_round_trip() {
-        let mut store = store();
-        let state = state();
-        assert_eq!(store.get(&state.id).unwrap(), None);
-        store.save(&state).unwrap();
-        assert_eq!(store.get(&state.id).unwrap(), Some(state));
-    }
-
-    #[test]
-    fn validates_input_and_keeps_other_books_separate() {
-        let mut store = store();
-        let original = state();
-        store.save(&original).unwrap();
-        let mut other = original.clone();
-        other.id = "b".repeat(64);
-        other.highlights.clear();
-        store.save(&other).unwrap();
-        assert_eq!(store.get(&original.id).unwrap(), Some(original.clone()));
-        other.words_per_minute = 0;
-        assert!(store.save(&other).is_err());
-        assert!(store.get("../other").is_err());
-        assert_eq!(store.get(&other.id).unwrap().unwrap().words_per_minute, 225);
-    }
-
-    #[test]
     fn reading_opener_migrates_v1_fixture_and_preserves_state() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("minima.sqlite3");
@@ -485,9 +395,8 @@ mod tests {
         let mut store = ReadingStore::open(&db).unwrap();
         assert_eq!(
             store.read_reading_state_v2(&id).unwrap(),
-            Some(legacy_state.clone())
+            Some(legacy_state)
         );
-        assert_eq!(store.get(&id).unwrap(), Some(legacy_state));
         let mut columns = store
             .0
             .prepare("SELECT name FROM pragma_table_info('books')")
@@ -522,7 +431,9 @@ mod tests {
 
         let present_state = state_for(&present_id);
         assert_eq!(store.read_reading_state_v2(&present_id).unwrap(), None);
-        store.save(&present_state).unwrap();
+        store
+            .save_leased_payload(&present_id, &encode(&present_state).unwrap())
+            .unwrap();
         assert_eq!(
             store.read_reading_state_v2(&present_id).unwrap(),
             Some(present_state.clone())
@@ -564,47 +475,14 @@ mod tests {
     }
 
     #[test]
-    fn legacy_reading_access_rejects_removed_and_cannot_unhide() {
-        let mut store = store();
-        let id = "a".repeat(64);
-        insert_book(&store, &id, false);
-        let mut original = state_for(&id);
-        original.highlights[0].note = "SENTINEL private note".into();
-        store.save(&original).unwrap();
-        let row_before = reading_row(&store, &id);
-        let outbox_before = outbox_snapshot(&store);
-        set_removed(&store, &id, true);
-
-        let fixed = SyncError::new(SyncErrorCode::InvalidRequest)
-            .message
-            .to_owned();
-        assert_eq!(store.get(&id).unwrap_err(), fixed);
-        assert!(!store.get(&id).unwrap_err().contains("SENTINEL"));
-        let mut changed = original.clone();
-        changed.cfi = Some("epubcfi(/6/4)".into());
-        changed.words_per_minute = 310;
-        changed.highlights[0].note = "Changed note".into();
-        assert_eq!(store.save(&changed).unwrap_err(), fixed);
-
-        assert_eq!(reading_row(&store, &id), row_before);
-        assert_eq!(outbox_snapshot(&store), outbox_before);
-        let removed: bool = store
-            .0
-            .query_row("SELECT removed FROM books WHERE id = ?1", [&id], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert!(removed);
-        assert_eq!(store.read_retained_state(&id).unwrap(), Some(original));
-    }
-
-    #[test]
     fn read_reading_state_v2_command_core_checks_trust_and_lock_poison() {
         let mut fixture = store();
         let id = "a".repeat(64);
         insert_book(&fixture, &id, false);
         let value = state_for(&id);
-        fixture.save(&value).unwrap();
+        fixture
+            .save_leased_payload(&id, &encode(&value).unwrap())
+            .unwrap();
         let locked = Mutex::new(fixture);
         let trusted = trusted_window();
         let untrusted = untrusted_window();
@@ -634,7 +512,9 @@ mod tests {
 
         let mut poisoned_fixture = store();
         insert_book(&poisoned_fixture, &id, false);
-        poisoned_fixture.save(&value).unwrap();
+        poisoned_fixture
+            .save_leased_payload(&id, &encode(&value).unwrap())
+            .unwrap();
         let poisoned = Mutex::new(poisoned_fixture);
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _guard = poisoned.lock().unwrap();
@@ -692,6 +572,66 @@ mod tests {
             .optional()
             .unwrap();
         assert_eq!(payload, Some(encode(&value).unwrap()));
+    }
+
+    #[test]
+    fn leased_write_keeps_books_separate_and_enforces_speed_bounds() {
+        let store = store();
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        insert_book(&store, &a, false);
+        insert_book(&store, &b, false);
+        let guarded = Mutex::new(store);
+        let registry = BookLeaseRegistry::new();
+        let window = trusted_window();
+        let lease_a = acquire(&registry, &window, &a, LeaseMode::Reader);
+        let lease_b = acquire(&registry, &window, &b, LeaseMode::Reader);
+        let state_a = state_for(&a);
+        let mut state_b = state_for(&b);
+        state_b.highlights[0].id = "other-highlight".into();
+        let write = |lease_id: &str, state: ReadingState| {
+            write_leased_reading_state_for(
+                &registry,
+                &guarded,
+                &window,
+                WriteLeasedReadingStateInput {
+                    lease_id: lease_id.to_owned(),
+                    state,
+                },
+            )
+        };
+        let read = |id: &str| {
+            read_reading_state_v2_for(
+                &guarded,
+                &window,
+                ReadReadingStateInput {
+                    book_id: id.to_owned(),
+                },
+            )
+            .unwrap()
+        };
+        write(&lease_a, state_a.clone()).unwrap();
+        write(&lease_b, state_b.clone()).unwrap();
+
+        for wpm in [59, 801] {
+            let row_before = reading_row(&guarded.lock().unwrap(), &b);
+            let mut invalid = state_b.clone();
+            invalid.words_per_minute = wpm;
+            assert_eq!(
+                write(&lease_b, invalid).unwrap_err(),
+                SyncError::new(SyncErrorCode::InvalidRequest),
+                "speed {wpm}"
+            );
+            assert_eq!(reading_row(&guarded.lock().unwrap(), &b), row_before);
+            assert_eq!(read(&a), Some(state_a.clone()));
+        }
+        for wpm in [60, 800] {
+            let mut valid = state_b.clone();
+            valid.words_per_minute = wpm;
+            write(&lease_b, valid.clone()).unwrap();
+            assert_eq!(read(&b), Some(valid));
+            assert_eq!(read(&a), Some(state_a.clone()));
+        }
     }
 
     #[test]

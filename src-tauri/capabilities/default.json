@@ -3,8 +3,6 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "allow-read-reading-state",
-    "allow-write-reading-state",
     "allow-list-library",
     "allow-read-publication",
     "allow-import-local-publication",

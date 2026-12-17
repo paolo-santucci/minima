@@ -33,8 +33,8 @@ const state: ReadingState = {
   wordsPerMinute: 225,
 };
 
-function repository(leaseId?: string) {
-  const created = nativeStateRepository(leaseId);
+function repository() {
+  const created = nativeStateRepository();
   if (!created) throw new Error('native state repository unavailable');
   return created;
 }
@@ -78,36 +78,17 @@ describe('native state repository adapter', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('keeps the v1 read and write contracts validated', async () => {
-    const open = idbSpy();
+  it('exposes only the v2 read and the leased write', async () => {
     const repo = repository();
+    expect(Object.keys(repo).sort()).toEqual(['getV2', 'saveLeased']);
 
-    host.invoke.mockResolvedValueOnce(null);
-    expect(await repo.get(BOOK)).toBeUndefined();
-    expect(host.invoke).toHaveBeenLastCalledWith('read_reading_state', { id: BOOK });
-
-    host.invoke.mockResolvedValueOnce(state);
-    expect(await repo.get(BOOK)).toEqual(state);
-
-    host.invoke.mockResolvedValueOnce(null);
-    await repo.save(state);
-    expect(host.invoke).toHaveBeenLastCalledWith('write_reading_state', { state });
-
-    host.invoke.mockResolvedValueOnce({ ...state, wordsPerMinute: 9999 });
-    assertSanitized(await rejection(repo.get(BOOK)), 'storage-error');
-
-    host.invoke.mockResolvedValueOnce({ ...state, id: SENTINEL });
-    assertSanitized(await rejection(repo.get(BOOK)), 'storage-error');
-
-    host.invoke.mockResolvedValueOnce({ unexpected: true });
-    assertSanitized(await rejection(repo.save(state)), 'storage-error');
-
-    host.invoke.mockRejectedValueOnce({ code: 'invalid-request', message: SENTINEL });
-    assertSanitized(await rejection(repo.get(BOOK)), 'invalid-request');
-
-    host.invoke.mockRejectedValueOnce(SENTINEL);
-    assertSanitized(await rejection(repo.save(state)), 'storage-error');
-    expect(open).not.toHaveBeenCalled();
+    host.invoke.mockResolvedValueOnce(null).mockResolvedValueOnce({ saved: true });
+    await repo.getV2(BOOK);
+    await repo.saveLeased(state, LEASE_ID);
+    expect(host.invoke.mock.calls.map(([command]) => command)).toEqual([
+      'read_reading_state_v2',
+      'write_leased_reading_state',
+    ]);
   });
 
   it('reads nullable state through the v2 command and {input} envelope', async () => {
@@ -143,12 +124,6 @@ describe('native state repository adapter', () => {
 
     host.invoke.mockResolvedValueOnce({ saved: true });
     await repo.saveLeased(state, LEASE_ID);
-    expect(host.invoke).toHaveBeenLastCalledWith('write_leased_reading_state', {
-      input: { leaseId: LEASE_ID, state },
-    });
-
-    host.invoke.mockResolvedValueOnce({ saved: true });
-    await repository(LEASE_ID).save(state);
     expect(host.invoke).toHaveBeenLastCalledWith('write_leased_reading_state', {
       input: { leaseId: LEASE_ID, state },
     });

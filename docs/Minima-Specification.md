@@ -218,7 +218,7 @@ This diagram describes target states. The current implementation keeps much of t
 
 **UX-013.** The reader SHALL respect safe-area insets, orientation changes, resizing, virtual keyboards, system back gestures and screen-reader access. Transient controls SHALL remain usable on small displays without overlapping selected text or obscuring an unrecoverable action. Native system status/navigation bars may remain as required by OS policy; the minimal UI principle concerns application chrome.
 
-**UX-014.** Controls SHALL have accessible labels, visible focus, sufficient contrast and appropriate touch targets. The owner adopted a minimum touch target of 48 CSS px for reader and library controls on every platform, with spacing to avoid accidental actions; checkbox, radio, range and textarea controls are not yet covered. Screen-reader and dynamic-text acceptance, and the target size on physical devices, must still be measured on each platform.
+**UX-014.** Controls SHALL have accessible labels, visible focus, sufficient contrast and appropriate touch targets. The owner adopted a minimum touch target of 48 CSS px for reader and library controls on every platform, with spacing to avoid accidental actions. Radio rows, ranges and textareas are covered: the radio box and dot and the range track and thumb keep their native size, and a textarea is at least 64 px high. Screen-reader and dynamic-text acceptance, and the target size on physical devices, must still be measured on each platform.
 
 ### 4.4 Typography and appearance
 
@@ -838,15 +838,15 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 39 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 37 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
 | `list_library` | none | Array of book metadata, without BLOBs. |
 | `read_publication` | book fingerprint | Binary EPUB bytes; missing/invalid identity is an error. |
 | `import_local_publication` | metadata, Base64 bytes | `imported`, `duplicate` or a code-only refusal after size, hash and EPUB preflight validation. |
-| `read_reading_state` | book fingerprint | Typed state or null. |
-| `write_reading_state` | typed state | Upsert validated reading snapshot and transactionally stage change. |
+| `read_reading_state_v2` | book fingerprint | Typed state or null. |
+| `write_leased_reading_state` | reader lease, typed state | Guarded upsert of a validated reading snapshot; transactionally stages the change. |
 | `supports_obsidian_file_export` | none | Desktop capability boolean. |
 | `choose_obsidian_note` | proposed filename | Cancel or one-use token, existing content and selected filename. |
 | `write_obsidian_note` | token, merged content | Guarded native write; no arbitrary path argument. |

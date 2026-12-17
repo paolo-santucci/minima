@@ -1,74 +1,31 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { isTauri } from '@tauri-apps/api/core';
 import type { ReadingState } from './model';
-import type { StateRepository } from './state-repository';
-import { decodeReadingState, type WriteLeasedStateRequest } from './sync/materialization-contract';
+import type { WriteLeasedStateRequest } from './sync/materialization-contract';
 import { nativeMaterializationIpc } from './sync/native-repository';
-import { syncFailure, syncRejection } from './sync/provider-session';
 
-/** Native state adapter with additive M4 v2 reads and typed leased writes. */
-export interface NativeStateRepository extends StateRepository {
-  /** Reads state through `read_reading_state_v2`; null means no persisted row. */
+/** Native-only state adapter: v2 reads and typed leased writes. */
+export interface NativeStateRepository {
+  /** Reads through `read_reading_state_v2`; undefined means no persisted row. */
   getV2(id: string): Promise<ReadingState | undefined>;
   /** Writes through `write_leased_reading_state` with a native reader lease. */
   saveLeased(state: ReadingState, leaseId: string): Promise<void>;
 }
 
-function validateStateRequest(state: ReadingState): void {
-  try {
-    decodeReadingState(state);
-  } catch {
-    throw syncFailure('invalid-request');
-  }
-}
-
-function decodeStateResponse(value: unknown): ReadingState {
-  try {
-    return decodeReadingState(value);
-  } catch {
-    throw syncFailure('storage-error');
-  }
-}
-
-async function getLegacyState(id: string): Promise<ReadingState | undefined> {
-  let value: unknown;
-  try {
-    value = await invoke<unknown>('read_reading_state', { id });
-  } catch (error) {
-    throw syncRejection(error, 'storage-error');
-  }
-  return value === null ? undefined : decodeStateResponse(value);
-}
-
-async function saveLegacyState(state: ReadingState): Promise<void> {
-  validateStateRequest(state);
-  let value: unknown;
-  try {
-    value = await invoke<unknown>('write_reading_state', { state });
-  } catch (error) {
-    throw syncRejection(error, 'storage-error');
-  }
-  if (value !== null && value !== undefined) throw syncFailure('storage-error');
-}
-
 /**
- * Native-only state adapter. The optional reader lease selects the M4 typed
- * leased write for `save`; without it the existing M3 whole-state command is
- * preserved (no production caller). M4 composition uses `getV2`/`saveLeased`.
+ * Builds the native adapter, or returns undefined outside the Tauri shell. Both
+ * operations delegate to the materialization IPC, which validates requests and
+ * replies and rejects with sanitized typed errors.
  */
-export function nativeStateRepository(leaseId?: string): NativeStateRepository | undefined {
+export function nativeStateRepository(): NativeStateRepository | undefined {
   if (!isTauri()) return undefined;
   const materialization = nativeMaterializationIpc();
   if (!materialization) return undefined;
-  const saveLeased = async (state: ReadingState, lease: string): Promise<void> => {
-    const request: WriteLeasedStateRequest = { leaseId: lease, state };
-    await materialization.writeLeasedReadingState(request);
-  };
   return {
-    get: getLegacyState,
     getV2: async id => (await materialization.readReadingStateV2({ bookId: id })) ?? undefined,
-    save: state =>
-      leaseId === undefined ? saveLegacyState(state) : saveLeased(state, leaseId),
-    saveLeased,
+    saveLeased: async (state, leaseId) => {
+      const request: WriteLeasedStateRequest = { leaseId, state };
+      await materialization.writeLeasedReadingState(request);
+    },
   };
 }

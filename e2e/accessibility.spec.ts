@@ -9,8 +9,8 @@ import { zipSync, strToU8 } from 'fflate';
  * pass and not installed-device evidence: VoiceOver, TalkBack, NVDA and Orca
  * walkthroughs are recorded as OPEN and are never claimed here. A 48 CSS px
  * minimum touch target is adopted on every platform and asserted here for
- * buttons, selects and text inputs, together with the overlaps the reader layout
- * must avoid at that size. CANON GAP: no ui-design-bible exists, so the existing
+ * buttons, selects, text inputs, ranges, textareas and radio rows, together with
+ * the overlaps the reader layout must avoid at that size. CANON GAP: no ui-design-bible exists, so the existing
  * src/style.css conventions apply.
  */
 
@@ -106,26 +106,35 @@ async function tabTo(page: Page, label: string, matches: (element: string) => bo
 }
 
 /** Measures every visible reader and library control against the computed token. */
-async function measureControls(page: Page): Promise<{ token: number; measures: Measure[]; excluded: Measure[] }> {
+async function measureControls(page: Page): Promise<{ token: number; measures: Measure[] }> {
   return page.evaluate(() => {
     const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--minima-touch-target'));
     const measures: { element: string; width: number; height: number }[] = [];
-    const excluded: { element: string; width: number; height: number }[] = [];
     for (const el of Array.from(document.querySelectorAll('button, select, input, textarea'))) {
-      const box = el.getBoundingClientRect();
+      // A radio or checkbox keeps its native size; its enclosing label is the target.
+      const choice = el.matches('input[type=radio], input[type=checkbox]');
+      const box = ((choice ? el.closest('label') : null) ?? el).getBoundingClientRect();
       if (box.width === 0 && box.height === 0) continue;
-      const kind = (el as HTMLInputElement).type;
       const record = {
         element: el.tagName.toLowerCase() + ' "' + (el.textContent?.trim() || el.getAttribute('aria-label') || '').slice(0, 40) + '"',
         width: Math.round(box.width * 10) / 10,
         height: Math.round(box.height * 10) / 10,
       };
-      // The stylesheet applies the minimum to buttons, selects and text inputs only.
-      const sized = el.tagName === 'BUTTON' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !['range', 'checkbox', 'radio'].includes(kind));
-      (sized ? measures : excluded).push(record);
+      measures.push(record);
     }
-    return { token, measures, excluded };
+    return { token, measures };
   });
+}
+
+/** Highlights one paragraph of the fixture, so the Highlights panel holds a quote and a note field. */
+async function createHighlight(page: Page) {
+  const frame = await publicationFrame(page, 'Reading is the quiet beginning.');
+  await frame.getByText('Reading is the quiet beginning.').evaluate(el => {
+    const doc = el.ownerDocument; const range = doc.createRange(); range.selectNodeContents(el);
+    const selection = doc.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+    doc.dispatchEvent(new Event('selectionchange'));
+  });
+  await page.getByRole('button', { name: 'Highlight selection' }).press('Enter');
 }
 
 async function publicationFrame(page: Page, text: string): Promise<Frame> {
@@ -216,13 +225,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     await status.focus();
 
     // Highlights: create one so the textarea, the quote button and Delete are enumerated.
-    const frame = await publicationFrame(page, 'Reading is the quiet beginning.');
-    await frame.getByText('Reading is the quiet beginning.').evaluate(el => {
-      const doc = el.ownerDocument; const range = doc.createRange(); range.selectNodeContents(el);
-      const selection = doc.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
-      doc.dispatchEvent(new Event('selectionchange'));
-    });
-    await page.getByRole('button', { name: 'Highlight selection' }).press('Enter');
+    await createHighlight(page);
     await status.focus(); // the activated selection button is removed; restart from a mounted control
     await tabTo(page, 'Highlights', e => e.includes('"Highlights"'));
     await page.keyboard.press('Enter');
@@ -314,9 +317,9 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
       const result = await measureControls(page);
       token = result.token;
       all.push(...result.measures.map(m => ({ ...m, element: label + ': ' + m.element })));
-      return result;
     };
     await collect('reader');
+    await createHighlight(page);
     await status.focus();
     await page.keyboard.press('Enter');
     for (const panelName of ['Contents', 'Typography', 'Highlights']) {
@@ -326,16 +329,20 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     }
     await page.getByRole('button', { name: 'Library', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
-    const library = await collect('library');
-    const excluded = library.excluded;
+    await collect('library');
 
     expect(token).toBe(48);
     console.log('touch-target minimum (adopted): ' + token + 'px; device:false; environment: linux-browser-preview');
     console.log('touch-target measured (CSS px): ' + JSON.stringify(all));
-    console.log('controls outside the stylesheet minimum (ranges, checkboxes, textarea; not asserted): ' + JSON.stringify(excluded));
 
     const undersized = all.filter(m => m.width < token || m.height < token);
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
+    // The three typography ranges and the note field must actually have been measured.
+    expect(all.filter(m => m.element.startsWith('reader Typography: input'))).toHaveLength(3);
+    const notes = all.filter(m => m.element.startsWith('reader Highlights: textarea'));
+    expect(notes).toHaveLength(1);
+    // The note field was already 4rem high and is never made smaller.
+    expect(notes[0].height).toBeGreaterThanOrEqual(64);
   });
 });
 
@@ -395,5 +402,64 @@ test.describe('reader layout at the adopted touch target', () => {
     const notice = await boxOf(first);
     expect(second.y).toBeGreaterThanOrEqual(retry.y + retry.height);
     expect(second.y).toBeGreaterThanOrEqual(notice.y + notice.height);
+  });
+});
+
+const PANELS = ['Contents', 'Highlights', 'Typography'];
+
+test.describe('reader layout around a wrapped toolbar', () => {
+  /** Asserts that the open panel sits between the header and the toolbar. */
+  async function expectPanelBetween(page: Page, label: string) {
+    const panel = await boxOf(page.locator('aside.panel'));
+    const header = await boxOf(page.locator('.reader-top'));
+    expect(panel.y + panel.height, label + ' ends above the toolbar').toBeLessThanOrEqual((await boxOf(page.locator('.reader-tools'))).y);
+    expect(panel.y, label + ' starts below the header').toBeGreaterThanOrEqual(header.y + header.height);
+  }
+
+  test('with a wrapped toolbar each panel ends where the toolbar begins', async ({ page }) => {
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 640 });
+      await openFixture(page);
+      await page.locator('.status').click();
+      expect((await boxOf(page.locator('.reader-tools'))).height).toBeGreaterThan(1.5 * 48);
+      for (const name of PANELS) {
+        await page.getByRole('button', { name, exact: true }).click();
+        await expectPanelBetween(page, name + ' at ' + width);
+        await page.getByRole('button', { name: 'Close', exact: true }).click();
+      }
+    }
+  });
+
+  test('the publication box is the same with controls hidden, shown and a panel open', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await openFixture(page);
+    const publication = page.locator('.publication');
+    const hidden = await boxOf(publication);
+    await page.locator('.status').click();
+    await expect(page.locator('.reader-tools')).toBeVisible();
+    expect(await boxOf(publication)).toEqual(hidden);
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await expect(page.locator('aside.panel')).toBeVisible();
+    expect(await boxOf(publication)).toEqual(hidden);
+  });
+
+  test('on a short screen the toolbar scrolls and the book does not grow', async ({ page }) => {
+    for (const [width, height] of [[640, 320], [568, 320]]) {
+      await page.setViewportSize({ width, height });
+      await openFixture(page);
+      const publication = page.locator('.publication');
+      const hidden = await boxOf(publication);
+      await page.locator('.status').click();
+      await page.getByRole('button', { name: 'Contents', exact: true }).click();
+      await expect(page.locator('aside.panel')).toBeVisible();
+      const tools = page.locator('.reader-tools');
+      const used = (await boxOf(page.locator('.reader-top'))).height + (await boxOf(tools)).height
+        + (await boxOf(page.locator('.status'))).height;
+      expect(used).toBeLessThanOrEqual((await boxOf(page.locator('.reader'))).height);
+      expect(await boxOf(publication)).toEqual(hidden);
+      // Whatever the cap cuts off stays reachable by scrolling.
+      await expect(tools).toHaveCSS('overflow-y', 'auto');
+      await expectPanelBetween(page, 'Contents at ' + width + 'x' + height);
+    }
   });
 });

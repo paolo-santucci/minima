@@ -1,0 +1,329 @@
+# minima UI design bible
+
+> **Status:** Proposal, 2026-12-17. Built on `product-vision.md` and `product-narrative.md` (both approved 2026-12-17), spec §4 (`docs/Minima-Specification.md`) and the owner's answers of 2026-12-17.
+> **Order of authority:** product vision, then the specification, then this file. Where this file and the spec disagree, the spec wins until it is updated. The spec changes this file needs are listed in §12.
+> **Sources:** each rule cites the vision (NS, P1–P5, B1–B3, NG1–NG3, D1–D3), a spec ID (UX-0xx) or a page of the reference wiki in `docs/references/`.
+
+## 1. Principles
+
+The design system serves the north star: *when you open a book, nothing competes with the text until you ask for something* (NS). Five rules follow from it.
+
+1. **Two layers.** The *page* is the book: the publication, its typography and the marks the reader made. The *chrome* is everything else: controls, panels, notices, library, settings. The page has the screen to itself. The chrome is temporary and appears only when asked for (P1, UX-004, UX-005).
+2. **One quiet line.** Apart from the text, the reading view shows one line, the status line (time or pages left in the chapter). It sits at the bottom edge, small and muted, and never moves the text ([calm technology](../../../docs/references/calm-technology.md)).
+3. **Defaults over options.** Every setting must earn its place (B1, NG3). The chrome has two levels at most: the controls, then one panel. Inside a panel, at most one "More" group ([progressive disclosure](../../../docs/references/nielsen-progressive-disclosure.md)).
+4. **Black and white must work.** Every screen is designed so it still works in pure black on white with no motion, which is the E-ink appearance (§8). Colour and motion add comfort, never meaning.
+5. **Never colour alone.** Every state that colour shows is also shown by shape, position, text or an underline ([WCAG 1.4.1](../../../docs/references/wcag-22.md)).
+
+Out of scope: the publication's own design (publisher CSS is respected except where the reader's typography overrides it, UX-015), and exported Markdown (governed by `docs/obsidian.md`).
+
+## 2. Platform baseline
+
+One minima look on Linux, Android and iOS, in a single WebView UI (owner decision 3). Each platform's *behaviours* are respected; its *look* is not imitated.
+
+| Item | Rule |
+|---|---|
+| Chrome typeface | The system UI font (`system-ui`). Never overridden in the chrome. |
+| Text scale | The chrome follows the OS text size. The page has its own size on top (§4.3). |
+| System bars | Hidden while reading on Android and iOS; they come back with the controls (owner decision 14, [mobile platforms](../../../docs/references/mobile-platforms.md)). Linux keeps its window decorations. |
+| Safe areas | Interactive elements and the status line stay inside the safe-area insets and away from system gesture edges (UX-013). |
+| Back | Android back and iOS edge-swipe close the topmost temporary layer: panel, then controls, then the book. Never more than one step. |
+| Colour scheme | "Follow system" maps light to Paper and dark to Night (§4.1). E-ink is never chosen by the system scheme. |
+| Contrast | `prefers-contrast: more` raises muted inks to full ink in every appearance (§4.1). |
+| Motion | `prefers-reduced-motion: reduce` removes all motion (§7). |
+| Hardware keys | Android volume keys can turn pages (§9.3). |
+
+## 3. Brand
+
+| Token | Value | Use |
+|---|---|---|
+| `brand.name` | minima | Always lowercase, also at the start of a sentence and in the window title. |
+| `brand.tagline` | Nothing but the book. | Store listing, About, empty library. IT: *Nient'altro che il libro.* |
+| `brand.washi` | `#F7F1E5` | Icon background (`src-tauri/icons/minima-washi.svg`). Also the Paper sheet. |
+| `brand.indigo` | `#244A65` | Icon monogram. Also the Paper accent. |
+| `brand.ochre` | `#C68A36` | Icon detail. Source of the Paper highlight tint. Never used for text, because it is 2.6:1 on washi. |
+| `brand.navy` | `#0B2143` | Dark icon background (`minima-dark.svg`). Store branding, dark scheme. |
+| `brand.gold` | `#E1BC75` | Dark icon monogram. Also the Night accent. |
+| `brand.cream` | `#F9EEDB` | Dark icon detail. Store branding only. |
+
+Unlike Stesura, minima's reading appearances come from its icon: Paper is the washi sheet with indigo ink, and Night takes the dark icon's gold. This makes the app feel like its icon without adding any branded chrome. The wordmark is the word `minima` set in the page serif (§4.3), lowercase, with no logo lock-up.
+
+**Voice** (from the product narrative): warm, calm, bookish, never salesy or jokey. Copy is in sentence case with no exclamation marks. Actions are named by their result ("Highlight", "Save to vault", "Remove downloaded copy"). The reading view never shows tips, prompts, ratings requests or "what's new" (NS, NG1, NG2).
+
+## 4. Page tokens
+
+Page tokens apply to the publication and to page-like text in the chrome, such as quotes in the Highlights panel. Each appearance defines the whole set. The appearance is a device-local preference (UX-016, DAT-004), never synchronized.
+
+### 4.1 Appearances
+
+| Token | Paper (default) | Night | E-ink |
+|---|---|---|---|
+| `page.sheet` | `#F7F1E5` | `#121821` | `#FFFFFF` |
+| `page.ink` | `#23211D` (14.3:1) | `#DDD5C4` (12.2:1) | `#000000` (21:1) |
+| `page.ink-muted` (status line, authors, captions) | `#5F5A50` (6.1:1) | `#A39B8B` (6.5:1) | `#000000` |
+| `page.accent` (focus ring, active row, links in chrome) | `#244A65` (8.3:1) | `#E1BC75` (9.9:1) | `#000000` |
+| `page.highlight` (tint behind highlighted text) | `#E8D2B0`, ink on it 10.9:1 | `#403C33`, ink on it 7.5:1 | none |
+| `page.highlight-mark` (underline under highlighted text) | `#8A5A1B` (5.3:1), 1 px | `#E1BC75`, 1 px | `#000000`, 2 px |
+| `page.rule` (decorative separators only) | `#D9D0BF` | `#2A323D` | `#000000` |
+| `page.selection` | system | system | system |
+
+Ratios are against `page.sheet`, WCAG 2.x. Body ink is at least 7:1 in every appearance (AAA 1.4.6). Night uses an off-white ink on a blue-black sheet, not pure white on black, to reduce glare and halation.
+
+- **Paper** is the default and matches the icon. **Night** is for dark rooms. **E-ink** is pure black on white for e-paper panels (§8).
+- **Follow system** is on by default. It switches between Paper and Night with the OS scheme. Choosing an appearance by hand turns it off, and choosing E-ink always turns it off.
+- **More contrast:** with `prefers-contrast: more`, `page.ink-muted` becomes `page.ink`, and Paper's ink becomes `#000000`.
+- **Images** in the book are shown as published in every appearance. They are never inverted or filtered.
+
+### 4.2 Marks on the page
+
+| Mark | Paper and Night | E-ink |
+|---|---|---|
+| Highlight | `page.highlight` tint plus a `page.highlight-mark` underline | 2 px solid underline, no tint |
+| Highlight with a note | Same as a highlight, plus a dotted underline in the same colour under the last word | Dotted 2 px underline under the last word |
+| Active highlight (just jumped to from the panel) | Underline at 2 px until the next page turn | Underline at 3 px until the next page turn |
+| Search or link target | Not styled by minima; the engine's default | Same |
+
+There is **one** highlight style, not a palette (owner decision 15, [Hick's law](../../../docs/references/hicks-law.md)). The tint alone is only 1.3:1 against the sheet, which is why every appearance also draws the underline (WCAG 1.4.1 and 1.4.11).
+
+### 4.3 Typography
+
+| Token | Default | Bounds and choices | Notes |
+|---|---|---|---|
+| `page.font` | Serif | **Serif** = Literata; **Sans** = Atkinson Hyperlegible; **Original** = the publisher's fonts | Bundled under OFL with their licences, never fetched from the network ([reading fonts](../../../docs/references/reading-fonts.md)). Fallbacks: Georgia, serif / system-ui, sans-serif. |
+| `page.size` | 100% | 80–180%, step 5% | Existing (spec §4.4). |
+| `page.line-height` | 1.65 | 1.2–2.2, step 0.05 | Existing. Above Butterick's print range on purpose, for screens and WCAG 1.4.8 ([Butterick](../../../docs/references/butterick-practical-typography.md)). |
+| `page.align` | Justified | Justified or Ragged right | Owner decision 10. Justified always comes with `hyphens: auto` and the publication's `lang`. Ragged right is the WCAG 1.4.8 switch ([WCAG](../../../docs/references/wcag-22.md)). |
+| `page.paragraph` | Publisher's | — | minima keeps the publisher's indents and paragraph spacing. Only `orphans: 2; widows: 2` are added. |
+
+Typography is injected as CSS through the engine. It never edits book files (UX-015). Values are normalized before CSS is generated.
+
+### 4.4 Page geometry
+
+| Token | Value | Notes |
+|---|---|---|
+| `page.margin` | 24 px (12–48, step 4) | Existing. The margin frames the text; the measure cap, not the margin, controls line length ([Dyson](../../../docs/references/dyson-line-length.md)). |
+| `page.measure` | about 66 characters, never above 75 | Set the paginator's maximum inline size in `em` (start at 34em for Literata and calibrate per font) so the average line is 60–70 characters at any size ([Bringhurst](../../../docs/references/bringhurst-typographic-style.md)). |
+| `page.columns` | 1, or 2 when two full measures fit side by side | For tablets in landscape and desktop windows. Uses the paginator's column count, not a separate layout. |
+| `page.gap` | 2 × `page.margin` | The gutter between columns. |
+| `page.layout` | Pages | Pages or Scroll (owner decision 11). Scroll is not offered in E-ink. |
+| `page.status-height` | one line of the status text plus `space.2` above and the bottom safe inset | The publication never sits under the status line. |
+
+### 4.5 The status line
+
+The status line is the only permanent element besides the text (P1, UX-004). It shows one of two values, chosen by the reader:
+
+| Mode | EN | IT |
+|---|---|---|
+| Time, under 60 min | `12 min left in chapter` | `12 min alla fine del capitolo` |
+| Time, 60 min or more | `1 h 20 min left in chapter` (exact hours: `2 h left in chapter`) | `1 h 20 min alla fine del capitolo` |
+| Time, last page | `End of chapter` | `Fine del capitolo` |
+| Time, not available yet | `Chapter time unavailable` | `Tempo del capitolo non disponibile` |
+| Pages | `8 pages left in chapter` / `1 page left in chapter` | `8 pagine alla fine del capitolo` / `1 pagina alla fine del capitolo` |
+| Pages, last page | `Last page of chapter` | `Ultima pagina del capitolo` |
+
+- Time is the estimate from `docs/reading-core.md` and stays an estimate. Pages are screen pages at the current typography, so they change when the text reflows.
+- **Switching:** a tap on the status line cycles Time → Pages → Time, and the choice persists on the device. The same choice is in the appearance panel (§6.5) so it can be found. This changes the spec's "Reveal/hide controls" row; see §12.
+- **Optional extras**, both off by default (owner decision 12): a clock at the left end and battery level at the right end, so the chapter value stays centred. They are for full-screen e-ink reading, where the system bar is hidden. Turning one on is the reader's explicit choice, which is how this stays consistent with P1. The clock follows the device's 12/24-hour setting.
+- **Style:** chrome font, 0.75rem, `page.ink-muted`, tabular numbers, centred, one line, truncated with an ellipsis rather than wrapped.
+
+## 5. Chrome tokens
+
+The chrome takes its colours from the active appearance, so there is no separate chrome palette. That keeps E-ink automatic.
+
+| Token | Value |
+|---|---|
+| `chrome.surface` | `page.sheet` |
+| `chrome.text` | `page.ink` |
+| `chrome.text-muted` | `page.ink-muted` (never opacity; opacity makes greys on e-ink) |
+| `chrome.border` | 1 px `page.ink-muted` for controls (≥ 3:1, WCAG 1.4.11); 1 px `page.rule` for separators |
+| `chrome.overlay-edge` | 1 px `page.ink-muted` on the edge that meets the page. No shadows in any appearance. |
+| `chrome.focus` | 2 px solid `page.accent`, offset 3 px (inset −2 px on borderless rows) |
+| `chrome.pressed` | Paper and Night: `page.rule` fill. E-ink: inverted (ink fill, sheet text). |
+| `chrome.disabled` | `chrome.text-muted` and a dashed border; never opacity |
+| `chrome.danger` | Paper `#9E2F22` (6.5:1); Night `#F0A08F` (8.6:1); E-ink `#000000`. Always paired with a text label. |
+| `type.chrome` | `system-ui`, 1rem; small 0.875rem; status 0.75rem; panel heading 1rem, weight 600 |
+| `type.wordmark` | page serif, 2.4rem, lowercase |
+| `space.*` | 4 px scale: `space.1` 4, `space.2` 8, `space.3` 12, `space.4` 16, `space.6` 24, `space.8` 32, `space.12` 48 |
+| `target.min` | 48 × 48 CSS px for every control (UX-014; the existing `--minima-touch-target`) |
+| `radius.control` | 6 px; E-ink 0 |
+| `radius.overlay` | 8 px; E-ink 0 |
+| `panel.width` | `min(100%, 24rem)` |
+
+The `danger` ratios were computed against the respective sheets on 2026-12-17.
+
+## 6. Components
+
+### 6.1 Reading view (UX-004)
+
+- Shows the publication and the status line, nothing else (P1). There's no toolbar, title, progress bar or page number on the page.
+- The publication area does not resize when the controls come and go. The controls overlay it (current grid in `src/style.css`, kept).
+- Errors that put the reader's data at risk may appear over the page (D1), as a notice (§6.7). Nothing else may.
+
+### 6.2 Controls (UX-005)
+
+Controls appear on a centre tap, with Escape or Enter on Linux, or from the status line when Talkback or VoiceOver is focused on it. They disappear on a tap on the page, Escape, Back or "Hide".
+
+- **Top bar:** `Library` (left), the book title (centre, one line, ellipsis), `Hide` (right).
+- **Toolbar** (bottom, within thumb reach), in this order: `Previous`, `Next`, `Contents`, `Highlights`, `Appearance`, `Export`, sync status.
+  - `Appearance` replaces today's separate `Typography` and `Theme` buttons. One panel holds both (§6.5).
+  - `Export` opens a short panel with the export actions this platform supports. "Save to vault" comes first where it exists, as in PR #17.
+  - **Sync status** is a labelled button: `Synced`, `Not synced yet`, `Syncing…`, `Sync off` (IT: `Sincronizzato`, `Non ancora sincronizzato`, `Sincronizzazione…`, `Sincronizzazione disattivata`). It opens the sync detail. This is P5's "the toolbar shows whether your position, notes and highlights are synced".
+- Buttons are text labels, at least `target.min`, wrapping onto a second row on narrow screens (current behaviour, kept). Icons may be added later beside labels, never instead of them.
+
+### 6.3 Panels: Contents and Highlights (UX-006, UX-007)
+
+- One panel at a time. On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`. Narrower, it fills the width between the top bar and the toolbar. Header: title and `Close`.
+- **Contents:** nested publication TOC, indented 16 px per level, current chapter marked by a 3 px `page.accent` bar at the leading edge plus `aria-current`.
+- **Highlights:** quotes in the page serif with the note below in the chrome font. Tapping a quote jumps to it. `Delete` removes it and shows an undo notice (§6.7) rather than a confirmation ([Raskin](../../../docs/references/raskin-humane-interface.md)).
+
+### 6.4 Selection bar
+
+- Appears next to a text selection, above it, or below it when there's no room above. It never covers the selection. Actions: `Highlight`, then `Highlight and add note`.
+- Selecting text never turns a page, and a cancelled selection never moves the position (UX-011).
+
+### 6.5 Appearance panel (UX-008, UX-016)
+
+Level 1, the choices made most often:
+
+1. **Appearance:** Paper · Night · E-ink, plus a `Follow system` switch.
+2. **Font:** Serif · Sans · Original.
+3. **Text size:** a range with − and + buttons and the value in percent.
+
+Level 2, under one `More` disclosure, in this order:
+
+4. **Alignment:** Justified · Ragged right.
+5. **Line spacing** and **Margins:** ranges.
+6. **Layout:** Pages · Scroll. In E-ink, Scroll is unavailable and shows the reason ("Not available in E-ink").
+7. **Status line:** Time · Pages, `Show clock`, `Show battery`.
+8. **Tap zones:** Edges · Forward anywhere (§9.1).
+9. **Volume keys turn pages** (Android only).
+10. `Reset appearance`. It resets everything in this panel to the defaults.
+
+Changes apply immediately, with no Apply button, and keep the reading position (AC-04). Nothing in this panel is synchronized.
+
+### 6.6 Library (UX-001, UX-002)
+
+- Header: the `minima` wordmark and `Import EPUB`. Sync status and settings live here, not in the reader (spec §4.1).
+- Rows: title in the page serif, author in `chrome.text-muted`, no covers (LIB-003). The whole row opens the book.
+- Lifecycle actions (`Remove downloaded copy`, `Remove from synchronized library`, `Verify remote copy`) move behind one `More` button per row, opening a short list. Today they're three visible buttons on every row ([progressive disclosure](../../../docs/references/nielsen-progressive-disclosure.md)).
+- Empty state: *Nothing but the book. Import an EPUB to begin.* IT: *Nient'altro che il libro. Importa un EPUB per iniziare.*
+
+### 6.7 Notices
+
+There are three kinds, chosen by what the reader must do ([calm technology](../../../docs/references/calm-technology.md)):
+
+| Kind | When | Look and behaviour |
+|---|---|---|
+| **Toast** | An event the reader caused: a highlight deleted, an export saved | One line at the top, an optional action (`Undo`), dismissed by the next page turn or after 6 s. `role="status"`. |
+| **Banner** | A lasting state that needs action: sync paused, a file unavailable | Stays until resolved or dismissed. In the library, or in the reader only if data is at risk (D1). `role="status"` or `role="alert"`. |
+| **Dialog** | A decision that cannot be undone: removing from the synchronized library, resolving a conflict | Modal and titled. The destructive action is named by its result and uses `chrome.danger` with its label. Cancel is always present. |
+
+Conflict review (UX-010) is a dialog-sized panel that shows every version side by side and never picks one silently (P3).
+
+### 6.8 Sync settings (UX-009)
+
+These are plain form pages reached from the library, using chrome tokens only. Provider choice, authorization, status, `Sync now` and `Disconnect` are shown as full sentences. No branding of the providers beyond their names.
+
+## 7. Motion
+
+| Token | Paper and Night | Reduced motion | E-ink |
+|---|---|---|---|
+| `motion.controls` (controls and panels appear or hide) | 120 ms fade in, 80 ms fade out, ease-out | 0 | 0 |
+| `motion.page-turn` | The engine's short horizontal slide, which shows direction | instant | instant |
+| `motion.toast` | 120 ms fade | 0 | 0 |
+
+There's no other motion: no bounce, parallax, spinners on the page, or animated progress. Busy states are text ("Opening book…").
+
+## 8. E-ink appearance
+
+minima's Android build is also used on e-ink devices; the owner's test device is a Bigme with a Kaleido colour panel, with a monochrome look (owner decision 5). E-ink is a full appearance, not a filter ([e-ink displays](../../../docs/references/eink-displays.md), [Readwise Reader](../../../docs/references/readwise-reader.md), [KOReader](../../../docs/references/koreader.md)).
+
+### 8.1 Turning it on
+
+- The reader can choose it in the appearance panel on any platform.
+- On Android, when the device's manufacturer or brand is on a known e-ink allow-list (to be filled from the test devices, for example Onyx/Boox, Bigme, Meebook, PocketBook), minima suggests it **once**: a banner in the library, `This looks like an e-ink screen. Use the E-ink appearance?` with `Use E-ink` and `Not now`. It's never switched on silently, and never suggested on the reading view.
+
+### 8.2 What changes
+
+| Area | E-ink rule |
+|---|---|
+| Colours | Only `#000000` and `#FFFFFF` in the chrome and on the page (§4.1). No opacity, gradients, shadows or tints anywhere. |
+| Shapes | Radius 0. Borders at least 1 px; separators that matter at 2 px. |
+| Highlights | 2 px underline, no tint (§4.2). |
+| Motion | None (§7). Controls, panels and page turns change in one frame. |
+| Layout | Pages only. Scroll isn't offered. |
+| Pressed state | Instant inversion, so the reader sees the tap register even while the panel is slow. |
+| Volume keys | On by default (owner decision 7). |
+| Images | Unchanged. The panel's own rendering decides how they look. |
+| Lists in panels | They scroll, but a tap target never moves while it's being pressed. Long lists show their position ("12 of 40"). |
+
+### 8.3 Refresh
+
+A WebView cannot choose the panel's waveform. minima does what helps any waveform: each page turn repaints the whole page in one frame, and nothing changes on screen between page turns except the status line once per page. Forcing a full refresh every N pages needs vendor APIs and is an open point (§13), not an MVP promise.
+
+## 9. Interaction
+
+### 9.1 Tap zones (UX-011, UX-012)
+
+| Preset | Back | Forward | Controls |
+|---|---|---|---|
+| **Edges** (default) | Leading 18% of the visible page | Trailing 18% | Centre |
+| **Forward anywhere** (owner decision 13) | Leading 18% | Everything else | Top 15% band across the full width |
+
+- "Leading" and "trailing" follow the publication's reading direction, so they're mirrored for right-to-left books.
+- While controls are open, a tap on the page closes them. It never turns a page.
+- These are two presets, not a gesture editor (NG3). Zone sizes are a baseline and get tuned on physical devices (UX-012).
+
+### 9.2 Swipes
+
+A horizontal swipe turns the page in the reading direction. Swipes that start within the system gesture inset are left to the OS ([mobile platforms](../../../docs/references/mobile-platforms.md)).
+
+### 9.3 Keys
+
+| Key | Action |
+|---|---|
+| → / PageDown / Space / Volume down | Next page (mirrored arrows for right-to-left books) |
+| ← / PageUp / Shift+Space / Volume up | Previous page |
+| Enter on the page, Escape | Show or hide controls; Escape closes the topmost panel first |
+| Tab | Moves through the controls when they're shown; focus never lands in hidden chrome |
+
+## 10. Copy and localization
+
+- UI languages: **English and Italian** (owner decision 17). Docs stay in English.
+- Italian uses the informal *tu*, sentence case and the decimal comma, and keeps the same calm voice. For example, *Riprendi da dove eri rimasto* is fine, while *Bentornato!* is not.
+- All counts use ICU plural rules (`1 page` / `8 pages`, `1 pagina` / `8 pagine`). Times use `h` and `min` in both languages.
+- Italian strings run about a quarter to a third longer. Every label must wrap or truncate gracefully at the 48 px target. Test the toolbar and the appearance panel in Italian on the smallest supported phone.
+- Book titles and authors are shown as plain text in the book's language with `lang` set, never translated.
+
+## 11. Accessibility checklist
+
+- [ ] Body ink ≥ 7:1 and every other text ≥ 4.5:1 in Paper, Night and E-ink (§4.1).
+- [ ] Control borders, focus rings and highlight marks ≥ 3:1 (§4.2, §5).
+- [ ] Every control ≥ 48 × 48 CSS px with spacing (UX-014).
+- [ ] No state shown by colour alone (§4.2, §5).
+- [ ] `prefers-reduced-motion` and `prefers-contrast` honoured (§4.1, §7).
+- [ ] The status line, the controls and every panel are reachable and labelled for TalkBack, VoiceOver and Orca. The status line announces its value and its action ("Show pages left").
+- [ ] Ragged right, line spacing, colours and 200% text are available (WCAG 1.4.8).
+- [ ] Focus is visible and never trapped. Hidden chrome is `inert`.
+- [ ] Right-to-left books mirror tap zones and arrow keys.
+- [ ] Italian strings fit at the smallest width.
+
+## 12. Implementation notes
+
+- **One token module.** Put the appearance tables (§4.1, §5) in one TypeScript module that (a) sets CSS custom properties on the root element for the chrome and (b) builds the reader CSS passed to the engine. `src/style.css` then references only `var(--…)`. Today the same colours are hardcoded in `src/style.css` (`#f5f2e9`, `#292923`, `#20211f`, `#e7e4da`, `#aa842a`, `#d5aa40`), `src/lib/typography.ts` (`readerCSS`) and `src/lib/engine.ts` (`#e5c76a` for highlights). Naming: `--page-sheet`, `--page-ink`, `--chrome-border`, `--space-4`, `--radius-control`, `--motion-controls`, and so on. The appearance is set as `data-appearance="paper|night|eink"` on the root.
+- **Preferences.** Extend `Typography` (or a sibling `Appearance` preference) with `appearance`, `followSystem`, `font: 'serif' | 'sans' | 'original'`, `align`, `layout`, `status: 'time' | 'pages'`, `clock`, `battery`, `tapZones` and `volumeKeys`. Keep it device-local and normalized (UX-015, DAT-004).
+- **Tests first.** Add unit tests for token contrast (compute the ratios in §4.1 and §5 from the token table), for status line formatting in EN and IT (59 → `59 min`, 60 → `1 h`, 80 → `1 h 20 min`, plurals), for preference normalization, and an E2E test that the E-ink appearance produces no non-black, non-white computed colours in the chrome.
+- **Spec changes** this bible needs, to make in the same commit as the implementation:
+  1. §4.3 table, "Reveal/hide controls": the status line cycles Time and Pages instead of opening controls. Controls open from the centre, keys and the screen reader.
+  2. §4.4 table: fonts (Literata, Atkinson Hyperlegible, Original), alignment, layout, status line mode and extras, tap zone preset, volume keys, and theme = Paper, Night, E-ink with Follow system, persisted (closes O-11's theme part).
+  3. UX-012: the two tap presets.
+  4. UX-016: from proposed to required, with E-ink.
+
+## 13. Open points
+
+1. **Full refresh on e-ink.** Can the Android shell trigger a full refresh on Bigme or Boox through a vendor API, and is it worth a dependency? Until then, it's the device's own per-app refresh setting.
+2. **E-ink allow-list.** Collect `Build.MANUFACTURER` and `Build.BRAND` from the owner's devices before writing the list.
+3. **Justification quality.** Check rivers and hyphenation in Android WebView, WKWebView and WebKitGTK with Italian and English books. WebKitGTK needs system hyphenation dictionaries. If a WebView can't hyphenate a language, fall back to ragged right for that book.
+4. **Measure calibration.** Measure the average characters per line for Literata and Atkinson at 100% and set the maximum inline size per font.
+5. **Atkinson Hyperlegible Next.** Use the 2025 family instead of the original if its licence and coverage are confirmed.
+6. **Night on e-ink.** Some e-ink readers want white on black. It isn't offered now because inverted e-ink ghosts more. Revisit after device tests.
+7. **Clock and battery on the page.** They are opt-in, but they are still more than P1's "text and time left". If the owner later finds they break the clean page, remove them rather than add more.

@@ -295,6 +295,41 @@ test('annotation review lists complete facts without preselection and resolves b
   await expect(page.getByRole('textbox', { name: 'Personal note' })).toHaveValue('first note');
 });
 
+/** Each radio's label is the target: row-wide, one touch target high, the radio itself unchanged. */
+async function expectRadioRows(page: Page, panel: Locator) {
+  const native = await page.evaluate(() => {
+    const probe = document.body.appendChild(Object.assign(document.createElement('input'), { type: 'radio' }));
+    const { width, height } = probe.getBoundingClientRect();
+    probe.remove();
+    return { width, height, token: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--minima-touch-target')) };
+  });
+  const radios = panel.getByRole('radio');
+  expect(await radios.count()).toBeGreaterThan(0);
+  for (const radio of await radios.all()) {
+    const boxes = await radio.evaluate(el => {
+      const box = (node: Element) => { const { width, height } = node.getBoundingClientRect(); return { width, height }; };
+      return { radio: box(el), label: box(el.closest('label')!), row: box(el.closest('li')!) };
+    });
+    expect(boxes.label.height).toBeGreaterThanOrEqual(native.token);
+    expect(Math.abs(boxes.label.width - boxes.row.width)).toBeLessThanOrEqual(1);
+    expect(boxes.radio).toEqual({ width: native.width, height: native.height });
+    await radio.locator('xpath=ancestor::label[1]').click({ position: { x: boxes.label.width - 2, y: boxes.label.height / 2 } });
+    await expect(radio).toBeChecked();
+  }
+}
+
+test('each review radio row is a full-width 48 px target and the radio keeps its box', async ({ page }) => {
+  await installMock(page, conflict());
+  await openAnnotation(page);
+  await expectRadioRows(page, annotationPanel(page));
+});
+
+test('each resume radio row is a full-width 48 px target and the radio keeps its box', async ({ page }) => {
+  await installMock(page, positions());
+  await openResume(page);
+  await expectRadioRows(page, resumePanel(page));
+});
+
 test('annotation Escape and Cancel write nothing and return focus to the trigger', async ({ page }) => {
   const requests = await installMock(page, conflict());
   const trigger = await openAnnotation(page);

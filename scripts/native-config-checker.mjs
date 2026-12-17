@@ -101,8 +101,16 @@ function listProblems(label, actual, expected) {
   ];
 }
 
-/** Commands that must never come back: they fed the removed IndexedDB migration. */
-const REMOVED_COMMANDS = ['migrate_reading_state', 'import_publication'];
+/**
+ * Commands that must never come back: the ones that fed the removed IndexedDB
+ * migration, and the unleased whole-state read and write.
+ */
+const REMOVED_COMMANDS = [
+  'migrate_reading_state',
+  'import_publication',
+  'read_reading_state',
+  'write_reading_state',
+];
 
 const COMMANDS_LITERAL = /const\s+COMMANDS\s*:\s*&\[\s*&str\s*\]\s*=\s*&\[([^\]]*)\]\s*;/;
 const INVOKE_LITERAL = /\binvoke\s*(?:<[^()]*>)?\(\s*(['"`])([^'"`]+)\1/g;

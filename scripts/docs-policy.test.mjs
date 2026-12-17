@@ -641,6 +641,9 @@ test('the specification states the adopted touch target and the current command 
   assert.ok(start >= 0, 'the specification keeps section 13.4');
   const commands = text.slice(start, text.indexOf('**ARC-004.**', start));
   assert.doesNotMatch(commands, /migrate_reading_state|\bimport_publication\b/);
+  assert.doesNotMatch(commands, /\bread_reading_state\b|\bwrite_reading_state\b/);
+  assert.match(commands, /\b37 commands\b/);
+  assert.doesNotMatch(requirement, /not yet covered/);
 });
 
 test('docs/obsidian.md and docs/reading-core.md record the M5 outcomes', () => {

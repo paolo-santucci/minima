@@ -546,7 +546,12 @@ for (const [name, mutate, expected] of [
     replaceIn('src/lib/sync/native-repository.ts', 'a_b', 'x_y'),
     /native-repository\.ts.*x_y/,
   ],
-  ...['migrate_reading_state', 'import_publication'].map((command) => [
+  ...[
+    'migrate_reading_state',
+    'import_publication',
+    'read_reading_state',
+    'write_reading_state',
+  ].map((command) => [
     `COMMANDS containing ${command}`,
     replaceIn(BUILD, '"c_d",', `"c_d", "${command}",`),
     new RegExp(`removed command ${command}`),

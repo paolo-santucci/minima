@@ -179,10 +179,6 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
               }
               case 'read_publication':
                 return base64(fixtureBase64);
-              case 'read_reading_state':
-                return null;
-              case 'write_reading_state':
-                return null;
               case 'read_sync_settings':
                 return {
                   secureStorage: 'available',

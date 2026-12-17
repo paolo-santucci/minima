@@ -38,17 +38,19 @@ Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md
 
 ## Owner decisions (2026-12-17) — M5
 
-- The app declares a Tauri AppManifest: its 39 commands are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
+- The app declares a Tauri AppManifest: its 37 commands are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
 - Reader and library controls have a 48 CSS px minimum touch target on every platform.
 - The native app never reads, imports or deletes IndexedDB data. Books, highlights or notes that exist only there are no longer shown by the native app; the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded" instead of "Possible legacy copy". Browser preview is unchanged.
 - No installed-runtime, physical-device or live-provider evidence is claimed for these changes. Rubric v1 values are unchanged.
 
 Follow-ups:
 
-- FU-1: remove `read_reading_state` and `write_reading_state` (unleased whole-state write, no production caller) with their adapters and `reading_store.rs` functions.
-- FU-2: 48 px for checkbox, radio, range and textarea.
+- FU-1: done. `read_reading_state` and `write_reading_state` (unleased whole-state write, no production caller) are removed with their adapters and `reading_store.rs` functions.
+- FU-2: done. Radio rows, ranges and textareas meet the 48 CSS px minimum; the radio box keeps its native size and the app has no checkbox.
 - FU-3: NFR-02 installed-runtime isolation test (M6).
 - FU-4: add an evidence register row for the allowlist capability once a commit exists to bind it to.
+- Done: the reader header, panel, toolbar and chapter time are grid rows, so an open panel ends where a wrapped toolbar begins; on a short screen the toolbar scrolls.
+- Open, out of scope here: the selection button (`bottom: 7rem`) can still overlap a wrapped toolbar.
 
 ## Work remaining
 

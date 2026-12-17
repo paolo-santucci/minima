@@ -21,18 +21,19 @@ h1 { font: 2.4rem Georgia, serif; margin: 0; }
 .empty { opacity: .7; margin-top: 3rem; }
 .book { display: flex; flex-direction: column; text-align: left; width: 100%; margin-top: 1rem; border-color: #9997; padding: 1rem; gap: .4rem; }
 .book span { opacity: .7; }
-.reader { height: 100%; display: grid; grid-template-rows: minmax(0,1fr) auto; position: relative; }
-.publication { min-height: 0; overflow: hidden; }
-.status { border: 0; border-radius: 0; font-size: .75rem; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); opacity: .75; width: 100%; }
+/* Header, panel, toolbar and chapter time are rows, so a panel ends where the toolbar begins
+   however often it wraps. The publication spans the first three rows: it does not resize when
+   the controls come and go. Notices and the selection button stay out of the flow. */
+.reader { height: 100%; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto auto; position: relative; }
+.publication { grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; }
+.status { grid-area: 4 / 1;  border: 0; border-radius: 0; font-size: .75rem; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); opacity: .75; width: 100%; }
 .reader-top, .reader-tools, .panel, .selection, .notice { position: absolute; z-index: 3; background: #f5f2e9; color: #292923; border: 1px solid #9997; }
 .dark .reader-top, .dark .reader-tools, .dark .panel, .dark .selection, .dark .notice { background: #20211f; color: #e7e4da; }
-.reader-top { top: 0; left: 0; right: 0; padding: .5rem; }
+.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: .5rem; }
 .reader-top span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The toolbar starts above the chapter-time control, which is one target high. */
-.reader-tools { bottom: calc(var(--minima-touch-target) + env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; flex-wrap: wrap; justify-content: center; padding: .5rem; gap: .4rem; }
-/* A panel sits between .reader-top (one target plus padding and border) and the
-   chapter time plus one toolbar row. A wrapped toolbar is still overlapped. */
-.panel { top: calc(var(--minima-touch-target) + 1rem + 2px); bottom: calc(2 * var(--minima-touch-target) + 1rem + 2px + env(safe-area-inset-bottom)); right: 0; width: min(100%, 24rem); overflow: auto; padding: 1rem; }
+/* The cap keeps header, toolbar and chapter time within a short screen; further rows scroll. */
+.reader-tools { grid-area: 3 / 1; position: static; max-height: 50dvh; overflow-y: auto; display: flex; flex-wrap: wrap; justify-content: center; padding: .5rem; gap: .4rem; }
+.panel { grid-area: 2 / 1; position: static; justify-self: end; width: min(100%, 24rem); min-height: 0; overflow: auto; padding: 1rem; }
 .panel h2 { font-size: 1rem; }
 .toc, .quote { display: block; width: 100%; border: 0; text-align: left; }
 .highlight { border-bottom: 1px solid #9997; padding: .8rem 0; }
@@ -50,7 +51,7 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .typography { display: grid; gap: 1rem; }
 .typography label { display: grid; gap: .4rem; }
 /* The shared input rule must not restyle the native range control. */
-.typography input[type=range] { width: 100%; border: 0; padding: 0; background: transparent; color: initial; }
+.typography input[type=range] { min-height: var(--minima-touch-target); width: 100%; border: 0; padding: 0; background: transparent; color: initial; }
 
 /* Foreground synchronization status. It reuses the existing palette, border and
    spacing values; no new token is introduced for this surface. */
@@ -78,6 +79,9 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .review-panel blockquote { font-family: Georgia, serif; line-height: 1.5; }
 .review-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
 .review-panel li { display: grid; gap: .3rem; border-bottom: 1px solid #9997; padding-bottom: .4rem; }
+/* The whole label row is the radio's target; the radio keeps its native size. */
+.review-panel label { display: flex; align-items: center; gap: .4rem; min-height: var(--minima-touch-target); }
+.review-panel label input[type=radio] { flex: none; }
 .review-panel .review-note { opacity: .75; font-size: .9rem; }
 .review-panel .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .reader:focus { outline: none; }

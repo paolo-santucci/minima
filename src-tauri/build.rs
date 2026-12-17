@@ -7,8 +7,6 @@
 /// allow/deny permission per entry and the capability grants each `allow-*` to
 /// window "main". Drift is caught by scripts/native-config.test.mjs (NFR-02).
 const COMMANDS: &[&str] = &[
-    "read_reading_state",
-    "write_reading_state",
     "list_library",
     "read_publication",
     "import_local_publication",

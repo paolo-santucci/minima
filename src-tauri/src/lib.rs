@@ -26,10 +26,7 @@ use obsidian_file::{
     choose_obsidian_note, supports_obsidian_file_export, write_obsidian_note, ExportSession,
 };
 use reader_lease::{acquire_book_lease, release_book_lease, BookLeaseRegistry, WindowId};
-use reading_store::{
-    read_reading_state, read_reading_state_v2, write_leased_reading_state, write_reading_state,
-    ReadingStore,
-};
+use reading_store::{read_reading_state_v2, write_leased_reading_state, ReadingStore};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use sync_auth::NativeTokenSender;
@@ -211,8 +208,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            read_reading_state,
-            write_reading_state,
             list_library,
             read_publication,
             import_local_publication,
@@ -456,8 +451,6 @@ mod tests {
         let m4 = fixtures.as_object().expect("fixture object");
         assert_eq!(m4.len(), 14);
         for command in m4.keys().map(String::as_str).chain([
-            "read_reading_state",
-            "write_reading_state",
             "list_library",
             "read_publication",
             "import_local_publication",
@@ -498,6 +491,8 @@ mod tests {
         let handlers = registered_commands();
         assert!(!handlers.contains(&"migrate_reading_state"));
         assert!(!handlers.contains(&"import_publication"));
+        assert!(!handlers.contains(&"read_reading_state"));
+        assert!(!handlers.contains(&"write_reading_state"));
     }
 
     /// Once an AppManifest exists, a registered command it does not list is
@@ -515,8 +510,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 39);
-        assert_eq!(handlers.len(), 39);
+        assert_eq!(manifest.len(), 37);
+        assert_eq!(handlers.len(), 37);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

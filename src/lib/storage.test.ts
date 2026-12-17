@@ -147,8 +147,11 @@ describe('native storage composition', () => {
     const session = await storage.openReaderSession(BOOK);
     const onError = vi.fn();
     session!.enqueueState(updated,onError);
-    await session!.close();
+    // A save that never landed must not look like a clean close: the lease is
+    // still released, then close() reports the retained failure (FR-18).
+    await expect(session!.close()).rejects.toMatchObject({name:'ReaderSaveFailedError'});
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({code:'storage-error'}));
+    expect(host.invoke).toHaveBeenCalledWith('release_book_lease', expect.anything());
     expect(host.invoke.mock.calls.map(([command]) => command)).not.toContain('write_reading_state');
     expect(host.invoke.mock.calls.map(([command]) => command)).not.toContain('read_reading_state');
     expect(host.invoke.mock.calls.map(([command]) => command)).not.toContain('read_publication');
@@ -256,5 +259,19 @@ describe('native materialization session composition', () => {
       kind:'report',report:{publications:[{outcome:{kind:'applied'}}]},
     });
     expect(host.invoke).toHaveBeenCalledWith('apply_sync_publication',expect.anything());
+  });
+
+  it('imports a local book through the native command and never touches IndexedDB', async () => {
+    const open = rejectIdb();
+    host.invoke.mockImplementation(command =>
+      command === 'import_local_publication'
+        ? Promise.resolve({ status: 'imported' })
+        : Promise.reject(new Error('Unexpected native command: ' + command)));
+    const storage = await import('./storage');
+    const book = { id: BOOK, title: 'T', author: 'A', filename: 'a.epub', data: bytes };
+    await expect(storage.importLocalBook(book)).resolves.toBe('imported');
+    host.invoke.mockRejectedValueOnce({ code: 'malformed', message: SENTINEL });
+    await expect(storage.importLocalBook(book)).rejects.toMatchObject({ code: 'malformed' });
+    expect(open).not.toHaveBeenCalled();
   });
 });

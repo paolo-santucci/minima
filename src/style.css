@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-:root { font-family: system-ui, sans-serif; color: #292923; background: #f5f2e9; }
+:root { font-family: system-ui, sans-serif; color: #292923; background: #f5f2e9;
+  /* Minimum size of reader and library controls. Proposed value, not adopted: it is
+     measured on device before it becomes a requirement. */
+  --minima-touch-target: 44px; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 main { height: 100dvh; color: #292923; background: #f5f2e9; }
@@ -7,7 +10,10 @@ main.dark { color: #e7e4da; background: #20211f; }
 button, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid currentColor; border-radius: .4rem; background: transparent; padding: .5rem .7rem; }
 input, select { font: inherit; color: inherit; background: inherit; border: 1px solid currentColor; padding: .4rem; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #aa842a; outline-offset: 3px; }
+button, select, input:not([type=range], [type=checkbox], [type=radio]) { min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #aa842a; outline-offset: 3px; }
+/* Border-less buttons sit against a clipping edge, so their outline is drawn inside. */
+.toc:focus-visible, .quote:focus-visible, .status:focus-visible { outline: 2px solid #aa842a; outline-offset: -2px; }
 button:disabled { opacity: .5; cursor: default; }
 .library { max-width: 46rem; margin: auto; padding: 2rem 1rem; height: 100%; overflow: auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
@@ -33,6 +39,9 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .selection { bottom: 7rem; left: 50%; transform: translateX(-50%); padding: .3rem; border-radius: .5rem; white-space: nowrap; z-index: 4; }
 .notice { position: fixed; top: .5rem; left: .5rem; right: .5rem; z-index: 6; padding: .8rem; }
 .error { border-color: #b64e3e; display: flex; justify-content: space-between; gap: 1rem; }
+.reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.reader-notice + .reader-notice { top: 4.5rem; }
+.save-line { margin: 0; font-size: .75rem; opacity: .75; text-align: center; }
 
 .typography { display: grid; gap: 1rem; }
 .typography label { display: grid; gap: .4rem; }

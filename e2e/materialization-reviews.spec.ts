@@ -151,6 +151,24 @@ async function installMock(page: Page, options: MockOptions = {}) {
               revision += 1;
               return { kind: 'applied', revision };
             }
+            case 'import_local_publication': {
+              const { book } = args as unknown as { book: { id: string; filename: string } };
+              const seen = ((window as unknown as { __importedIds?: Set<string> }).__importedIds ??= new Set<string>());
+              if (book.filename === 'refused.epub') throw { code: 'malformed' };
+              if (seen.has(book.id)) return { status: 'duplicate' };
+              seen.add(book.id);
+              return { status: 'imported' };
+            }
+            // Note commands reject with a typed `{ code }`, never a legacy free-text string.
+            case 'choose_obsidian_note': {
+              const { filename } = args as unknown as { filename: string };
+              if (filename === 'cancelled.md') return null;
+              if (filename === 'denied.md') throw { code: 'denied' };
+              return { token: 'token', content: null, filename };
+            }
+            case 'write_obsidian_note':
+              if ((args as unknown as { token: string }).token === 'expired') throw { code: 'expired' };
+              return null;
             default: throw new Error('Unexpected command ' + command);
           }
         },
@@ -195,7 +213,7 @@ async function disconnectProvider(page: Page) {
 const bookRow = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ }).first();
 const resumePanel = (page: Page) => page.getByRole('region', { name: 'Resume position review' });
 const annotationPanel = (page: Page) => page.getByRole('region', { name: 'Annotation review' });
-const reader = (page: Page) => page.getByRole('button', { name: 'Toggle reading controls' });
+const reader = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
 
 async function expectPanelShape(panel: Locator) {
   await expect(panel).toBeFocused();
@@ -522,4 +540,40 @@ test('one usable position opens the reader without a choice', async ({ page }) =
   await bookRow(page).click();
   await readingText(page, 'Reading is the quiet beginning.');
   await expect(resumePanel(page)).toHaveCount(0);
+});
+
+test('native mock answers local import and note file commands with typed shapes only', async ({ page }) => {
+  await installMock(page);
+  await page.goto('/');
+  const outcome = await page.evaluate(async () => {
+    const { invoke } = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (command: string, args: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const observe = async (command: string, args: Record<string, unknown>) => {
+      try { return { resolved: await invoke(command, args) }; }
+      catch (error) { return { rejected: error instanceof Error ? error.message : error }; }
+    };
+    const book = { id: 'b'.repeat(64), title: 'T', author: 'A', filename: 'b.epub' };
+    return {
+      imported: await observe('import_local_publication', { book, encoded: '' }),
+      duplicate: await observe('import_local_publication', { book, encoded: '' }),
+      refused: await observe('import_local_publication', { book: { ...book, id: 'c'.repeat(64), filename: 'refused.epub' }, encoded: '' }),
+      chosen: await observe('choose_obsidian_note', { filename: 'note.md' }),
+      cancelled: await observe('choose_obsidian_note', { filename: 'cancelled.md' }),
+      denied: await observe('choose_obsidian_note', { filename: 'denied.md' }),
+      written: await observe('write_obsidian_note', { token: 'token', content: 'x' }),
+      expired: await observe('write_obsidian_note', { token: 'expired', content: 'x' }),
+      unknown: await observe('no_such_native_command', {}),
+    };
+  });
+  expect(outcome.imported).toEqual({ resolved: { status: 'imported' } });
+  expect(outcome.duplicate).toEqual({ resolved: { status: 'duplicate' } });
+  expect(outcome.refused).toEqual({ rejected: { code: 'malformed' } });
+  expect(outcome.chosen).toEqual({ resolved: { token: 'token', content: null, filename: 'note.md' } });
+  expect(outcome.cancelled).toEqual({ resolved: null });
+  // The note commands reject with a typed code, never a legacy free-text string.
+  expect(outcome.denied).toEqual({ rejected: { code: 'denied' } });
+  expect(outcome.written).toEqual({ resolved: null });
+  expect(outcome.expired).toEqual({ rejected: { code: 'expired' } });
+  expect(outcome.unknown).toEqual({ rejected: expect.stringContaining('no_such_native_command') });
 });

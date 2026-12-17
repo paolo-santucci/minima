@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it, vi } from 'vitest';
-import { ReaderSession } from './reader-session';
+import { ReaderSaveFailedError, ReaderSession, type SaveStatus } from './reader-session';
 import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactive-highlights';
 import { emptyState, type ReadingState } from './model';
 
@@ -163,7 +163,7 @@ describe('reader session lease', () => {
       kind:'deferred', reason:'reader-busy',
     });
     finish();
-    await closing;
+    await expect(closing).rejects.toBeInstanceOf(ReaderSaveFailedError);
     expect(f.ports.saveState).toHaveBeenCalledTimes(2);
     expect(f.ports.saveState).toHaveBeenLastCalledWith(second,LEASE_ID);
     expect(onError).toHaveBeenCalledWith(expect.any(Error));
@@ -229,5 +229,200 @@ describe('reader session lease', () => {
     expect(freeAfterRead).not.toBeNull();
     freeAfterRead?.();
     await expect(session!.readState()).rejects.toThrow('closed');
+  });
+
+});
+
+function sessionWith(saveState: (s: ReadingState, l: string | undefined) => Promise<void>, leases = leasePort()) {
+  const f = readerPorts(emptyState(id), leases);
+  f.ports.saveState.mockImplementation(saveState as never);
+  return { f, leases, open: () => ReaderSession.open(new ReaderSessionGate(), id, f.ports) };
+}
+const snap = (n: number): ReadingState => ({ ...emptyState(id), cfi: 'c' + n });
+const settle = () => new Promise<void>(r => setTimeout(r, 0));
+
+describe('reader session retained failed save', () => {
+  it('retains a failed snapshot, reports once, and retry persists it', async () => {
+    const saved: ReadingState[] = [];
+    let fail = true;
+    const { open } = sessionWith(async s => { if (fail) { fail = false; throw new Error('x'); } saved.push(s); });
+    const s = (await open())!;
+    const statuses: SaveStatus[] = [];
+    s.onSaveStatus(v => statuses.push(v));
+    const onError = vi.fn();
+    s.enqueueState(snap(1), onError);
+    await settle();
+    expect(onError).toHaveBeenCalledOnce();
+    expect(s.saveStatus).toEqual({ kind: 'failed', reason: 'storage-error' });
+    expect(s.retry()).toBe(true);
+    await settle();
+    expect(saved).toEqual([snap(1)]);
+    expect(s.saveStatus).toEqual({ kind: 'saved' });
+    expect(statuses.map(v => v.kind)).toEqual(['saving', 'failed', 'saving', 'saved']);
+    await s.close();
+  });
+
+  it('saves in capture order with saving then saved', async () => {
+    const order: string[] = [];
+    const { open } = sessionWith(async s => { order.push(s.cfi as string); });
+    const s = (await open())!;
+    expect(s.saveStatus).toEqual({ kind: 'idle' });
+    const statuses: string[] = [];
+    s.onSaveStatus(v => statuses.push(v.kind));
+    for (const n of [1, 2, 3]) s.enqueueState(snap(n), vi.fn());
+    await settle();
+    await s.close();
+    expect(order).toEqual(['c1', 'c2', 'c3']);
+    expect(statuses).toEqual(['saving', 'saved']);
+  });
+
+  it('retains only the newest of three failures (NFR-05)', async () => {
+    let failures = 3;
+    const saved: ReadingState[] = [];
+    const { open } = sessionWith(async s => { if (failures-- > 0) throw new Error('x'); saved.push(s); });
+    const s = (await open())!;
+    for (const n of [1, 2, 3]) s.enqueueState(snap(n), vi.fn());
+    await settle();
+    expect(s.retry()).toBe(true);
+    await settle();
+    expect(saved).toEqual([snap(3)]);
+    expect(s.saveStatus).toEqual({ kind: 'saved' });
+    await s.close();
+  });
+
+  it('does not retry an older failure once a newer capture succeeds', async () => {
+    let first = true;
+    const { open } = sessionWith(async () => { if (first) { first = false; throw new Error('x'); } });
+    const s = (await open())!;
+    s.enqueueState(snap(1), vi.fn());
+    s.enqueueState(snap(2), vi.fn());
+    await settle();
+    expect(s.retry()).toBe(false);
+    expect(s.saveStatus).toEqual({ kind: 'saved' });
+    await s.close();
+  });
+
+  it('queues retry behind an in-flight save and refuses it once closing', async () => {
+    const calls: string[] = [];
+    let fail = true;
+    let release!: () => void;
+    const { open } = sessionWith(async s => {
+      calls.push(s.cfi as string);
+      if (fail) { fail = false; throw new Error('x'); }
+      await new Promise<void>(r => { release = r; });
+    });
+    const s = (await open())!;
+    s.enqueueState(snap(1), vi.fn());
+    await settle();
+    expect(s.retry()).toBe(true);
+    expect(s.retry()).toBe(true);
+    await vi.waitFor(() => expect(calls).toEqual(['c1', 'c1']));
+    const closing = s.close();
+    expect(s.retry()).toBe(false);
+    release();
+    await vi.waitFor(() => expect(calls).toEqual(['c1', 'c1', 'c1']));
+    release();
+    await closing;
+  });
+
+  it.each([
+    [{ code: 'caller-authorization-rejected' }, 'lease-rejected'],
+    [{ code: 'stale-session' }, 'lease-rejected'],
+    [{ code: 'invalid-request' }, 'identity-mismatch'],
+    [{ code: 'runtime-unavailable' }, 'unavailable'],
+    [new Error('/home/u/book.epub note: secret text'), 'storage-error'],
+  ])('maps %j to %s without leaking the message', async (error, reason) => {
+    const { open } = sessionWith(async () => { throw error; });
+    const s = (await open())!;
+    s.enqueueState(snap(1), vi.fn());
+    await settle();
+    expect(s.saveStatus).toEqual({ kind: 'failed', reason });
+    expect(JSON.stringify(s.saveStatus)).not.toMatch(/secret|home/);
+    await expect(s.close()).rejects.toMatchObject({ reason });
+  });
+
+  it('maps a state with a foreign identity and missing ports', async () => {
+    const { open } = sessionWith(async () => {});
+    const s = (await open())!;
+    s.enqueueState({ ...emptyState('b'.repeat(64)) }, vi.fn());
+    await settle();
+    expect(s.saveStatus).toEqual({ kind: 'failed', reason: 'identity-mismatch' });
+    await expect(s.close()).rejects.toBeInstanceOf(ReaderSaveFailedError);
+    const bare = ReaderSession.tryOpen(new ReaderSessionGate(), id)!;
+    bare.enqueueState(snap(1), vi.fn());
+    await settle();
+    expect(bare.saveStatus).toEqual({ kind: 'failed', reason: 'unavailable' });
+    await expect(bare.close()).rejects.toMatchObject({ reason: 'unavailable' });
+  });
+
+  it('releases the lease after saves settle, then rejects; release failure only surfaces without a save failure', async () => {
+    const log: string[] = [];
+    const leases = leasePort();
+    leases.releaseBookLease.mockImplementation(async () => { log.push('release'); return { released: true }; });
+    const { open } = sessionWith(async () => { log.push('save'); throw new Error('x'); }, leases);
+    const s = (await open())!;
+    s.enqueueState(snap(1), vi.fn());
+    await expect(s.close()).rejects.toBeInstanceOf(ReaderSaveFailedError);
+    expect(log).toEqual(['save', 'release']);
+
+    const bad = leasePort();
+    bad.releaseBookLease.mockRejectedValue(new Error('release failed'));
+    const ok = sessionWith(async () => {}, bad);
+    const a = (await ok.open())!;
+    await expect(a.close()).rejects.toThrow('release failed');
+    const failing = sessionWith(async () => { throw new Error('x'); }, bad);
+    const b = (await failing.open())!;
+    b.enqueueState(snap(1), vi.fn());
+    await expect(b.close()).rejects.toBeInstanceOf(ReaderSaveFailedError);
+  });
+
+  it('resolves close without failure and never notifies after close starts', async () => {
+    let release!: () => void;
+    const { open } = sessionWith(() => new Promise<void>(r => { release = r; }));
+    const s = (await open())!;
+    const listener = vi.fn();
+    s.onSaveStatus(listener);
+    s.enqueueState(snap(1), vi.fn());
+    const closing = s.close();
+    listener.mockClear();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    release();
+    await closing;
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('keeps one replaceable listener per session that unsubscribes', async () => {
+    const { open } = sessionWith(async () => {});
+    const a = (await open())!;
+    const first = vi.fn();
+    const second = vi.fn();
+    a.onSaveStatus(first);
+    const off = a.onSaveStatus(second);
+    a.enqueueState(snap(1), vi.fn());
+    await settle();
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalled();
+    off();
+    second.mockClear();
+    a.enqueueState(snap(2), vi.fn());
+    await settle();
+    expect(second).not.toHaveBeenCalled();
+    await a.close();
+  });
+
+  it('never delivers a late settle of a closed session to another session listener', async () => {
+    let release!: () => void;
+    const gateA = sessionWith(() => new Promise<void>(r => { release = r; }));
+    const a = (await gateA.open())!;
+    a.enqueueState(snap(1), vi.fn());
+    const closing = a.close();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    const b = (await sessionWith(async () => {}).open())!;
+    const listenerB = vi.fn();
+    b.onSaveStatus(listenerB);
+    release();
+    await closing;
+    expect(listenerB).not.toHaveBeenCalled();
+    await b.close();
   });
 });

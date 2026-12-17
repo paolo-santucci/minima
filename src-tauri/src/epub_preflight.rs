@@ -21,6 +21,8 @@ const MAX_ENTRIES: usize = 5000;
 const MAX_ENTRY_BYTES: u32 = 32 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: u64 = 200 * 1024 * 1024;
 const MIMETYPE: &[u8] = b"application/epub+zip";
+/// Output window for inflating one entry; it never scales with a declaration.
+const INFLATE_WINDOW: usize = 8 * 1024;
 
 const END_SIGNATURE: &[u8] = b"PK\x05\x06";
 const END_LENGTH: usize = 22;
@@ -116,6 +118,9 @@ pub(crate) fn validate_epub(bytes: &[u8]) -> Result<(), Rejection> {
         if entry.name == "mimetype" {
             check_mimetype(entry, data)?;
             mimetype_found = true;
+        } else if entry.header.method == METHOD_DEFLATED {
+            // A stored entry's size was already tied to its data by `check_header`.
+            inflate_declared(data, entry.header.expanded).1?;
         }
         expected_offset = next_offset;
     }
@@ -414,6 +419,43 @@ fn check_descriptor(trailer: &[u8], central: Header, described: bool) -> Result<
     (values == [central.crc, central.compressed, central.expanded])
         .then_some(())
         .ok_or(Rejection::Malformed)
+}
+
+/// Inflate one deflated entry through a fixed window and require that it
+/// produces exactly `declared` bytes from exactly all of `data`.
+///
+/// The window is clipped to one byte past the declaration, so an entry that
+/// overruns is halted at byte `declared + 1` and no allocation or work
+/// follows the declared size. Returns the bytes produced alongside the verdict.
+fn inflate_declared(data: &[u8], declared: u32) -> (u64, Result<(), Rejection>) {
+    let declared = u64::from(declared);
+    let mut window = [0_u8; INFLATE_WINDOW];
+    let mut inflater = Decompress::new(false);
+    loop {
+        let (consumed, before) = (inflater.total_in(), inflater.total_out());
+        let room = usize::try_from(declared + 1 - before)
+            .map_or(INFLATE_WINDOW, |r| r.min(INFLATE_WINDOW));
+        let input = usize::try_from(consumed).ok().and_then(|at| data.get(at..));
+        let (Some(input), Some(output)) = (input, window.get_mut(..room)) else {
+            return (before, Err(Rejection::Malformed));
+        };
+        let status = inflater.decompress(input, output, FlushDecompress::None);
+        let produced = inflater.total_out();
+        if produced > declared {
+            return (produced, Err(Rejection::Malformed));
+        }
+        let progressed = inflater.total_in() != consumed || produced != before;
+        match status {
+            Ok(Status::StreamEnd) => {
+                let exact =
+                    usize::try_from(inflater.total_in()) == Ok(data.len()) && produced == declared;
+                return (produced, exact.then_some(()).ok_or(Rejection::Malformed));
+            }
+            Ok(_) if progressed => {}
+            // A corrupt stream, or input that ran out before the stream ended.
+            _ => return (produced, Err(Rejection::Malformed)),
+        }
+    }
 }
 
 /// The only entry whose content is read: inflation stops at a fixed buffer.
@@ -980,6 +1022,195 @@ mod tests {
                     let _ = validate_epub(&corrupt);
                 }
             }
+        }
+    }
+
+    /// Deflate entry whose payload and declared size are chosen independently.
+    fn deflated_declaring(name: &str, data: &[u8], declared: u32) -> TestEntry {
+        let mut entry = deflated(name, data);
+        entry.expanded = declared;
+        entry
+    }
+
+    /// A deflated entry of `length` zero bytes that reuses a precompressed
+    /// payload, so a bound-sized fixture stays cheap to build.
+    fn zeros(name: &str, length: u32, payload: &[u8]) -> TestEntry {
+        TestEntry {
+            payload: payload.to_vec(),
+            method: DEFLATED,
+            expanded: length,
+            ..stored(name, b"")
+        }
+    }
+
+    fn deflate_zeros(length: u32) -> Vec<u8> {
+        deflated("z", &vec![0; length as usize]).payload
+    }
+
+    #[test]
+    fn refuses_a_non_mimetype_entry_whose_inflated_size_differs_from_its_declaration() {
+        let overrun = with(deflated_declaring("OEBPS/a", &[7; 11], 10));
+        let underrun = with(deflated_declaring("OEBPS/a", &[7; 9], 10));
+        let exact = with(deflated_declaring("OEBPS/a", &[7; 10], 10));
+        assert_eq!(validate_epub(&overrun), Err(Rejection::Malformed));
+        assert_eq!(validate_epub(&underrun), Err(Rejection::Malformed));
+        assert_eq!(validate_epub(&exact), Ok(()));
+    }
+
+    #[test]
+    fn halts_inflation_at_the_first_byte_past_the_declaration() {
+        let bomb = deflate_zeros(8 * 1024 * 1024);
+        assert_eq!(inflate_declared(&bomb, 10), (11, Err(Rejection::Malformed)));
+    }
+
+    #[test]
+    fn refuses_a_gigantic_declaration_in_a_tiny_archive_without_inflating() {
+        let started = std::time::Instant::now();
+        let bytes = with(deflated_declaring("OEBPS/a", b"x", u32::MAX));
+        assert_eq!(validate_epub(&bytes), Err(Rejection::Limits));
+        assert!(started.elapsed().as_millis() < 1000);
+    }
+
+    /// A publication padded with stored entries to exactly `target` bytes.
+    fn padded_to(target: usize) -> Vec<u8> {
+        let first = 20 * 1024 * 1024;
+        let build = |second: usize| {
+            let mut entries = epub_entries();
+            entries.push(stored("pad1", &vec![1; first]));
+            entries.push(stored("pad2", &vec![2; second]));
+            zip(&entries, b"")
+        };
+        let base = build(0).len();
+        build(target - base)
+    }
+
+    #[test]
+    fn enforces_the_file_size_bound_at_limit_minus_one_limit_and_plus_one() {
+        let limit = MAX_BOOK_BYTES;
+        for (length, expected) in [
+            (limit - 1, Ok(())),
+            (limit, Ok(())),
+            (limit + 1, Err(Rejection::Limits)),
+        ] {
+            let bytes = padded_to(length);
+            assert_eq!(bytes.len(), length);
+            assert_eq!(validate_epub(&bytes), expected, "{length}");
+        }
+    }
+
+    #[test]
+    fn enforces_the_entry_count_bound_at_limit_minus_one_limit_and_plus_one() {
+        for (count, expected) in [
+            (MAX_ENTRIES - 1, Ok(())),
+            (MAX_ENTRIES, Ok(())),
+            (MAX_ENTRIES + 1, Err(Rejection::Limits)),
+        ] {
+            let mut entries = epub_entries();
+            entries.extend((0..count - 2).map(|i| stored(&format!("f{i}"), b"")));
+            assert_eq!(validate_epub(&zip(&entries, b"")), expected, "{count}");
+        }
+    }
+
+    #[test]
+    fn enforces_the_entry_size_bound_at_limit_minus_one_limit_and_plus_one() {
+        let limit = MAX_ENTRY_BYTES;
+        let payload = deflate_zeros(limit);
+        let shorter = deflate_zeros(limit - 1);
+        for (length, expected) in [
+            (limit - 1, Ok(())),
+            (limit, Ok(())),
+            (limit + 1, Err(Rejection::Limits)),
+        ] {
+            let data = if length < limit { &shorter } else { &payload };
+            let bytes = with(zeros("OEBPS/big", length, data));
+            assert_eq!(validate_epub(&bytes), expected, "{length}");
+        }
+    }
+
+    #[test]
+    fn enforces_the_total_expanded_bound_at_limit_minus_one_limit_and_plus_one() {
+        let full = deflate_zeros(MAX_ENTRY_BYTES);
+        let whole = (MAX_EXPANDED_BYTES / u64::from(MAX_ENTRY_BYTES)) as usize;
+        let fixed: u64 = epub_entries().iter().map(|e| u64::from(e.expanded)).sum();
+        let used = fixed + whole as u64 * u64::from(MAX_ENTRY_BYTES);
+        let tail_at_limit = (MAX_EXPANDED_BYTES - used) as u32;
+        for (tail, expected) in [
+            (tail_at_limit - 1, Ok(())),
+            (tail_at_limit, Ok(())),
+            (tail_at_limit + 1, Err(Rejection::Limits)),
+        ] {
+            let mut entries = epub_entries();
+            entries.extend((0..whole).map(|i| zeros(&format!("b{i}"), MAX_ENTRY_BYTES, &full)));
+            entries.push(zeros("tail", tail, &deflate_zeros(tail)));
+            assert_eq!(validate_epub(&zip(&entries, b"")), expected, "{tail}");
+        }
+    }
+
+    #[test]
+    fn refuses_many_small_declarations_summing_past_the_total_without_inflating() {
+        let mut entries = epub_entries();
+        let share = 1024 * 1024;
+        let count = (MAX_EXPANDED_BYTES / u64::from(share)) as usize;
+        entries.extend((0..count).map(|i| deflated_declaring(&format!("s{i}"), b"x", share)));
+        entries.push(deflated_declaring("last", b"x", 1));
+        assert_eq!(validate_epub(&zip(&entries, b"")), Err(Rejection::Limits));
+    }
+
+    fn epub_with_package(version: &str) -> Vec<u8> {
+        let package = format!("<package version=\"{version}\"/>");
+        with(deflated("OEBPS/content.opf", package.as_bytes()))
+    }
+
+    #[test]
+    fn accepts_the_supported_corpus_quickly() {
+        let mut flagged = stored("OEBPS/capitolo-è/日本.xhtml", "ü".as_bytes());
+        flagged.flags = UTF8;
+        let mut described = deflated("OEBPS/a/b/c/d/deep.xhtml", b"<p/>");
+        described.flags = DESCRIPTOR;
+        let corpus = [
+            ("epub2", epub_with_package("2.0")),
+            ("epub3", epub_with_package("3.0")),
+            ("stored", with(stored("OEBPS/s.xhtml", b"<p/>"))),
+            ("deflated", with(deflated("OEBPS/d.xhtml", &[b'x'; 5000]))),
+            ("unicode", with(flagged)),
+            ("nested", with(stored("a/b/c/d/e/f.xhtml", b"x"))),
+            ("descriptor", with(described)),
+            ("directory entry", with(stored("OEBPS/", b""))),
+        ];
+        for (label, bytes) in corpus {
+            let started = std::time::Instant::now();
+            assert_eq!(validate_epub(&bytes), Ok(()), "{label}");
+            assert!(started.elapsed().as_millis() < 1000, "{label}");
+        }
+    }
+
+    #[test]
+    fn refuses_the_unsupported_corpus_with_a_typed_error_quickly() {
+        use Rejection::*;
+        let mut junk_first = minimal_epub("a");
+        junk_first.splice(0..0, *b"junk");
+        let whole = minimal_epub("a");
+        let end = position(&whole, b"PK\x05\x06", 0);
+        let directory = position(&whole, b"PK\x01\x02", 0);
+        let mut truncated = whole[..directory + 20].to_vec();
+        truncated.extend_from_slice(&whole[end..]);
+        let corpus = [
+            ("traversal", with(stored("../evil", b"x")), UnsafePath),
+            ("absolute", with(stored("/etc/passwd", b"x")), UnsafePath),
+            ("duplicate", with(stored("mimetype", b"x")), UnsafePath),
+            ("junk first", junk_first, Malformed),
+            ("encrypted", edited(1, |e| e.flags = 1), Protected),
+            (
+                "drm",
+                with(stored("META-INF/encryption.xml", b"x")),
+                Protected,
+            ),
+            ("truncated directory", truncated, Malformed),
+        ];
+        for (label, bytes, expected) in corpus {
+            let started = std::time::Instant::now();
+            assert_eq!(validate_epub(&bytes), Err(expected), "{label}");
+            assert!(started.elapsed().as_millis() < 1000, "{label}");
         }
     }
 }

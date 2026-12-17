@@ -23,7 +23,7 @@ vi.mock('@foliate/overlayer.js', () => ({
   },
 }));
 
-import { FoliateLocatorValidator } from './engine';
+import { FoliateLocatorValidator, ReaderEngine, type Publication } from './engine';
 
 function epubBytes(): ArrayBuffer {
   const data = zipSync({
@@ -446,6 +446,66 @@ describe('FoliateLocatorValidator', () => {
     expect(methods).toEqual(['destroy', 'resolveLocator']);
     expect('cancel' in validator).toBe(false);
     validator.destroy();
+  });
+});
+
+describe('ReaderEngine navigated flag', () => {
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer = { setAttribute: vi.fn(), setStyles: vi.fn() };
+    relocateOn: { goRight?: boolean; goTo?: boolean; init?: boolean } = {};
+    open = vi.fn(async () => undefined);
+    init = vi.fn(async () => { this.relocate(); });
+    close = vi.fn();
+    goTo = vi.fn(async () => { this.relocate(); });
+    goLeft = vi.fn(async () => { this.relocate(); });
+    goRight = vi.fn(async () => { this.relocate(); });
+    relocate() { this.dispatchEvent(new CustomEvent('relocate', { detail: { cfi: 'epubcfi(/6/2)' } })); }
+  }
+
+  function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const host = { replaceChildren: vi.fn() } as unknown as HTMLElement;
+    const seen: boolean[] = [];
+    const engine = new ReaderEngine(host, { sections: [] } as Publication, [], {
+      relocate: location => seen.push(location.navigated),
+      select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(),
+    });
+    return { view, engine, seen };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is false for init and appearance relocates', async () => {
+    const { view, engine, seen } = setup();
+    await engine.start(null);
+    engine.setAppearance(true, { margin: 10 } as never);
+    view.relocate();
+    expect(seen).toEqual([false, false]);
+  });
+
+  it('is true for the relocate of navigate() only', async () => {
+    const { view, engine, seen } = setup();
+    await engine.navigate(1);
+    await engine.navigate(-1);
+    view.relocate();
+    expect(seen).toEqual([true, true, false]);
+  });
+
+  it('is true for the relocate of goTo() only', async () => {
+    const { view, engine, seen } = setup();
+    await engine.goTo('epubcfi(/6/4)');
+    view.relocate();
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('does not leak into a later relocate when navigation produced none', async () => {
+    const { view, engine, seen } = setup();
+    view.goRight.mockImplementationOnce(async () => undefined);
+    await engine.navigate(1);
+    view.relocate();
+    expect(seen).toEqual([false]);
   });
 });
 

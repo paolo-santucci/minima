@@ -739,3 +739,94 @@ test('12: a synthetic M4 verified-release or commit-less record fails the M4 pol
     'a row without a commit must be rejected'
   );
 });
+
+// M5 reader and files work is verified on Linux only. Installed, device and
+// release obligations stay recorded as blocked; no M5 record may claim a pass
+// in the verified-release tier or the installed-native-smoke environment.
+const M5_REQUIRED_BLOCKED = [
+  'm5-installed-ios-runbook',
+  'm5-installed-android-runbook',
+  'm5-installed-flatpak-runbook',
+  'm5-device-screen-reader',
+  'm5-native-publication-isolation',
+  'm5-device-measurements'
+];
+const M5_BLOCKED_TIERS = ['landed-component', 'product-wiring'];
+
+function m5PolicyViolations(evidence) {
+  const violations = [];
+  for (const record of evidence) {
+    if (typeof record.id !== 'string' || !record.id.startsWith('m5-')) {
+      continue;
+    }
+    if (record.disposition === 'pass'
+      && (record.tier === 'verified-release' || record.environment === 'installed-native-smoke')) {
+      violations.push(`${record.id}: pass claimed in ${record.tier}/${record.environment}`);
+    }
+    if (record.provider !== 'n/a') {
+      violations.push(`${record.id}: provider ${record.provider}`);
+    }
+    if (M5_REQUIRED_BLOCKED.includes(record.id)) {
+      if (record.disposition !== 'blocked') {
+        violations.push(`${record.id}: disposition ${record.disposition}`);
+      }
+      if (!M5_BLOCKED_TIERS.includes(record.tier)) {
+        violations.push(`${record.id}: tier ${record.tier}`);
+      }
+    }
+  }
+  return violations;
+}
+
+function m5Records() {
+  const register = JSON.parse(readFileSync(path.join(ROOT, REGISTER), 'utf8'));
+  return { register, m5: register.evidence.filter((record) => record.id.startsWith('m5-')) };
+}
+
+test('13: the register records every M5 installed or device obligation as blocked', () => {
+  const { register, m5 } = m5Records();
+  const ids = new Set(m5.map((record) => record.id));
+  for (const id of M5_REQUIRED_BLOCKED) {
+    assert.ok(ids.has(id), `missing blocked record ${id}`);
+  }
+  assert.deepEqual(m5PolicyViolations(m5), []);
+  assert.ok(
+    m5.some((record) => record.disposition !== 'blocked'),
+    'Linux-lane supporting records must accompany the blocked obligations'
+  );
+  const linuxLane = m5.filter((record) => !M5_REQUIRED_BLOCKED.includes(record.id));
+  for (const record of linuxLane) {
+    assert.ok(['linux-library', 'browser-simulation'].includes(record.environment), record.id);
+    assert.ok(M5_BLOCKED_TIERS.includes(record.tier), record.id);
+  }
+
+  const result = runChecker([writeRegister(register, 'm5-real')]);
+  assert.equal(result.status, 0, JSON.stringify(result.json));
+  const acceptance = ['AC-01', 'AC-02', 'AC-03', 'AC-04', 'AC-05', 'AC-06', 'AC-07', 'AC-08', 'AC-14'];
+  for (const id of acceptance) {
+    const obligation = register.obligations.find((item) => item.id === id);
+    assert.equal(obligation.state, 'open', `${id} must stay open`);
+    assert.deepEqual(obligation.closing, [], `${id} must carry no closing evidence`);
+    assert.ok(obligation.supporting.some((ref) => ref.startsWith('m5-')), `${id} cites an M5 record`);
+  }
+});
+
+test('14: an M5 pass in verified-release or installed-native-smoke is rejected', () => {
+  const { register } = m5Records();
+  const installedPass = {
+    ...structuredClone(register.evidence.find((record) => record.id === 'm5-installed-android-runbook')),
+    id: 'm5-synthetic-installed-pass',
+    disposition: 'pass'
+  };
+  installedPass.environment = 'installed-native-smoke';
+  assert.ok(m5PolicyViolations([installedPass]).length > 0, 'installed pass violates the M5 policy');
+
+  const releasePass = { ...installedPass, id: 'm5-synthetic-release-pass', tier: 'verified-release', environment: 'release' };
+  assert.ok(m5PolicyViolations([releasePass]).length > 0, 'release pass violates the M5 policy');
+
+  const edited = structuredClone(register);
+  const record = edited.evidence.find((item) => item.id === 'm5-installed-ios-runbook');
+  record.disposition = 'pass';
+  record.environment = 'installed-native-smoke';
+  expectInvalid(edited, 'INVALID_TIER', 'm5-installed-ios-runbook', 'm5-installed-pass-edit');
+});

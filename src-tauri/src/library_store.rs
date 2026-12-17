@@ -34,8 +34,19 @@ fn caller_authorization_rejected() -> SyncError {
     SyncError::new(SyncErrorCode::CallerAuthorizationRejected)
 }
 
-fn hidden_access_message() -> String {
+/// The fixed refusal for a globally removed identity; callers that need to
+/// tell it from a storage failure compare against it.
+pub(crate) fn hidden_access_message() -> String {
     invalid_request().message.to_owned()
+}
+
+/// What [`LibraryStore::insert_if_missing`] changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InsertOutcome {
+    /// The catalog row or its content was absent and is now present.
+    Inserted,
+    /// Row and content were already present; nothing was written.
+    AlreadyPresent,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -218,7 +229,8 @@ impl LibraryStore {
     /// A new identity gets its catalog row and bytes. A known identity whose
     /// bytes were evicted gets only its bytes back, as an imported copy: the
     /// generation advances while metadata, reading state and sync history stay
-    /// untouched and nothing is staged for sync. Present content is kept.
+    /// untouched and nothing is staged for sync. Present content is kept and
+    /// reported as [`InsertOutcome::AlreadyPresent`].
     ///
     /// # Errors
     ///
@@ -228,13 +240,14 @@ impl LibraryStore {
         &mut self,
         book: &BookMetadata,
         bytes: &[u8],
-    ) -> Result<(), String> {
+    ) -> Result<InsertOutcome, String> {
         book.validate()?;
         book.validate_bytes(bytes)?;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        let mut outcome = InsertOutcome::AlreadyPresent;
         match book_removed(&tx, &book.id).map_err(|e| e.to_string())? {
             Some(true) => return Err(hidden_access_message()),
             Some(false) => {}
@@ -251,9 +264,10 @@ impl LibraryStore {
         if !matches!(content, Some(ContentAvailability::Present { .. })) {
             content_store::install_content(&tx, &book.id, content, bytes, ContentOrigin::Import)
                 .map_err(|e| e.to_string())?;
+            outcome = InsertOutcome::Inserted;
         }
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
+        Ok(outcome)
     }
 }
 
@@ -289,7 +303,7 @@ pub fn import_publication(
     let mut store = store
         .lock()
         .map_err(|_| "Library lock poisoned".to_string())?;
-    store.insert_if_missing(&book, &bytes)
+    store.insert_if_missing(&book, &bytes).map(|_| ())
 }
 
 /// Command core for `read_publication_v2`, testable without a WebView.
@@ -558,6 +572,27 @@ mod tests {
             Err(hidden_access_message())
         );
         assert_eq!(content_state(&store, &entry.id), before);
+    }
+
+    #[test]
+    fn insert_if_missing_reports_inserted_then_already_present() {
+        let mut store = store();
+        let data = b"outcome publication";
+        let entry = book(data);
+
+        assert_eq!(
+            store.insert_if_missing(&entry, data),
+            Ok(InsertOutcome::Inserted)
+        );
+        assert_eq!(
+            store.insert_if_missing(&entry, data),
+            Ok(InsertOutcome::AlreadyPresent)
+        );
+        content_store::evict_content(&store.0, &entry.id, 0).unwrap();
+        assert_eq!(
+            store.insert_if_missing(&entry, data),
+            Ok(InsertOutcome::Inserted)
+        );
     }
 
     #[test]

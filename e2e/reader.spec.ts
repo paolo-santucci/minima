@@ -38,7 +38,7 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   });
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles({ name:'fixture.epub', mimeType:'application/epub+zip', buffer:fixture() });
-  const status = page.getByRole('button',{name:'Toggle reading controls'});
+  const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
   await expect.poll(async () => {
     const alert = page.getByRole('alert');
     if (await alert.isVisible()) throw new Error('Import failed: ' + await alert.innerText());
@@ -78,7 +78,7 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   expect(await readFile(updatedPath,'utf8')).toBe(note+'\nMy manual notes\n');
   await page.getByRole('button',{name:'Dismiss',exact:true}).click();
   await page.locator('input[accept=".md,text/markdown"]').setInputFiles({name:download.suggestedFilename(),mimeType:'text/markdown',buffer:Buffer.from(note.replace('> Reading is the quiet beginning.','> My edited quote'))});
-  await expect(page.getByRole('alert')).toContainText('managed highlights were edited');
+  await expect(page.getByRole('alert')).toContainText('highlights section of this note was edited');
   await page.getByRole('button',{name:'Dismiss',exact:true}).click();
   await page.getByRole('button',{name:'Contents',exact:true}).click();
   await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
@@ -103,7 +103,7 @@ test('semantic chapter spans spine sections; typography survives reopening', asy
   const buffer = Buffer.from(zipSync(data));
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles({ name:'chapters.epub', mimeType:'application/epub+zip', buffer });
-  const status = page.getByRole('button',{name:'Toggle reading controls'});
+  const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
   await expect(status).toHaveText('3 min left in chapter', {timeout: 20000});
   let frame = await publicationFrame(page, 'Beginning');
   await status.click();

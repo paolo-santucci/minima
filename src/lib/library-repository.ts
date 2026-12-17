@@ -14,6 +14,8 @@ export interface NativeLibrary {
   list(): Promise<BookMetadata[]>;
   read(id: string): Promise<ArrayBuffer>;
   importIfMissing(book: BookRecord): Promise<void>;
+  /** Preflighted user import; rejects with a typed failure on refusal. */
+  importLocal(book: BookRecord): Promise<'imported' | 'duplicate'>;
   /** Every publication identity native storage knows, including content-absent
    * (evicted) and removed rows that `list` omits. */
   identities(): Promise<string[]>;
@@ -67,6 +69,16 @@ export class LibraryService {
     const migrated = (await this.native.list()).find(book => book.id === id);
     if (!migrated) throw new Error('Migrated publication unavailable');
     return migrated;
+  }
+
+  /** Explicit user import. Native owns the identity check and preflight, and a
+   * native failure never falls back to IndexedDB. Browser preview has no
+   * preflight: it only checks the identity before saving. */
+  async importLocal(book: BookRecord): Promise<'imported' | 'duplicate'> {
+    if (this.native) return this.native.importLocal(book);
+    if ((await this.legacy.ids()).includes(book.id)) return 'duplicate';
+    await this.legacy.save(book);
+    return 'imported';
   }
 
   save(book: BookRecord): Promise<void> {

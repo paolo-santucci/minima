@@ -22,6 +22,7 @@ function fixture(legacy?: BookRecord, existing = false) {
     list:vi.fn(async () => existing ? [canonical] : []),
     read:vi.fn(async () => new ArrayBuffer(1)),
     importIfMissing:vi.fn(async (_book:BookRecord) => {}),
+    importLocal:vi.fn(async (_book:BookRecord) => 'imported' as const),
     identities:vi.fn(async (): Promise<string[]> => []),
   };
   const journal = {downloadBook:vi.fn(async (_id:string, read:(id:string) => Promise<ArrayBuffer | null>): Promise<BookProjection | null> => {
@@ -174,6 +175,7 @@ async function transferFixture(
     list: vi.fn(async () => kind === 'download' && local ? [local] : []),
     read: vi.fn(async () => bytes),
     importIfMissing: vi.fn(async () => {}),
+    importLocal: vi.fn(async () => 'imported' as const),
     identities: vi.fn(async () => local ? [local.id] : []),
   };
   const retained = {getMetadata: vi.fn(async (_id: string) => local)};

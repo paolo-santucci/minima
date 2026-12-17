@@ -5,6 +5,7 @@ import { metadataOf, type NativeLibrary } from './library-repository';
 import { nativeMaterializationIpc } from './sync/native-repository';
 import { MAX_PUBLICATION_BYTES } from './sync/publications';
 import { syncFailure, syncRejection } from './sync/provider-session';
+import { NATIVE_IMPORT_CODES, PublicationImportFailure, type NativeImportCode } from './publication-import';
 
 /** Native library adapter with additive M4 v2 publication reads. */
 export interface NativeMaterializationLibrary extends NativeLibrary {
@@ -96,6 +97,29 @@ async function importBook(book: BookRecord): Promise<void> {
   if (value !== null && value !== undefined) throw syncFailure('storage-error');
 }
 
+function importCodeOf(error: unknown): NativeImportCode | undefined {
+  if (!isRecord(error)) return undefined;
+  return NATIVE_IMPORT_CODES.find(code => code === error.code);
+}
+
+async function importLocalBook(book: BookRecord): Promise<'imported' | 'duplicate'> {
+  const metadata = decodeBookMetadata(metadataOf(book));
+  if (metadata === null) throw syncFailure('invalid-request');
+  const encoded = await encode(book.data);
+  let value: unknown;
+  try {
+    value = await invoke<unknown>('import_local_publication', { book: metadata, encoded });
+  } catch (error) {
+    const code = importCodeOf(error);
+    if (code !== undefined) throw new PublicationImportFailure(code);
+    throw syncRejection(error, 'storage-error');
+  }
+  if (isRecord(value) && (value.status === 'imported' || value.status === 'duplicate')) {
+    return value.status;
+  }
+  throw syncFailure('storage-error');
+}
+
 export function nativeLibrary(): NativeMaterializationLibrary | undefined {
   if (!isTauri()) return undefined;
   const materialization = nativeMaterializationIpc();
@@ -105,6 +129,7 @@ export function nativeLibrary(): NativeMaterializationLibrary | undefined {
     read: readLegacyPublication,
     readV2: id => materialization.readPublicationV2({ bookId: id }),
     importIfMissing: importBook,
+    importLocal: importLocalBook,
     identities: async () =>
       (await materialization.listMaterializationCatalog()).items.map(item => item.metadata.id),
   };

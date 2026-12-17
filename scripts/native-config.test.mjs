@@ -21,6 +21,15 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import {
+  EXPECTED_CAPABILITY,
+  EXPECTED_CSP,
+  EXPECTED_FRAME_SANDBOX,
+  checkCapability,
+  checkCsp,
+  checkFrameSandboxes,
+} from './native-config-checker.mjs';
+
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const SRC_TAURI = path.join(ROOT, 'src-tauri');
 const TAURI_CONFIG = path.join(SRC_TAURI, 'tauri.conf.json');
@@ -420,4 +429,74 @@ tauri-plugin-deep-link = "2"
     () => assertNoUnconditionalMobileDependencies(drifted),
     /mobile-only dependency 'tauri-plugin-deep-link' must not be declared in \[dependencies\]/,
   );
+});
+
+// FR-26 regression guard: the current CSP, capability and frame-sandbox state.
+// This records the present design; it does not close NFR-02 and does not fix
+// the same-origin frame gap (OQ-09) that 'allow-same-origin allow-scripts' keeps.
+const FOLIATE_FRAME_FILES = [
+  path.join(ROOT, 'vendor', 'foliate-js', 'paginator.js'),
+  path.join(ROOT, 'vendor', 'foliate-js', 'fixed-layout.js'),
+];
+
+function frameSources() {
+  return FOLIATE_FRAME_FILES.map((file) => ({
+    file: path.relative(ROOT, file),
+    text: readText('vendored foliate', file),
+  }));
+}
+
+test('real tauri.conf.json: CSP directives equal the recorded expected set', () => {
+  const config = readJson('tauri.conf.json', TAURI_CONFIG);
+  assert.deepEqual(checkCsp(config.app.security.csp), []);
+  assert.equal(Object.keys(EXPECTED_CSP).length, 11);
+});
+
+test('capabilities/default.json: core:default for window main only', () => {
+  const capability = readJson('capability', CAPABILITY);
+  assert.deepEqual(checkCapability(capability), []);
+  assert.deepEqual(EXPECTED_CAPABILITY.permissions, ['core:default']);
+  assert.deepEqual(EXPECTED_CAPABILITY.windows, ['main']);
+});
+
+test('vendored foliate frame sandbox strings equal the recorded set', () => {
+  assert.deepEqual(checkFrameSandboxes(frameSources()), []);
+  assert.equal(EXPECTED_FRAME_SANDBOX, 'allow-same-origin allow-scripts');
+});
+
+test('weakened CSP fixtures fail', () => {
+  const real = readJson('tauri.conf.json', TAURI_CONFIG).app.security.csp;
+  const unsafeEval = real.replace("script-src 'self'", "script-src 'self' 'unsafe-eval'");
+  const wildcard = real.replace("connect-src 'self'", "connect-src * 'self'");
+  const missing = real.replace("; object-src 'none'", '');
+  for (const weakened of [unsafeEval, wildcard, missing]) {
+    assert.notEqual(weakened, real);
+    assert.notDeepEqual(checkCsp(weakened), []);
+  }
+  assert.match(checkCsp(unsafeEval).join('\n'), /script-src/);
+  assert.match(checkCsp(wildcard).join('\n'), /connect-src/);
+});
+
+test('weakened capability fixtures fail', () => {
+  const real = readJson('capability', CAPABILITY);
+  assert.notDeepEqual(
+    checkCapability({ ...real, permissions: [...real.permissions, 'fs:default'] }),
+    [],
+  );
+  assert.notDeepEqual(checkCapability({ ...real, windows: ['main', 'other'] }), []);
+  assert.notDeepEqual(checkCapability({ ...real, windows: ['*'] }), []);
+});
+
+test('weakened frame sandbox fixtures fail', () => {
+  const sources = frameSources();
+  const removed = sources.map((s) => ({
+    ...s,
+    text: s.text.replace(" allow-scripts'", "'"),
+  }));
+  const dropped = sources.map((s) => ({
+    ...s,
+    text: s.text.replace(/.*setAttribute\('sandbox'.*\n/, ''),
+  }));
+  assert.notDeepEqual(checkFrameSandboxes(removed), []);
+  assert.notDeepEqual(checkFrameSandboxes(dropped), []);
 });

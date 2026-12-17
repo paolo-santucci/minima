@@ -12,6 +12,7 @@ const native = (): NativeLibrary => ({
   list: vi.fn(async () => [metadataOf(record)]),
   read: vi.fn(async () => record.data as ArrayBuffer),
   importIfMissing: vi.fn(async () => {}),
+  importLocal: vi.fn(async (): Promise<'imported' | 'duplicate'> => 'imported'),
   identities: vi.fn(async (): Promise<string[]> => []),
 });
 describe('library persistence', () => {
@@ -68,5 +69,36 @@ describe('library persistence', () => {
     vi.mocked(sqlite.list).mockResolvedValueOnce([]);
     vi.mocked(sqlite.importIfMissing).mockRejectedValueOnce(new Error('disk full'));
     await expect(new LibraryService(legacy(), sqlite).list()).rejects.toThrow('disk full');
+  });
+  describe('importLocal', () => {
+    it('delegates to native and never touches the legacy store, even after a rejection', async () => {
+      const browser = legacy();
+      const sqlite = native();
+      vi.mocked(sqlite.importLocal).mockResolvedValueOnce('duplicate');
+      const service = new LibraryService(browser, sqlite);
+      await expect(service.importLocal(record)).resolves.toBe('duplicate');
+      vi.mocked(sqlite.importLocal).mockRejectedValueOnce(new Error('native down'));
+      await expect(service.importLocal(record)).rejects.toThrow('native down');
+      expect(sqlite.importLocal).toHaveBeenCalledTimes(2);
+      for (const method of Object.values(browser)) expect(method).not.toHaveBeenCalled();
+    });
+    it('reports a browser duplicate without saving', async () => {
+      const browser = legacy();
+      await expect(new LibraryService(browser).importLocal(record)).resolves.toBe('duplicate');
+      expect(browser.save).not.toHaveBeenCalled();
+    });
+    it('saves exactly one row for a new browser identity', async () => {
+      const browser = legacy();
+      vi.mocked(browser.ids).mockResolvedValue([]);
+      await expect(new LibraryService(browser).importLocal(record)).resolves.toBe('imported');
+      expect(browser.save).toHaveBeenCalledTimes(1);
+      expect(browser.save).toHaveBeenCalledWith(record);
+    });
+    it('keeps save() delegating to importIfMissing natively', async () => {
+      const sqlite = native();
+      await new LibraryService(legacy(), sqlite).save(record);
+      expect(sqlite.importIfMissing).toHaveBeenCalledWith(record);
+      expect(sqlite.importLocal).not.toHaveBeenCalled();
+    });
   });
 });

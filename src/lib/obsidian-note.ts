@@ -2,8 +2,11 @@
 import type { BookMetadata, Highlight } from './model';
 import { highlightBody, noteHeader, exportFilename } from './export';
 
+export type MergeConflictCode = 'managed-region-edited' | 'foreign-publication' | 'invalid-markers';
+
+/** A conflict carries a stable `code` for callers and a human-readable `reason`. */
 export type MergeResult = { kind: 'created' | 'updated' | 'unchanged'; content: string } |
-  { kind: 'conflict'; reason: string };
+  { kind: 'conflict'; code: MergeConflictCode; reason: string };
 
 const marker = /^<!-- minima-(?:begin|end):[^\r\n]* -->\r?$/gm;
 const begin = /^<!-- minima-begin:v1:([a-f0-9]{64}):([a-f0-9]{64}) -->\r?$/;
@@ -35,20 +38,23 @@ export async function mergeNote(book: BookMetadata, highlights: Highlight[], exi
   const block = await managedBlock(book, highlights);
   if (existing === null) return { kind: 'created', content: noteHeader(book) + block + '\n' };
   const markers = [...existing.matchAll(marker)];
-  if (markers.length !== 2) return { kind: 'conflict', reason: 'Missing, duplicate or invalid Minima markers. Existing note was not changed.' };
+  if (markers.length !== 2) return { kind: 'conflict', code: 'invalid-markers', reason: 'Missing, duplicate or invalid Minima markers. Existing note was not changed.' };
   const [start, finish] = markers;
   const identity = begin.exec(start[0]);
-  if (!identity || identity[1] !== book.id || finish[0].trimEnd() !== end) {
-    return { kind: 'conflict', reason: 'Note belongs to another book or has invalid Minima markers.' };
+  if (!identity || finish[0].trimEnd() !== end) {
+    return { kind: 'conflict', code: 'invalid-markers', reason: 'Note belongs to another book or has invalid Minima markers.' };
+  }
+  if (identity[1] !== book.id) {
+    return { kind: 'conflict', code: 'foreign-publication', reason: 'Note belongs to another book or has invalid Minima markers.' };
   }
   const startIndex = start.index!;
   const endIndex = finish.index!;
   const bodyStart = startIndex + start[0].length + 1;
   if (existing[startIndex + start[0].length] !== '\n' || bodyStart > endIndex) {
-    return { kind: 'conflict', reason: 'Invalid managed section.' };
+    return { kind: 'conflict', code: 'invalid-markers', reason: 'Invalid managed section.' };
   }
   if (await checksum(existing.slice(bodyStart, endIndex)) !== identity[2]) {
-    return { kind: 'conflict', reason: 'The managed highlights were edited. Move manual changes outside the Minima markers before updating.' };
+    return { kind: 'conflict', code: 'managed-region-edited', reason: 'The managed highlights were edited. Move manual changes outside the Minima markers before updating.' };
   }
   const eol = start[0].endsWith('\r') ? '\r\n' : '\n';
   const suffix = existing.slice(endIndex + finish[0].length - (finish[0].endsWith('\r') ? 1 : 0));

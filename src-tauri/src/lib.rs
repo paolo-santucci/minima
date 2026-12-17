@@ -3,6 +3,7 @@ mod book_conflict;
 mod content_store;
 mod epub_preflight;
 mod library_store;
+mod local_import;
 mod materialization_commands;
 mod materialization_store;
 mod obsidian_file;
@@ -18,6 +19,7 @@ mod sync_verify;
 use library_store::{
     import_publication, list_library, read_publication, read_publication_v2, LibraryStore,
 };
+use local_import::import_local_publication;
 use materialization_commands::{
     adopt_sync_resume, apply_sync_publication, evict_sync_content, install_sync_content,
     redownload_sync_content, remove_sync_publication, resolve_sync_annotation,
@@ -217,6 +219,7 @@ pub fn run() {
             list_library,
             read_publication,
             import_publication,
+            import_local_publication,
             choose_obsidian_note,
             write_obsidian_note,
             supports_obsidian_file_export,
@@ -462,6 +465,7 @@ mod tests {
             "list_library",
             "read_publication",
             "import_publication",
+            "import_local_publication",
         ]) {
             let count = entries
                 .iter()
@@ -472,6 +476,7 @@ mod tests {
                 "handler must be registered exactly once: {command}"
             );
         }
+        assert!(production.contains("mod local_import;"));
         assert!(!handlers.contains("sync_http_request"));
         assert!(!handlers.contains("sync_binary_request"));
         // The foreground ticket state is managed by the composition root; the

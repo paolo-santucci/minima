@@ -1,0 +1,146 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { test, expect, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { zipSync, strToU8 } from 'fflate';
+
+const FIXTURE = Buffer.from(
+  zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8(
+      '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    ),
+    'book.opf': strToU8(
+      '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-native-storage</dc:identifier><dc:title>Native Book</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>',
+    ),
+    'nav.xhtml': strToU8(
+      '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li></ol></nav></body></html>',
+    ),
+    'one.xhtml': strToU8(
+      '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Only the native store holds this.</p></body></html>',
+    ),
+  }),
+);
+
+const NATIVE = {
+  id: createHash('sha256').update(FIXTURE).digest('hex'),
+  title: 'Native Book',
+  author: 'Native Author',
+  filename: 'native.epub',
+};
+const JOURNAL_ONLY = {
+  id: 'b'.repeat(64),
+  title: 'Journal Book',
+  author: 'Journal Author',
+  filename: 'journal.epub',
+};
+
+/**
+ * One native book, a merged journal that also knows a second book, and a spy on
+ * `indexedDB.open`. Every command outside this list throws.
+ */
+async function installNativeMock(page: Page): Promise<void> {
+  await page.addInitScript(
+    ({ native, journalOnly, fixtureBase64 }) => {
+      const commands: string[] = [];
+      const opened: string[] = [];
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name: string, version?: number) => {
+        opened.push(name);
+        return open(name, version);
+      };
+      const operations = [native, journalOnly].map(({ id, title, author, filename }, index) => ({
+        kind: 'book',
+        id: `00000000-0000-4000-8000-00000000000${index + 1}`,
+        bookId: id,
+        parents: [],
+        value: { title, author, filename },
+      }));
+      const document = JSON.stringify({
+        version: 1,
+        deviceId: '00000000-0000-4000-8000-000000000010',
+        observed: { [`${native.id}/book`]: operations[0].id },
+        journal: { version: 1, operations },
+      });
+      const bytes = () => Uint8Array.from(atob(fixtureBase64), char => char.charCodeAt(0)).buffer;
+
+      Object.assign(window, {
+        isTauri: true,
+        __nativeCommands: commands,
+        __idbOpens: opened,
+        __TAURI_INTERNALS__: {
+          invoke: async (command: string) => {
+            commands.push(command);
+            switch (command) {
+              case 'list_library':
+                return [native];
+              case 'supports_obsidian_file_export':
+                return false;
+              case 'read_sync_settings':
+                return { secureStorage: 'available', provider: null };
+              case 'read_sync_snapshot':
+                return { revision: 1, document, pending: null };
+              case 'list_materialization_catalog':
+                return {
+                  revision: 1,
+                  pendingCapture: false,
+                  items: [{
+                    metadata: native,
+                    content: { kind: 'present', generation: 1, byteLength: bytes().byteLength },
+                    removed: false,
+                    recoverability: { kind: 'missing' },
+                  }],
+                };
+              case 'acquire_book_lease':
+                return { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' };
+              case 'release_book_lease':
+                return { released: true };
+              case 'read_reading_state_v2':
+                return null;
+              case 'read_publication_v2':
+                return bytes();
+              case 'write_leased_reading_state':
+                return { saved: true };
+              default:
+                throw new Error('Unexpected native command: ' + command);
+            }
+          },
+        },
+      });
+    },
+    { native: NATIVE, journalOnly: JOURNAL_ONLY, fixtureBase64: FIXTURE.toString('base64') },
+  );
+}
+
+const recorded = (page: Page) =>
+  page.evaluate(() => {
+    const spy = window as unknown as { __nativeCommands: string[]; __idbOpens: string[] };
+    return { commands: spy.__nativeCommands, opened: spy.__idbOpens };
+  });
+
+test('native run never opens IndexedDB', async ({ page }) => {
+  await installNativeMock(page);
+  await page.goto('/');
+
+  await page.getByRole('button', { name: /Native Book/ }).click();
+  const reader = page.getByRole('region', { name: 'Reader' });
+  await expect(reader).toBeVisible();
+  await expect.poll(async () => (await recorded(page)).commands).toContain('write_leased_reading_state');
+  await page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await expect.poll(async () => (await recorded(page)).commands).toContain('release_book_lease');
+
+  const catalogReads = async () =>
+    (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length;
+  const readsBefore = await catalogReads();
+  await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+  const journalRow = page.locator('[data-catalog-row]').filter({ hasText: JOURNAL_ONLY.title });
+  await expect(journalRow).toContainText('Not downloaded');
+  await expect(page.getByText('Possible legacy copy')).toHaveCount(0);
+  // One catalog load composes the native availability once.
+  expect((await catalogReads()) - readsBefore).toBe(1);
+
+  const { commands, opened } = await recorded(page);
+  expect(opened).toEqual([]);
+  expect(commands).not.toContain('migrate_reading_state');
+  expect(commands).not.toContain('import_publication');
+});

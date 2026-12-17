@@ -149,33 +149,6 @@ impl ReadingStore {
         Ok(())
     }
 
-    fn import_if_missing(&mut self, state: &ReadingState) -> Result<ReadingState, String> {
-        let payload = encode(state)?;
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|e| e.to_string())?;
-        if book_removed(&tx, &state.id).map_err(|e| e.to_string())? == Some(true) {
-            return Err(hidden_access_message());
-        }
-        tx.execute(
-            "INSERT INTO reading_states (book_id, payload) VALUES (?1, ?2)
-             ON CONFLICT(book_id) DO NOTHING",
-            params![&state.id, payload],
-        )
-        .map_err(|e| e.to_string())?;
-        let stored: String = tx
-            .query_row(
-                "SELECT payload FROM reading_states WHERE book_id = ?1",
-                [&state.id],
-                |row| row.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        let parsed = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(parsed)
-    }
-
     fn read_reading_state_v2(&mut self, id: &str) -> Result<Option<ReadingState>, SyncError> {
         if validate_id(id).is_err() {
             return Err(invalid_request());
@@ -260,17 +233,6 @@ pub fn write_reading_state(
         .lock()
         .map_err(|_| "Reading store lock poisoned".to_string())?;
     store.save(&state)
-}
-
-#[tauri::command]
-pub fn migrate_reading_state(
-    state: ReadingState,
-    store: State<'_, ManagedReadingStore>,
-) -> Result<ReadingState, String> {
-    let mut store = store
-        .lock()
-        .map_err(|_| "Reading store lock poisoned".to_string())?;
-    store.import_if_missing(&state)
 }
 
 /// Command core for `read_reading_state_v2`, testable without a WebView.
@@ -465,19 +427,6 @@ mod tests {
     }
 
     #[test]
-    fn migration_preserves_existing_state_and_is_idempotent() {
-        let mut store = store();
-        let original = state();
-        assert_eq!(store.import_if_missing(&original).unwrap(), original);
-        let mut updated = original.clone();
-        updated.words_per_minute = 250;
-        updated.highlights[0].note = "New note".into();
-        store.save(&updated).unwrap();
-        assert_eq!(store.import_if_missing(&original).unwrap(), updated);
-        assert_eq!(store.get(&original.id).unwrap(), Some(updated));
-    }
-
-    #[test]
     fn validates_input_and_keeps_other_books_separate() {
         let mut store = store();
         let original = state();
@@ -636,7 +585,6 @@ mod tests {
         changed.words_per_minute = 310;
         changed.highlights[0].note = "Changed note".into();
         assert_eq!(store.save(&changed).unwrap_err(), fixed);
-        assert_eq!(store.import_if_missing(&changed).unwrap_err(), fixed);
 
         assert_eq!(reading_row(&store, &id), row_before);
         assert_eq!(outbox_snapshot(&store), outbox_before);

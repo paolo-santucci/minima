@@ -134,8 +134,8 @@ export interface MaterializationForegroundPorts {
 export interface MaterializationSessionPorts {
   readonly gate: ReaderSessionGate;
   readonly leases: NativeBookLeasePort;
-  /** Settle schema and selected-book legacy state migration without persisting defaults. */
-  readonly migrate: (bookId: string) => Promise<void>;
+  /** Settle the native catalog schema before capture; performs no state or library migration. */
+  readonly settleCatalog: (bookId: string) => Promise<void>;
   readonly capture: (maxSnapshots: number) => Promise<{captured: number; pending: boolean}>;
   readonly snapshot: (bookId: string) => Promise<MaterializationSnapshot>;
   readonly commands: MaterializationCommands;
@@ -241,7 +241,7 @@ type PrepareResult =
 /**
  * Explicit foreground-only materialization orchestration over injected ports.
  *
- * The session acquires the shared per-book mutation lease before migration and
+ * The session acquires the shared per-book mutation lease before settlement and
  * capture, reads a fresh revision-bound snapshot only after capture settles, and
  * commits one combined publication or exact-head annotation resolution through
  * the native command surface. It owns no provider, scheduler or peer feature
@@ -500,7 +500,7 @@ export class MaterializationSession {
   }
 
   /** Load one complete per-device resume review after canonical settlement.
-   * Migration and bounded capture settle first; no provider or body is read. */
+   * Catalog schema and bounded capture settle first; no provider or body is read. */
   async loadResumeReview(
     bookId: string,
     flow: MaterializationFlowControl = this.defaultFlow,
@@ -620,7 +620,6 @@ export class MaterializationSession {
             leaseId,
             pendingCapture: snapshot.pendingCapture,
             readerBusy: false,
-            migrationSettled: true,
           },
         });
       } catch (error) {
@@ -1066,7 +1065,7 @@ export class MaterializationSession {
     generation: number,
   ): Promise<PrepareResult> {
     try {
-      await this.ports.migrate(bookId);
+      await this.ports.settleCatalog(bookId);
     } catch (error) {
       return {kind: 'outcome', outcome: mappedOutcome(error), reviewedRevision: 0};
     }

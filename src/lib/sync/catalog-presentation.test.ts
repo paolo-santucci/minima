@@ -52,7 +52,7 @@ describe('remote catalog presentation', () => {
     });
   });
 
-  it('distinguishes present, absent, unknown and legacy availability', () => {
+  it('distinguishes present, absent and unknown availability', () => {
     const present = makeEntry({
       local:'native',localMetadata:metadata,content:{kind:'present',generation:1,byteLength:10},
     });
@@ -68,8 +68,8 @@ describe('remote catalog presentation', () => {
       transfer:{kind:'redownload',label:'Redownload'},reason:null,
     });
     expect(presentCatalogEntry(makeEntry({
-      local:'legacy-candidate',content:{kind:'legacy-candidate'},
-    })).availability).toBe('Possible legacy copy');
+      local:'absent',localMetadata:null,content:{kind:'absent',generation:null},
+    })).availability).toBe('Not downloaded');
     expect(presentCatalogEntry(makeEntry({
       content:{kind:'unknown'},
     })).availability).toBe('Availability unknown');

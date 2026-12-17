@@ -3,7 +3,6 @@ use crate::content_store::{self, ContentAvailability, ContentOrigin};
 use crate::reader_lease::WindowId;
 use crate::reading_store::validate_id;
 use crate::sync_http::{SyncError, SyncErrorCode};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -286,24 +285,6 @@ pub fn read_publication(id: String, store: State<'_, ManagedLibrary>) -> Result<
         .map_err(|_| "Library lock poisoned".to_string())?
         .read(&id)?;
     Ok(Response::new(bytes))
-}
-
-#[tauri::command]
-pub fn import_publication(
-    book: BookMetadata,
-    encoded: String,
-    store: State<'_, ManagedLibrary>,
-) -> Result<(), String> {
-    if encoded.len() > MAX_BOOK_BYTES.div_ceil(3) * 4 {
-        return Err("Publication exceeds 50 MiB".into());
-    }
-    let bytes = STANDARD
-        .decode(encoded)
-        .map_err(|_| "Invalid publication encoding".to_string())?;
-    let mut store = store
-        .lock()
-        .map_err(|_| "Library lock poisoned".to_string())?;
-    store.insert_if_missing(&book, &bytes).map(|_| ())
 }
 
 /// Command core for `read_publication_v2`, testable without a WebView.

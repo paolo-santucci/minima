@@ -809,8 +809,21 @@ async function seedLegacyRow(page: Page): Promise<void> {
     }),
     { id: FINGERPRINT, metadata: METADATA },
   );
+  // Installed after seeding, so it records only what the reloaded application opens.
+  await page.addInitScript(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    const opened: string[] = [];
+    Object.assign(window, { __idbOpens: opened });
+    indexedDB.open = (name: string, version?: number) => {
+      opened.push(name);
+      return open(name, version);
+    };
+  });
   await page.reload();
 }
+
+const indexedDbOpens = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __idbOpens: string[] }).__idbOpens);
 
 const libraryRow = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ });
 
@@ -859,6 +872,7 @@ test('a confirmed eviction keeps the record, ignores the legacy copy and can be 
   await page.getByRole('button', { name: 'Confirm redownload', exact: true }).click();
   await expect(status).toHaveText('Book downloaded again on this device.');
   await expect(libraryRow(page)).toBeVisible();
+  expect(await indexedDbOpens(page)).toEqual([]);
 });
 
 test('a removed publication with a legacy row never blocks the library listing', async ({ page }) => {
@@ -872,6 +886,7 @@ test('a removed publication with a legacy row never blocks the library listing',
   await expect(libraryRow(page)).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(await commandCount(page, 'import_publication')).toBe(0);
+  expect(await indexedDbOpens(page)).toEqual([]);
 });
 
 test('a downloaded book without evidence is refused as not recoverable', async ({ page }) => {

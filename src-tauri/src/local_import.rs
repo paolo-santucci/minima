@@ -4,8 +4,6 @@
 //! This is its own module because it composes the catalog store with the
 //! structural preflight: `library_store` cannot depend on `epub_preflight`
 //! without a cycle (the preflight reads `MAX_BOOK_BYTES` from the store).
-//! The legacy `import_publication` migration command is deliberately not routed
-//! through here, so a refused legacy row can never hide the whole library.
 
 use crate::epub_preflight::{validate_epub, Rejection};
 use crate::library_store::{

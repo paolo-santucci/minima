@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-choose-obsidian-note"
+description = "Enables the choose_obsidian_note command without any pre-configured scope."
+commands.allow = ["choose_obsidian_note"]
+
+[[permission]]
+identifier = "deny-choose-obsidian-note"
+description = "Denies the choose_obsidian_note command without any pre-configured scope."
+commands.deny = ["choose_obsidian_note"]

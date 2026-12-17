@@ -18,7 +18,6 @@
     type SyncSettingsSnapshot,
   } from './lib/sync/provider-session';
   import {
-    listCatalogAvailability,
     type CatalogAvailability,
     type CatalogAvailabilityEntry,
   } from './lib/sync/catalog-availability';
@@ -284,7 +283,7 @@
     window.addEventListener('pagehide', resetPace);
     return () => {
       destroyed = true;
-      // Opening may still be migrating a legacy row; its finally block owns cleanup.
+      // Opening may still be in flight; its finally block owns cleanup.
       if (!openingReader) void stopReader().catch(fail);
       foregroundUnsubscribe?.();
       foregroundUnsubscribe = null;
@@ -584,23 +583,14 @@
   }
 
   /**
-   * Reads the M4 catalog: the merged journal, the native content availability and the
-   * legacy candidates. The read is local, it selects no publication body and it starts
-   * no provider traffic.
+   * Reads the M4 catalog: the merged journal and the native content availability.
+   * The read is local, it selects no publication body and it starts no provider traffic.
    */
   async function loadCatalog(): Promise<CatalogAvailability | null> {
-    const advisory = await nativeCatalogAvailability();
-    const ipc = nativeMaterializationIpc();
     const journal = nativeJournalRepository();
-    if (!advisory || !ipc || !journal) return null;
+    if (!journal) return null;
     annotationConflicts = conflictedHighlights((await journal.loadObserved()).journal);
-    // The existing advisory composition exposes legacy candidates without importing
-    // them. Replace its metadata-only native view with the M4 availability reply.
-    return listCatalogAvailability(
-      {listRemoteCatalog: async () => advisory},
-      {listCatalog: () => ipc.listMaterializationCatalog()},
-      {ids: async () => advisory.entries.filter(entry => entry.local === 'legacy-candidate').map(entry => entry.bookId)},
-    );
+    return (await nativeCatalogAvailability()) ?? null;
   }
 
   /**
@@ -1111,7 +1101,7 @@
       <button class="status" bind:this={statusButton} onclick={toggle} aria-expanded={controls}>{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
       <!-- CANON GAP: no canon placement for transient reader notices; the wrapper is out of the
            grid flow so the saved line cannot resize the publication. -->
-      <div style="position:absolute;top:3.2rem;left:0;right:0;z-index:3">
+      <div style="position:absolute;top:calc(var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
         <ReaderNotices
           {saveStatus}
           {resumeFallback}

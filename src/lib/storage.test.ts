@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
-import type { ReadingState } from './model';
+import { emptyState, type ReadingState } from './model';
 
 const host = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(),
@@ -273,5 +273,95 @@ describe('native materialization session composition', () => {
     host.invoke.mockRejectedValueOnce({ code: 'malformed', message: SENTINEL });
     await expect(storage.importLocalBook(book)).rejects.toMatchObject({ code: 'malformed' });
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('native app has no IndexedDB path', () => {
+  const DEVICE = '22222222-2222-4222-8222-222222222222';
+  const document = JSON.stringify({version:1,deviceId:DEVICE,journal:{version:1,operations:[]},observed:{}});
+
+  it('never opens IndexedDB for absent native rows, catalog, conflicts or lifecycle', async () => {
+    const open = rejectIdb();
+    host.invoke.mockImplementation(command => {
+      switch (command) {
+        case 'list_library': return Promise.resolve([]);
+        case 'read_reading_state_v2': return Promise.resolve(null);
+        case 'read_publication_v2': return Promise.resolve(bytes);
+        case 'list_materialization_catalog':
+          return Promise.resolve({revision:7,pendingCapture:false,items:[]});
+        case 'read_sync_snapshot': return Promise.resolve({revision:7,document,pending:null});
+        case 'acquire_book_lease': return Promise.resolve({kind:'acquired',leaseId:LEASE_ID});
+        case 'release_book_lease': return Promise.resolve({released:true});
+        default: return Promise.reject(new Error('Unexpected native command: ' + command));
+      }
+    });
+    const storage = await import('./storage');
+
+    expect(await storage.listBooks()).toEqual([]);
+    expect(await storage.getState(BOOK)).toEqual(emptyState(BOOK));
+    await storage.readBook(BOOK);
+    expect(await storage.nativeCatalogAvailability()).toEqual({revision:7,entries:[]});
+    await storage.nativeRemoteBookConflictResolver()!.resolve(
+      {bookId:BOOK,revision:7,headIds:['live','delete'],selectedId:'live'},
+    ).catch(() => {}); // The empty journal holds no conflict; only the storage path matters.
+    const session = storage.nativeMaterializationSession({
+      localDeviceId:DEVICE,
+      locator:() => ({resolveLocator:async (_bytes, cfi) => ({kind:'resolved',cfi}),destroy:() => {}}),
+    });
+    await session!.loadResumeReview(BOOK);
+
+    const commands = host.invoke.mock.calls.map(([command]) => command);
+    expect(commands).toContain('read_sync_snapshot');
+    expect(commands).not.toContain('migrate_reading_state');
+    expect(commands).not.toContain('import_publication');
+    expect(commands).not.toContain('write_leased_reading_state');
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('browser preview storage composition', () => {
+  /** Minimal in-memory stand-in for the two preview object stores. */
+  function memoryIdb() {
+    const stores = {books:new Map<string,unknown>(),states:new Map<string,unknown>()};
+    const request = <T>(result: T, done: () => void = () => {}) => {
+      const pending = {result, onsuccess: () => {}};
+      queueMicrotask(() => { pending.onsuccess(); done(); });
+      return pending;
+    };
+    const transaction = (name: keyof typeof stores) => {
+      const tx = {
+        oncomplete: () => {},
+        objectStore: () => ({
+          get: (key: string) => request(stores[name].get(key)),
+          getAllKeys: () => request([...stores[name].keys()]),
+          put: (value: {id:string}) => {
+            stores[name].set(value.id, value);
+            return request(value.id, () => tx.oncomplete());
+          },
+        }),
+      };
+      return tx;
+    };
+    const open = vi.fn(() => request({transaction}));
+    vi.stubGlobal('indexedDB', { open });
+    return {open,stores};
+  }
+
+  it('reads and writes the minima-poc stores and never calls native commands', async () => {
+    host.isTauri.mockReturnValue(false);
+    const idb = memoryIdb();
+    const storage = await import('./storage');
+    const book = {id:BOOK,title:'T',author:'A',filename:'a.epub',data:bytes};
+
+    await expect(storage.importLocalBook(book)).resolves.toBe('imported');
+    await expect(storage.importLocalBook(book)).resolves.toBe('duplicate');
+    expect(await storage.listBooks()).toEqual([{id:BOOK,title:'T',author:'A',filename:'a.epub'}]);
+    expect(await storage.readBook(BOOK)).toEqual(bytes);
+    await storage.saveState(updated);
+    expect(await storage.getState(BOOK)).toEqual(updated);
+    expect(idb.stores.states.get(BOOK)).toEqual(updated);
+    expect(idb.open).toHaveBeenCalledWith('minima-poc', 1);
+    expect(storage.nativeCatalogAvailability()).toBeUndefined();
+    expect(host.invoke).not.toHaveBeenCalled();
   });
 });

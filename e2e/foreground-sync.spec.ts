@@ -183,9 +183,6 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
                 return null;
               case 'write_reading_state':
                 return null;
-              case 'import_publication':
-                await importGate();
-                return null;
               case 'read_sync_settings':
                 return {
                   secureStorage: 'available',
@@ -270,6 +267,7 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
                 return { status: 201, headers: {}, body: '' };
               }
               case 'import_local_publication': {
+                await importGate();
                 const { book } = args as unknown as { book: { id: string; filename: string } };
                 const seen = ((window as unknown as { __importedIds?: Set<string> }).__importedIds ??= new Set<string>());
                 if (book.filename === 'refused.epub') throw { code: 'malformed' };

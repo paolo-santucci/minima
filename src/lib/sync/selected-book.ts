@@ -87,7 +87,7 @@ function encodeBase64(bytes: ArrayBuffer): string {
   return parts.join('');
 }
 
-/** Explicit per-book selection only. Resolve local and legacy catalog entries
+/** Explicit per-book selection only. Resolve the native catalog entry
  * before invoking the guarded remote download. The shared in-process lease
  * prevents overlapping selection/reader work; native CAS protects against
  * concurrent imports and journal edits across processes. */

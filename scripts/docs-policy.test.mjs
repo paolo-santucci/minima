@@ -595,11 +595,52 @@ test('docs/architecture.md records the M5 frame isolation limits and new modules
     /defen[cs]e in depth[^\n]{0,200}native isolation evidence[^\n]{0,80}\b(?:open|remains? open)\b/i,
     'docs/architecture.md keeps native isolation evidence open',
   );
-  assert.match(text, /AppManifest/, 'docs/architecture.md names the absent AppManifest');
+  assert.match(
+    text,
+    /AppManifest[^\n]{0,200}per-command allowlist/i,
+    'docs/architecture.md states the AppManifest per-command allowlist',
+  );
+  assert.match(
+    text,
+    /alongside `core:default`[^\n]{0,80}window `main`|window `main`[^\n]{0,80}alongside `core:default`/i,
+    'docs/architecture.md grants the allowlist to window "main" alongside core:default',
+  );
+  assert.doesNotMatch(
+    text,
+    /declares no AppManifest|grants only `core:default`/i,
+    'docs/architecture.md still describes the pre-allowlist capability',
+  );
   for (const module of ['local_import.rs', 'reader-resume.ts', 'publication-import.ts', 'ReaderNotices.svelte']) {
     assert.ok(text.includes(module), `docs/architecture.md omits the ${module} module`);
   }
   assert.match(text, /per-entry declared[- ]size/i, 'docs/architecture.md records per-entry declared-size refusal');
+});
+
+test('no document says the native app imports or migrates IndexedDB data', () => {
+  // Specific phrasings, not a bare "migration": docs/sync.md must keep describing
+  // the SQLite content schema migration.
+  const claim = /lazily (?:import|migrat)|lazy (?:import|migration)|legacy (?:\w+ )?(?:state|entries|records|migration)\b/i;
+  for (const document of ['docs/architecture.md', 'docs/reading-core.md', 'docs/sync.md']) {
+    assert.doesNotMatch(read(document), claim, `${document} still claims an IndexedDB migration`);
+  }
+  for (const document of ['docs/architecture.md', 'docs/reading-core.md']) {
+    assert.match(
+      read(document),
+      /native app never reads, imports or deletes IndexedDB data/i,
+      `${document} states what happens to existing IndexedDB data`,
+    );
+  }
+});
+
+test('the specification states the adopted touch target and the current command table', () => {
+  const text = read('docs/Minima-Specification.md');
+  const requirement = text.split('\n').find((line) => line.startsWith('**UX-014.**')) ?? '';
+  assert.match(requirement, /\badopted\b[^.]{0,80}\b48 CSS px\b[^.]{0,80}\bevery platform\b/i);
+  assert.doesNotMatch(requirement, /\b44 pt\b|Proposed mobile design target/i);
+  const start = text.indexOf('### 13.4 Native IPC contract');
+  assert.ok(start >= 0, 'the specification keeps section 13.4');
+  const commands = text.slice(start, text.indexOf('**ARC-004.**', start));
+  assert.doesNotMatch(commands, /migrate_reading_state|\bimport_publication\b/);
 });
 
 test('docs/obsidian.md and docs/reading-core.md record the M5 outcomes', () => {

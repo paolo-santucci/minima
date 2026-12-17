@@ -2,7 +2,7 @@
 import type { BookRecord, ReadingState } from './model';
 import { ReadingStateService } from './state-repository';
 import { nativeStateRepository } from './native-state';
-import { LibraryService } from './library-repository';
+import { LibraryService, browserLibraryStore } from './library-repository';
 import { nativeLibrary } from './native-library';
 import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactive-highlights';
 import { ContractError, type LocatorValidator } from './sync/materialization-contract';
@@ -64,34 +64,30 @@ async function bookIds(): Promise<string[]> {
   });
 }
 
-// The reader and any future native projection must use the same gate and
-// migration service. Native paths use the additive v2 reads and leased write;
-// browser preview stays on IndexedDB and native failures never fall back to it.
+// The reader and any future native projection must use the same gate. Each store
+// is chosen once, here: native adapters (v2 reads, leased write) under Tauri, or
+// IndexedDB in the browser preview. Native failures never fall back to IndexedDB.
 export const readerSessionGate = new ReaderSessionGate();
 
 const native = nativeLibrary();
-const libraryNative = native
+const library = new LibraryService(native
   ? {
       list: () => native.list(),
       read: (id: string) => native.readV2(id),
-      importIfMissing: (book: BookRecord) => native.importIfMissing(book),
       importLocal: (book: BookRecord) => native.importLocal(book),
-      identities: () => native.identities(),
     }
-  : undefined;
-const library = new LibraryService({
-  ids: bookIds,
-  get: id => read<BookRecord | undefined>('books', id),
-  save: book => write('books', book),
-}, libraryNative);
+  : browserLibraryStore({
+      ids: bookIds,
+      get: id => read<BookRecord | undefined>('books', id),
+      save: book => write('books', book),
+    }));
 export const listBooks = () => library.list();
-export const saveBook = (book: BookRecord) => library.save(book);
 export const readBook = (id: string) => library.read(id);
-/** Explicit user import; see `LibraryService.importLocal`. */
+/** Explicit user import; see `LibraryStore.importLocal`. */
 export const importLocalBook = (book: BookRecord) => library.importLocal(book);
 
 const nativeState = nativeStateRepository();
-const nativeStateV2 = nativeState
+const states = new ReadingStateService(nativeState
   ? {
       get: (id: string) => nativeState.getV2(id),
       save: async (state: ReadingState) => {
@@ -99,13 +95,11 @@ const nativeStateV2 = nativeState
         if (leaseId === undefined) throw new ContractError('invalid-request');
         await nativeState.saveLeased(state, leaseId);
       },
-      importIfMissing: (state: ReadingState) => nativeState.importIfMissing(state),
     }
-  : undefined;
-const states = new ReadingStateService({
-  get: id => read<ReadingState | undefined>('states', id),
-  save: state => write('states', state),
-}, nativeStateV2);
+  : {
+      get: id => read<ReadingState | undefined>('states', id),
+      save: state => write('states', state),
+    });
 export const saveState = (state: ReadingState) => states.save(state);
 export const getState = (id: string) => states.get(id);
 
@@ -169,17 +163,17 @@ export function nativeRemoteBookConflictResolver() {
   const journal = nativeJournalRepository();
   const native = nativeLibrary();
   if (!journal || !native) return undefined;
-  return new RemoteBookConflictResolver(readerSessionGate,native,{ids:bookIds},journal);
+  return new RemoteBookConflictResolver(readerSessionGate,native,journal);
 }
-/** Native-only advisory catalog; does not migrate legacy rows or start sync. */
+/** Native-only advisory catalog; does not start sync. */
 export function nativeCatalogAvailability() {
   const journal = nativeJournalRepository();
-  const native = nativeLibrary();
-  if (!journal || !native) return undefined;
-  return listCatalogAvailability(journal,native,{ids:bookIds});
+  const ipc = nativeMaterializationIpc();
+  if (!journal || !ipc) return undefined;
+  return listCatalogAvailability(journal,{listCatalog:() => ipc.listMaterializationCatalog()});
 }
 /** Native-only capabilities supplied to an explicit lifecycle/foreground flow.
- * Construction never reads IndexedDB or contacts a provider. */
+ * Construction performs no IPC and contacts no provider. */
 export interface NativeMaterializationSessionOptions {
   /** Authorized remote reader for confirmed transfers only, never resume validation. */
   readonly read?: (bookId: string, signal?: AbortSignal) => Promise<ArrayBuffer | null>;
@@ -196,7 +190,7 @@ export interface NativeMaterializationSessionOptions {
  * Compose the native materialization session over the shared gate, typed IPC
  * adapters and the existing foreground ticket ports. Browser preview returns
  * `undefined`; every capability is lazy so constructing the session performs
- * no IPC, IndexedDB access or provider request.
+ * no IPC or provider request.
  */
 export function nativeMaterializationSession(
   options: NativeMaterializationSessionOptions = {},
@@ -261,11 +255,8 @@ export function nativeMaterializationSession(
   return new MaterializationSession({
     gate: readerSessionGate,
     leases: ipc,
-    migrate: async bookId => {
+    settleCatalog: async _bookId => {
       await ipc.listMaterializationCatalog();
-      // Resolve legacy state before absence can authorize a default-pace adoption.
-      // getPersisted preserves native authority and propagates failed imports.
-      await states.getPersisted(bookId);
     },
     capture: maxSnapshots => journal.capture(maxSnapshots),
     snapshot,

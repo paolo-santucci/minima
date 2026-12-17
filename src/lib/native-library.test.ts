@@ -86,7 +86,7 @@ describe('native library adapter', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('preserves the legacy read command while validating the raw bounded bytes', async () => {
+  it('preserves the publication read command while validating the raw bounded bytes', async () => {
     const bytes = new Uint8Array([0, 1, 255]).buffer;
     host.invoke.mockResolvedValueOnce(bytes);
     const result = await library().read(BOOK.id);
@@ -136,33 +136,6 @@ describe('native library adapter', () => {
 
     host.invoke.mockRejectedValueOnce({ code: 'unknown-code', message: SENTINEL });
     assertSanitized(await rejection(library().readV2(BOOK.id)), 'storage-error');
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it('preserves the legacy import envelope and sanitizes failures', async () => {
-    const open = idbSpy();
-    const record: BookRecord = {
-      ...BOOK,
-      data: new Uint8Array([0, 255, 128]).buffer,
-    };
-    host.invoke.mockResolvedValueOnce(null);
-    await library().importIfMissing(record);
-    expect(host.invoke).toHaveBeenLastCalledWith('import_publication', {
-      book: BOOK,
-      encoded: 'AP+A',
-    });
-
-    host.invoke.mockRejectedValueOnce({ code: 'storage-error', message: SENTINEL });
-    assertSanitized(await rejection(library().importIfMissing(record)), 'storage-error');
-
-    host.invoke.mockRejectedValueOnce(SENTINEL);
-    assertSanitized(await rejection(library().importIfMissing(record)), 'storage-error');
-
-    host.invoke.mockResolvedValueOnce({ unexpected: true });
-    assertSanitized(await rejection(library().importIfMissing(record)), 'storage-error');
-
-    await rejection(library().importIfMissing({ ...record, id: SENTINEL }));
-    expect(host.invoke).toHaveBeenCalledTimes(4);
     expect(open).not.toHaveBeenCalled();
   });
 

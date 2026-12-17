@@ -16,18 +16,22 @@
 // instead of regex-shaped guesses.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
-  EXPECTED_CAPABILITY,
   EXPECTED_CSP,
   EXPECTED_FRAME_SANDBOX,
   checkCapability,
+  checkCommandAllowlist,
   checkCsp,
   checkFrameSandboxes,
+  expectedCapability,
+  handlerNames,
+  readCommandAllowlist,
 } from './native-config-checker.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -37,7 +41,6 @@ const IOS_PLIST = path.join(SRC_TAURI, 'Info.ios.plist');
 const ANDROID_FRAGMENT = path.join(SRC_TAURI, 'mobile', 'android-intent-filter.xml');
 const CARGO_MANIFEST = path.join(SRC_TAURI, 'Cargo.toml');
 const CAPABILITY = path.join(SRC_TAURI, 'capabilities', 'default.json');
-const APP_PERMISSIONS = path.join(SRC_TAURI, 'permissions');
 const LIB_RS = path.join(SRC_TAURI, 'src', 'lib.rs');
 
 // `tauri-plugin-deep-link` is valid only behind the mobile target predicate;
@@ -145,67 +148,6 @@ function assertNoDesktopDeepLink(label, config, raw) {
     /minima:\/\//i,
     `${label}: desktop config must not register the minima:// scheme; only mobile builds deep-link`,
   );
-}
-
-/** The capability must grant core:default to `main` and nothing else. */
-function assertCapabilityScope(capability) {
-  assert.equal(
-    capability.identifier,
-    'default',
-    'capabilities/default.json: identifier must stay "default"',
-  );
-  assert.deepEqual(
-    capability.windows,
-    ['main'],
-    `capabilities/default.json: windows must be exactly ["main"], found ${JSON.stringify(
-      capability.windows,
-    )}; a capability scoped to another window (or unscoped) widens the ACL`,
-  );
-  assert.deepEqual(
-    capability.permissions,
-    ['core:default'],
-    `capabilities/default.json: permissions must be exactly ["core:default"], found ${JSON.stringify(
-      capability.permissions,
-    )}; adding an app command permission would flip has_app_acl`,
-  );
-}
-
-function assertNoAppPermissionsManifest() {
-  assert.equal(
-    existsSync(APP_PERMISSIONS),
-    false,
-    'src-tauri/permissions/ must not exist; an app-level permission manifest flips has_app_acl and would require granting every existing command at once',
-  );
-}
-
-/** Production half of `lib.rs`, cut at the test module so test literals cannot self-inflate scans. */
-function productionSource(source) {
-  const marker = /\n#\[cfg\(test\)\]\nmod tests\b/.exec(source);
-  assert.notEqual(
-    marker,
-    null,
-    'src-tauri/src/lib.rs: cannot isolate production code (missing #[cfg(test)] mod tests marker)',
-  );
-  return source.slice(0, marker.index);
-}
-
-/** Command names registered by the single production `generate_handler!` invocation. */
-function handlerNames(source) {
-  const production = productionSource(source);
-  const matches = [...production.matchAll(/tauri::generate_handler!\[/g)];
-  assert.equal(
-    matches.length,
-    1,
-    `src-tauri/src/lib.rs: expected exactly one generate_handler! in production code, found ${matches.length}`,
-  );
-  const start = matches[0].index + matches[0][0].length;
-  const end = production.indexOf(']', start);
-  assert.notEqual(end, -1, 'src-tauri/src/lib.rs: generate_handler! list is not closed');
-  return production
-    .slice(start, end)
-    .split(',')
-    .map((name) => name.trim())
-    .filter((name) => name !== '');
 }
 
 function assertNoSecretCommand(names) {
@@ -337,21 +279,17 @@ test('tauri.conf.json keeps bundling disabled and registers no desktop deep-link
   assertNoDesktopDeepLink('tauri.conf.json', config, raw);
 });
 
-test('capabilities/default.json scopes core:default to the main window', () => {
+test('the capability targets a window the app defines', () => {
   const capability = readJson('capabilities/default.json', CAPABILITY);
-  assertCapabilityScope(capability);
   const config = readJson('tauri.conf.json', TAURI_CONFIG);
   const labels = (config.app?.windows ?? [])
     .map((window) => window.label)
     .filter((label) => typeof label === 'string');
+  assert.deepEqual(capability.windows, ['main']);
   assert.ok(
     labels.includes('main'),
     'tauri.conf.json: the capability targets the "main" window, which the app must define',
   );
-});
-
-test('no app-level permissions manifest flips has_app_acl', () => {
-  assertNoAppPermissionsManifest();
 });
 
 test('no parsed configuration declares a Dropbox client secret', () => {
@@ -393,17 +331,6 @@ test('drift: bundle.active=true fails naming tauri.conf.json', () => {
   assert.throws(
     () => assertBundleInactive('tauri.conf.json', drifted),
     /tauri\.conf\.json: bundle\.active must stay false/,
-  );
-});
-
-test('drift: a capability for another window or without core:default fails naming the field', () => {
-  assert.throws(
-    () => assertCapabilityScope({ identifier: 'default', windows: ['reader'], permissions: ['core:default'] }),
-    /capabilities\/default\.json: windows must be exactly \["main"\]/,
-  );
-  assert.throws(
-    () => assertCapabilityScope({ identifier: 'default', windows: ['main'], permissions: [] }),
-    /capabilities\/default\.json: permissions must be exactly \["core:default"\]/,
   );
 });
 
@@ -452,11 +379,8 @@ test('real tauri.conf.json: CSP directives equal the recorded expected set', () 
   assert.equal(Object.keys(EXPECTED_CSP).length, 11);
 });
 
-test('capabilities/default.json: core:default for window main only', () => {
-  const capability = readJson('capability', CAPABILITY);
-  assert.deepEqual(checkCapability(capability), []);
-  assert.deepEqual(EXPECTED_CAPABILITY.permissions, ['core:default']);
-  assert.deepEqual(EXPECTED_CAPABILITY.windows, ['main']);
+test('real tree: build.rs, handler list, capability, permission files and frontend agree', () => {
+  assert.deepEqual(checkCommandAllowlist(readCommandAllowlist(ROOT)), []);
 });
 
 test('vendored foliate frame sandbox strings equal the recorded set', () => {
@@ -478,13 +402,18 @@ test('weakened CSP fixtures fail', () => {
 });
 
 test('weakened capability fixtures fail', () => {
-  const real = readJson('capability', CAPABILITY);
-  assert.notDeepEqual(
-    checkCapability({ ...real, permissions: [...real.permissions, 'fs:default'] }),
-    [],
-  );
-  assert.notDeepEqual(checkCapability({ ...real, windows: ['main', 'other'] }), []);
-  assert.notDeepEqual(checkCapability({ ...real, windows: ['*'] }), []);
+  const commands = ['a_b', 'c_d'];
+  const good = expectedCapability(commands);
+  assert.deepEqual(checkCapability(good, commands), []);
+  for (const weakened of [
+    { ...good, identifier: 'other' },
+    { ...good, permissions: [...good.permissions, 'fs:default'] },
+    { ...good, permissions: [...good.permissions, 'allow-a-b'] },
+    { ...good, windows: ['main', 'other'] },
+    { ...good, windows: ['*'] },
+  ]) {
+    assert.notDeepEqual(checkCapability(weakened, commands), []);
+  }
 });
 
 test('weakened frame sandbox fixtures fail', () => {
@@ -500,3 +429,132 @@ test('weakened frame sandbox fixtures fail', () => {
   assert.notDeepEqual(checkFrameSandboxes(removed), []);
   assert.notDeepEqual(checkFrameSandboxes(dropped), []);
 });
+
+// NFR-02 command allowlist drift fixtures. Each builds a minimal temp tree with
+// two commands, breaks exactly one rule and expects a problem naming the item.
+function fixtureTree() {
+  return {
+    'src-tauri/build.rs':
+      'const COMMANDS: &[&str] = &[\n    "a_b",\n    "c_d",\n];\n' +
+      'fn main() {\n    tauri_build::try_build(tauri_build::Attributes::new()\n' +
+      '        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)));\n}\n',
+    'src-tauri/src/lib.rs':
+      'fn run() { tauri::generate_handler![\n  a_b,\n  c_d\n]; }\n#[cfg(test)]\nmod tests {}\n',
+    'src-tauri/capabilities/default.json': JSON.stringify({
+      identifier: 'default',
+      windows: ['main'],
+      permissions: ['core:default', 'allow-a-b', 'allow-c-d'],
+    }),
+    'src-tauri/permissions/autogenerated/a_b.toml': '',
+    'src-tauri/permissions/autogenerated/c_d.toml': '',
+    'src/lib/native.ts': "await invoke<Array<string> | null>(\n  'a_b', { id });\n",
+    'src/lib/native.test.ts': "invoke('test_only_command');\n",
+    'src/lib/sync/provider-session.ts': "invokeSettings('c_d', decode);\n",
+    'src/lib/sync/native-repository.ts': "outcomeCommand('a_b', encode, input);\n",
+  };
+}
+
+function allowlistProblems(t, tree) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'minima-allowlist-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [relative, text] of Object.entries(tree)) {
+    mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    writeFileSync(path.join(root, relative), text);
+  }
+  return checkCommandAllowlist(readCommandAllowlist(root)).join('\n');
+}
+
+const replaceIn = (file, from, to) => (tree) => {
+  assert.ok(tree[file].includes(from), `fixture ${file} does not contain ${from}`);
+  tree[file] = tree[file].replace(from, to);
+};
+const editCapability = (change) => (tree) => {
+  const file = 'src-tauri/capabilities/default.json';
+  const capability = JSON.parse(tree[file]);
+  change(capability);
+  tree[file] = JSON.stringify(capability);
+};
+const BUILD = 'src-tauri/build.rs';
+const LIB = 'src-tauri/src/lib.rs';
+const TOML = 'src-tauri/permissions/autogenerated';
+
+test('a consistent two-command tree passes the allowlist checker', (t) => {
+  assert.equal(allowlistProblems(t, fixtureTree()), '');
+});
+
+for (const [name, mutate, expected] of [
+  ['build.rs command without handler', replaceIn(LIB, ',\n  c_d', ''), /generate_handler!: missing c_d/],
+  ['handler without build.rs entry', replaceIn(LIB, 'c_d', 'c_d,\n  e_f'), /COMMANDS: missing e_f/],
+  ['handler registered twice', replaceIn(LIB, 'c_d', 'c_d,\n  c_d'), /generate_handler.*c_d.*twice/],
+  ['command listed twice', replaceIn(BUILD, '"c_d",', '"c_d", "c_d",'), /COMMANDS.*c_d.*twice/],
+  ...[
+    ['another list passed to AppManifest::commands', '.commands(COMMANDS)', '.commands(&["a_b"])'],
+    ['no AppManifest attached to the build', '.app_manifest(tauri_build::AppManifest::new().commands(COMMANDS))', ''],
+    ['the AppManifest call commented out', '        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS))', '        // .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS))\n'],
+  ].map(([name, from, to]) => [
+    name,
+    replaceIn(BUILD, from, to),
+    /build\.rs: COMMANDS is not passed to AppManifest::commands/,
+  ]),
+  ['COMMANDS array missing', replaceIn(BUILD, 'COMMANDS', 'OTHER'), /COMMANDS.*not found/],
+  [
+    'handler without allow-* grant',
+    editCapability((c) => c.permissions.pop()),
+    /missing.*allow-c-d/,
+  ],
+  [
+    'allow-* grant without handler',
+    editCapability((c) => c.permissions.push('allow-e-f')),
+    /unexpected.*allow-e-f/,
+  ],
+  ['deny-* present', editCapability((c) => c.permissions.push('deny-a-b')), /deny-a-b/],
+  [
+    'core:default missing',
+    editCapability((c) => c.permissions.shift()),
+    /core:default.*first/,
+  ],
+  [
+    'core:default not first',
+    editCapability((c) => c.permissions.reverse()),
+    /core:default.*first/,
+  ],
+  ['windows other than main', editCapability((c) => c.windows.push('reader')), /windows.*reader/],
+  ['platforms key present', editCapability((c) => (c.platforms = ['linux'])), /platforms/],
+  [
+    'stale toml for a removed command',
+    (tree) => (tree[`${TOML}/old_command.toml`] = ''),
+    /stale.*old_command\.toml/,
+  ],
+  ['missing toml', (tree) => delete tree[`${TOML}/c_d.toml`], /missing.*c_d\.toml/],
+  [
+    'literal invoke of an unlisted command',
+    (tree) => (tree['src/lib/native.ts'] += 'invoke("x_y");\n'),
+    /src\/lib\/native\.ts.*x_y/,
+  ],
+  [
+    'literal invoke in a Svelte component',
+    (tree) => (tree['src/App.svelte'] = "<script>invoke('word');</script>\n"),
+    /src\/App\.svelte.*word/,
+  ],
+  [
+    'provider-session command string',
+    replaceIn('src/lib/sync/provider-session.ts', 'c_d', 'x_y'),
+    /provider-session\.ts.*x_y/,
+  ],
+  [
+    'native-repository command string',
+    replaceIn('src/lib/sync/native-repository.ts', 'a_b', 'x_y'),
+    /native-repository\.ts.*x_y/,
+  ],
+  ...['migrate_reading_state', 'import_publication'].map((command) => [
+    `COMMANDS containing ${command}`,
+    replaceIn(BUILD, '"c_d",', `"c_d", "${command}",`),
+    new RegExp(`removed command ${command}`),
+  ]),
+]) {
+  test(`drift: ${name} fails naming it`, (t) => {
+    const tree = fixtureTree();
+    mutate(tree);
+    assert.match(allowlistProblems(t, tree), expected);
+  });
+}

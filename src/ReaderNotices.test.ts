@@ -53,16 +53,17 @@ describe('ReaderNotices markup', () => {
 });
 
 describe('style.css reader and library controls', () => {
-  it('defines --minima-touch-target once and records it as not adopted', () => {
+  it('defines --minima-touch-target once and records it as adopted', () => {
     expect(css.match(/--minima-touch-target\s*:/g)).toHaveLength(1);
-    expect(css).toMatch(/--minima-touch-target:\s*44px/);
-    expect(css).toMatch(/not adopted/i);
+    expect(css).toMatch(/--minima-touch-target:\s*48px/);
+    expect(css).toMatch(/Adopted minimum/);
+    expect(css).not.toMatch(/not adopted|proposed/i);
   });
 
   it('takes the minimum control size from the custom property', () => {
     expect(css).toMatch(/min-height:\s*var\(--minima-touch-target\)/);
     expect(css).toMatch(/min-width:\s*var\(--minima-touch-target\)/);
-    expect(css.replace(/--minima-touch-target:\s*44px/, '')).not.toMatch(/\b44px/);
+    expect(css).not.toMatch(/\b44px/);
   });
 
   it('gives textarea and the border-less list buttons a non-zero focus outline', () => {

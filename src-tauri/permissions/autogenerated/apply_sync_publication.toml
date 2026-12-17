@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apply-sync-publication"
+description = "Enables the apply_sync_publication command without any pre-configured scope."
+commands.allow = ["apply_sync_publication"]
+
+[[permission]]
+identifier = "deny-apply-sync-publication"
+description = "Denies the apply_sync_publication command without any pre-configured scope."
+commands.deny = ["apply_sync_publication"]

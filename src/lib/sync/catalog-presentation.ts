@@ -25,7 +25,6 @@ export function presentCatalogEntry(entry: CatalogAvailabilityEntry): CatalogPre
   let availability: string;
   if (entry.content.kind === 'present') availability = 'On this device';
   else if (entry.content.kind === 'absent') availability = 'Not downloaded';
-  else if (entry.content.kind === 'legacy-candidate') availability = 'Possible legacy copy';
   else availability = 'Availability unknown';
   const transfer = entry.transfer.kind === 'none'
     ? null

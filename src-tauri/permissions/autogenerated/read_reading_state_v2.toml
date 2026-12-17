@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-reading-state-v2"
+description = "Enables the read_reading_state_v2 command without any pre-configured scope."
+commands.allow = ["read_reading_state_v2"]
+
+[[permission]]
+identifier = "deny-read-reading-state-v2"
+description = "Denies the read_reading_state_v2 command without any pre-configured scope."
+commands.deny = ["read_reading_state_v2"]

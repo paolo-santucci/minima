@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-redownload-sync-content"
+description = "Enables the redownload_sync_content command without any pre-configured scope."
+commands.allow = ["redownload_sync_content"]
+
+[[permission]]
+identifier = "deny-redownload-sync-content"
+description = "Denies the redownload_sync_content command without any pre-configured scope."
+commands.deny = ["redownload_sync_content"]

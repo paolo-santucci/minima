@@ -9,39 +9,35 @@ const id = 'a'.repeat(64);
 const local: BookMetadata = {id,title:'Local',author:'Author',filename:'book.epub'};
 const selection: BookConflictSelection = {bookId:id,revision:7,headIds:['live','delete'],selectedId:'live'};
 
-function fixture(books: BookMetadata[] = [], legacyIds: string[] = []) {
+function fixture(books: BookMetadata[] = []) {
   const gate = new ReaderSessionGate();
   const native = {list:vi.fn(async () => books)};
-  const legacy = {ids:vi.fn(async () => legacyIds)};
   const journal = {resolveRemoteBookConflict:vi.fn(async (_selection:BookConflictSelection) => true)};
-  return {gate,native,legacy,journal,resolver:new RemoteBookConflictResolver(gate,native,legacy,journal)};
+  return {gate,native,journal,resolver:new RemoteBookConflictResolver(gate,native,journal)};
 }
 
 describe('remote-only book conflict coordination', () => {
-  it('passes the unchanged review only after checking both local catalogs', async () => {
-    const f = fixture([{...local,id:'b'.repeat(64)}],['c'.repeat(64)]);
+  it('passes the unchanged review only after checking the native catalog', async () => {
+    const f = fixture([{...local,id:'b'.repeat(64)}]);
     expect(await f.resolver.resolve(selection)).toEqual({status:'resolved'});
     expect(f.native.list).toHaveBeenCalledTimes(1);
-    expect(f.legacy.ids).toHaveBeenCalledTimes(1);
     expect(f.journal.resolveRemoteBookConflict).toHaveBeenCalledWith(selection);
     expect(f.journal.resolveRemoteBookConflict).toHaveBeenCalledTimes(1);
   });
 
-  it('defers a canonical or possible legacy copy without invoking the mutation', async () => {
-    for (const f of [fixture([local]),fixture([],[id])]) {
-      expect(await f.resolver.resolve(selection)).toEqual({status:'deferred',reason:'local-copy'});
-      expect(f.journal.resolveRemoteBookConflict).not.toHaveBeenCalled();
-    }
+  it('defers a native copy without invoking the mutation', async () => {
+    const f = fixture([local]);
+    expect(await f.resolver.resolve(selection)).toEqual({status:'deferred',reason:'local-copy'});
+    expect(f.journal.resolveRemoteBookConflict).not.toHaveBeenCalled();
   });
 
-  it('defers an active reader before reading either catalog', async () => {
+  it('defers an active reader before reading the catalog', async () => {
     const f = fixture();
     const release = f.gate.tryAcquire(id);
     expect(release).not.toBeNull();
     try {
       expect(await f.resolver.resolve(selection)).toEqual({status:'deferred',reason:'book-busy'});
       expect(f.native.list).not.toHaveBeenCalled();
-      expect(f.legacy.ids).not.toHaveBeenCalled();
       expect(f.journal.resolveRemoteBookConflict).not.toHaveBeenCalled();
     } finally { release?.(); }
   });
@@ -62,17 +58,14 @@ describe('remote-only book conflict coordination', () => {
     release?.();
   });
 
-  it('fails closed on either catalog error and releases the lease', async () => {
-    for (const source of ['native','legacy'] as const) {
-      const f = fixture();
-      if (source === 'native') f.native.list.mockRejectedValueOnce(new Error('unavailable'));
-      else f.legacy.ids.mockRejectedValueOnce(new Error('unavailable'));
-      await expect(f.resolver.resolve(selection)).rejects.toThrow('unavailable');
-      expect(f.journal.resolveRemoteBookConflict).not.toHaveBeenCalled();
-      const release = f.gate.tryAcquire(id);
-      expect(release).not.toBeNull();
-      release?.();
-    }
+  it('fails closed on a catalog error and releases the lease', async () => {
+    const f = fixture();
+    f.native.list.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(f.resolver.resolve(selection)).rejects.toThrow('unavailable');
+    expect(f.journal.resolveRemoteBookConflict).not.toHaveBeenCalled();
+    const release = f.gate.tryAcquire(id);
+    expect(release).not.toBeNull();
+    release?.();
   });
 
   it('releases the lease after journal failure or success', async () => {
@@ -89,6 +82,5 @@ describe('remote-only book conflict coordination', () => {
     const f = fixture();
     await expect(f.resolver.resolve({...selection,bookId:'invalid'})).rejects.toThrow('Invalid publication identity');
     expect(f.native.list).not.toHaveBeenCalled();
-    expect(f.legacy.ids).not.toHaveBeenCalled();
   });
 });

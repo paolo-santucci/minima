@@ -63,7 +63,8 @@ Page tokens apply to the publication and to page-like text in the chrome, such a
 | `page.accent` (focus ring, active row, links in chrome) | `#244A65` (8.3:1) | `#E1BC75` (9.9:1) | `#000000` |
 | `page.highlight` (tint behind highlighted text) | `#E8D2B0`, ink on it 10.9:1 | `#403C33`, ink on it 7.5:1 | none |
 | `page.highlight-mark` (underline under highlighted text) | `#8A5A1B` (5.3:1), 1 px | `#E1BC75`, 1 px | `#000000`, 2 px |
-| `page.rule` (decorative separators only) | `#D9D0BF` | `#2A323D` | `#000000` |
+| `page.rule` (decorative separators, selected-tab pill) | `#D9D0BF` | `#2A323D` | `#000000` |
+| `page.card` (sheets, cards: a second paper tone) | `#EFE7D6`, ink on it 13.1:1, muted 5.6:1 | `#1B2330`, ink 10.8:1, muted 5.7:1 | `#FFFFFF` with a 1.5 px black edge |
 | `page.selection` | system | system | system |
 
 Ratios are against `page.sheet`, WCAG 2.x. Body ink is at least 7:1 in every appearance (AAA 1.4.6). Night uses an off-white ink on a blue-black sheet, not pure white on black, to reduce glare and halation.
@@ -144,21 +145,21 @@ The chrome takes its colours from the active appearance, so there is no separate
 | `type.wordmark` | page serif, 2.4rem, lowercase |
 | `space.*` | 4 px scale: `space.1` 4, `space.2` 8, `space.3` 12, `space.4` 16, `space.6` 24, `space.8` 32, `space.12` 48 |
 | `target.min` | 48 × 48 CSS px for every control (UX-014; the existing `--minima-touch-target`) |
-| `radius.control` | 6 px; E-ink 0 |
-| `radius.overlay` | 16 px on the top corners of a sheet; E-ink 0 |
-| `icon` | 24 px stroke icons, 1.75 px stroke (E-ink 2 px), `currentColor`, round caps. Always with a visible label, except the four universal ones: back, close, more (⋯) and add (+), which carry an accessible name |
+| `radius.control` | 14 px for rows and list items; 16 px pills; icon buttons are circles. The same in E-ink. |
+| `radius.overlay` | 24 px on the top corners of a sheet; 16–20 px for cards; 8 px for covers. The same in E-ink. |
+| `icon` | **Literary icons**, drawn from book objects: a bookshelf for Library, an open book with dotted leaders for Contents, a pen nib for Highlights, a sealed letter for Export, a ribbon bookmark for sync, an open book with + for Import, an asterism (∴) for more. Appearance is the glyphs "Aa" set in the page serif (italic *a*), not a drawing. 24 px, 1.5 px stroke (E-ink 1.9 px), `currentColor`, round caps and joins. Always with a visible label, except the four universal ones: back, close, more (⋯) and add (+), which carry an accessible name |
 | `panel.width` | `min(100%, 24rem)` |
 
 The `danger` ratios were computed against the respective sheets on 2026-12-17.
 
 ### 5.1 Buttons
 
-The chrome uses quiet buttons: no borders, no boxes, no shadows. The touch target is 48 px whatever the drawing.
+The chrome uses quiet, rounded buttons: no borders, no boxes, no shadows. Soft shapes (pills, rounded rows and cards, rounded sheets) carry selection and grouping instead of lines (owner direction, 2026-12-17). The touch target is 48 px whatever the drawing.
 
 | Kind | Look | Use |
 |---|---|---|
-| **Tab item** | Icon above a 12 px label, full-height cell, equal widths | The reader's bottom bar (§6.2). The open panel's item is drawn in `page.accent` and semibold; in E-ink it is inverted. |
-| **Icon button** | A 24 px icon in a 48 px target, no label | Only back, close, more (⋯) and add (+). It has an accessible name. |
+| **Tab item** | Icon above a 12 px label, full-height cell, equal widths | The reader's bottom bar (§6.2). The open sheet's item gets a 56 × 32 px pill (`page.rule`) behind its icon and an `page.accent` semibold label; in E-ink the pill is black with a white icon. |
+| **Icon button** | A 24 px icon in a 48 px circular target, no label | Only library (back), close, more and import. It has an accessible name. |
 | **Row** | Full-width text row, 48 px minimum | Lists: contents, highlights, settings, menus. |
 | **Text button** | `page.accent` text, no border | Secondary actions in notices and dialogs ("Undo", "Not now"). |
 | **Filled button** | `page.ink` fill, `page.sheet` text, `radius.control` | The one primary action of a dialog or form. At most one per screen. |
@@ -179,7 +180,7 @@ Controls appear on a centre tap, with Escape or Enter on Linux, or from the scre
 
 The design applies four wiki rules. [Hick](../../../docs/references/hicks-law.md): four choices instead of nine. [Fitts](../../../docs/references/fitts-law.md): equal, full-width targets in thumb reach. [Progressive disclosure](../../../docs/references/nielsen-progressive-disclosure.md): page turning already lives in the tap zones and keys, so it needs no buttons. [Calm technology](../../../docs/references/calm-technology.md): sync state is a quiet line of text, not a control.
 
-- **Top bar:** back icon (to the library), then two centred lines: the book title, and under it the chapter and sync state in `page.ink-muted`, for example `Chapter 1 · Synced`. This line is P5's sync status. Its states are `Synced`, `Not synced yet`, `Syncing…` and `Sync off`, and tapping it opens the sync detail.
+- **Top bar:** the library icon (back to the library), then two centred lines: the book title in the page serif, and under it the chapter and sync state in `page.ink-muted`, for example `Chapter 1 · Synced`. This line is P5's sync status. Its states are `Synced`, `Not synced yet`, `Syncing…` and `Sync off`, and tapping it opens the sync detail.
 - **Position row**, above the bottom bar: a 2 px track with the reader's position in the book, and under it `Chapter 1 of 61` on the left and the status line value on the right. It is read-only and gives the spatial cue a printed book gives ([paper vs screen](../../../docs/references/paper-vs-screen.md)).
 - **Bottom bar**, four tab items: `Contents`, `Highlights`, `Appearance`, `Export`. Each opens its sheet (§6.3). The export sheet lists the actions this platform supports, with "Save to vault" first where it exists (PR #17).
 - **No Previous and Next buttons.** Pages turn with the tap zones, swipes and keys (§9). Screen readers get "Next page" and "Previous page" as accessibility actions on the publication, so no one loses a way to turn pages.
@@ -187,10 +188,10 @@ The design applies four wiki rules. [Hick](../../../docs/references/hicks-law.md
 
 ### 6.3 Sheets: Contents, Highlights, Appearance, Export (UX-006, UX-007)
 
-- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, so the reader stays located. Its top corners use `radius.overlay`, and it has a 1 px `page.ink-muted` edge and no shadow or scrim (E-ink: square, same edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`. The header holds the title and a close icon.
+- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, so the reader stays located. Its surface is `page.card` with 24 px top corners, a small grab handle and a 1 px `page.rule` edge, no shadow or scrim (E-ink: white with a 1.5 px black edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`. The header holds the title and a close icon.
 - The bottom bar stays visible under a sheet, with the open sheet's item marked, so switching sheets takes one tap.
-- **Contents:** volume or part headings as small uppercase labels, then chapters as rows in the page serif. The estimated time for each chapter is on the right in `page.ink-muted`. The current chapter is semibold, says `Reading`, has a 3 px `page.accent` bar at the leading edge and `aria-current`.
-- **Highlights:** each item has its chapter as a small label, a more (⋯) icon for `Edit note` and `Delete`, the quote in the page serif with a 2 px `page.highlight-mark` rule at its leading edge, and the note below in the chrome font. Tapping the quote jumps to it. Delete shows an undo toast rather than a confirmation ([Raskin](../../../docs/references/raskin-humane-interface.md)).
+- **Contents:** volume or part headings as small uppercase labels, then chapters as rows in the page serif. The estimated time for each chapter is on the right in `page.ink-muted`. Volume headings are italic serif. The current chapter sits in a rounded `page.sheet` row (E-ink: black row, white text), semibold, says `Reading`, and has `aria-current`.
+- **Highlights:** each item has its chapter as a small label, a more (⋯) icon for `Edit note` and `Delete`, each item is a rounded card (`page.sheet` on the sheet, 16 px), the quote in the page serif underlined with `page.highlight-mark`, and the note below in the chrome font. Tapping the quote jumps to it. Delete shows an undo toast rather than a confirmation ([Raskin](../../../docs/references/raskin-humane-interface.md)).
 
 ### 6.4 Selection bar
 
@@ -222,7 +223,7 @@ Changes apply immediately, with no Apply button, and keep the reading position (
 The library shows **covers** (owner decision, 2026-12-17).
 
 - **Header:** the `minima` wordmark, then two icon buttons: sync (its icon shows the state) and add (Import EPUB). Under it, one muted line: `Synced with Dropbox 2 min ago`. Sync settings live behind the sync icon, not in the reader (spec §4.1).
-- **Continue reading:** the book last opened, with its cover at 84 × 126 px, title in the page serif, author, and where the reader is: `Chapter 3 · 12 min left in chapter`. Tapping it resumes. There's no percentage, streak or stat (NG1).
+- **Continue reading:** a rounded `page.card` card (20 px) with the book last opened, with its cover at 84 × 126 px, title in the page serif, author, and where the reader is: `Chapter 3 · 12 min left in chapter`. Tapping it resumes. There's no percentage, streak or stat (NG1).
 - **Library grid:** covers in a 2:3 frame, three columns on a phone and more on wider screens, gap `space.4` across and `space.6` down. Under each cover there's the title (page serif, 13 px, two lines at most) and the author (one line, ellipsis). Tapping a cover opens the book.
 - **Covers** come from the EPUB's declared cover image, extracted once at import and stored as a small thumbnail beside the catalog row, never loaded from the book BLOB for the list (LIB-004). A book without a cover gets a **typographic cover** drawn from page tokens: `page.sheet` ground, 1 px `page.ink-muted` frame, title in the page serif, a 24 × 2 px `page.accent` rule and the author in `page.ink-muted`. It follows the appearance, so it is black on white in E-ink. Real covers are shown as published in Paper and Night. In E-ink the panel renders them in grey, which the mockups simulate.
 - **Book actions** (`Remove downloaded copy`, `Remove from synchronized library`, `Verify remote copy`): long-press (touch) or right-click (Linux) on a cover opens a short menu. Screen readers get the same actions as accessibility actions on the cover. No buttons sit on the grid.
@@ -268,7 +269,7 @@ minima's Android build is also used on e-ink devices; the owner's test device is
 | Area | E-ink rule |
 |---|---|
 | Colours | Only `#000000` and `#FFFFFF` in the chrome and on the page (§4.1). No opacity, gradients, shadows or tints anywhere. |
-| Shapes | Radius 0. Borders at least 1 px; separators that matter at 2 px. |
+| Shapes | Rounded like the other appearances (the panel's resolution draws curves cleanly). Edges that separate surfaces are 1.5 px black, since E-ink has no second paper tone. |
 | Highlights | 2 px underline, no tint (§4.2). |
 | Motion | None (§7). Controls, panels and page turns change in one frame. |
 | Layout | Pages only. Scroll isn't offered. |

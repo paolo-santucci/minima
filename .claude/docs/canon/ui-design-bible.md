@@ -171,6 +171,7 @@ Bordered "pill" buttons are not part of the system.
 ### 6.1 Reading view (UX-004)
 
 - Shows the publication and the status line, nothing else (P1). There's no toolbar, title, progress bar or page number on the page.
+- **Running head, optional** (owner direction, 2026-12-17): `Show chapter title` puts the current chapter's title at the top of every page, 12 px page serif, uppercase with 0.12 em tracking, `page.ink-muted` (E-ink: black). It's off by default. Headings that the book itself prints at the start of a chapter are part of the text and are never hidden.
 - The publication area does not resize when the controls come and go. The controls overlay it (current grid in `src/style.css`, kept).
 - Errors that put the reader's data at risk may appear over the page (D1), as a notice (§6.7). Nothing else may.
 
@@ -222,7 +223,7 @@ Level 2, under one `More` disclosure, in this order:
 4. **Alignment:** Justified · Ragged right.
 5. **Line spacing** and **Margins:** ranges.
 6. **Layout:** Pages · Scroll. In E-ink, Scroll is unavailable and shows the reason ("Not available in E-ink").
-7. **Status line:** Time · Pages, `Show clock`, `Show battery`.
+7. **Page extras**, all off by default: `Show chapter title` (a running head), `Show clock`, `Show battery`. And the **status line** mode: Time · Pages.
 8. **Tap zones:** Edges · Forward anywhere (§9.1).
 9. **Volume keys turn pages** (Android only).
 10. `Reset appearance`. It resets everything in this panel to the defaults.
@@ -343,7 +344,7 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
 ## 12. Implementation notes
 
 - **One token module.** Put the appearance tables (§4.1, §5) in one TypeScript module that (a) sets CSS custom properties on the root element for the chrome and (b) builds the reader CSS passed to the engine. `src/style.css` then references only `var(--…)`. Today the same colours are hardcoded in `src/style.css` (`#f5f2e9`, `#292923`, `#20211f`, `#e7e4da`, `#aa842a`, `#d5aa40`), `src/lib/typography.ts` (`readerCSS`) and `src/lib/engine.ts` (`#e5c76a` for highlights). Naming: `--page-sheet`, `--page-ink`, `--chrome-border`, `--space-4`, `--radius-control`, `--motion-controls`, and so on. The appearance is set as `data-appearance="paper|night|eink"` on the root.
-- **Preferences.** Extend `Typography` (or a sibling `Appearance` preference) with `appearance`, `followSystem`, `font: 'serif' | 'sans' | 'original'`, `align`, `layout`, `status: 'time' | 'pages'`, `clock`, `battery`, `tapZones` and `volumeKeys`. Keep it device-local and normalized (UX-015, DAT-004).
+- **Preferences.** Extend `Typography` (or a sibling `Appearance` preference) with `appearance`, `followSystem`, `font: 'serif' | 'sans' | 'original'`, `align`, `layout`, `status: 'time' | 'pages'`, `runningHead`, `clock`, `battery`, `tapZones` and `volumeKeys`. Keep it device-local and normalized (UX-015, DAT-004).
 - **Tests first.** Add unit tests for token contrast (compute the ratios in §4.1 and §5 from the token table), for status line formatting in EN and IT (59 → `59 min`, 60 → `1 h`, 80 → `1 h 20 min`, plurals), for preference normalization, and an E2E test that the E-ink appearance produces no non-black, non-white computed colours in the chrome.
 - **Spec changes** this bible needs, to make in the same commit as the implementation:
   1. §4.3 table, "Reveal/hide controls" (owner decision, 2026-12-17): the status line cycles Time and Pages instead of opening controls. Controls open from the centre, keys and the screen reader.

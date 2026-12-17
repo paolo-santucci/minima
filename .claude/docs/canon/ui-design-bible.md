@@ -134,21 +134,36 @@ The chrome takes its colours from the active appearance, so there is no separate
 | `chrome.surface` | `page.sheet` |
 | `chrome.text` | `page.ink` |
 | `chrome.text-muted` | `page.ink-muted` (never opacity; opacity makes greys on e-ink) |
-| `chrome.border` | 1 px `page.ink-muted` for controls (≥ 3:1, WCAG 1.4.11); 1 px `page.rule` for separators |
+| `chrome.border` | Buttons have **no border** (§5.1). 1 px `page.rule` for separators; 1 px `page.ink-muted` (≥ 3:1, WCAG 1.4.11) only around form fields and on the edge of a sheet |
 | `chrome.overlay-edge` | 1 px `page.ink-muted` on the edge that meets the page. No shadows in any appearance. |
 | `chrome.focus` | 2 px solid `page.accent`, offset 3 px (inset −2 px on borderless rows) |
 | `chrome.pressed` | Paper and Night: `page.rule` fill. E-ink: inverted (ink fill, sheet text). |
-| `chrome.disabled` | `chrome.text-muted` and a dashed border; never opacity |
+| `chrome.disabled` | `chrome.text-muted` plus a reason in words where it helps; never opacity |
 | `chrome.danger` | Paper `#9E2F22` (6.5:1); Night `#F0A08F` (8.6:1); E-ink `#000000`. Always paired with a text label. |
 | `type.chrome` | `system-ui`, 1rem; small 0.875rem; status 0.75rem; panel heading 1rem, weight 600 |
 | `type.wordmark` | page serif, 2.4rem, lowercase |
 | `space.*` | 4 px scale: `space.1` 4, `space.2` 8, `space.3` 12, `space.4` 16, `space.6` 24, `space.8` 32, `space.12` 48 |
 | `target.min` | 48 × 48 CSS px for every control (UX-014; the existing `--minima-touch-target`) |
 | `radius.control` | 6 px; E-ink 0 |
-| `radius.overlay` | 8 px; E-ink 0 |
+| `radius.overlay` | 16 px on the top corners of a sheet; E-ink 0 |
+| `icon` | 24 px stroke icons, 1.75 px stroke (E-ink 2 px), `currentColor`, round caps. Always with a visible label, except the four universal ones: back, close, more (⋯) and add (+), which carry an accessible name |
 | `panel.width` | `min(100%, 24rem)` |
 
 The `danger` ratios were computed against the respective sheets on 2026-12-17.
+
+### 5.1 Buttons
+
+The chrome uses quiet buttons: no borders, no boxes, no shadows. The touch target is 48 px whatever the drawing.
+
+| Kind | Look | Use |
+|---|---|---|
+| **Tab item** | Icon above a 12 px label, full-height cell, equal widths | The reader's bottom bar (§6.2). The open panel's item is drawn in `page.accent` and semibold; in E-ink it is inverted. |
+| **Icon button** | A 24 px icon in a 48 px target, no label | Only back, close, more (⋯) and add (+). It has an accessible name. |
+| **Row** | Full-width text row, 48 px minimum | Lists: contents, highlights, settings, menus. |
+| **Text button** | `page.accent` text, no border | Secondary actions in notices and dialogs ("Undo", "Not now"). |
+| **Filled button** | `page.ink` fill, `page.sheet` text, `radius.control` | The one primary action of a dialog or form. At most one per screen. |
+
+Bordered "pill" buttons are not part of the system.
 
 ## 6. Components
 
@@ -160,20 +175,22 @@ The `danger` ratios were computed against the respective sheets on 2026-12-17.
 
 ### 6.2 Controls (UX-005)
 
-Controls appear on a centre tap, with Escape or Enter on Linux, or from the status line when Talkback or VoiceOver is focused on it. They disappear on a tap on the page, Escape, Back or "Hide".
+Controls appear on a centre tap, with Escape or Enter on Linux, or from the screen reader. They disappear on a tap on the page, Escape or Back. There is no "Hide" button: the page itself is the way back.
 
-- **Top bar:** `Library` (left), the book title (centre, one line, ellipsis), `Hide` (right).
-- **Toolbar** (bottom, within thumb reach), in this order: `Previous`, `Next`, `Contents`, `Highlights`, `Appearance`, `Export`, sync status.
-  - `Appearance` replaces today's separate `Typography` and `Theme` buttons. One panel holds both (§6.5).
-  - `Export` opens a short panel with the export actions this platform supports. "Save to vault" comes first where it exists, as in PR #17.
-  - **Sync status** is a labelled button: `Synced`, `Not synced yet`, `Syncing…`, `Sync off` (IT: `Sincronizzato`, `Non ancora sincronizzato`, `Sincronizzazione…`, `Sincronizzazione disattivata`). It opens the sync detail. This is P5's "the toolbar shows whether your position, notes and highlights are synced".
-- Buttons are text labels, at least `target.min`, wrapping onto a second row on narrow screens (current behaviour, kept). Icons may be added later beside labels, never instead of them.
+The design applies four wiki rules. [Hick](../../../docs/references/hicks-law.md): four choices instead of nine. [Fitts](../../../docs/references/fitts-law.md): equal, full-width targets in thumb reach. [Progressive disclosure](../../../docs/references/nielsen-progressive-disclosure.md): page turning already lives in the tap zones and keys, so it needs no buttons. [Calm technology](../../../docs/references/calm-technology.md): sync state is a quiet line of text, not a control.
 
-### 6.3 Panels: Contents and Highlights (UX-006, UX-007)
+- **Top bar:** back icon (to the library), then two centred lines: the book title, and under it the chapter and sync state in `page.ink-muted`, for example `Chapter 1 · Synced`. This line is P5's sync status. Its states are `Synced`, `Not synced yet`, `Syncing…` and `Sync off`, and tapping it opens the sync detail.
+- **Position row**, above the bottom bar: a 2 px track with the reader's position in the book, and under it `Chapter 1 of 61` on the left and the status line value on the right. It is read-only and gives the spatial cue a printed book gives ([paper vs screen](../../../docs/references/paper-vs-screen.md)).
+- **Bottom bar**, four tab items: `Contents`, `Highlights`, `Appearance`, `Export`. Each opens its sheet (§6.3). The export sheet lists the actions this platform supports, with "Save to vault" first where it exists (PR #17).
+- **No Previous and Next buttons.** Pages turn with the tap zones, swipes and keys (§9). Screen readers get "Next page" and "Previous page" as accessibility actions on the publication, so no one loses a way to turn pages.
+- In Italian the four labels are `Indice`, `Evidenziazioni`, `Aspetto` and `Esporta`. All four fit a 390 px phone at 12 px.
 
-- One panel at a time. On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`. Narrower, it fills the width between the top bar and the toolbar. Header: title and `Close`.
-- **Contents:** nested publication TOC, indented 16 px per level, current chapter marked by a 3 px `page.accent` bar at the leading edge plus `aria-current`.
-- **Highlights:** quotes in the page serif with the note below in the chrome font. Tapping a quote jumps to it. `Delete` removes it and shows an undo notice (§6.7) rather than a confirmation ([Raskin](../../../docs/references/raskin-humane-interface.md)).
+### 6.3 Sheets: Contents, Highlights, Appearance, Export (UX-006, UX-007)
+
+- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, so the reader stays located. Its top corners use `radius.overlay`, and it has a 1 px `page.ink-muted` edge and no shadow or scrim (E-ink: square, same edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`. The header holds the title and a close icon.
+- The bottom bar stays visible under a sheet, with the open sheet's item marked, so switching sheets takes one tap.
+- **Contents:** volume or part headings as small uppercase labels, then chapters as rows in the page serif. The estimated time for each chapter is on the right in `page.ink-muted`. The current chapter is semibold, says `Reading`, has a 3 px `page.accent` bar at the leading edge and `aria-current`.
+- **Highlights:** each item has its chapter as a small label, a more (⋯) icon for `Edit note` and `Delete`, the quote in the page serif with a 2 px `page.highlight-mark` rule at its leading edge, and the note below in the chrome font. Tapping the quote jumps to it. Delete shows an undo toast rather than a confirmation ([Raskin](../../../docs/references/raskin-humane-interface.md)).
 
 ### 6.4 Selection bar
 
@@ -202,9 +219,13 @@ Changes apply immediately, with no Apply button, and keep the reading position (
 
 ### 6.6 Library (UX-001, UX-002)
 
-- Header: the `minima` wordmark and `Import EPUB`. Sync status and settings live here, not in the reader (spec §4.1).
-- Rows: title in the page serif, author in `chrome.text-muted`, no covers (LIB-003). The whole row opens the book.
-- Lifecycle actions (`Remove downloaded copy`, `Remove from synchronized library`, `Verify remote copy`) move behind one `More` button per row, opening a short list. Today they're three visible buttons on every row ([progressive disclosure](../../../docs/references/nielsen-progressive-disclosure.md)).
+The library shows **covers** (owner decision, 2026-12-17).
+
+- **Header:** the `minima` wordmark, then two icon buttons: sync (its icon shows the state) and add (Import EPUB). Under it, one muted line: `Synced with Dropbox 2 min ago`. Sync settings live behind the sync icon, not in the reader (spec §4.1).
+- **Continue reading:** the book last opened, with its cover at 84 × 126 px, title in the page serif, author, and where the reader is: `Chapter 3 · 12 min left in chapter`. Tapping it resumes. There's no percentage, streak or stat (NG1).
+- **Library grid:** covers in a 2:3 frame, three columns on a phone and more on wider screens, gap `space.4` across and `space.6` down. Under each cover there's the title (page serif, 13 px, two lines at most) and the author (one line, ellipsis). Tapping a cover opens the book.
+- **Covers** come from the EPUB's declared cover image, extracted once at import and stored as a small thumbnail beside the catalog row, never loaded from the book BLOB for the list (LIB-004). A book without a cover gets a **typographic cover** drawn from page tokens: `page.sheet` ground, 1 px `page.ink-muted` frame, title in the page serif, a 24 × 2 px `page.accent` rule and the author in `page.ink-muted`. It follows the appearance, so it is black on white in E-ink. Real covers are shown as published in Paper and Night. In E-ink the panel renders them in grey, which the mockups simulate.
+- **Book actions** (`Remove downloaded copy`, `Remove from synchronized library`, `Verify remote copy`): long-press (touch) or right-click (Linux) on a cover opens a short menu. Screen readers get the same actions as accessibility actions on the cover. No buttons sit on the grid.
 - Empty state: *Nothing but the book. Import an EPUB to begin.* IT: *Nient'altro che il libro. Importa un EPUB per iniziare.*
 
 ### 6.7 Notices
@@ -251,7 +272,7 @@ minima's Android build is also used on e-ink devices; the owner's test device is
 | Highlights | 2 px underline, no tint (§4.2). |
 | Motion | None (§7). Controls, panels and page turns change in one frame. |
 | Layout | Pages only. Scroll isn't offered. |
-| Pressed state | Instant inversion, so the reader sees the tap register even while the panel is slow. |
+| Pressed and selected state | Instant inversion (black fill, white text and icon), so the reader sees the tap register even while the panel is slow. |
 | Volume keys | On by default (owner decision 7). |
 | Images | Unchanged. The panel's own rendering decides how they look. |
 | Lists in panels | They scroll, but a tap target never moves while it's being pressed. Long lists show their position ("12 of 40"). |
@@ -317,6 +338,8 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
   2. §4.4 table: fonts (Literata, Atkinson Hyperlegible, Original), alignment, layout, status line mode and extras, tap zone preset, volume keys, and theme = Paper, Night, E-ink with Follow system, persisted (closes O-11's theme part).
   3. UX-012: the two tap presets.
   4. UX-016: from proposed to required, with E-ink.
+  5. LIB-003: covers move from "optional future catalog extension" to required: a cover thumbnail is extracted at import and stored with the catalog row, so catalog reads still exclude book BLOBs (LIB-004).
+  6. §4.3 touch table: "Turn page" loses the temporary Previous and Next buttons; screen readers use accessibility actions.
 
 ## 13. Open points
 

@@ -121,7 +121,7 @@ The status line is the only permanent element besides the text (P1, UX-004). It 
 | Pages, last page | `Last page of chapter` | `Ultima pagina del capitolo` |
 
 - Time is the estimate from `docs/reading-core.md` and stays an estimate. Pages are screen pages at the current typography, so they change when the text reflows.
-- **Switching:** a tap on the status line cycles Time → Pages → Time, and the choice persists on the device. The same choice is in the appearance panel (§6.5) so it can be found. This changes the spec's "Reveal/hide controls" row; see §12.
+- **Switching:** a tap on the status line cycles Time → Pages → Time, and the choice persists on the device (owner decision, 2026-12-17). The same choice is in the appearance panel (§6.5) so it can be found. This changes the spec's "Reveal/hide controls" row; see §12.
 - **Optional extras**, both off by default (owner decision 12): a clock at the left end and battery level at the right end, so the chapter value stays centred. They are for full-screen e-ink reading, where the system bar is hidden. Turning one on is the reader's explicit choice, which is how this stays consistent with P1. The clock follows the device's 12/24-hour setting.
 - **Style:** chrome font, 0.75rem, `page.ink-muted`, tabular numbers, centred, one line, truncated with an ellipsis rather than wrapped.
 
@@ -313,7 +313,7 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
 - **Preferences.** Extend `Typography` (or a sibling `Appearance` preference) with `appearance`, `followSystem`, `font: 'serif' | 'sans' | 'original'`, `align`, `layout`, `status: 'time' | 'pages'`, `clock`, `battery`, `tapZones` and `volumeKeys`. Keep it device-local and normalized (UX-015, DAT-004).
 - **Tests first.** Add unit tests for token contrast (compute the ratios in §4.1 and §5 from the token table), for status line formatting in EN and IT (59 → `59 min`, 60 → `1 h`, 80 → `1 h 20 min`, plurals), for preference normalization, and an E2E test that the E-ink appearance produces no non-black, non-white computed colours in the chrome.
 - **Spec changes** this bible needs, to make in the same commit as the implementation:
-  1. §4.3 table, "Reveal/hide controls": the status line cycles Time and Pages instead of opening controls. Controls open from the centre, keys and the screen reader.
+  1. §4.3 table, "Reveal/hide controls" (owner decision, 2026-12-17): the status line cycles Time and Pages instead of opening controls. Controls open from the centre, keys and the screen reader.
   2. §4.4 table: fonts (Literata, Atkinson Hyperlegible, Original), alignment, layout, status line mode and extras, tap zone preset, volume keys, and theme = Paper, Night, E-ink with Follow system, persisted (closes O-11's theme part).
   3. UX-012: the two tap presets.
   4. UX-016: from proposed to required, with E-ink.

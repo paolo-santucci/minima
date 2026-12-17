@@ -15,6 +15,9 @@
 #     librsvg, libxdo, OpenSSL, build-essential, patchelf
 #   - the system libraries Playwright's Chromium and WebKit need
 #   - Xvfb and D-Bus for headless runs, wayland-info
+#   - Android (scripts/native/android.sh): JDK 17, the Rust targets of the four
+#     Android ABIs, the system libraries of the headless emulator and the
+#     `android-headless` command (container/common/stacks/android-emulator)
 #   - seeds the bootstrap copies into the user's home: the npm cache for
 #     package-lock.json and the crate cache for src-tauri/Cargo.lock
 #   - a non-root user `dev` (uid/gid 1000), without sudo
@@ -24,8 +27,16 @@
 # are fetched with --locked. The toolchains themselves still follow the
 # latest Node.js 22 and stable Rust, as CI does; the weekly rebuild picks
 # them up. Playwright's browsers depend on the @playwright/test version npm
-# installs, so minima-bootstrap installs them per checkout. Android and iOS
-# are not initialised in the project yet and have no toolchain here.
+# installs, so minima-bootstrap installs them per checkout.
+#
+# Not in the image, installed into the home by minima-bootstrap:
+#   - the Android SDK, NDK, emulator and system image: their licence forbids
+#     redistribution, so they come only after the user accepts it
+# The headless emulator needs the container created with /dev/kvm
+# (CONTAINER.md, "Android"). iOS needs macOS and Xcode. The Flatpak is built
+# by CI (.github/workflows/flatpak.yml), not here: flatpak-builder's
+# bubblewrap sandbox would need a container with seccomp and /proc
+# confinement relaxed.
 #
 # Build context is the REPOSITORY ROOT, with the container/common submodule
 # checked out; .dockerignore lets only the manifests and locks, the container
@@ -36,9 +47,11 @@
 FROM docker.io/library/ubuntu:24.04
 
 ARG NODE_MAJOR=22
+# The Rust targets `tauri android build` compiles for (one per Android ABI).
+ARG ANDROID_RUST_TARGETS="aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android"
 
 LABEL org.opencontainers.image.title="minima" \
-      org.opencontainers.image.description="Development environment for Minima (Tauri 2, Svelte, Playwright)" \
+      org.opencontainers.image.description="Development environment for Minima (Tauri 2, Svelte, Playwright, Android)" \
       org.opencontainers.image.source="https://github.com/paolo-santucci/minima" \
       org.opencontainers.image.licenses="MPL-2.0"
 
@@ -54,7 +67,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #              librsvg, libssl, libxdo, patchelf, pkg-config
 #   headless:  D-Bus, Xvfb, xauth, fonts, wayland-utils
 #   scripts:   wget
-# then the user and the directories Rust and the seeds go into.
+#   Android:   openjdk-17-jdk-headless (Gradle and the Android Gradle Plugin)
+# then the libraries the headless emulator loads
+# (install/android-emulator-runtime.sh), the `android-headless` command
+# (it points into the stacks/ copied at the end), a stable JDK path
+# (/usr/lib/jvm/java-17), and the user and the directories Rust and the
+# seeds go into.
 # ---------------------------------------------------------------------------
 COPY container/common/install/ /usr/local/lib/common-container/install/
 RUN /usr/local/lib/common-container/install/base-ubuntu.sh \
@@ -62,6 +80,12 @@ RUN /usr/local/lib/common-container/install/base-ubuntu.sh \
         build-essential libayatana-appindicator3-dev librsvg2-dev libssl-dev \
         libwebkit2gtk-4.1-dev libxdo-dev patchelf pkg-config \
         dbus dbus-x11 fonts-dejavu-core wayland-utils xauth xvfb \
+        openjdk-17-jdk-headless \
+ && /usr/local/lib/common-container/install/android-emulator-runtime.sh \
+ && ln -s /usr/local/lib/common-container/stacks/android-emulator/android-headless.sh \
+        /usr/local/bin/android-headless \
+ && ln -s "$(dirname "$(dirname "$(readlink -f /usr/lib/jvm/java-17-openjdk-*/bin/javac)")")" \
+        /usr/lib/jvm/java-17 \
  && /usr/local/lib/common-container/install/user.sh \
         --dir /opt/rustup --dir /opt/cargo --dir /opt/cargo-seed --dir /opt/npm-cache-seed
 
@@ -79,7 +103,8 @@ RUN npx --yes playwright@1 install-deps chromium webkit \
  && rm -rf /var/lib/apt/lists/* /root/.npm
 
 ENV RUSTUP_HOME=/opt/rustup \
-    PATH=/opt/cargo/bin:${PATH}
+    PATH=/opt/cargo/bin:${PATH} \
+    JAVA_HOME=/usr/lib/jvm/java-17
 
 COPY container/profile.sh /tmp/profile.sh
 RUN /usr/local/lib/common-container/install/profile.sh minima /tmp/profile.sh \
@@ -88,11 +113,12 @@ RUN /usr/local/lib/common-container/install/profile.sh minima /tmp/profile.sh \
 USER dev
 
 # ---------------------------------------------------------------------------
-# Rust: stable, with rustfmt and Clippy, in /opt (see
-# container/common/stacks/rust/install.sh).
+# Rust: stable, with rustfmt and Clippy and the Android targets, in /opt
+# (see container/common/stacks/rust/install.sh).
 # ---------------------------------------------------------------------------
 COPY --chown=1000:1000 container/common/stacks/rust/install.sh /tmp/rust-install.sh
-RUN /tmp/rust-install.sh --toolchain stable --component rustfmt --component clippy \
+RUN targets=""; for t in ${ANDROID_RUST_TARGETS}; do targets="$targets --target $t"; done \
+ && /tmp/rust-install.sh --toolchain stable --component rustfmt --component clippy $targets \
  && rm /tmp/rust-install.sh
 
 # ---------------------------------------------------------------------------

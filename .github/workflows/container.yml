@@ -13,6 +13,13 @@ name: Container image
 # test the image but never push it. The weekly rebuild also picks up the
 # latest Node.js 22 and stable Rust, which CI uses too.
 #
+# Besides the smoke tests, every run proves the Android lane works inside the
+# image, created with /dev/kvm as CONTAINER.md documents: the bootstrap
+# installs the Android SDK (licences accepted only inside these throwaway
+# containers, never for the published image) and the headless emulator;
+# scripts/native/android.sh builds the debug APK, installs it on the headless
+# emulator and launches it. The Flatpak is built by flatpak.yml, not here.
+#
 # The common parts come from the container/common submodule
 # (paolo-santucci/common-container); Dependabot updates it with a pull request,
 # which this workflow tests like any other change.
@@ -65,7 +72,7 @@ concurrency:
 jobs:
   build-test-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     permissions:
       contents: read
       packages: write
@@ -88,7 +95,8 @@ jobs:
 
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
           df -h /
 
       # Foliate is never fetched by the image or the checkout: it is prepared
@@ -173,6 +181,39 @@ jobs:
       # machine --userns=keep-id or airtight-box does that. The archive is
       # mounted read-only: the bootstrap fails with MISSING_FOLIATE_SOURCE if
       # the mount or variable is absent.
+      # The headless emulator needs /dev/kvm, as airtight-box --kvm gives it.
+      - name: Enable KVM for the test containers
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      # The bootstrap step and the Android step run in containers created the
+      # way CONTAINER.md ("Android") documents: /dev/kvm for the emulator, the
+      # checkout, the verified Foliate archive and a home volume kept between
+      # steps. $IN_BOX is that command for the Android step.
+      - name: Prepare the test container command
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/in-box" <<'SH'
+          #!/usr/bin/env bash
+          exec docker run --rm \
+            --device /dev/kvm \
+            -v minima-home:/home/dev \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$MINIMA_FOLIATE_ARCHIVE:/opt/minima/foliate.tar.gz:ro" \
+            -e MINIMA_FOLIATE_SOURCE=/opt/minima/foliate.tar.gz \
+            -w /workspace \
+            "$TEST_TAG" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/in-box"
+          echo "IN_BOX=$RUNNER_TEMP/in-box" >> "$GITHUB_ENV"
+
+      # Level 2 and 3: the bootstrap (Android SDK with its licences accepted
+      # in this throwaway container, the headless emulator) and the smoke test
+      # against the checkout, which includes the Android lane's preflight.
       - name: Smoke test (bootstrap + project build)
         env:
           FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.full_check }}
@@ -182,16 +223,58 @@ jobs:
           level=project
           [ "$FULL_CHECK" = "true" ] && level=full
           docker run --rm \
+            --device /dev/kvm \
+            -v minima-home:/home/dev \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$MINIMA_FOLIATE_ARCHIVE:/opt/minima/foliate.tar.gz:ro" \
             -e MINIMA_FOLIATE_SOURCE=/opt/minima/foliate.tar.gz \
             -w /workspace \
             "$TEST_TAG" \
-            minima-bootstrap --non-interactive --smoke-level "$level"
+            minima-bootstrap --non-interactive --accept-android-licenses \
+              --smoke-level "$level"
+          df -h /
+
+      # The Android lane as an agent runs it: generate the Android project,
+      # build the debug APK, then install and launch it on the headless
+      # emulator, with a screenshot. The lane's output root is inside the
+      # checkout: it is kept as an artifact.
+      - name: Android lane (APK build, install and launch on the headless emulator)
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # expanded by the shell in the container
+          "$IN_BOX" bash -lc '
+            set -euo pipefail
+            export MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
+            out=/workspace/.native-out/android
+            minima-smoke-test --emulator
+            serial=$(android-headless start)
+            trap "android-headless stop" EXIT
+            export MINIMA_ANDROID_SERIAL=$serial
+            for stage in generate build install launch; do
+              mkdir -p "$out/$stage"
+              bash scripts/native/android.sh "$stage" "$out/$stage"
+            done
+            sleep 10
+            android-headless screenshot "$out/minima-on-emulator.png"
+          ' || { sudo find /var/lib/docker/volumes/minima-home/_data/.local/state/android-headless -name '*.log' -exec tail -40 {} + || true; exit 1; }
 
       - name: Return checkout ownership to the runner
+        # Before the upload: the container's user wrote the lane reports, and
+        # the runner's user could not read them.
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+
+      - name: Keep the Android lane reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-lane
+          path: |
+            .native-out/android/**/provenance.json
+            .native-out/android/**/*.log
+            .native-out/android/minima-on-emulator.png
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Log in to GHCR
         if: env.PUBLISH == 'true'

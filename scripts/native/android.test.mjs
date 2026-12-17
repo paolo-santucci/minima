@@ -268,7 +268,7 @@ function setup(t, options = {}) {
 
   const sdk = join(root, 'sdk');
   for (const relative of [
-    'platforms/android-37',
+    'platforms/android-37.0',
     'build-tools/36.0.0',
     'ndk/29.0.13846066',
     'licenses',

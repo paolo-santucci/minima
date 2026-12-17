@@ -10,6 +10,10 @@
 #
 #   - caches: the npm and crate caches, copied from the image's seeds into
 #     ~/.npm and ~/.cargo
+#   - Android: the SDK packages scripts/native/android.sh pins (platform,
+#     build-tools, NDK) into ~/Android/Sdk, after the licences are accepted
+#     (container/common/stacks/android-sdk), and, with /dev/kvm, the headless
+#     emulator with its system image and AVD (stacks/android-emulator)
 #   - the checkout: npm ci (which installs package-lock.json and prepares the
 #     Foliate engine in vendor/ from an explicit, verified archive), the
 #     Playwright browsers for the @playwright/test version it installed, and
@@ -37,8 +41,24 @@ cc_is_checkout() {
         && grep -q '"name": "minima"' "$1/package.json"
 }
 
+# The Android SDK packages scripts/native/android.sh checks for: keep the two
+# in step. The emulator is for agents and scripts (android-headless); its
+# API level only has to be an x86_64 image the lane accepts.
+CC_ANDROID_PACKAGES=(
+    "platform-tools"
+    "platforms;android-37.0"
+    "build-tools;36.0.0"
+    "ndk;29.0.13846066"
+)
+CC_ANDROID_EMULATOR_API=36
+CC_ANDROID_EMULATOR_AVD=minima-api36
+
 # shellcheck source=lib/bootstrap.sh
 . "$CC_ROOT/lib/bootstrap.sh"
+# shellcheck source=stacks/android-sdk/bootstrap.sh
+. "$CC_ROOT/stacks/android-sdk/bootstrap.sh"
+# shellcheck source=stacks/android-emulator/bootstrap.sh
+. "$CC_ROOT/stacks/android-emulator/bootstrap.sh"
 
 minima_caches_step() {
     cc_step "Caches"
@@ -107,6 +127,8 @@ minima_checkout_step() {
 
 cc_project_steps() {
     minima_caches_step
+    cc_android_sdk_step || true
+    cc_android_emulator_step
     minima_checkout_step
 }
 

@@ -38,14 +38,14 @@ One minima look on Linux, Android and iOS, in a single WebView UI (owner decisio
 |---|---|---|
 | `brand.name` | minima | Always lowercase, also at the start of a sentence and in the window title. |
 | `brand.tagline` | Nothing but the book. | Store listing, About, empty library. IT: *Nient'altro che il libro.* |
-| `brand.washi` | `#F7F1E5` | Icon background (`src-tauri/icons/minima-washi.svg`). Also the Paper sheet. |
+| `brand.washi` | `#F7F1E5` | Icon background (`src-tauri/icons/minima-washi.svg`). Paper's sheet is a paler, almost white version of it (`#FCFAF6`, owner direction 2026-12-17). |
 | `brand.indigo` | `#244A65` | Icon monogram. Also the Paper accent. |
 | `brand.ochre` | `#C68A36` | Icon detail. Source of the Paper highlight tint. Never used for text, because it is 2.6:1 on washi. |
 | `brand.navy` | `#0B2143` | Dark icon background (`minima-dark.svg`). Store branding, dark scheme. |
 | `brand.gold` | `#E1BC75` | Dark icon monogram. Also the Night accent. |
 | `brand.cream` | `#F9EEDB` | Dark icon detail. Store branding only. |
 
-Unlike Stesura, minima's reading appearances come from its icon: Paper is the washi sheet with indigo ink, and Night takes the dark icon's gold. This makes the app feel like its icon without adding any branded chrome. The wordmark is the word `minima` set in the page serif (§4.3), lowercase, with no logo lock-up.
+Unlike Stesura, minima's reading appearances come from its icon: Paper is a pale washi, almost white, with indigo accents, and Night takes the dark icon's gold. This makes the app feel like its icon without adding any branded chrome. The wordmark is the word `minima` set in the page serif (§4.3), lowercase, with no logo lock-up.
 
 **Voice** (from the product narrative): warm, calm, bookish, never salesy or jokey. Copy is in sentence case with no exclamation marks. Actions are named by their result ("Highlight", "Save to vault", "Remove downloaded copy"). The reading view never shows tips, prompts, ratings requests or "what's new" (NS, NG1, NG2).
 
@@ -57,14 +57,14 @@ Page tokens apply to the publication and to page-like text in the chrome, such a
 
 | Token | Paper (default) | Night | E-ink |
 |---|---|---|---|
-| `page.sheet` | `#F7F1E5` | `#121821` | `#FFFFFF` |
-| `page.ink` | `#23211D` (14.3:1) | `#DDD5C4` (12.2:1) | `#000000` (21:1) |
-| `page.ink-muted` (status line, authors, captions) | `#5F5A50` (6.1:1) | `#A39B8B` (6.5:1) | `#000000` |
-| `page.accent` (focus ring, active row, links in chrome) | `#244A65` (8.3:1) | `#E1BC75` (9.9:1) | `#000000` |
-| `page.highlight` (tint behind highlighted text) | `#E8D2B0`, ink on it 10.9:1 | `#403C33`, ink on it 7.5:1 | none |
-| `page.highlight-mark` (underline under highlighted text) | `#8A5A1B` (5.3:1), 1 px | `#E1BC75`, 1 px | `#000000`, 2 px |
-| `page.rule` (decorative separators, selected-tab pill) | `#D9D0BF` | `#2A323D` | `#000000` |
-| `page.card` (sheets, cards: a second paper tone) | `#EFE7D6`, ink on it 13.1:1, muted 5.6:1 | `#1B2330`, ink 10.8:1, muted 5.7:1 | `#FFFFFF` with a 1.5 px black edge |
+| `page.sheet` | `#FCFAF6` | `#121821` | `#FFFFFF` |
+| `page.ink` | `#23211D` (15.4:1) | `#DDD5C4` (12.2:1) | `#000000` (21:1) |
+| `page.ink-muted` (status line, authors, captions) | `#5F5A50` (6.6:1) | `#A39B8B` (6.5:1) | `#000000` |
+| `page.accent` (focus ring, active row, links in chrome) | `#244A65` (9.0:1) | `#E1BC75` (9.9:1) | `#000000` |
+| `page.highlight` (tint behind highlighted text) | `#EEDDC4`, ink on it 12.1:1 | `#403C33`, ink on it 7.5:1 | none |
+| `page.highlight-mark` (underline under highlighted text) | `#8A5A1B` (5.7:1), 1 px | `#E1BC75`, 1 px | `#000000`, 2 px |
+| `page.rule` (decorative separators, selected-tab pill) | `#E4DDCF` | `#2A323D` | `#000000` |
+| `page.card` (sheets, cards: a second paper tone) | `#F3EFE6`, ink on it 14.0:1, muted 6.0:1 | `#1B2330`, ink 10.8:1, muted 5.7:1 | `#FFFFFF` with a 1.5 px black edge |
 | `page.selection` | system | system | system |
 
 Ratios are against `page.sheet`, WCAG 2.x. Body ink is at least 7:1 in every appearance (AAA 1.4.6). Night uses an off-white ink on a blue-black sheet, not pure white on black, to reduce glare and halation.
@@ -83,7 +83,7 @@ Ratios are against `page.sheet`, WCAG 2.x. Body ink is at least 7:1 in every app
 | Active highlight (just jumped to from the panel) | Underline at 2 px until the next page turn | Underline at 3 px until the next page turn |
 | Search or link target | Not styled by minima; the engine's default | Same |
 
-There is **one** highlight style, not a palette (owner decision 15, [Hick's law](../../../docs/references/hicks-law.md)). The tint alone is only 1.3:1 against the sheet, which is why every appearance also draws the underline (WCAG 1.4.1 and 1.4.11).
+There is **one** highlight style, not a palette (owner decision 15, [Hick's law](../../../docs/references/hicks-law.md)). The tint alone is about 1.3:1 against the sheet, which is why every appearance also draws the underline (WCAG 1.4.1 and 1.4.11).
 
 ### 4.3 Typography
 
@@ -140,7 +140,7 @@ The chrome takes its colours from the active appearance, so there is no separate
 | `chrome.focus` | 2 px solid `page.accent`, offset 3 px (inset −2 px on borderless rows) |
 | `chrome.pressed` | Paper and Night: `page.rule` fill. E-ink: inverted (ink fill, sheet text). |
 | `chrome.disabled` | `chrome.text-muted` plus a reason in words where it helps; never opacity |
-| `chrome.danger` | Paper `#9E2F22` (6.5:1); Night `#F0A08F` (8.6:1); E-ink `#000000`. Always paired with a text label. |
+| `chrome.danger` | Paper `#9E2F22` (7.0:1); Night `#F0A08F` (8.6:1); E-ink `#000000`. Always paired with a text label. |
 | `type.chrome` | `system-ui`, 1rem; small 0.875rem; status 0.75rem; panel heading 1rem, weight 600 |
 | `type.wordmark` | page serif, 2.4rem, lowercase |
 | `space.*` | 4 px scale: `space.1` 4, `space.2` 8, `space.3` 12, `space.4` 16, `space.6` 24, `space.8` 32, `space.12` 48 |

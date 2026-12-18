@@ -20,6 +20,13 @@ Every screen exists in the three appearances: Paper, Night and E-ink.
 [icons.png](icons.png) shows the approved icon family D (fine line + typographic) in
 all three appearances (bible §5).
 
+[icons-obsidian-settings.png](icons-obsidian-settings.png) shows two icons the owner
+approved on 2026-12-18, in all three appearances: **Obsidian** (the export book with a
+line drawing of the Obsidian mark where the arrow is) and **Settings** (the six-tooth
+gear G2 with rounded corners; G1 and the sharp G2 are the rejected options). Its bar
+and header rows show the requested placement: Export and Obsidian both in the reading
+bar, Settings in the library header. The bible and screens are not updated yet.
+
 Notes on reading them:
 
 - The E-ink clean page shows every opt-in page extra turned on (chapter title,

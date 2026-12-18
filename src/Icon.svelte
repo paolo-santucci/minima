@@ -4,7 +4,7 @@
      icon is decoration: its control carries the visible label or accessible name, and the
      marks are drawn by CSS so they never enter the control's text. -->
 <script lang="ts">
-  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'sync' | 'close';
+  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian' | 'settings' | 'sync' | 'close';
   let { name }: { name: IconName } = $props();
 </script>
 
@@ -22,6 +22,13 @@
       <path d="M4 5.5c2.5-.8 5.5-.6 8 1v13c-2.5-1.6-5.5-1.8-8-1z" /><path d="M12 6.5c1.2-.8 2.6-1.2 4-1.3" /><path d="M18 9v6M15 12h6" />
     {:else if name === 'export'}
       <path d="M4 5.5c2.5-.8 5.5-.6 8 1v13c-2.5-1.6-5.5-1.8-8-1z" /><path d="M12 6.5c1.2-.8 2.6-1.2 4-1.3" /><path d="M15 12h6M18 9l3 3-3 3" />
+    {:else if name === 'obsidian'}
+      <!-- The export book as it is, with a line drawing of the Obsidian mark where the arrow is
+           (owner approval 2026-12-18). -->
+      <path d="M4 5.5c2.5-.8 5.5-.6 8 1v13c-2.5-1.6-5.5-1.8-8-1z" /><path d="M12 6.5c1.2-.8 2.6-1.2 4-1.3" /><g transform="translate(12.25 8) scale(0.008984375)"><path vector-effect="non-scaling-stroke" d="M620 22Q680-10 740 30L965 315Q985 340 985 370Q985 500 1015 590Q1050 690 1125 780Q1140 805 1128 830Q1070 930 1005 1025Q970 1080 955 1190Q940 1260 830 1275Q700 1240 580 1215L440 1205Q410 1200 390 1175L165 945Q135 905 150 855L295 530L330 305Q335 280 355 260Z" /><path vector-effect="non-scaling-stroke" d="M295 530Q450 630 495 785Q600 760 690 765Q900 790 1005 1025M740 30Q790 170 690 330Q560 560 690 765" /></g>
+    {:else if name === 'settings'}
+      <!-- G2 rounded: six broad teeth with softened corners (owner approval 2026-12-18). -->
+      <path d="M19.76 9.80 L20.13 9.79 Q21.23 9.74 21.23 10.84 L21.23 13.16 Q21.23 14.26 20.13 14.21 L19.76 14.20 Q18.66 14.15 18.11 15.10 L17.74 15.74 Q17.19 16.70 17.78 17.62 L17.98 17.93 Q18.57 18.86 17.62 19.41 L15.61 20.57 Q14.66 21.12 14.15 20.15 L13.98 19.82 Q13.47 18.84 12.37 18.84 L11.63 18.84 Q10.53 18.84 10.02 19.82 L9.85 20.15 Q9.34 21.12 8.39 20.57 L6.38 19.41 Q5.43 18.86 6.02 17.93 L6.22 17.62 Q6.81 16.70 6.26 15.74 L5.89 15.10 Q5.34 14.15 4.24 14.20 L3.87 14.21 Q2.77 14.26 2.77 13.16 L2.77 10.84 Q2.77 9.74 3.87 9.79 L4.24 9.80 Q5.34 9.85 5.89 8.90 L6.26 8.26 Q6.81 7.30 6.22 6.38 L6.02 6.07 Q5.43 5.14 6.38 4.59 L8.39 3.43 Q9.34 2.88 9.85 3.85 L10.02 4.18 Q10.53 5.16 11.63 5.16 L12.37 5.16 Q13.47 5.16 13.98 4.18 L14.15 3.85 Q14.66 2.88 15.61 3.43 L17.62 4.59 Q18.57 5.14 17.98 6.07 L17.78 6.38 Q17.19 7.30 17.74 8.26 L18.11 8.90 Q18.66 9.85 19.76 9.80Z" /><circle cx="12" cy="12" r="3.2" />
     {:else if name === 'sync'}
       <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5z" />
     {:else}

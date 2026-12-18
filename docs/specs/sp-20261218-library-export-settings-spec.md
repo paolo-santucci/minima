@@ -1,4 +1,4 @@
-> **⚠ ARCHIVED — NOT current truth.** This delta was approved by the owner on 2026-12-18 and consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`. Consult those documents. It was amended the same day with decisions D11 to D14 (§11), which are consolidated too.
+> **Active delta, approved by the owner on 2026-12-18 (D1 to D14). Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
 
 # [SP-SPEC] Delta — Remote library, Obsidian canvas and quote export, Settings
 
@@ -14,8 +14,7 @@ amends: docs/Minima-Specification.md, .claude/docs/canon/ui-design-bible.md
 **Date**: 2026-12-18
 **Authors**: Claude (from the owner's request and answers in the project thread)
 **Approved by**: owner, 2026-12-18
-**Status**: archived
-**Archived-date**: 2026-12-18
+**Status**: approved
 
 This document is a **delta**: it lists what changes in `docs/Minima-Specification.md` (cited as "spec §n") and in the UI design bible (cited as "bible §n"). Requirements not named here are unchanged. When the owner approves it, each change is consolidated into the parent text and this file is archived.
 

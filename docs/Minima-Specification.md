@@ -16,7 +16,7 @@
 | Inspected baseline | [`e54b2f2dd7c4ee6d98395dc0f534d61d7f9f2a7e`](https://github.com/paolo-santucci/minima/tree/e54b2f2dd7c4ee6d98395dc0f534d61d7f9f2a7e) (`main`) |
 | Application version in manifests | 0.1.0 |
 | Development milestone | v0.4 synchronization in progress |
-| Last amendment | 2026-12-18: remote library, canvas and quote export, Settings (owner decision; archived delta `docs/specs/archive/sp-20261218-library-export-settings-spec.md`) |
+| Last amendment | 2026-12-18: remote library, canvas and quote export, Settings (owner decision; active delta `docs/specs/sp-20261218-library-export-settings-spec.md`) |
 | License | Mozilla Public License 2.0 (MPL-2.0) |
 | Audience | Product owner, developers, QA engineers, maintainers and contributors |
 

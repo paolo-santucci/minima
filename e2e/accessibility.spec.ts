@@ -373,7 +373,9 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     // The three typography ranges, the two alignments, the three appearance choices, Follow system,
     // the three page extras, the two status line modes and the two tap zone presets
     // (both measured by their label) and the note field must actually have been measured.
-    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(16);
+    // Show battery is offered only where the WebView reports a level (Chromium does, WebKit doesn't).
+    const battery = await page.evaluate(() => 'getBattery' in navigator) ? 1 : 0;
+    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(15 + battery);
     const notes = all.filter(m => m.element.startsWith('reader Highlights: textarea'));
     expect(notes).toHaveLength(1);
     // The note field was already 4rem high and is never made smaller.

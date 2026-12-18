@@ -11,7 +11,7 @@ use crate::sync_secret::{
     SecretPresence, SecretShape, SecretStore,
 };
 use crate::sync_verify::{
-    check_folder_with, probe_with, NativeProbeSender, ProbeEntropyError, ProbeSender,
+    check_folder_with, probe_with, NativeProbeSender, ProbeEntropyError, ProbeSender, RangeReads,
 };
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -1749,6 +1749,16 @@ pub(crate) enum ConnectInput {
     },
 }
 
+impl ConnectInput {
+    /// The provider this setup connects.
+    pub(crate) fn kind(&self) -> ProviderKind {
+        match self {
+            Self::Dropbox { .. } => ProviderKind::Dropbox,
+            Self::Webdav { .. } => ProviderKind::Webdav,
+        }
+    }
+}
+
 /// The disclosure a caller proposes when it connects a provider.
 ///
 /// Native validates it against the canonical destination and the only accepted
@@ -1777,7 +1787,7 @@ pub(crate) struct ConnectRequest {
 
 impl ConnectRequest {
     /// Split the invoke object into its setup body and proposed disclosure.
-    fn into_parts(self) -> (ConnectInput, Option<DisclosureInput>) {
+    pub(crate) fn into_parts(self) -> (ConnectInput, Option<DisclosureInput>) {
         (self.input, self.consent)
     }
 }
@@ -1821,6 +1831,16 @@ pub(crate) enum ReauthorizeInput {
     Webdav { credential: WebdavCredential },
 }
 
+impl ReauthorizeInput {
+    /// The provider whose credential is replaced.
+    pub(crate) fn kind(&self) -> ProviderKind {
+        match self {
+            Self::Dropbox => ProviderKind::Dropbox,
+            Self::Webdav { .. } => ProviderKind::Webdav,
+        }
+    }
+}
+
 /// The WebDAV credential a setup supplies on its single transit.
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
@@ -1840,6 +1860,11 @@ pub(crate) struct ProviderSession {
     pub(crate) kind: ProviderKind,
     pub(crate) session: u64,
     pub(crate) destination: String,
+    /// What the connection probe learned about ranged reads (DAV-005). It is not
+    /// part of the wire shape: the command layer, which owns the discovery store,
+    /// records it after the setup succeeded (this module does not know that store).
+    #[serde(skip)]
+    pub(crate) range_reads: Option<RangeReads>,
 }
 
 /// Result of `cancel_sync_connect`.
@@ -2368,11 +2393,14 @@ where
         // token layer supplies in the Dropbox credential slot and which never
         // leaves native memory.
         let access = SecretCredential::DropboxRefreshToken(response.access_token().to_owned());
-        if let Err(error) = self.probe(ProviderKind::Dropbox, &canonical, &access).await {
-            let _persisted = self.record_failure(&approved);
-            self.abandon_address(&address, &owner);
-            return Err(error);
-        }
+        let reads = match self.probe(ProviderKind::Dropbox, &canonical, &access).await {
+            Ok(reads) => reads,
+            Err(error) => {
+                let _persisted = self.record_failure(&approved);
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
         let outcome = self
             .store_secret(
                 &address,
@@ -2405,6 +2433,7 @@ where
             kind: ProviderKind::Dropbox,
             session,
             destination: canonical,
+            range_reads: Some(reads),
         })
     }
 
@@ -2461,17 +2490,20 @@ where
             self.handle_failed_store(&address, &owner, &outcome);
             return Err(secret_error(outcome));
         }
-        if let Err(error) = self
+        let reads = match self
             .probe(ProviderKind::Webdav, &canonical, &transient)
             .await
         {
-            let _persisted = self.record_failure(&approved);
-            // The setup can never use this credential, so it is promoted and
-            // removed once its write has settled; a bounded timeout keeps the
-            // pending reservation and is not claimable by unrelated cleanup.
-            let _retired = self.promote_and_retire(&address, &owner).await;
-            return Err(error);
-        }
+            Ok(reads) => reads,
+            Err(error) => {
+                let _persisted = self.record_failure(&approved);
+                // The setup can never use this credential, so it is promoted and
+                // removed once its write has settled; a bounded timeout keeps the
+                // pending reservation and is not claimable by unrelated cleanup.
+                let _retired = self.promote_and_retire(&address, &owner).await;
+                return Err(error);
+            }
+        };
         let session = match self.activate(&approved, address.id()) {
             Ok(session) => session,
             Err(error) => {
@@ -2485,6 +2517,7 @@ where
             kind: ProviderKind::Webdav,
             session,
             destination: canonical,
+            range_reads: Some(reads),
         })
     }
 
@@ -2517,10 +2550,13 @@ where
             }
         };
         let access = SecretCredential::DropboxRefreshToken(response.access_token().to_owned());
-        if let Err(error) = self.probe(ProviderKind::Dropbox, &canonical, &access).await {
-            self.abandon_address(&address, &owner);
-            return Err(self.compensated(&previous, &current, error));
-        }
+        let reads = match self.probe(ProviderKind::Dropbox, &canonical, &access).await {
+            Ok(reads) => reads,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(self.compensated(&previous, &current, error));
+            }
+        };
         let outcome = self
             .store_secret(
                 &address,
@@ -2551,6 +2587,7 @@ where
             kind: ProviderKind::Dropbox,
             session,
             destination: canonical,
+            range_reads: Some(reads),
         })
     }
 
@@ -2577,13 +2614,16 @@ where
             self.abandon_address(&address, &owner);
             return Err(self.compensated(&previous, &current, error));
         }
-        if let Err(error) = self
+        let reads = match self
             .probe(ProviderKind::Webdav, &canonical, &transient)
             .await
         {
-            self.abandon_address(&address, &owner);
-            return Err(self.compensated(&previous, &current, error));
-        }
+            Ok(reads) => reads,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(self.compensated(&previous, &current, error));
+            }
+        };
         let outcome = self.store_secret(&address, transient).await;
         if outcome != SecretOutcome::Stored {
             self.handle_failed_store(&address, &owner, &outcome);
@@ -2602,6 +2642,7 @@ where
             kind: ProviderKind::Webdav,
             session,
             destination: canonical,
+            range_reads: Some(reads),
         })
     }
 
@@ -2655,13 +2696,15 @@ where
         check_folder_with(destination, &sender).await
     }
 
-    /// Run the conditional-semantics probe with the credential in memory.
+    /// Run the conditional-semantics probe with the credential in memory and
+    /// return what it learned about ranged reads (DAV-005). Recording it is the
+    /// caller's job, after the setup has been activated.
     async fn probe(
         &self,
         kind: ProviderKind,
         destination: &str,
         credential: &SecretCredential,
-    ) -> Result<(), SyncError> {
+    ) -> Result<RangeReads, SyncError> {
         let sender = self.seams.probes.sender(kind, credential)?;
         probe_with(kind, destination, &sender, Instant::now, |entropy| {
             getrandom::fill(entropy).map_err(|_| ProbeEntropyError)
@@ -3173,34 +3216,6 @@ async fn current_snapshot(
 pub(crate) type NativeLifecycle =
     ProviderLifecycle<NativeProbes, LoopbackFlow<NativeTokenSender, SystemBrowser>>;
 
-/// Approve, authorize, verify and activate one provider.
-///
-/// The optional disclosure is validated before any setup work; omitting it
-/// keeps the legacy invoke shape but records no foreground publication
-/// approval. The command keeps the established `{input: …}` invoke envelope:
-/// the argument is named `input`, and the optional `consent` field travels
-/// inside that same object.
-#[tauri::command]
-pub(crate) async fn connect_sync_provider(
-    state: tauri::State<'_, Arc<NativeLifecycle>>,
-    input: ConnectRequest,
-) -> Result<ProviderSession, SyncError> {
-    let lifecycle = Arc::clone(state.inner());
-    let (input, consent) = input.into_parts();
-    lifecycle.connect_disclosed(input, consent).await
-}
-
-/// Replace the credential of the approved provider without committing anything
-/// unless authorization and verification both succeed.
-#[tauri::command]
-pub(crate) async fn reauthorize_sync_provider(
-    state: tauri::State<'_, Arc<NativeLifecycle>>,
-    input: ReauthorizeInput,
-) -> Result<ProviderSession, SyncError> {
-    let lifecycle = Arc::clone(state.inner());
-    lifecycle.reauthorize(input).await
-}
-
 /// Resolve the single pending authorization as cancelled.
 #[tauri::command]
 pub(crate) fn cancel_sync_connect(state: tauri::State<'_, Arc<NativeLifecycle>>) -> CancelOutcome {
@@ -3476,8 +3491,19 @@ pub(crate) mod fake {
             ok(read_reply(PROBE_CREATE_BODY, ETAG)),
             ok(reply(204)),
             ok(reply(412)),
+            ok(range_reply()),
             ok(reply(204)),
         ]
+    }
+
+    /// The exact `206` a range-capable folder answers the probe's ranged read with.
+    pub(crate) fn range_reply() -> ProbeReply {
+        let mut reply = reply(206);
+        reply
+            .headers
+            .insert("content-range".to_string(), "bytes 0-3/19".to_string());
+        reply.body = b"mini".to_vec();
+        reply
     }
 
     /// Successful Dropbox probe.
@@ -5066,6 +5092,52 @@ mod tests {
             SecretOutcome::Stored
         );
         address
+    }
+
+    #[test]
+    fn the_connection_probe_reports_whether_the_folder_serves_ranges() {
+        for (reply, expected) in [
+            (fake::range_reply(), RangeReads::Supported),
+            (fake::reply(200), RangeReads::Unsupported),
+            (fake::reply(416), RangeReads::Unsupported),
+            (fake::reply(403), RangeReads::Unsupported),
+        ] {
+            let mut script = fake::webdav_connect_script();
+            script[5] = fake::ok(reply);
+            let (setup, _backend) = fake::plain(
+                "range-hint",
+                fake::ScriptedProbes::new(script),
+                fake::ScriptedFlow::new(Vec::new()),
+            );
+
+            let session = fake::block(
+                setup
+                    .lifecycle
+                    .connect(dav_input(&format!("{DAV}/"), PROVIDER_PASSWORD)),
+            )
+            .expect("a folder without ranges is still usable");
+
+            // The lifecycle only reports it: the command layer records it.
+            assert_eq!(session.range_reads, Some(expected));
+            assert_eq!(session.kind, ProviderKind::Webdav);
+        }
+    }
+
+    #[test]
+    fn a_failed_probe_reports_no_range_answer() {
+        let mut script = fake::webdav_connect_script();
+        script[4] = fake::ok(fake::reply(204));
+        let (setup, _backend) = fake::plain(
+            "range-hint-failed",
+            fake::ScriptedProbes::new(script),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(
+            setup
+                .lifecycle
+                .connect(dav_input(&format!("{DAV}/"), PROVIDER_PASSWORD)),
+        )
+        .expect_err("an accepted stale write fails the verification");
     }
 
     #[test]

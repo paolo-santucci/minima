@@ -98,7 +98,7 @@ use std::{
 };
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_PUBLICATION_BYTES: usize = 50 * 1024 * 1024;
+pub(crate) const MAX_PUBLICATION_BYTES: usize = 50 * 1024 * 1024;
 const MAX_ENCODED_PUBLICATION: usize = ((MAX_PUBLICATION_BYTES + 2) / 3) * 4;
 const MAX_PROVIDER_REPLY: usize = 64 * 1024;
 /// The only journal object Minima writes (journal format v2).
@@ -115,6 +115,10 @@ const DROPBOX_API_DELETE: &str = "https://api.dropboxapi.com/2/files/delete_v2";
 pub(crate) const DROPBOX_LIST_FOLDER: &str = "https://api.dropboxapi.com/2/files/list_folder";
 pub(crate) const DROPBOX_LIST_FOLDER_CONTINUE: &str =
     "https://api.dropboxapi.com/2/files/list_folder/continue";
+/// Dropbox download endpoint, reachable only through the native read builders.
+pub(crate) const DROPBOX_DOWNLOAD: &str = "https://content.dropboxapi.com/2/files/download";
+/// Largest span of one ranged read (spec §11.4: 5 MiB per call).
+pub(crate) const MAX_RANGE_READ: usize = 5 * 1024 * 1024;
 /// Largest native request body (a PROPFIND or a Dropbox listing argument).
 const MAX_NATIVE_BODY: usize = 16 * 1024;
 const PROBE_PREFIX: &str = "minima-probe-";
@@ -122,6 +126,17 @@ const MAX_PROBE_BODY: usize = 64 * 1024;
 const MAX_DESTINATION: usize = 4096;
 /// Largest generation that round-trips through a JavaScript number.
 const MAX_SESSION: u64 = (1 << 53) - 1;
+/// Last byte of the ranged read the WebDAV probe makes of its own object
+/// (DAV-005): `bytes=0-<this>`.
+pub(crate) const PROBE_RANGE_LAST: usize = 3;
+/// A whole-file read gives up when the server sends nothing for this long.
+const READ_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Total deadline of a ranged read, and the base of a whole-file read's.
+const READ_BASE_DEADLINE: Duration = Duration::from_secs(60);
+/// What a whole-file read may take in all, however large the file.
+const READ_MAX_DEADLINE: Duration = Duration::from_secs(600);
+/// Largest error body kept to tell one kind of 409 from another.
+const MAX_ERROR_DETAIL: usize = 4096;
 /// Largest revision accepted from JavaScript without integer loss.
 const MAX_SAFE_REVISION: i64 = (1 << 53) - 1;
 /// Total wall-clock budget for one recoverability verification exchange.
@@ -196,15 +211,12 @@ pub enum SyncErrorCode {
     RuntimeUnavailable,
     /// Remote discovery stopped at a bound of LIB-008; what was found stays.
     LibraryTooLarge,
-    /// The provider answered a range read with the whole body (LIB-009).
-    // Constructed by the range reader of the next increment.
-    #[allow(dead_code)]
+    /// The provider answered a range read with something other than the exact
+    /// partial reply that was asked for (LIB-009).
     RangeUnsupported,
     /// The remote file no longer has the revision that was listed.
-    #[allow(dead_code)]
     RevisionChanged,
     /// The remote file is gone.
-    #[allow(dead_code)]
     RemoteFileGone,
     /// A remote path failed the path rules of LIB-008.
     InvalidRemotePath,
@@ -739,11 +751,15 @@ fn bearer_header(token: &str) -> Result<HeaderValue, SyncError> {
 pub(crate) enum NativeOperation<'a> {
     ProbePut,
     ProbeGet,
+    /// A ranged read of the first bytes of the probe object (DAV-005).
+    ProbeGetRange,
     ProbeDelete,
     DropboxProbeUpload,
     DropboxProbeDownload,
     DropboxProbeDelete,
-    DropboxProbeUpdate { rev: &'a str },
+    DropboxProbeUpdate {
+        rev: &'a str,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -816,20 +832,29 @@ pub(crate) fn native_probe(
         return Err(invalid_request());
     }
     match (kind, operation) {
-        (ProviderKind::Webdav, NativeOperation::ProbeGet | NativeOperation::ProbeDelete) => {
+        (
+            ProviderKind::Webdav,
+            NativeOperation::ProbeGet
+            | NativeOperation::ProbeGetRange
+            | NativeOperation::ProbeDelete,
+        ) => {
             if body.is_some() || precondition != Precondition::None {
                 return Err(invalid_request());
             }
             let url = webdav_url(&destination, object)?;
-            let method = if operation == NativeOperation::ProbeGet {
-                "GET"
-            } else {
+            let method = if operation == NativeOperation::ProbeDelete {
                 "DELETE"
+            } else {
+                "GET"
             };
+            let mut headers = BTreeMap::new();
+            if operation == NativeOperation::ProbeGetRange {
+                headers.insert("range".to_string(), format!("bytes=0-{PROBE_RANGE_LAST}"));
+            }
             Ok(NativeRequest {
                 method: method.to_string(),
                 url: url.to_string(),
-                headers: BTreeMap::new(),
+                headers,
                 body: None,
             })
         }
@@ -945,23 +970,124 @@ pub(crate) struct NativeReply {
     pub(crate) over_limit: bool,
 }
 
-/// Confine a [`NativeRequest`] to what remote discovery lists, and nothing else.
+/// What a native read expects of the reply head, decided before any body byte
+/// is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadMode<'a> {
+    /// A ranged read: only a `206` whose `Content-Range` is exactly this value
+    /// has its body read.
+    Range { content_range: &'a str },
+    /// A whole-file read: only a `200` has its body read.
+    Whole,
+}
+
+/// What became of the body of a native read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReadBody {
+    /// The expected reply, read within the limit.
+    Read(Vec<u8>),
+    /// The head was not the expected one: no body byte was read and the
+    /// connection was dropped.
+    Skipped,
+    /// The body was larger than the limit; the rest of it was not read.
+    OverLimit,
+    /// The head was not the expected one but was a `409`, whose small error body
+    /// (at most 4 KiB) tells what conflicted. Only a Dropbox read needs it.
+    Detail(Vec<u8>),
+}
+
+/// One bounded native read reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadReply {
+    pub(crate) status: u16,
+    /// The `Content-Range` header as sent, if any (at most 128 bytes).
+    pub(crate) content_range: Option<String>,
+    /// The `ETag` header as sent, if any (at most 256 bytes). A WebDAV read is
+    /// pinned to its listed revision by it, because a server that ignores
+    /// `If-Match` would serve a replacement without a 412.
+    pub(crate) etag: Option<String>,
+    pub(crate) body: ReadBody,
+}
+
+/// The `(first, last, total)` of a `Content-Range` value of the form
+/// `bytes <first>-<last>/<total>`: the unit is matched case-insensitively and
+/// surrounding whitespace is tolerated (RFC 9110 makes the unit case-insensitive),
+/// but the numbers are plain decimal digits.
+pub(crate) fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let (unit, span) = value.trim().split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (first, rest) = span.split_once('-')?;
+    let (last, total) = rest.split_once('/')?;
+    let number = |text: &str| -> Option<u64> {
+        if (1..=15).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) {
+            text.parse().ok()
+        } else {
+            None
+        }
+    };
+    Some((number(first)?, number(last)?, number(total)?))
+}
+
+/// Whether the reply's `Content-Range` names exactly the bytes of `expected`
+/// (itself a canonical `bytes <first>-<last>/<total>`), numbers and all.
+pub(crate) fn content_range_matches(actual: Option<&str>, expected: &str) -> bool {
+    match (
+        actual.and_then(parse_content_range),
+        parse_content_range(expected),
+    ) {
+        (Some(actual), Some(expected)) => actual == expected,
+        _ => false,
+    }
+}
+
+/// How long a read may take in all: a minute for a range, and for a whole file a
+/// minute plus a second per MiB of the limit, never more than ten minutes. A hung
+/// server is ended sooner by the idle timeout of the read client.
+fn read_deadline(mode: ReadMode<'_>, limit: usize) -> Duration {
+    match mode {
+        ReadMode::Range { .. } => READ_BASE_DEADLINE,
+        ReadMode::Whole => {
+            let mebibytes = u64::try_from(limit / (1024 * 1024)).unwrap_or(u64::MAX);
+            READ_BASE_DEADLINE
+                .saturating_add(Duration::from_secs(mebibytes))
+                .min(READ_MAX_DEADLINE)
+        }
+    }
+}
+
+/// What a native request is allowed to be, decided once by [`native_parts`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NativeClass {
+    Listing,
+    Read,
+}
+
+/// Confine a [`NativeRequest`] to what remote discovery lists and what a
+/// discovered file's read needs, and nothing else.
 ///
 /// Enforced here, and only this:
 ///
-/// - **Dropbox**: a `POST` to `files/list_folder` whose JSON body names exactly the
+/// - **Dropbox listing**: a `POST` to `files/list_folder` whose JSON body names exactly the
 ///   approved folder as its `path` (`""` for the root) and only listing options, or
 ///   to `files/list_folder/continue` whose body is exactly one non-empty `cursor`.
-/// - **WebDAV**: a `PROPFIND` (exact upper-case method) on the origin of the
+/// - **Dropbox read**: a body-less `POST` to `files/download` whose `dropbox-api-arg`
+///   header is exactly `{"path":"rev:<valid revision>"}`: a file is addressed by the
+///   revision that was listed, never by a caller-chosen path.
+/// - **WebDAV listing**: a `PROPFIND` (exact upper-case method) on the origin of the
 ///   approved folder, at or below its path, where no segment as written is a dot
 ///   segment or hides a slash or backslash behind percent-encoding.
-/// - No header beyond lower-case `content-type`, `accept` and, on a `PROPFIND`, a
-///   `depth` of 0 or 1; each at most 256 bytes. So no conditional header, no
-///   `range` and no caller-chosen `authorization`.
+/// - **WebDAV read**: a body-less `GET` of such a URL whose last segment ends in
+///   `.epub` (any case).
+/// - Headers: lower-case `content-type` and `accept`; on a `PROPFIND` a `depth` of 0
+///   or 1; on a read only, `range` (`bytes=<first>-<last>` spanning at most
+///   [`MAX_RANGE_READ`]), plus `if-match` with a strong ETag (WebDAV) or
+///   `dropbox-api-arg` (Dropbox). Each at most 256 bytes. So no other conditional
+///   header and no caller-chosen `authorization`.
 /// - No body over [`MAX_NATIVE_BODY`].
 ///
-/// A read of file bytes (`GET`, `Range`) is not allowed yet: it joins when its
-/// own slice defines the range rules. `destination` is the canonical stored one.
+/// `destination` is the canonical stored one.
 fn native_parts(
     kind: ProviderKind,
     destination: &str,
@@ -972,24 +1098,51 @@ fn native_parts(
     if request.body.as_ref().map_or(0, String::len) > MAX_NATIVE_BODY {
         return Err(invalid_request());
     }
-    let in_scope = match kind {
-        ProviderKind::Dropbox => {
-            method == Method::POST
-                && dropbox_listing_body_matches(url.as_str(), destination, request.body.as_deref())
+    let class = match kind {
+        ProviderKind::Dropbox if method == Method::POST => {
+            if dropbox_listing_body_matches(url.as_str(), destination, request.body.as_deref()) {
+                Some(NativeClass::Listing)
+            } else if url.as_str() == DROPBOX_DOWNLOAD
+                && request.body.is_none()
+                && request
+                    .headers
+                    .get("dropbox-api-arg")
+                    .is_some_and(|arg| dropbox_download_arg_matches(arg))
+            {
+                Some(NativeClass::Read)
+            } else {
+                None
+            }
         }
+        ProviderKind::Dropbox => None,
         ProviderKind::Webdav => {
-            request.method == "PROPFIND"
-                && webdav_listing_url_matches(&request.url, &url, &secure_url(destination)?)
+            let folder = secure_url(destination)?;
+            if request.method == "PROPFIND"
+                && webdav_listing_url_matches(&request.url, &url, &folder)
+            {
+                Some(NativeClass::Listing)
+            } else if request.method == "GET"
+                && request.body.is_none()
+                && url.path().to_ascii_lowercase().ends_with(".epub")
+                && webdav_listing_url_matches(&request.url, &url, &folder)
+            {
+                Some(NativeClass::Read)
+            } else {
+                None
+            }
         }
-    };
-    if !in_scope {
-        return Err(invalid_request());
     }
+    .ok_or_else(invalid_request)?;
     let mut headers = HeaderMap::new();
     for (name, value) in &request.headers {
+        let read = class == NativeClass::Read;
         let allowed = match name.as_str() {
-            "content-type" | "accept" => true,
+            "content-type" => !read,
+            "accept" => true,
             "depth" => request.method == "PROPFIND" && matches!(value.as_str(), "0" | "1"),
+            "range" => read && range_header_matches(value),
+            "if-match" => read && kind == ProviderKind::Webdav && strong_etag(value),
+            "dropbox-api-arg" => read && kind == ProviderKind::Dropbox,
             _ => false,
         };
         if !allowed || value.len() > 256 {
@@ -1002,6 +1155,54 @@ fn native_parts(
         );
     }
     Ok((method, url, headers))
+}
+
+/// Whether the native policy admits `request` for `kind` in `destination`; lets the
+/// read builders' tests prove that what they build is what the transport allows.
+#[cfg(test)]
+pub(crate) fn request_in_native_policy(
+    kind: ProviderKind,
+    destination: &str,
+    request: &NativeRequest,
+) -> bool {
+    native_parts(kind, destination, request).is_ok()
+}
+
+/// Whether `value` is `bytes=<first>-<last>` (decimal digits only, `first <= last`)
+/// spanning at most [`MAX_RANGE_READ`] bytes.
+fn range_header_matches(value: &str) -> bool {
+    let Some((first, last)) = value
+        .strip_prefix("bytes=")
+        .and_then(|span| span.split_once('-'))
+    else {
+        return false;
+    };
+    let number = |text: &str| -> Option<u64> {
+        if (1..=15).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) {
+            text.parse().ok()
+        } else {
+            None
+        }
+    };
+    match (number(first), number(last)) {
+        (Some(first), Some(last)) => {
+            first <= last && last - first < u64::try_from(MAX_RANGE_READ).unwrap_or(u64::MAX)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a `dropbox-api-arg` header is exactly `{"path":"rev:<revision>"}`.
+fn dropbox_download_arg_matches(arg: &str) -> bool {
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(arg) else {
+        return false;
+    };
+    fields.len() == 1
+        && fields
+            .get("path")
+            .and_then(Value::as_str)
+            .and_then(|path| path.strip_prefix("rev:"))
+            .is_some_and(valid_revision)
 }
 
 /// Whether `body` is a listing request for exactly the approved Dropbox folder (or
@@ -1508,6 +1709,63 @@ where
         Ok(reply)
     }
 
+    /// Resolve and send one native read of a discovered file: a ranged read when
+    /// `mode` is [`ReadMode::Range`], the whole file otherwise.
+    ///
+    /// The request passes the same gates, in the same order, as a listing, and
+    /// the policy of [`native_parts`]. The reply head decides whether the body
+    /// is read at all (see [`ReadMode`]), and a body is read up to `limit`
+    /// bytes, which may not exceed [`MAX_RANGE_READ`] for a ranged read or
+    /// [`MAX_PUBLICATION_BYTES`] for a whole one.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidRequest` for a zero or too large `limit` (before any gate), every
+    /// [`Self::prepare_native`] code, `StaleSession` when the generation was
+    /// invalidated while the transport was awaited (checked before the reply is
+    /// looked at), `ReauthorizationRequired` for a 401 reply and the transport
+    /// codes. Every other status is a reply: what a 404, 412 or 416 means belongs
+    /// to the caller, who knows the file.
+    pub(crate) async fn native_read(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+        request: &NativeRequest,
+        mode: ReadMode<'_>,
+        limit: usize,
+    ) -> Result<ReadReply, SyncError> {
+        let ceiling = match mode {
+            ReadMode::Range { .. } => MAX_RANGE_READ,
+            ReadMode::Whole => MAX_PUBLICATION_BYTES,
+        };
+        if limit == 0 || limit > ceiling {
+            return Err(invalid_request());
+        }
+        let prepared = self
+            .prepare_native(kind, session, destination, request)
+            .await?;
+        let result = self.client.send_read(prepared, mode, limit).await;
+        self.ensure_current(session)?;
+        let reply = result?;
+        if reply.status == 401 {
+            return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
+        }
+        Ok(reply)
+    }
+
+    /// Script the reply of the next native read, replacing the network call (tests
+    /// only). Everything before the transport, the gates and the request policy,
+    /// still runs.
+    #[cfg(test)]
+    pub(crate) fn script_native_read(&self, reply: Result<ReadReply, SyncError>) {
+        *self.client.stub.lock().unwrap() = Some(StubReply {
+            entered: None,
+            release: Mutex::new(None),
+            reply: StubResult::Read(reply),
+        });
+    }
+
     /// A hash naming what saved discovery progress belongs to: the provider, the
     /// approved destination and the approved grant. After a change of folder or of
     /// account the hash differs, so the saved cursor, ETags and walk are discarded
@@ -1538,7 +1796,7 @@ where
     /// Only a still-current generation may return a usable reply; neither a
     /// success nor a fixed transport error/status survives a disconnect,
     /// reauthorize or switch.
-    fn ensure_current(&self, session: u64) -> Result<(), SyncError> {
+    pub(crate) fn ensure_current(&self, session: u64) -> Result<(), SyncError> {
         if session == self.session.current() {
             Ok(())
         } else {
@@ -1549,6 +1807,9 @@ where
 
 pub(crate) struct SyncHttp {
     client: Client,
+    /// The client of native reads: no total timeout (each read sets its own, see
+    /// [`read_deadline`]) and an idle timeout, so a stalled download is ended.
+    read_client: Client,
     #[cfg(test)]
     sends: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -1572,6 +1833,7 @@ enum StubResult {
     Text(Result<Response, SyncError>),
     Binary(Result<BinaryResponse, SyncError>),
     Native(Result<NativeReply, SyncError>),
+    Read(Result<ReadReply, SyncError>),
 }
 
 #[cfg(test)]
@@ -1597,8 +1859,15 @@ impl SyncHttp {
             .timeout(Duration::from_secs(60))
             .https_only(true)
             .build()?;
+        let read_client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(READ_IDLE_TIMEOUT)
+            .https_only(true)
+            .build()?;
         Ok(Self {
             client,
+            read_client,
             #[cfg(test)]
             sends: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -1617,10 +1886,23 @@ impl SyncHttp {
         &self,
         prepared: PreparedRequest,
     ) -> Result<(u16, BTreeMap<String, String>, reqwest::Response), SyncError> {
-        let mut builder = self
-            .client
+        self.dispatch_with(&self.client, None, prepared).await
+    }
+
+    /// [`Self::dispatch`] on a chosen client, with a total deadline of its own
+    /// when `deadline` is given.
+    async fn dispatch_with(
+        &self,
+        client: &Client,
+        deadline: Option<Duration>,
+        prepared: PreparedRequest,
+    ) -> Result<(u16, BTreeMap<String, String>, reqwest::Response), SyncError> {
+        let mut builder = client
             .request(prepared.method, prepared.url)
             .headers(prepared.headers);
+        if let Some(deadline) = deadline {
+            builder = builder.timeout(deadline);
+        }
         if let Some(body) = prepared.body {
             builder = builder.body(body);
         }
@@ -1727,7 +2009,7 @@ impl SyncHttp {
             };
         }
         let (status, _headers, response) = self.dispatch(prepared).await?;
-        let reply = match bounded_body_or_overflow(response, limit).await? {
+        let reply = match bounded_body_or_overflow(response, limit, 0).await? {
             Some(body) => NativeReply {
                 status,
                 body,
@@ -1740,6 +2022,31 @@ impl SyncHttp {
             },
         };
         Ok(reply)
+    }
+
+    /// Send one prepared native read and decide on its head whether the body is
+    /// worth reading (see [`read_response`]).
+    async fn send_read(
+        &self,
+        prepared: PreparedRequest,
+        mode: ReadMode<'_>,
+        limit: usize,
+    ) -> Result<ReadReply, SyncError> {
+        #[cfg(test)]
+        let stub = self.stub.lock().unwrap().take();
+        #[cfg(test)]
+        if let Some(stub) = stub {
+            stub.wait();
+            return match stub.reply {
+                StubResult::Read(result) => result,
+                _ => panic!("a text, binary or listing stub used for a native read"),
+            };
+        }
+        let deadline = read_deadline(mode, limit);
+        let (_, _, response) = self
+            .dispatch_with(&self.read_client, Some(deadline), prepared)
+            .await?;
+        read_response(response, mode, limit).await
     }
 
     /// Send one prepared publication read with the bounded immutable-read
@@ -1755,21 +2062,86 @@ impl SyncHttp {
 }
 
 async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, SyncError> {
-    bounded_body_or_overflow(response, limit)
+    bounded_body_or_overflow(response, limit, 0)
         .await?
         .ok_or_else(|| SyncError::new(SyncErrorCode::ProviderRequestFailed))
 }
 
+/// Read the body of a native read only if the reply head is the expected one.
+///
+/// The decision is made on the status and the `Content-Range` header alone. A
+/// server that ignores a `Range` header and answers `200` with the whole file is
+/// therefore never read: the response is dropped, which closes the connection
+/// instead of draining it, so a 50 MiB file costs a few kilobytes. A body that
+/// does match is still read through [`bounded_body_or_overflow`], which stops at
+/// `limit` whatever the server declares.
+async fn read_response(
+    response: reqwest::Response,
+    mode: ReadMode<'_>,
+    limit: usize,
+) -> Result<ReadReply, SyncError> {
+    let status = response.status().as_u16();
+    let header = |name: reqwest::header::HeaderName, longest: usize| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| value.len() <= longest)
+            .map(str::to_owned)
+    };
+    let content_range = header(reqwest::header::CONTENT_RANGE, 128);
+    let etag = header(reqwest::header::ETAG, 256);
+    let encoding = header(reqwest::header::CONTENT_ENCODING, 64);
+    let expected = match mode {
+        ReadMode::Range {
+            content_range: wanted,
+        } => status == 206 && content_range_matches(content_range.as_deref(), wanted),
+        ReadMode::Whole => status == 200,
+    };
+    // A body in another coding is not the file's bytes (this client does not
+    // decode), so it is refused before any of it is read.
+    if expected
+        && encoding
+            .as_deref()
+            .is_some_and(|coding| !coding.trim().eq_ignore_ascii_case("identity"))
+    {
+        return Err(SyncError::new(SyncErrorCode::ProviderRequestFailed));
+    }
+    let body = if expected {
+        match bounded_body_or_overflow(response, limit, limit).await? {
+            Some(bytes) => ReadBody::Read(bytes),
+            None => ReadBody::OverLimit,
+        }
+    } else if status == 409 {
+        match bounded_body_or_overflow(response, MAX_ERROR_DETAIL, 0).await? {
+            Some(detail) => ReadBody::Detail(detail),
+            None => ReadBody::Skipped,
+        }
+    } else {
+        ReadBody::Skipped
+    };
+    Ok(ReadReply {
+        status,
+        content_range,
+        etag,
+        body,
+    })
+}
+
 /// Read a reply of at most `limit` bytes; `None` means it was larger, and the
 /// rest of it is not read.
+///
+/// `capacity` is how much to reserve up front: a caller that knows the size it
+/// expects passes it, so a large body is filled without regrowing and copying.
 async fn bounded_body_or_overflow(
     mut response: reqwest::Response,
     limit: usize,
+    capacity: usize,
 ) -> Result<Option<Vec<u8>>, SyncError> {
     if response.content_length().is_some_and(|n| n > limit as u64) {
         return Ok(None);
     }
-    let mut body = Vec::new();
+    let mut body = Vec::with_capacity(capacity.min(limit));
     while let Some(chunk) = response
         .chunk()
         .await
@@ -4962,6 +5334,564 @@ mod tests {
         }
     }
 
+    fn dropbox_read(arg: &str, headers: &[(&str, &str)]) -> NativeRequest {
+        let mut request = native("POST", DROPBOX_DOWNLOAD, headers, None);
+        request
+            .headers
+            .insert("dropbox-api-arg".to_string(), arg.to_string());
+        request
+    }
+
+    #[test]
+    fn the_native_policy_accepts_exactly_the_read_requests() {
+        let arg = r#"{"path":"rev:0a1B2c"}"#;
+        for ok in [
+            dropbox_read(arg, &[]),
+            dropbox_read(arg, &[("range", "bytes=0-0")]),
+            dropbox_read(arg, &[("range", "bytes=100-5242979")]),
+            dropbox_read(arg, &[("accept", "*/*")]),
+        ] {
+            assert!(
+                native_parts(ProviderKind::Dropbox, "/Books", &ok).is_ok(),
+                "{ok:?}"
+            );
+        }
+        let span = MAX_RANGE_READ;
+        let too_wide = format!("bytes=0-{span}");
+        let dropbox_bad = [
+            dropbox_read(r#"{"path":"/Books/a.epub"}"#, &[]),
+            dropbox_read(r#"{"path":"rev:"}"#, &[]),
+            dropbox_read(r#"{"path":"rev:a b"}"#, &[]),
+            dropbox_read(r#"{"path":"rev:a/b"}"#, &[]),
+            dropbox_read(r#"{"path":"id:abc"}"#, &[]),
+            dropbox_read(r#"{"path":"rev:abc","rev":"x"}"#, &[]),
+            dropbox_read(r#"["rev:abc"]"#, &[]),
+            dropbox_read("not json", &[]),
+            dropbox_read(arg, &[("range", too_wide.as_str())]),
+            dropbox_read(arg, &[("range", "bytes=5-4")]),
+            dropbox_read(arg, &[("range", "bytes=0-")]),
+            dropbox_read(arg, &[("range", "bytes=-5")]),
+            dropbox_read(arg, &[("range", "bytes=0-1,4-5")]),
+            dropbox_read(arg, &[("range", "BYTES=0-1")]),
+            dropbox_read(arg, &[("range", "items=0-1")]),
+            dropbox_read(arg, &[("range", "bytes=1000000000000000-1000000000000001")]),
+            dropbox_read(arg, &[("if-match", "\"e\"")]),
+            dropbox_read(arg, &[("content-type", "application/json")]),
+            dropbox_read(arg, &[("authorization", "Bearer x")]),
+            native("POST", DROPBOX_DOWNLOAD, &[], Some("x")),
+            native("POST", DROPBOX_DOWNLOAD, &[], None),
+            native("GET", DROPBOX_DOWNLOAD, &[("dropbox-api-arg", arg)], None),
+            native(
+                "POST",
+                "https://content.dropboxapi.com/2/files/upload",
+                &[("dropbox-api-arg", arg)],
+                None,
+            ),
+            native(
+                "POST",
+                "https://content.dropboxapi.com/2/files/get_temporary_link",
+                &[("dropbox-api-arg", arg)],
+                None,
+            ),
+        ];
+        for request in &dropbox_bad {
+            assert!(
+                native_parts(ProviderKind::Dropbox, "/Books", request).is_err(),
+                "{request:?}"
+            );
+        }
+        // A listing request may not borrow the read headers.
+        assert!(native_parts(
+            ProviderKind::Dropbox,
+            "/Books",
+            &native(
+                "POST",
+                DROPBOX_LIST_FOLDER,
+                &[("range", "bytes=0-1")],
+                Some(r#"{"path":"/Books"}"#)
+            )
+        )
+        .is_err());
+
+        let file = "https://dav.example.test/books/A/B%20C/d.EPUB";
+        for ok in [
+            native("GET", file, &[], None),
+            native("GET", file, &[("range", "bytes=0-9")], None),
+            native(
+                "GET",
+                file,
+                &[
+                    ("range", "bytes=0-9"),
+                    ("if-match", "\"abc\""),
+                    ("accept", "*/*"),
+                ],
+                None,
+            ),
+            native("GET", "https://dav.example.test/books/a.epub", &[], None),
+        ] {
+            assert!(
+                native_parts(ProviderKind::Webdav, DAV, &ok).is_ok(),
+                "{ok:?}"
+            );
+        }
+        for bad in [
+            native("GET", file, &[("if-match", "W/\"abc\"")], None),
+            native("GET", file, &[("if-match", "abc")], None),
+            native("GET", file, &[("if-match", "*")], None),
+            native("GET", file, &[("if-none-match", "*")], None),
+            native("GET", file, &[("range", too_wide.as_str())], None),
+            native("GET", file, &[("range", "bytes=0-1,5-6")], None),
+            native("GET", file, &[("content-type", "text/plain")], None),
+            native("GET", file, &[("dropbox-api-arg", "{}")], None),
+            native("GET", file, &[("depth", "1")], None),
+            native("GET", file, &[("authorization", "Basic x")], None),
+            native("GET", file, &[], Some("x")),
+            native("get", file, &[], None),
+            native("HEAD", file, &[], None),
+            native("POST", file, &[], None),
+        ] {
+            assert!(
+                native_parts(ProviderKind::Webdav, DAV, &bad).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    fn read_reply(status: u16, body: ReadBody) -> ReadReply {
+        ReadReply {
+            status,
+            content_range: None,
+            etag: None,
+            body,
+        }
+    }
+
+    fn webdav_read(range: Option<&str>) -> NativeRequest {
+        let mut headers = vec![("if-match", "\"e1\"")];
+        if let Some(range) = range {
+            headers.push(("range", range));
+        }
+        native(
+            "GET",
+            "https://dav.example.test/books/a.epub",
+            &headers,
+            None,
+        )
+    }
+
+    #[test]
+    fn a_native_read_passes_the_same_gates_and_bounds_its_limit_before_any_credential() {
+        let request = webdav_read(Some("bytes=0-9"));
+        let range = ReadMode::Range {
+            content_range: "bytes 0-9/100",
+        };
+        // The limit is the caller's own bound, refused before a gate or a credential.
+        for (mode, limit) in [
+            (range, 0),
+            (range, MAX_RANGE_READ + 1),
+            (ReadMode::Whole, 0),
+            (ReadMode::Whole, MAX_PUBLICATION_BYTES + 1),
+        ] {
+            let harness = dav_harness();
+            let error = block_on(harness.state.native_read(
+                ProviderKind::Webdav,
+                1,
+                DAV,
+                &request,
+                mode,
+                limit,
+            ))
+            .unwrap_err();
+            assert_eq!(error.code, SyncErrorCode::InvalidRequest, "{limit}");
+            assert_eq!(harness.backend.reads(), 0);
+        }
+        // Then the gates, in the same order as a listing: session first.
+        let stale = block_on(dav_harness().state.native_read(
+            ProviderKind::Webdav,
+            9,
+            "https://other.example.test/x",
+            &request,
+            range,
+            10,
+        ))
+        .unwrap_err();
+        assert_eq!(stale.code, SyncErrorCode::StaleSession);
+        // A request outside the policy never reaches a credential or the transport.
+        let harness = dav_harness();
+        let outside = native("GET", "https://dav.example.test/other/a.epub", &[], None);
+        let error = block_on(harness.state.native_read(
+            ProviderKind::Webdav,
+            1,
+            DAV,
+            &outside,
+            ReadMode::Whole,
+            10,
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::InvalidRequest);
+        assert_eq!(harness.backend.reads(), 0);
+        assert_eq!(harness.state.client.sent(), 0);
+    }
+
+    #[test]
+    fn a_native_read_reply_is_the_callers_to_read_except_401_and_a_stale_result() {
+        let range = ReadMode::Range {
+            content_range: "bytes 0-9/100",
+        };
+        let replies = [
+            read_reply(206, ReadBody::Read(vec![7; 10])),
+            read_reply(200, ReadBody::Skipped),
+            read_reply(206, ReadBody::OverLimit),
+            read_reply(403, ReadBody::Skipped),
+            read_reply(404, ReadBody::Skipped),
+            read_reply(412, ReadBody::Skipped),
+            read_reply(416, ReadBody::Skipped),
+        ];
+        for scripted in replies {
+            let harness = dav_harness();
+            let (entered, release) = stub_transport(
+                &harness.state.client,
+                StubResult::Read(Ok(scripted.clone())),
+            );
+            let released = release_when_in_flight(entered, release);
+            let reply = block_on(harness.state.native_read(
+                ProviderKind::Webdav,
+                1,
+                DAV,
+                &webdav_read(Some("bytes=0-9")),
+                range,
+                10,
+            ))
+            .unwrap();
+            released.join().unwrap();
+            assert_eq!(reply, scripted);
+        }
+        let harness = dav_harness();
+        let (entered, release) = stub_transport(
+            &harness.state.client,
+            StubResult::Read(Ok(read_reply(401, ReadBody::Skipped))),
+        );
+        let released = release_when_in_flight(entered, release);
+        let error = block_on(harness.state.native_read(
+            ProviderKind::Webdav,
+            1,
+            DAV,
+            &webdav_read(None),
+            ReadMode::Whole,
+            10,
+        ))
+        .unwrap_err();
+        released.join().unwrap();
+        assert_eq!(error.code, SyncErrorCode::ReauthorizationRequired);
+
+        // A result that lands after the generation changed is discarded, success or not.
+        let results = [
+            Ok(read_reply(206, ReadBody::Read(vec![0; 10]))),
+            Ok(read_reply(200, ReadBody::Skipped)),
+            Ok(read_reply(401, ReadBody::Skipped)),
+            Err(SyncError::new(SyncErrorCode::Offline)),
+        ];
+        for scripted in results {
+            let harness = dav_harness();
+            let (entered, release) =
+                stub_transport(&harness.state.client, StubResult::Read(scripted.clone()));
+            let changer = advance_while_in_flight(harness.session.clone(), entered, release);
+            let outcome = block_on(harness.state.native_read(
+                ProviderKind::Webdav,
+                1,
+                DAV,
+                &webdav_read(Some("bytes=0-9")),
+                range,
+                10,
+            ));
+            assert_eq!(changer.join().unwrap(), 2);
+            assert_eq!(
+                outcome.unwrap_err().code,
+                SyncErrorCode::StaleSession,
+                "{scripted:?}"
+            );
+        }
+    }
+
+    /// A reply head and the start of a body. `declared` is the Content-Length and
+    /// `sent` how many body bytes the server writes before it hangs up, so a client
+    /// that reads a body it should have skipped fails on the missing bytes.
+    fn partial_reply(
+        status_line: &str,
+        content_range: Option<&str>,
+        declared: usize,
+        sent: usize,
+    ) -> Vec<u8> {
+        let mut head = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Length: {declared}\r\nConnection: close\r\n"
+        );
+        if let Some(range) = content_range {
+            head.push_str(&format!("Content-Range: {range}\r\n"));
+        }
+        head.push_str("\r\n");
+        let mut out = head.into_bytes();
+        out.extend(std::iter::repeat(b'x').take(sent));
+        out
+    }
+
+    fn read_head(
+        response: Vec<u8>,
+        mode: ReadMode<'_>,
+        limit: usize,
+    ) -> Result<ReadReply, SyncError> {
+        let url = serve_once(response);
+        block_on(async move {
+            let reply = reqwest::Client::new().get(url).send().await.unwrap();
+            read_response(reply, mode, limit).await
+        })
+    }
+
+    #[test]
+    fn the_head_decides_whether_a_body_is_read_at_all() {
+        let range = ReadMode::Range {
+            content_range: "bytes 0-9/100",
+        };
+        // A server that ignores the range and starts a 10 MiB body: nothing is read
+        // (the hang-up after 100 bytes would be a provider failure if it were).
+        let whole = read_head(
+            partial_reply("200 OK", None, 10 * 1024 * 1024, 100),
+            range,
+            10,
+        )
+        .unwrap();
+        assert_eq!(whole.status, 200);
+        assert_eq!(whole.body, ReadBody::Skipped);
+        // The exact partial reply is read.
+        let exact = read_head(
+            partial_reply("206 Partial Content", Some("bytes 0-9/100"), 10, 10),
+            range,
+            10,
+        )
+        .unwrap();
+        assert_eq!(exact.content_range.as_deref(), Some("bytes 0-9/100"));
+        assert_eq!(exact.body, ReadBody::Read(vec![b'x'; 10]));
+        // Any other 206 head is not read, and the head is still reported.
+        for other in [
+            Some("bytes 0-9/101"),
+            Some("bytes 1-10/100"),
+            Some("bytes */100"),
+            None,
+        ] {
+            let reply = read_head(
+                partial_reply("206 Partial Content", other, 10, 3),
+                range,
+                10,
+            )
+            .unwrap();
+            assert_eq!(reply.status, 206, "{other:?}");
+            assert_eq!(reply.content_range.as_deref(), other);
+            assert_eq!(reply.body, ReadBody::Skipped, "{other:?}");
+        }
+        // Errors are heads only.
+        for status in [
+            "404 Not Found",
+            "412 Precondition Failed",
+            "416 Range Not Satisfiable",
+        ] {
+            let reply = read_head(partial_reply(status, None, 500, 5), range, 10).unwrap();
+            assert_eq!(reply.body, ReadBody::Skipped, "{status}");
+        }
+        // A whole read reads a 200 and nothing else.
+        let file = read_head(partial_reply("200 OK", None, 40, 40), ReadMode::Whole, 40).unwrap();
+        assert_eq!(file.body, ReadBody::Read(vec![b'x'; 40]));
+        let ignored = read_head(
+            partial_reply("206 Partial Content", Some("bytes 0-9/100"), 10, 2),
+            ReadMode::Whole,
+            40,
+        )
+        .unwrap();
+        assert_eq!(ignored.body, ReadBody::Skipped);
+    }
+
+    /// A canned reply with extra header lines, for the headers a read keeps.
+    fn reply_with(status_line: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
+        let mut head = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n",
+            body.len()
+        );
+        for header in headers {
+            head.push_str(header);
+            head.push_str("\r\n");
+        }
+        head.push_str("\r\n");
+        let mut out = head.into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn a_read_keeps_the_etag_and_refuses_a_body_in_another_coding() {
+        let whole = |headers: &[&str]| {
+            read_head(
+                reply_with("200 OK", headers, b"0123456789"),
+                ReadMode::Whole,
+                10,
+            )
+        };
+        let tagged = whole(&["ETag: \"e1\""]).unwrap();
+        assert_eq!(tagged.etag.as_deref(), Some("\"e1\""));
+        assert_eq!(tagged.body, ReadBody::Read(b"0123456789".to_vec()));
+        assert_eq!(whole(&[]).unwrap().etag, None);
+        let long = format!("ETag: \"{}\"", "e".repeat(300));
+        assert_eq!(whole(&[long.as_str()]).unwrap().etag, None, "bounded");
+        // Absent or identity is the file's own bytes; anything else is not.
+        assert!(whole(&["Content-Encoding: identity"]).is_ok());
+        assert!(whole(&["Content-Encoding: IDENTITY"]).is_ok());
+        for coding in ["gzip", "br", "deflate", "identity, gzip", ""] {
+            let error = whole(&[&format!("Content-Encoding: {coding}")]).unwrap_err();
+            assert_eq!(
+                error.code,
+                SyncErrorCode::ProviderRequestFailed,
+                "{coding:?}"
+            );
+        }
+        // Only a reply that would have been read is judged by its coding.
+        let skipped = read_head(
+            reply_with("404 Not Found", &["Content-Encoding: gzip"], b"nope"),
+            ReadMode::Whole,
+            10,
+        )
+        .unwrap();
+        assert_eq!(skipped.body, ReadBody::Skipped);
+    }
+
+    #[test]
+    fn a_conflict_keeps_its_small_error_body_and_nothing_else_does() {
+        let range = ReadMode::Range {
+            content_range: "bytes 0-9/100",
+        };
+        let detail = br#"{"error":{".tag":"path","path":{".tag":"not_found"}}}"#;
+        let conflict = read_head(
+            reply_with("409 Conflict", &["Content-Type: application/json"], detail),
+            range,
+            10,
+        )
+        .unwrap();
+        assert_eq!(conflict.status, 409);
+        assert_eq!(conflict.body, ReadBody::Detail(detail.to_vec()));
+        // An error body over 4 KiB is not kept, whatever it says.
+        let huge = vec![b'x'; 5000];
+        let skipped = read_head(reply_with("409 Conflict", &[], &huge), range, 10).unwrap();
+        assert_eq!(skipped.body, ReadBody::Skipped);
+        for status in [
+            "404 Not Found",
+            "412 Precondition Failed",
+            "500 Server Error",
+        ] {
+            let other = read_head(reply_with(status, &[], b"body"), range, 10).unwrap();
+            assert_eq!(other.body, ReadBody::Skipped, "{status}");
+        }
+    }
+
+    #[test]
+    fn the_content_range_unit_is_case_insensitive_and_the_numbers_are_exact() {
+        assert_eq!(parse_content_range("bytes 0-9/100"), Some((0, 9, 100)));
+        assert_eq!(parse_content_range("BYTES 0-9/100"), Some((0, 9, 100)));
+        assert_eq!(parse_content_range("  Bytes 0-9/100 \t"), Some((0, 9, 100)));
+        for malformed in [
+            "",
+            "bytes",
+            "bytes 0-9",
+            "bytes 0-9/*",
+            "bytes */100",
+            "bytes -9/100",
+            "bytes 0--9/100",
+            "bytes 0 - 9/100",
+            "bytes 0-9 /100",
+            "bytes 0-9/1 00",
+            "bytes +0-9/100",
+            "bytes 0-9/1e2",
+            "items 0-9/100",
+            "bytes 0-9/1000000000000000",
+            "bytes  0-9/100",
+        ] {
+            assert_eq!(parse_content_range(malformed), None, "{malformed:?}");
+        }
+        assert!(content_range_matches(
+            Some(" BYTES 0-9/100 "),
+            "bytes 0-9/100"
+        ));
+        for wrong in [
+            Some("bytes 0-9/101"),
+            Some("bytes 1-9/100"),
+            Some("bytes 0-8/100"),
+            None,
+        ] {
+            assert!(!content_range_matches(wrong, "bytes 0-9/100"), "{wrong:?}");
+        }
+        assert!(!content_range_matches(Some("bytes 0-9/100"), "garbage"));
+    }
+
+    #[test]
+    fn a_whole_read_may_take_longer_for_a_larger_file_but_never_unboundedly() {
+        let range = ReadMode::Range {
+            content_range: "bytes 0-9/100",
+        };
+        assert_eq!(read_deadline(range, 10), Duration::from_secs(60));
+        assert_eq!(
+            read_deadline(range, MAX_RANGE_READ),
+            Duration::from_secs(60)
+        );
+        let mib = 1024 * 1024;
+        assert_eq!(read_deadline(ReadMode::Whole, 1), Duration::from_secs(60));
+        assert_eq!(
+            read_deadline(ReadMode::Whole, 10 * mib),
+            Duration::from_secs(70)
+        );
+        assert_eq!(
+            read_deadline(ReadMode::Whole, MAX_PUBLICATION_BYTES),
+            Duration::from_secs(110)
+        );
+        // Whatever the limit, a read ends within ten minutes.
+        assert_eq!(
+            read_deadline(ReadMode::Whole, usize::MAX),
+            READ_MAX_DEADLINE
+        );
+        // A stalled server is ended by the idle timeout well before that.
+        assert!(READ_IDLE_TIMEOUT < READ_BASE_DEADLINE);
+    }
+
+    #[test]
+    fn a_body_over_the_limit_is_cut_by_its_declared_length_and_by_the_chunk_loop() {
+        let range = ReadMode::Range {
+            content_range: "bytes 0-9/100",
+        };
+        // Declared over the limit although the head is the expected one.
+        let declared = read_head(
+            partial_reply("206 Partial Content", Some("bytes 0-9/100"), 11, 11),
+            range,
+            10,
+        )
+        .unwrap();
+        assert_eq!(declared.body, ReadBody::OverLimit);
+        // No declared length: the chunks are counted as they arrive.
+        let mut chunks = b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/100\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+        for size in [6usize, 6] {
+            chunks.extend_from_slice(format!("{size:x}\r\n").as_bytes());
+            chunks.extend(std::iter::repeat(b'x').take(size));
+            chunks.extend_from_slice(b"\r\n");
+        }
+        chunks.extend_from_slice(b"0\r\n\r\n");
+        let streamed = read_head(chunks, range, 10).unwrap();
+        assert_eq!(streamed.body, ReadBody::OverLimit);
+        // A whole read is bounded the same way.
+        let whole = read_head(partial_reply("200 OK", None, 41, 41), ReadMode::Whole, 40).unwrap();
+        assert_eq!(whole.body, ReadBody::OverLimit);
+        // A body that dies mid-way is a provider failure, not a short body.
+        let error = read_head(
+            partial_reply("206 Partial Content", Some("bytes 0-9/100"), 10, 4),
+            range,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::ProviderRequestFailed);
+    }
+
     /// Serve one canned HTTP response on loopback and return its URL. The
     /// bounded reader is exercised on a real response, so the byte accounting of
     /// the chunk loop is the production code's.
@@ -5011,7 +5941,7 @@ mod tests {
         let url = serve_once(response);
         block_on(async move {
             let reply = reqwest::Client::new().get(url).send().await.unwrap();
-            bounded_body_or_overflow(reply, limit).await
+            bounded_body_or_overflow(reply, limit, 0).await
         })
     }
 
@@ -5303,10 +6233,19 @@ mod tests {
                 "{request:?}"
             );
         }
-        // No file read yet: GET is not part of the listing policy at all.
-        for url in [base, "https://dav.example.test/books/a.epub"] {
+        // A GET names a file, never a collection or a path outside the folder.
+        for url in [
+            base,
+            "https://dav.example.test/books/a.txt",
+            "https://dav.example.test/books/a.epub/",
+            "https://dav.example.test/books/a.epub?x=1",
+            "https://dav.example.test/other/a.epub",
+            "https://dav.example.test/books/%2e%2e/a.epub",
+            "https://dav.example.test/books/a%2fb.epub",
+        ] {
             assert!(
-                native_parts(ProviderKind::Webdav, DAV, &native("GET", url, &[], None)).is_err()
+                native_parts(ProviderKind::Webdav, DAV, &native("GET", url, &[], None)).is_err(),
+                "{url}"
             );
         }
     }

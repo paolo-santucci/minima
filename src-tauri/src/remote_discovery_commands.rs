@@ -8,9 +8,10 @@
 //! calls either command yet: the sync cycle and the UI do not use them, and
 //! production activation waits for the owner's consent decision.
 
-use crate::reader_lease::WindowId;
+use crate::ipc_support::{require_trusted, storage};
 use crate::remote_discovery::{
-    discover, is_safe_remote_path, DiscoveryLimits, DiscoveryReport, ListingPort, SharedStore,
+    discover, is_safe_remote_path, range_reads, DiscoveryLimits, DiscoveryReport, ListingPort,
+    SharedStore,
 };
 use crate::remote_files_store::{ListQuery, RemoteFileRow, RemoteFilesStore, STATUSES};
 use crate::sync_http::{NativeReply, NativeRequest, SyncError, SyncErrorCode, SyncRequestState};
@@ -24,10 +25,6 @@ use tauri::Manager;
 const DEFAULT_LIST_LIMIT: u32 = 50;
 const MAX_LIST_LIMIT: u32 = 200;
 
-fn storage<E>(_: E) -> SyncError {
-    SyncError::new(SyncErrorCode::StorageError)
-}
-
 /// The managed state of the discovery commands: this module's own store
 /// connection and a single-flight flag.
 ///
@@ -36,6 +33,8 @@ fn storage<E>(_: E) -> SyncError {
 pub(crate) struct RemoteDiscovery {
     store: SharedStore,
     in_flight: Arc<AtomicBool>,
+    /// Admits one whole-file download at a time (see [`Self::begin_download`]).
+    download_in_flight: Arc<AtomicBool>,
 }
 
 /// Clears the single-flight flag when the run ends. The run is a spawned task that
@@ -44,7 +43,7 @@ pub(crate) struct RemoteDiscovery {
 /// is a new run admitted. Otherwise an orphan commit could land after a newer run
 /// had begun and overwrite its `seen_at` stamps, which that run's sweep would read
 /// as rows it did not see.
-struct Flight(Arc<AtomicBool>);
+pub(crate) struct Flight(Arc<AtomicBool>);
 
 impl Drop for Flight {
     fn drop(&mut self) {
@@ -58,7 +57,26 @@ impl RemoteDiscovery {
         Ok(Self {
             store: Arc::new(Mutex::new(RemoteFilesStore::open(path)?)),
             in_flight: Arc::new(AtomicBool::new(false)),
+            download_in_flight: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// The connection that holds the listing, for the commands that read what
+    /// discovery recorded (see `remote_read_commands`).
+    pub(crate) fn store(&self) -> SharedStore {
+        Arc::clone(&self.store)
+    }
+
+    /// Admit one whole-file download. A download holds up to 50 MiB in memory and
+    /// again as its base64 form (see `remote_read_commands`), so a second one while
+    /// one is in flight is refused with `contention` instead of queued. The guard is
+    /// held by the command's own future: unlike a discovery run there is no write
+    /// to finish, so dropping the command releases the permit with the request.
+    pub(crate) fn begin_download(&self) -> Result<Flight, SyncError> {
+        self.download_in_flight
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map(|_| Flight(Arc::clone(&self.download_in_flight)))
+            .map_err(|_| SyncError::new(SyncErrorCode::Contention))
     }
 
     fn begin(&self) -> Result<Flight, SyncError> {
@@ -83,14 +101,6 @@ impl<R: tauri::Runtime> ListingPort for NativePort<R> {
             .state::<SyncRequestState>()
             .native_send(self.kind, self.session, &self.destination, request, limit)
             .await
-    }
-}
-
-fn require_trusted<R: tauri::Runtime>(webview: &tauri::WebviewWindow<R>) -> Result<(), SyncError> {
-    if WindowId::from_webview(webview).is_trusted() {
-        Ok(())
-    } else {
-        Err(SyncError::new(SyncErrorCode::CallerAuthorizationRejected))
     }
 }
 
@@ -132,7 +142,7 @@ pub(crate) async fn discover_remote_files<R: tauri::Runtime>(
             session,
             destination: destination.clone(),
         };
-        discover(
+        let report = discover(
             &port,
             &store,
             kind,
@@ -140,7 +150,9 @@ pub(crate) async fn discover_remote_files<R: tauri::Runtime>(
             &destination,
             &DiscoveryLimits::PRODUCTION,
         )
-        .await
+        .await?;
+        let range_reads = range_reads(&store, kind).await?;
+        Ok::<_, SyncError>(report.with_range_reads(range_reads))
     });
     run.await.map_err(storage)?
 }
@@ -260,6 +272,21 @@ mod tests {
     }
 
     #[test]
+    fn one_download_at_a_time_and_a_released_permit_admits_the_next() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = RemoteDiscovery::open(&dir.path().join("minima.sqlite3")).expect("store");
+        let first = state
+            .begin_download()
+            .expect("the first download is admitted");
+        let busy = state.begin_download().err().expect("a second one is not");
+        assert_eq!(busy.code, SyncErrorCode::Contention);
+        // Discovery has its own permit: a download does not block a listing run.
+        assert!(state.begin().is_ok());
+        drop(first);
+        assert!(state.begin_download().is_ok());
+    }
+
+    #[test]
     fn listing_validates_its_arguments_and_pages_by_path() {
         let store = seeded();
         let page_of = |status: Option<&str>, after: Option<&str>, limit: Option<u32>| {
@@ -310,6 +337,7 @@ mod tests {
     #[test]
     fn a_dropped_command_future_leaves_the_run_in_flight_until_its_work_ends() {
         let state = RemoteDiscovery {
+            download_in_flight: Arc::new(AtomicBool::new(false)),
             store: Arc::new(seeded()),
             in_flight: Arc::new(AtomicBool::new(false)),
         };
@@ -337,6 +365,7 @@ mod tests {
     #[test]
     fn one_run_at_a_time() {
         let state = RemoteDiscovery {
+            download_in_flight: Arc::new(AtomicBool::new(false)),
             store: Arc::new(seeded()),
             in_flight: Arc::new(AtomicBool::new(false)),
         };

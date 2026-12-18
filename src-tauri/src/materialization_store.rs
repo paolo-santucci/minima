@@ -12,7 +12,7 @@ use crate::content_store::{
     self, BookRecord, ContentAvailability, ContentOrigin, ContentWriteError,
 };
 use crate::epub_preflight;
-use crate::library_store::{BookMetadata, MAX_BOOK_BYTES};
+use crate::library_store::{BookMetadata, MAX_BOOK_BYTES, MAX_CATALOG_TEXT_BYTES};
 use crate::reader_lease::{BookLeaseRegistry, WindowId};
 use crate::reading_store::{encode, ReadingState};
 use crate::sync_http::{SyncError, SyncErrorCode};
@@ -823,16 +823,70 @@ const MAX_V2_PAGES: u64 = 10_000_000;
 /// `validBook` accepts. Title, author and filename are checked by the catalog
 /// metadata validation that follows, exactly as for v1.
 fn validate_book_enrichment(object: &Map<String, Value>) -> bool {
+    let sources_ok = object
+        .get("sources")
+        .and_then(Value::as_array)
+        .is_some_and(|sources| {
+            sources.len() <= MAX_V2_SOURCES
+                && sources.iter().all(|source| {
+                    source.as_object().is_some_and(|s| {
+                        s.len() == 3
+                            && s.get("path").and_then(Value::as_str).is_some_and(|path| {
+                                path.len() <= MAX_V2_SMALL_BYTES && is_safe_remote_path(path)
+                            })
+                            && s.get("revision")
+                                .is_some_and(|r| is_small_text(r) && r.as_str() != Some(""))
+                            && s.get("size")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|size| size <= MAX_SAFE_INTEGER)
+                    })
+                })
+        });
+    validate_catalog_fields(object) && sources_ok
+}
+
+/// Whether a catalog metadata object of a discovered file is acceptable to store:
+/// exactly the fourteen keys of a v2 book value without `filename` and
+/// `sources` (the file is named by its remote path, and linking happens at
+/// download), with the same bounds as the journal's. The one place that holds
+/// the rule for both a materialized book and a remote file's extracted metadata.
+pub(crate) fn validate_remote_catalog_metadata(object: &Map<String, Value>) -> bool {
+    const KEYS: [&str; 14] = [
+        "title",
+        "author",
+        "subtitle",
+        "titleSort",
+        "authors",
+        "published",
+        "series",
+        "seriesIndex",
+        "publisher",
+        "language",
+        "isbn10",
+        "isbn13",
+        "subjects",
+        "pages",
+    ];
+    object.len() == KEYS.len()
+        && KEYS.iter().all(|key| object.contains_key(*key))
+        && ["title", "author"].iter().all(|key| {
+            object
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|text| text.len() <= MAX_CATALOG_TEXT_BYTES)
+        })
+        && validate_catalog_fields(object)
+}
+
+/// The shapes of the enrichment fields that every v2 book value and every
+/// discovered file's metadata share (everything of `validBook` but its sources).
+fn validate_catalog_fields(object: &Map<String, Value>) -> bool {
     let text = |value: &Value| {
         value
             .as_str()
             .is_some_and(|s| s.encode_utf16().count() <= MAX_V2_TEXT_UNITS)
     };
-    let small = |value: &Value| {
-        value
-            .as_str()
-            .is_some_and(|s| s.len() <= MAX_V2_SMALL_BYTES)
-    };
+    let small = is_small_text;
     let nullable = |key: &str, check: &dyn Fn(&Value) -> bool| {
         object
             .get(key)
@@ -864,25 +918,6 @@ fn validate_book_enrichment(object: &Map<String, Value>) -> bool {
         .get("subjects")
         .and_then(Value::as_array)
         .is_some_and(|subjects| subjects.len() <= MAX_V2_SUBJECTS && subjects.iter().all(small));
-    let sources_ok = object
-        .get("sources")
-        .and_then(Value::as_array)
-        .is_some_and(|sources| {
-            sources.len() <= MAX_V2_SOURCES
-                && sources.iter().all(|source| {
-                    source.as_object().is_some_and(|s| {
-                        s.len() == 3
-                            && s.get("path").and_then(Value::as_str).is_some_and(|path| {
-                                path.len() <= MAX_V2_SMALL_BYTES && is_safe_remote_path(path)
-                            })
-                            && s.get("revision")
-                                .is_some_and(|r| small(r) && r.as_str() != Some(""))
-                            && s.get("size")
-                                .and_then(Value::as_u64)
-                                .is_some_and(|size| size <= MAX_SAFE_INTEGER)
-                    })
-                })
-        });
     object.get("titleSort").is_some_and(text)
         && nullable("subtitle", &text)
         && nullable("published", &|v| v.as_str().is_some_and(is_partial_date))
@@ -898,7 +933,13 @@ fn validate_book_enrichment(object: &Map<String, Value>) -> bool {
         && nullable("pages", &|v| v.as_u64().is_some_and(|n| n <= MAX_V2_PAGES))
         && authors_ok
         && subjects_ok
-        && sources_ok
+}
+
+/// A JSON string of at most 1,024 bytes (a revision, a series, a subject).
+fn is_small_text(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| s.len() <= MAX_V2_SMALL_BYTES)
 }
 
 /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, digits only.

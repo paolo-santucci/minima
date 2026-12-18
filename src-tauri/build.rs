@@ -52,6 +52,9 @@ const COMMANDS: &[&str] = &[
     "backfill_catalog_metadata",
     "discover_remote_files",
     "list_remote_files",
+    "read_remote_range",
+    "download_remote_file",
+    "record_remote_metadata",
 ];
 
 fn main() {

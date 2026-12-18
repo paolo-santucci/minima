@@ -1,4 +1,4 @@
-> **⚠ ARCHIVED — NOT current truth.** This delta was approved by the owner on 2026-12-18 and consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`. Consult those documents.
+> **⚠ ARCHIVED — NOT current truth.** This delta was approved by the owner on 2026-12-18 and consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`. Consult those documents. It was amended the same day with decisions D11 to D14 (§11), which are consolidated too.
 
 # [SP-SPEC] Delta — Remote library, Obsidian canvas and quote export, Settings
 
@@ -37,6 +37,10 @@ The owner answered the clarification questions in the project thread. These answ
 | D8 | Grouping and sorting | The user chooses both the grouping and the sort order. Defaults and rules are in §3.3. |
 | D9 | Settings and sync | A Settings button in the library header. The sync icon keeps the status and `Synchronize now`; provider setup moves into Settings. All settings stay on the device and are not synchronized. Only EPUB files are read; other files are ignored. |
 | D10 | Priority | Everything in this delta is **MVP, Mandatory**. |
+| D11 | Icons | View is three rising bars beside a down arrow (V1). On the selection bar, Highlight is a serif *a* on a tint with a solid underline (H2; E-ink: underline only), Add note is a quill over a dotted underline (Q1) and Export quote is a serif “ with the Export arrow (E1). |
+| D12 | Export placement | Export acts on the whole book, so it is **not** a reading-bar item. The reading bar has three items: Contents, Highlights, Appearance. One Export button in the book map header opens the export sheet; `Export…` in the library book actions opens the same sheet. Export quote stays on the selection bar. |
+| D13 | Library book actions | A long press, right-click or the keyboard menu key on a book opens a sheet with `Export…`, `Remove downloaded copy`, `Clear highlights and notes` and `Remove from library` (LIB-013, §11.2). |
+| D14 | Removal | `Remove from library` removes the book permanently from the library on every device. It asks for confirmation, deletes only the copy Minima uploaded, never a file the user placed in the sync folder (A4), and Settings lists `Removed books` with `Restore`. |
 
 ### 1.1 Assumptions to confirm
 
@@ -302,6 +306,8 @@ type: quote
 
 ### 4.7 Export sheet (bible §6.2, §6.3.1)
 
+*(Amended by D12, see §11.1: the sheet opens from the book map header and the library book actions, not from the reading bar.)*
+
 The export sheet lists, where supported: `Save to vault` (note), `Export map`, then the existing fallbacks. With a vault grant, `Save to vault` and `Export map` write directly with no dialog. Every action returns the existing typed `ExportOutcome`.
 
 ---
@@ -330,9 +336,10 @@ The export sheet lists, where supported: `Save to vault` (note), `Export map`, t
 
 - §6.6 header: wordmark, then `Synchronization`, `Import EPUB` and `Settings` icon buttons.
 - §6.6: add the group headings, the `View` button and sheet, the series folder card, and the cover signifier: a 28 px `page.card` disc with a 1 px `page.rule` edge holding a 16 px cloud line icon in `page.ink-muted`, a 2 px `page.accent` progress ring while downloading, `!` in `chrome.danger` on failure. E-ink: a white disc, black edge and icon, no ring animation (percentage text instead).
-- §6.4: add `Export quote` (icon `Export`) to both selection-bar variants, and the `E` key.
+- §6.4: add `Export quote` to both selection-bar variants, and the `E` key. Icons per D11.
 - §6.8: Settings page sections and the template field pattern.
-- §5 icon list: add a gear for Settings and a sliders icon for View.
+- §5 icon list: add a gear for Settings and the View icon (D11: bars and arrow, replacing the sliders first proposed), and the selection-bar glyphs of D11.
+- §6.2, §6.3, §6.3.1, §6.6: export placement and book actions per D12 to D14 (§11).
 - Copy (§10): `Settings`/`Impostazioni`, `View`/`Vista`, `Group by`/`Raggruppa per`, `Sort by`/`Ordina per`, `Author`/`Autore`, `Publication year`/`Anno di pubblicazione`, `Title`/`Titolo`, `Publication date`/`Data di pubblicazione`, `Not on this device`/`Non su questo dispositivo`, `Unsupported`/`Non supportato`, `Export quote`/`Esporta citazione`, `Export map`/`Esporta mappa`.
 
 ---
@@ -421,8 +428,8 @@ Unit tests come first (TDD) for: path validation, ZIP-tail and central-directory
 
 | Requirement | Status at this delta |
 |---|---|
-| LIB-008 to LIB-012, UX-017 to UX-019, OBS-009 to OBS-015, DAV-005, journal v2 | N (specified, not implemented) |
-| LIB-001 to LIB-003, LIB-006, LIB-007, OBS-001, OBS-002, OBS-007, OBS-008, SYN-001, SYN-026, DBX-001, DBX-004, UX-002, UX-009, §10.3, §11.4 | amended as above |
+| LIB-008 to LIB-013, UX-017 to UX-019, OBS-009 to OBS-015, DAV-005, journal v2 | N (specified, not implemented) |
+| LIB-001 to LIB-003, LIB-006, LIB-007, OBS-001, OBS-002, OBS-007, OBS-008, SYN-001, SYN-026, SYN-027, DBX-001, DBX-004, UX-002, UX-005, UX-009, §10.3, §11.4 | amended as above |
 
 Open decisions added or changed:
 
@@ -434,3 +441,39 @@ Open decisions added or changed:
 | O-22 | WebDAV servers without `Range` support | Collect in the DAV-004 server matrix |
 | O-23 | Other formats in a dropped Calibre library (MOBI, AZW3, PDF) | Ignored in MVP per D9; revisit post-MVP |
 | O-24 | Series spanning several authors under Author grouping | The folder lives under the author of its lowest-positioned book (LIB-011); confirm in device testing that this reads naturally |
+
+---
+
+## 11. Amendments after approval (owner decisions D11 to D14, 2026-12-18)
+
+The owner approved these the same day, after reviewing the mockups. They are consolidated into the parent spec (UX-002, UX-005, LIB-006, LIB-013, §9.5.4, SYN-027, AC-30 to AC-32) and the bible (§5 icon token, §6.2, §6.3, §6.3.1, §6.4, §6.6, §6.8, §10).
+
+### 11.1 Export placement (D12; amends UX-005, §4.7, bible §6.2 and §6.3)
+
+- The reading bar has three items: Contents, Highlights and Appearance. Reason: the bar belongs to the page; export acts on the whole book and is used about once per book (Hick, Fitts, progressive disclosure in the reference wiki).
+- The book map header gains one `Export` icon button in its trailing corner. It opens the export sheet over the map: `Save to vault`, `Export map`, then the other actions the platform supports.
+- `Export…` in the library book actions opens the same sheet.
+- `Export quote` (OBS-014) stays on the selection bar because it acts on the passage in view.
+
+### 11.2 Library book actions (D13, D14; new LIB-013, refines LIB-006 and SYN-027, bible §6.6)
+
+A long press (touch), right-click or keyboard menu key (Linux) on a book card opens a sheet headed by the book's title, author and state. A tap only opens the book. No action buttons sit on the grid.
+
+| Action | Shown when | Effect | Safeguard |
+|---|---|---|---|
+| `Export…` | The book is supported | Opens the export sheet. | None |
+| `Remove downloaded copy` | A local copy exists and a remote copy is known | Evicts the local file only. Highlights, notes and progress stay; the card shows `Not on this device` again. | None; opening the book downloads it again |
+| `Clear highlights and notes` | The book has at least one | Publishes a tombstone for every highlight and note of the book. Reading progress stays. | Confirmation that states the counts |
+| `Remove from library` | Always, including `Unsupported` entries | Publishes a book tombstone, evicts local copies and deletes the remote object only if Minima uploaded it. A file the user placed in the sync folder is never changed (A4); discovery ignores it while the tombstone stands. | Confirmation naming the book |
+
+- The two destructive actions come last, set apart and in the danger colour. Rows that do not apply are left out.
+- Settings → Synchronization lists `Removed books`, each with `Restore`, which clears the tombstone so that the next discovery cycle lists the book again.
+- Series folders offer no actions.
+
+### 11.3 Acceptance tests (add to spec §18.2)
+
+| Scenario | Expected result |
+|---|---|
+| AC-30: Remove downloaded copy of a synchronized book | Local file gone, card shows `Not on this device`, highlights and progress intact, no tombstone published; opening downloads it again |
+| AC-31: Clear highlights and notes, confirmed on device A | Confirmation states the counts; after sync, device B shows none; reading progress unchanged on both; Cancel changes nothing |
+| AC-32: Remove from library a book the user placed in the sync folder, then Restore | After confirmation the book disappears on A and, after sync, on B; the user's file is byte-identical in the folder; `Removed books` lists it; `Restore` brings it back at the next discovery cycle |

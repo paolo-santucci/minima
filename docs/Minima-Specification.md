@@ -1375,10 +1375,13 @@ Errors SHALL be actionable and non-destructive. Preserve the last known committe
 | AC-27: Quote export on Linux with a vault, without a vault, and on mobile | File in quotes folder / save dialog / share sheet with text and `.md`; cancel shows nothing |
 | AC-28: Invalid template (unknown placeholder, no `{{highlights}}`, two `{{highlights}}`) | Cannot be saved; inline error names the problem; the previous template stays in effect |
 | AC-29: Vault grant revoked (Android SAF, iOS bookmark stale) | `denied`; Settings asks to choose the vault again; nothing written elsewhere |
+| AC-30: Remove downloaded copy of a synchronized book (LIB-013) | Local file gone, card shows `Not on this device`, highlights and progress intact, no tombstone published; opening downloads it again |
+| AC-31: Clear highlights and notes, confirmed on device A (LIB-013) | Confirmation states the counts; after sync, device B shows none; reading progress unchanged on both; Cancel changes nothing |
+| AC-32: Remove from library a book the user placed in the sync folder, then Restore (LIB-013) | After confirmation the book disappears on A and, after sync, on B; the user's file is byte-identical in the folder; `Removed books` lists it; `Restore` brings it back at the next discovery cycle |
 
 Unit tests come first (TDD) for: path validation, ZIP-tail and central-directory parsing, OPF metadata extraction (EPUB 2, EPUB 3, Calibre), grouping and sorting, series folding, template parsing and rendering, note lookup, the radial layout, canvas merge, and journal v1 → v2. The pure modules live outside `App.svelte` (NFR-10, AGENTS.md modularity).
 
-AC-01 through AC-29 are release acceptance scenarios, not a claim that the current tests cover every step. Each primary platform must have recorded evidence for applicable scenarios. Run sync cases independently for Dropbox and WebDAV; do not treat one provider as evidence for the other.
+AC-01 through AC-32 are release acceptance scenarios, not a claim that the current tests cover every step. Each primary platform must have recorded evidence for applicable scenarios. Run sync cases independently for Dropbox and WebDAV; do not treat one provider as evidence for the other.
 
 ### 18.3 CI and build workflow
 

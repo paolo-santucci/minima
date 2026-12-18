@@ -58,6 +58,28 @@ Follow-ups:
 - The WebView makes the thumbnail (`src/lib/cover-thumbnails.ts`, ≤ 240 × 360 JPEG) from `publication.getCover()` the first time a book opens on the device; import opens the book, so it is covered too. Browser preview keeps them in IndexedDB `minima-poc` version 2, store `covers`.
 - No installed-runtime or physical-device evidence is claimed.
 
+## Owner decision (2026-12-18) — remote library, canvas and quote export, Settings
+
+- Approved and consolidated into the [specification](docs/Minima-Specification.md) and the UI design bible; delta kept active for the implementation plan at [`docs/specs/sp-20261218-library-export-settings-spec.md`](docs/specs/sp-20261218-library-export-settings-spec.md). All of it is MVP, Mandatory.
+- Library: EPUBs placed anywhere under the sync folder (`Apps/minima` on Dropbox, app-folder access) are discovered recursively; metadata and cover come from range reads; a provisional path + revision identity is linked to SHA-256 on first download; grouping (author, year, title letter) and sorting (date, author, title) are the user's choice; series fold into folders from two books; opening downloads. Minima never changes user files in the folder. Journal format v2 adds metadata and `sources` (LIB-008 to LIB-012, §10.3.1).
+- Export: vault folder granted once on the device, destinations relative to it; title and note templates with placeholders; notes found by `minima_id`; cover export; book map as a JSON Canvas mind map with edit-preserving re-export; single-quote export (folder on Linux, share sheet on mobile) (OBS-009 to OBS-015).
+- Settings: gear in the library header; device-local; provider setup moves there, the sync icon keeps status and Synchronize now (UX-017 to UX-019).
+- Documentation only; nothing implemented. Rubric v1 values are unchanged.
+
+## Owner decision (2026-12-18) — export placement and library book actions
+
+- Export is a book-level action, so it leaves the reading bar (three items: Contents, Highlights, Appearance). One Export button in the book map header opens the export sheet; `Export…` in the library book actions opens the same sheet. Export quote stays on the selection bar (spec UX-005, §9.5.4; bible §6.2, §6.3).
+- Library book actions (LIB-013; bible §6.6): long press, right-click or menu key opens a sheet with `Export…`, `Remove downloaded copy`, `Clear highlights and notes` and `Remove from library`. The last two confirm. `Remove from library` removes the book on every device with a book tombstone and never deletes a file the user placed in the sync folder; `Removed books` in Settings restores.
+- Chosen icons: View (V1), Highlight (H2), Add note (Q1), Export quote (E1).
+- The owner approved this design and its two assumptions the same day: removal asks for confirmation rather than offering Undo, and Settings lists `Removed books` with `Restore`.
+- Documentation and mockups only; nothing implemented.
+
+## Owner decision (2026-12-18) — reading progress, finished books, metadata placeholders
+
+- Covers show reading progress as a thin bar and a check when finished, never a number (LIB-014). `Mark as finished` and `Mark as unfinished` join the book actions; a book also becomes finished past its last page (LIB-015). The journal `progress` value gains `fraction` and a `finished` entity is added (journal v2).
+- Placeholders (OBS-010): `authors` and `genres` are lists that render as YAML lists in frontmatter; `|link` makes wikilinks; `pages`, `isbn`, `isbn13` and `number` are new; `number` replaces `series_index`. The catalog stores `isbn10`, `isbn13`, `subjects[]` and `pages` (LIB-003).
+- Approved by the owner, with assumptions A6 (no estimated page count) and A7 (links chosen in the template with `|link`). Documentation and mockups only.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

@@ -1,5 +1,7 @@
 # Synchronization (v0.4 in development)
 
+> **Approved target (owner decision, 2026-12-18), not yet implemented:** each cycle also discovers user-placed EPUBs anywhere under the sync folder (`Apps/minima` on Dropbox), reads their metadata and cover with range requests, and links a discovered file to its SHA-256 on first download. The journal moves to format v2 (`minima-journal-v2.json`) with richer book metadata and `sources`. Minima still writes only its journal and its content-addressed EPUB objects. See spec §5.4, §10.3.1, DBX-004, DAV-005 and §11.4. The text below describes the current implementation.
+
 ## Protocol v1
 
 The local-first protocol uses an append-only operation journal. Each operation has a globally unique UUID, a SHA-256 publication identity, an entity key and explicit parent operation IDs observed when editing. Entity kinds are book metadata, highlight (including personal note), and per-device progress. Null payloads are tombstones, not physical file deletion. A merge is a deterministic union by operation ID; divergent payloads sharing an ID, missing parents, unrelated parents and cycles are rejected. A later edit supersedes only the versions it observed. Concurrent edits and edit/delete conflicts remain separate heads until explicit resolution. No last-writer-wins by device clocks, and no maximum-CFI progress heuristic.

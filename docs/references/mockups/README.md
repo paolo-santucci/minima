@@ -16,6 +16,17 @@ Every screen exists in the three appearances: Paper, Night and E-ink.
 | Book map from § Contents | [book-map-contents-paper](book-map-contents-paper.png) | [book-map-contents-night](book-map-contents-night.png) | [book-map-contents-eink](book-map-contents-eink.png) | §6.3, §8.2 |
 | Book map from “ ” Highlights | [book-map-highlights-paper](book-map-highlights-paper.png) | [book-map-highlights-night](book-map-highlights-night.png) | [book-map-highlights-eink](book-map-highlights-eink.png) | §6.3, §8.2 |
 | Library | [library-paper](library-paper.png) | [library-night](library-night.png) | [library-eink](library-eink.png) | §6.6 |
+| Library grouped by author, with a series folder and books not on this device | [library-grouped-paper](library-grouped-paper.png) | [library-grouped-night](library-grouped-night.png) | [library-grouped-eink](library-grouped-eink.png) | §6.6 |
+| View sheet: group and sort | [library-view-sheet-paper](library-view-sheet-paper.png) | [library-view-sheet-night](library-view-sheet-night.png) | [library-view-sheet-eink](library-view-sheet-eink.png) | §6.6 |
+| Series folder, opened | [series-folder-paper](series-folder-paper.png) | [series-folder-night](series-folder-night.png) | [series-folder-eink](series-folder-eink.png) | §6.6 |
+| Settings (full length) | [settings-paper](settings-paper.png) | [settings-night](settings-night.png) | [settings-eink](settings-eink.png) | §6.8 |
+| Selection bar with Export quote | [selection-export-quote-paper](selection-export-quote-paper.png) | [selection-export-quote-night](selection-export-quote-night.png) | [selection-export-quote-eink](selection-export-quote-eink.png) | §6.4 |
+| Book map with Export, sheet open | [export-sheet-paper](export-sheet-paper.png) | [export-sheet-night](export-sheet-night.png) | [export-sheet-eink](export-sheet-eink.png) | §6.3, §6.3.1 |
+| Reading controls, three items | [reading-controls-three-paper](reading-controls-three-paper.png) | [reading-controls-three-night](reading-controls-three-night.png) | [reading-controls-three-eink](reading-controls-three-eink.png) | §6.2 |
+| Book actions sheet | [book-actions-paper](book-actions-paper.png) | [book-actions-night](book-actions-night.png) | [book-actions-eink](book-actions-eink.png) | §6.6 |
+| Confirm clearing highlights and notes | [confirm-clear-paper](confirm-clear-paper.png) | [confirm-clear-night](confirm-clear-night.png) | [confirm-clear-eink](confirm-clear-eink.png) | §6.6 |
+
+The rows from "Library, grouped" down were added on 2026-12-18 for the remote library, export and settings specification; the owner approved the series folders and chose the View, Highlight, Add note and Export quote icons (V1, H2, Q1, E1) the same day; the owner approved all of these screens later that day, with the export placement and the library book actions. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
 
 [icons.png](icons.png) shows the approved icon family D (fine line + typographic) in
 all three appearances (bible §5).
@@ -39,3 +50,7 @@ Notes on reading them:
 
 Source: the owner's private mockup canvas in Claude. When a screen changes,
 re-render it here in the same commit as the bible change.
+
+On 2026-12-18 the owner also decided that Export is not a reading-bar item: the bar has three items ([reading-controls-three](reading-controls-three-paper.png) supersedes the bar shown in the older `controls-*` renders), and Export opens from the book map header and the library book actions.
+
+Later on 2026-12-18 the library, series, book actions and settings renders gained the reading-progress bar, the finished check, `Mark as finished` and the default note template with the metadata placeholders (LIB-014, LIB-015, OBS-010). The owner approved them the same day.

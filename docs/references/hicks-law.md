@@ -28,8 +28,9 @@ determinant of reaction time", *Journal of Experimental Psychology* 45(3),
 
 ## What it means for minima
 
-- The reader toolbar stays short: previous, next, contents, highlights,
-  appearance, export, sync status. Group, do not add.
+- The reader toolbar stays short: contents, highlights and appearance.
+  Book-level actions such as export live on the book map and in the library
+  (owner decision, 2026-12-18). Group, do not add.
 - One highlight style instead of a colour palette: the reader never has to
   choose while reading.
 - Three appearances (Paper, Night, E-ink) and three font choices (serif, sans,

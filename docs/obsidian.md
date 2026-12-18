@@ -1,5 +1,7 @@
 # Obsidian integration (v0.3 in development)
 
+> **Approved target (owner decision, 2026-12-18), not yet implemented:** a vault folder granted once in Settings, note names from a title template, notes found by `minima_id` instead of the file name, note and quote templates with metadata placeholders, cover export, a book-map canvas (JSON Canvas 1.0) and single-quote export. See spec §9.3 and §9.5 (OBS-009 to OBS-015). The text below describes the current implementation.
+
 Minima creates one Markdown note per publication fingerprint. Export filenames include the full SHA-256 identity to avoid collisions between editions; choose the same file on subsequent desktop exports. YAML metadata and the heading are created once. Highlight order follows the reading position, and each highlight has its own stable marker.
 
 ## Updating

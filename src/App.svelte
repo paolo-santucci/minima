@@ -60,7 +60,8 @@
   } from './lib/sync/foreground-status';
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
   import { librarySyncLine, readerSyncState } from './lib/sync/sync-line';
-  import { coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
+  import { BACKFILL_FAILED_MESSAGE } from './lib/catalog-backfill';
+  import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
@@ -387,7 +388,20 @@
       engine?.setFontFaces(fonts.css);
     }).catch(e => console.error('Minima: reading fonts unavailable, using system fonts', e));
     nativeExportAvailable().then(value => { if (!destroyed) nativeExport = value; }).catch(fail);
-    listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
+    listBooks().then(async value => {
+      if (destroyed) return;
+      books = value;
+      // Native only, once the shelf is showing: it never delays the shelf. A book
+      // under a reader lease is skipped natively. Nothing shows the new columns yet,
+      // so the catalog is not read again. Unmounting stops the drain at the next call;
+      // a failure is logged and reaches the notice with its own sentence.
+      try {
+        await backfillCatalogMetadata(() => destroyed);
+      } catch (e) {
+        console.error('Minima: catalog metadata backfill failed', e);
+        if (!destroyed) error = BACKFILL_FAILED_MESSAGE;
+      }
+    }).catch(fail);
     // The immutable publication preparation is composed by the native coordinator, so
     // its local source decides whether the foreground action can be offered at all.
     preparationComposed = nativeJournalRepository() !== undefined && nativeLibrary() !== undefined;

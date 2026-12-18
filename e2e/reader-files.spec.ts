@@ -117,6 +117,8 @@ async function installReaderMock(page: Page, options: MockOptions = {}) {
               stored[input.state.id] = input.state.cfi;
               return { saved: true };
             }
+            // The catalog metadata backfill has nothing to do in this fixture.
+            case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             default: throw new Error('Unexpected native command: ' + command);
           }
         },

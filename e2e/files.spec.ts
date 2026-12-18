@@ -176,6 +176,8 @@ async function installNativeMock(page: Page, options: NativeOptions) {
               if (failure !== undefined) throw failure;
               return null;
             }
+            // The catalog metadata backfill has nothing to do in this fixture.
+            case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             default: throw new Error('Unexpected native command: ' + command);
           }
         },

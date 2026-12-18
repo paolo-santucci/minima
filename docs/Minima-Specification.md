@@ -162,7 +162,7 @@ The intended EPUB scope is reflowable text first. Fixed-layout EPUB, complex scr
 
 ### 4.1 Information architecture
 
-The library is the entry point when no publication is open. The primary navigation path is library → book → reading. There is no permanent tab bar inside the reader. A book contains transient reader controls, contents, highlights, typography and export operations. Sync setup and status should live at library level, rather than compete with the reading surface: the library header's sync icon (named Synchronization) opens the sync settings, and one muted line under the header names the synchronization state once a provider is set up (UI design bible §6.6).
+The library is the entry point when no publication is open. The primary navigation path is library → book → reading. There is no permanent tab bar inside the reader. A book contains transient reader controls, contents, highlights, typography and export operations. Sync setup and status should live at library level, rather than compete with the reading surface: the library header's sync icon (named Synchronization) opens the sync settings together with the full synchronization status and the explicit "Synchronize now" action, and one muted line under the header names the synchronization state once a provider is set up (UI design bible §6.6).
 
 ```mermaid
 stateDiagram-v2

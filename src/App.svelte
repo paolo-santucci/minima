@@ -1201,13 +1201,13 @@
 <main data-appearance={appearance} style={Object.entries(cssVariables(appearance)).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
-      <!-- Header (bible §6.6): wordmark, sync (settings and status behind it) and import. -->
+      <!-- Header (bible §6.6): wordmark, sync (settings and full status behind it) and import. -->
       <header>
         <h1>minima</h1>
         <button class="icon-button" aria-label="Synchronization" aria-describedby={syncLine ? 'sync-line' : undefined} aria-expanded={syncOpen} bind:this={syncTrigger} onclick={() => syncSettingsPanel?.toggle()}><Icon name="sync" /></button>
         <button class="icon-button" aria-label="Import EPUB" onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
       </header>
-      {#if syncLine}<p class="sync-line" id="sync-line">{syncLine}</p>{/if}
+      {#if syncLine}<p class="sync-line" id="sync-line" aria-live="polite">{syncLine}</p>{/if}
       <!-- Opened by the header's sync icon, right under it. -->
       <SyncSettings
         bind:this={syncSettingsPanel}
@@ -1217,6 +1217,20 @@
         onbeforechange={beginSyncSettingsChange}
         onchanged={endSyncSettingsChange}
       />
+      <!-- The full status (state, outcomes, Synchronize now) sits behind the sync icon with the
+           settings; the header line keeps the state in view while it is closed (bible §6.6). -->
+      {#if syncOpen && (!isTauri() || syncSnapshotReady)}
+        <SyncStatus
+          status={syncStatusView}
+          outcome={foregroundState?.outcome ?? null}
+          progress={foregroundState?.progress ?? null}
+          running={foregroundState?.phase === 'admitted'}
+          disabledReason={syncDisabledReason}
+          materialization={lifecycleReport}
+          onstart={startForegroundSync}
+          oncancel={cancelForegroundSync}
+        />
+      {/if}
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
       {#if continueBook}
@@ -1289,18 +1303,6 @@
       {/if}
       {#if lifecycleMessage}<p role="status" tabindex="-1" bind:this={lifecycleStatus} data-lifecycle-status>{lifecycleMessage}</p>{/if}
       {#if isTauri()}<RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} />{/if}
-      {#if !isTauri() || syncSnapshotReady}
-        <SyncStatus
-          status={syncStatusView}
-          outcome={foregroundState?.outcome ?? null}
-          progress={foregroundState?.progress ?? null}
-          running={foregroundState?.phase === 'admitted'}
-          disabledReason={syncDisabledReason}
-          materialization={lifecycleReport}
-          onstart={startForegroundSync}
-          oncancel={cancelForegroundSync}
-        />
-      {/if}
     </section>
   {:else}
     <section class="reader" aria-label="Reader" tabindex="-1" bind:this={readerSurface}>

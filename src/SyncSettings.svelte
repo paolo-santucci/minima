@@ -6,7 +6,7 @@
      move and return, the destination disclosure or the switch confirmation: those follow the
      plan and the accessibility contract, not a token. -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import {
     DISCLOSURE_CATEGORIES,
     status,
@@ -142,6 +142,10 @@
   function providerLabel(kind: ProviderKind): string {
     return kind === 'dropbox' ? 'Dropbox' : 'WebDAV';
   }
+
+  // Leaving the library (opening a book) unmounts the panel: report it closed so the
+  // header icon's expanded state never outlives it.
+  onDestroy(() => { if (open) onopenchange?.(false); });
 
   /** Opens or closes the panel; the header's sync icon calls this. */
   export function toggle(): Promise<void> {

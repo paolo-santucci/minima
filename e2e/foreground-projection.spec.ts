@@ -3,6 +3,14 @@ import { test, expect, type Page, type Frame } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
+/** The full synchronization status sits behind the header's sync icon (bible §6.6): open it once. */
+async function openSyncPanel(page: Page) {
+  const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+  await expect(page.locator('section[aria-label="Synchronization settings"]')).toBeVisible();
+}
+
+
 /** The publication the reader opens after a synchronization. */
 const fixture = () =>
   Buffer.from(
@@ -261,6 +269,7 @@ const bookEntry = (page: Page) => page.getByRole('button', { name: /Minima Fixtu
 test('a remote highlight appears in the reader only after a user-started synchronization', async ({ page }) => {
   await installNativeMock(page, { books: [BOOK] });
   await page.goto('/');
+  await openSyncPanel(page);
   await expect(bookEntry(page)).toBeVisible();
   await expect(synchronize(page)).toBeEnabled();
   for (const command of ['acquire_sync_session', 'sync_provider_request', 'acquire_book_lease', 'apply_sync_publication']) {
@@ -285,6 +294,7 @@ test('a remote highlight appears in the reader only after a user-started synchro
 test('a publication open in the reader is reported deferred and left unchanged', async ({ page }) => {
   await installNativeMock(page, { books: [BOOK], gateProvider: true });
   await page.goto('/');
+  await openSyncPanel(page);
   await synchronize(page).click();
   await bookEntry(page).click();
   await openHighlights(page);
@@ -295,6 +305,7 @@ test('a publication open in the reader is reported deferred and left unchanged',
   // The map covers the top bar (bible §6.3): close it to reach Library.
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await openSyncPanel(page);
 
   await expect(publicationRow(page, 'deferred')).toHaveText('Close the reader and start a fresh action.');
   expect(await commandCount(page, 'apply_sync_publication')).toBe(0);
@@ -303,6 +314,7 @@ test('a publication open in the reader is reported deferred and left unchanged',
 test('cancelling stops further publications and keeps the committed one', async ({ page }) => {
   await installNativeMock(page, { books: [BOOK, OTHER], gateApply: true });
   await page.goto('/');
+  await openSyncPanel(page);
   await synchronize(page).click();
   await expect.poll(() => commandCount(page, 'apply_sync_publication')).toBe(1);
 

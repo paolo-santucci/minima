@@ -120,7 +120,7 @@ pub(crate) fn validate_epub(bytes: &[u8]) -> Result<(), Rejection> {
             mimetype_found = true;
         } else if entry.header.method == METHOD_DEFLATED {
             // A stored entry's size was already tied to its data by `check_header`.
-            inflate_declared(data, entry.header.expanded).1?;
+            inflate_declared(data, entry.header.expanded, None).1?;
         }
         expected_offset = next_offset;
     }
@@ -129,6 +129,50 @@ pub(crate) fn validate_epub(bytes: &[u8]) -> Result<(), Rejection> {
         return Err(Rejection::NotEpub);
     }
     Ok(())
+}
+
+/// Inflate one named entry of an archive, refusing one that declares more than
+/// `max_bytes`.
+///
+/// Meant for bytes that [`validate_epub`] already accepted: it walks the same
+/// central directory and local record checks, then reads only the requested
+/// entry, so the inflated size is the declared one and never exceeds the bound.
+/// `Ok(None)` means the archive has no entry of that exact name.
+///
+/// # Errors
+///
+/// Returns [`Rejection::Limits`] when the entry declares more than `max_bytes`,
+/// and the structural [`Rejection`] when the archive or the entry is malformed.
+pub(crate) fn read_entry(
+    bytes: &[u8],
+    name: &str,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, Rejection> {
+    let directory = locate_directory(bytes)?;
+    let mut entries = read_directory(bytes, &directory)?;
+    // Each record ends where the next one starts, as in `validate_epub`.
+    entries.sort_unstable_by_key(|entry| entry.local_offset);
+    let Some((index, entry)) = entries
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.name == name)
+    else {
+        return Ok(None);
+    };
+    let expanded = usize::try_from(entry.header.expanded).map_err(|_| Rejection::Limits)?;
+    if expanded > max_bytes {
+        return Err(Rejection::Limits);
+    }
+    let next_offset = entries
+        .get(index + 1)
+        .map_or(directory.offset, |next| next.local_offset);
+    let data = entry_data(bytes, entry, next_offset)?;
+    if entry.header.method == METHOD_STORED {
+        return Ok(Some(data.to_vec()));
+    }
+    let mut inflated = Vec::with_capacity(expanded);
+    inflate_declared(data, entry.header.expanded, Some(&mut inflated)).1?;
+    Ok(Some(inflated))
 }
 
 struct Directory {
@@ -427,7 +471,15 @@ fn check_descriptor(trailer: &[u8], central: Header, described: bool) -> Result<
 /// The window is clipped to one byte past the declaration, so an entry that
 /// overruns is halted at byte `declared + 1` and no allocation or work
 /// follows the declared size. Returns the bytes produced alongside the verdict.
-fn inflate_declared(data: &[u8], declared: u32) -> (u64, Result<(), Rejection>) {
+///
+/// With a `sink`, the produced bytes are appended to it as they are inflated, so
+/// the sink never holds more than `declared + 1` bytes; its content is meaningful
+/// only when the verdict is `Ok`.
+fn inflate_declared(
+    data: &[u8],
+    declared: u32,
+    mut sink: Option<&mut Vec<u8>>,
+) -> (u64, Result<(), Rejection>) {
     let declared = u64::from(declared);
     let mut window = [0_u8; INFLATE_WINDOW];
     let mut inflater = Decompress::new(false);
@@ -443,6 +495,12 @@ fn inflate_declared(data: &[u8], declared: u32) -> (u64, Result<(), Rejection>) 
         let produced = inflater.total_out();
         if produced > declared {
             return (produced, Err(Rejection::Malformed));
+        }
+        let fresh = usize::try_from(produced - before)
+            .ok()
+            .and_then(|n| window.get(..n));
+        if let (Some(sink), Some(fresh)) = (sink.as_deref_mut(), fresh) {
+            sink.extend_from_slice(fresh);
         }
         let progressed = inflater.total_in() != consumed || produced != before;
         match status {
@@ -1060,7 +1118,10 @@ mod tests {
     #[test]
     fn halts_inflation_at_the_first_byte_past_the_declaration() {
         let bomb = deflate_zeros(8 * 1024 * 1024);
-        assert_eq!(inflate_declared(&bomb, 10), (11, Err(Rejection::Malformed)));
+        assert_eq!(
+            inflate_declared(&bomb, 10, None),
+            (11, Err(Rejection::Malformed))
+        );
     }
 
     #[test]
@@ -1212,5 +1273,42 @@ mod tests {
             assert_eq!(validate_epub(&bytes), Err(expected), "{label}");
             assert!(started.elapsed().as_millis() < 1000, "{label}");
         }
+    }
+
+    #[test]
+    fn reads_one_named_entry_stored_or_deflated_and_reports_a_missing_one() {
+        let mut entries = epub_entries();
+        entries.push(stored("OEBPS/a.txt", b"plain"));
+        entries.push(deflated("OEBPS/b.txt", &[b'z'; 5000]));
+        let bytes = zip(&entries, b"");
+        assert_eq!(validate_epub(&bytes), Ok(()));
+        assert_eq!(
+            read_entry(&bytes, "OEBPS/a.txt", 64),
+            Ok(Some(b"plain".to_vec()))
+        );
+        assert_eq!(
+            read_entry(&bytes, "OEBPS/b.txt", 5000),
+            Ok(Some(vec![b'z'; 5000]))
+        );
+        assert_eq!(
+            read_entry(&bytes, "META-INF/container.xml", 64),
+            Ok(Some(b"<container/>".to_vec()))
+        );
+        assert_eq!(read_entry(&bytes, "OEBPS/none.txt", 64), Ok(None));
+    }
+
+    #[test]
+    fn refuses_to_read_an_entry_that_declares_more_than_the_bound() {
+        let bytes = with(deflated("OEBPS/b.txt", &[b'z'; 5000]));
+        assert_eq!(
+            read_entry(&bytes, "OEBPS/b.txt", 4999),
+            Err(Rejection::Limits)
+        );
+    }
+
+    #[test]
+    fn a_deflated_entry_that_overruns_its_declaration_is_not_returned() {
+        let bytes = with(deflated_declaring("OEBPS/a", &[7; 11], 10));
+        assert_eq!(read_entry(&bytes, "OEBPS/a", 64), Err(Rejection::Malformed));
     }
 }

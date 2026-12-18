@@ -41,6 +41,10 @@
     "allow-remove-sync-publication",
     "allow-adopt-sync-resume",
     "allow-read-cover-thumbnail",
-    "allow-write-cover-thumbnail"
+    "allow-write-cover-thumbnail",
+    "allow-settings-load",
+    "allow-settings-save",
+    "allow-settings-reset",
+    "allow-backfill-catalog-metadata"
   ]
 }

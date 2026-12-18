@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 mod book_conflict;
+mod catalog_backfill;
 mod catalog_schema;
 mod content_store;
 mod cover_thumbnails;
+mod epub_metadata;
 mod epub_preflight;
 mod library_store;
 mod local_import;
@@ -11,6 +13,7 @@ mod materialization_store;
 mod obsidian_file;
 mod reader_lease;
 mod reading_store;
+mod settings_store;
 mod sync_auth;
 mod sync_foreground;
 mod sync_http;
@@ -18,7 +21,9 @@ mod sync_provider;
 mod sync_secret;
 mod sync_store;
 mod sync_verify;
+use catalog_backfill::{backfill_catalog_metadata, CatalogBackfill};
 use cover_thumbnails::{read_cover_thumbnail, write_cover_thumbnail, CoverStore};
+use settings_store::{settings_load, settings_reset, settings_save, SettingsStore};
 use library_store::{list_library, read_publication, read_publication_v2, LibraryStore};
 use local_import::import_local_publication;
 use materialization_commands::{
@@ -158,6 +163,8 @@ where
 {
     app.manage(Mutex::new(ReadingStore::open(db)?));
     app.manage(Mutex::new(LibraryStore::open(db)?));
+    app.manage(Mutex::new(SettingsStore::open(db)?));
+    app.manage(Mutex::new(CatalogBackfill::open(db)?));
     app.manage(Mutex::new(CoverStore::open(db)?));
     app.manage(Mutex::new(SyncStore::open(db)?));
     app.manage(materialization_commands::open(db)?);
@@ -250,7 +257,11 @@ pub fn run() {
             remove_sync_publication,
             adopt_sync_resume,
             read_cover_thumbnail,
-            write_cover_thumbnail
+            write_cover_thumbnail,
+            settings_load,
+            settings_save,
+            settings_reset,
+            backfill_catalog_metadata
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -516,8 +527,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 39);
-        assert_eq!(handlers.len(), 39);
+        assert_eq!(manifest.len(), 43);
+        assert_eq!(handlers.len(), 43);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()
@@ -934,6 +945,102 @@ mod tests {
                 &serde_json::json!({ "bookId": id, "thumbnail": { "mime": "image/gif", "encoded": "R0lG" } }),
             ),
             Err(serde_json::json!("invalid-image"))
+        );
+    }
+
+    #[test]
+    fn settings_round_trip_through_ipc_with_their_wire_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                settings_load,
+                settings_save,
+                settings_reset
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+        let entry = serde_json::json!({ "key": "quote.folder", "value": "\"Quotes\"" });
+
+        assert_eq!(
+            invoke(&main, "settings_save", &entry),
+            Ok(serde_json::Value::Null)
+        );
+        assert_eq!(
+            invoke(&main, "settings_load", &serde_json::json!({})),
+            Ok(serde_json::json!([entry]))
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "settings_save",
+                &serde_json::json!({ "key": "quote.folder", "value": "\"../x\"" })
+            ),
+            Err(serde_json::json!("invalid-request"))
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "settings_reset",
+                &serde_json::json!({ "key": "quote.folder" })
+            ),
+            Ok(serde_json::Value::Null)
+        );
+        assert_eq!(
+            invoke(&main, "settings_load", &serde_json::json!({})),
+            Ok(serde_json::json!([]))
+        );
+    }
+
+    #[test]
+    fn backfill_runs_through_ipc_with_its_wire_names_and_the_managed_registry() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![backfill_catalog_metadata])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        // A valid archive with no package document: unreadable, so it is counted
+        // as failed rather than failing the call.
+        let bytes = crate::epub_preflight::test_support::minimal_epub("backfill");
+        let book = library_store::BookMetadata {
+            id: format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes)),
+            title: "T".into(),
+            author: "A".into(),
+            filename: "t.epub".into(),
+        };
+        LibraryStore::open(&db)
+            .expect("library")
+            .insert_if_missing(&book, &bytes)
+            .expect("seeded");
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+
+        assert_eq!(
+            invoke(&main, "backfill_catalog_metadata", &serde_json::json!({ "limit": 4 })),
+            Ok(serde_json::json!({ "updated": 0, "remaining": 0, "failed": 1 }))
+        );
+        assert_eq!(
+            invoke(&main, "backfill_catalog_metadata", &serde_json::json!({})),
+            Ok(serde_json::json!({ "updated": 0, "remaining": 0, "failed": 0 }))
         );
     }
 

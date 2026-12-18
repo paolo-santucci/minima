@@ -34,13 +34,17 @@ const JOURNAL_ONLY = {
   filename: 'journal.epub',
 };
 
+/** Scripted answers of `backfill_catalog_metadata`, one per call; once drained it reports nothing to do. */
+type BackfillScript = ('fail' | { updated: number; remaining: number; failed: number })[];
+
 /**
  * One native book, a merged journal that also knows a second book, and a spy on
  * `indexedDB.open`. Every command outside this list throws.
  */
-async function installNativeMock(page: Page): Promise<void> {
+async function installNativeMock(page: Page, backfill: BackfillScript = []): Promise<void> {
   await page.addInitScript(
-    ({ native, journalOnly, fixtureBase64 }) => {
+    ({ native, journalOnly, fixtureBase64, backfill: script }) => {
+      const backfills = [...script];
       const commands: string[] = [];
       const opened: string[] = [];
       const open = indexedDB.open.bind(indexedDB);
@@ -100,6 +104,11 @@ async function installNativeMock(page: Page): Promise<void> {
                 return bytes();
               case 'write_leased_reading_state':
                 return { saved: true };
+              case 'backfill_catalog_metadata': {
+                const next = backfills.shift();
+                if (next === 'fail') throw { code: 'storage-error', message: 'native detail that must not be shown' };
+                return next ?? { updated: 0, remaining: 0, failed: 0 };
+              }
               default:
                 throw new Error('Unexpected native command: ' + command);
             }
@@ -107,7 +116,7 @@ async function installNativeMock(page: Page): Promise<void> {
         },
       });
     },
-    { native: NATIVE, journalOnly: JOURNAL_ONLY, fixtureBase64: FIXTURE.toString('base64') },
+    { native: NATIVE, journalOnly: JOURNAL_ONLY, fixtureBase64: FIXTURE.toString('base64'), backfill },
   );
 }
 
@@ -143,4 +152,35 @@ test('native run never opens IndexedDB', async ({ page }) => {
   expect(opened).toEqual([]);
   expect(commands).not.toContain('migrate_reading_state');
   expect(commands).not.toContain('import_publication');
+});
+
+test('native run drains the catalog metadata backfill after the shelf shows, then reads the catalog again', async ({ page }) => {
+  await installNativeMock(page, [
+    { updated: 1, remaining: 1, failed: 0 },
+    { updated: 0, remaining: 0, failed: 1 },
+  ]);
+  await page.goto('/');
+
+  await expect(page.getByRole('button', { name: /Native Book/ })).toBeVisible();
+  const backfills = async () =>
+    (await recorded(page)).commands.filter(command => command === 'backfill_catalog_metadata').length;
+  await expect.poll(backfills).toBe(2);
+  // The first mount reads the catalog once; filling a book makes it read once more.
+  await expect
+    .poll(async () => (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length)
+    .toBe(2);
+  const { commands } = await recorded(page);
+  expect(commands.indexOf('backfill_catalog_metadata')).toBeGreaterThan(commands.indexOf('list_library'));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a failed catalog metadata backfill reaches the notice and leaves the shelf usable', async ({ page }) => {
+  await installNativeMock(page, ['fail']);
+  await page.goto('/');
+
+  await expect(page.getByRole('button', { name: /Native Book/ })).toBeVisible();
+  const notice = page.getByRole('alert');
+  await expect(notice).toContainText('The local settings store reported a failure; retry the operation.');
+  await expect(notice).not.toContainText('native detail');
+  await expect(page.getByRole('button', { name: /Native Book/ })).toBeEnabled();
 });

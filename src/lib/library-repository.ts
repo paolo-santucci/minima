@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata, BookRecord } from './model';
+import { backfillUntilDone, type BackfillReport } from './catalog-backfill';
 
 export function metadataOf({ id, title, author, filename }: BookMetadata): BookMetadata {
   return { id, title, author, filename };
@@ -19,6 +20,9 @@ export interface LibraryStore {
   /** Preflighted user import natively; identity check then save in preview.
    * A native refusal rejects with a typed failure. */
   importLocal(book: BookRecord): Promise<'imported' | 'duplicate'>;
+  /** Native only: fills the catalog metadata of stored books, one bounded batch per
+   * call. The browser-preview store has none. */
+  backfillMetadata?(limit?: number): Promise<BackfillReport>;
 }
 
 /** Preview store over IndexedDB; the only place the browser list and import rules
@@ -65,5 +69,18 @@ export class LibraryService {
 
   read(id: string): Promise<ArrayBuffer | Blob> {
     return this.store.read(id);
+  }
+
+  /**
+   * Fills the catalog metadata of the books whose bytes are stored, calling the
+   * store until nothing remains or a call makes no progress. Resolves with the
+   * totals, or `undefined` when the store has no backfill (browser preview).
+   * A native failure rejects: it is never swallowed and the rest stays for the
+   * next drain.
+   */
+  async backfillMetadata(): Promise<BackfillReport | undefined> {
+    const step = this.store.backfillMetadata?.bind(this.store);
+    if (step === undefined) return undefined;
+    return backfillUntilDone(() => step());
   }
 }

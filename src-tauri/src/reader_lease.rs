@@ -399,6 +399,21 @@ impl BookLeaseRegistry {
         })
     }
 
+    /// Whether a reader or mutation currently owns the book, including a
+    /// revoked owner that still has admitted work in flight.
+    ///
+    /// A pure read for background maintenance that must leave an owned book
+    /// alone this round. It admits nothing and creates no ownership, so the
+    /// answer can be stale by the time the caller acts on it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `storage-error` when the registry lock is poisoned.
+    pub(crate) fn is_owned(&self, book_id: &str) -> Result<bool, SyncError> {
+        let state = self.state.lock().map_err(|_| storage_error())?;
+        Ok(state.owners.contains_key(book_id))
+    }
+
     /// Revoke every token owned by one window, without waiting.
     ///
     /// Returns the number of tokens revoked. An idle book is free on return; a
@@ -1301,5 +1316,23 @@ mod tests {
             assert_eq!(error.code, SyncErrorCode::StorageError);
             assert_eq!(error.message, expected_message);
         }
+    }
+
+    #[test]
+    fn is_owned_follows_acquire_release_and_never_creates_ownership() {
+        let registry = BookLeaseRegistry::new();
+        let id = book('a');
+        assert!(!registry.is_owned(&id).unwrap());
+
+        let token = acquired_token(
+            registry
+                .acquire(&main_window(), &id, LeaseMode::Reader)
+                .unwrap(),
+        );
+        assert!(registry.is_owned(&id).unwrap());
+        assert!(!registry.is_owned(&book('b')).unwrap());
+
+        registry.release(&main_window(), &id, &token).unwrap();
+        assert!(!registry.is_owned(&id).unwrap());
     }
 }

@@ -187,6 +187,33 @@ describe('native library adapter', () => {
   });
 });
 
+describe('catalog metadata backfill', () => {
+  it('sends the optional limit and validates the three counts', async () => {
+    host.invoke.mockResolvedValue({ updated: 2, remaining: 5, failed: 1 });
+    expect(await library().backfillMetadata()).toEqual({ updated: 2, remaining: 5, failed: 1 });
+    expect(host.invoke).toHaveBeenLastCalledWith('backfill_catalog_metadata', {});
+    await library().backfillMetadata(4);
+    expect(host.invoke).toHaveBeenLastCalledWith('backfill_catalog_metadata', { limit: 4 });
+  });
+
+  it('treats a malformed reply as a sanitized storage error', async () => {
+    for (const reply of [null, {}, { updated: -1, remaining: 0, failed: 0 }, { updated: 1, remaining: 'x', failed: 0 }]) {
+      host.invoke.mockResolvedValueOnce(reply);
+      assertSanitized(await rejection(library().backfillMetadata()), 'storage-error');
+    }
+  });
+
+  it('keeps a typed native code and sanitizes anything else', async () => {
+    host.invoke.mockRejectedValueOnce({
+      code: 'caller-authorization-rejected',
+      message: messageFor('caller-authorization-rejected'),
+    });
+    expect((await rejection(library().backfillMetadata())).code).toBe('caller-authorization-rejected');
+    host.invoke.mockRejectedValueOnce(new Error(SENTINEL));
+    assertSanitized(await rejection(library().backfillMetadata()), 'storage-error');
+  });
+});
+
 describe('native cover store', () => {
   it('is unavailable in browser preview', () => {
     host.isTauri.mockReturnValue(false);

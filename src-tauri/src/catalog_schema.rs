@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-//! Catalog schema version 3: richer book metadata and device-local tables.
+//! Catalog schema versions 3 and 4: richer book metadata, device-local tables and
+//! the metadata-backfill marker.
 //!
 //! Adds nullable metadata columns to `books` (subtitle, sort keys, authors,
 //! publication date, series, publisher, language, ISBNs, subjects, pages) and
@@ -8,15 +9,22 @@
 //! staging only the four fields they staged before, so this migration neither
 //! creates echo nor changes what a sync cycle captures.
 //!
-//! The migration runs after [`crate::content_store::migrate`] in one
-//! `IMMEDIATE` transaction and is recorded as version 3 in `sync_migrations`.
-//! New columns stay NULL until the catalog is refreshed from the stored EPUB;
-//! that backfill needs the package parser and is a separate step, so existing
-//! rows, bytes, outbox sequences and triggers are untouched here.
+//! Each migration runs after [`crate::content_store::migrate`] in its own
+//! `IMMEDIATE` transaction and is recorded in `sync_migrations`. New columns stay
+//! NULL until [`crate::catalog_backfill`] fills them from the stored EPUB, so
+//! existing rows, bytes, outbox sequences and triggers are untouched here.
+//!
+//! Version 4 adds one more nullable column, `books.metadata_checked`, the
+//! backfill's own marker. It cannot be derived from the metadata columns: a
+//! book whose EPUB declares nothing, or cannot be parsed, leaves them all NULL
+//! and would be retried forever. NULL means "not yet looked at"; `parsed` and
+//! `failed` record the outcome. Like the other new columns it is invisible to
+//! the outbox triggers, which watch only `title`, `author` and `filename`.
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION_3: i64 = 3;
+const SCHEMA_VERSION_4: i64 = 4;
 
 /// Catalog columns appended to `books`. All are nullable: a book imported
 /// before this version, or whose EPUB declares nothing, simply has no value.
@@ -35,19 +43,25 @@ const BOOK_COLUMNS: [(&str, &str); 12] = [
     ("pages", "INTEGER"),
 ];
 
-/// Bring the shared database to catalog schema version 3.
+/// Bring the shared database to catalog schema version 4.
 ///
 /// Requires the content schema v2 tables, so call it after
-/// [`crate::content_store::migrate`]. A database already at version 3 is not
-/// modified. Any error rolls the whole transaction back and a later run retries.
+/// [`crate::content_store::migrate`]. A database already at version 4 is not
+/// modified. Each version commits on its own: an error rolls that version back
+/// and a later run retries it, leaving the earlier one in place.
 ///
 /// # Errors
 ///
 /// Returns the SQLite error when a statement is rejected, for example when
 /// `books` does not exist because the content migration did not run.
 pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
+    migrate_v3(connection)?;
+    migrate_v4(connection)
+}
+
+fn migrate_v3(connection: &mut Connection) -> rusqlite::Result<()> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if is_recorded(&transaction)? {
+    if is_recorded(&transaction, SCHEMA_VERSION_3)? {
         transaction.commit()?;
         return Ok(());
     }
@@ -61,15 +75,34 @@ pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     transaction.execute_batch(include_str!("catalog_schema_v3.sql"))?;
     transaction.execute(
         "INSERT INTO sync_migrations(version) VALUES (?1)",
-        [SCHEMA_VERSION],
+        [SCHEMA_VERSION_3],
     )?;
     transaction.commit()
 }
 
-fn is_recorded(transaction: &Transaction<'_>) -> rusqlite::Result<bool> {
+fn migrate_v4(connection: &mut Connection) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if is_recorded(&transaction, SCHEMA_VERSION_4)? {
+        transaction.commit()?;
+        return Ok(());
+    }
+    if !books_has_column(&transaction, "metadata_checked")? {
+        transaction.execute_batch(
+            "ALTER TABLE books ADD COLUMN metadata_checked TEXT NULL
+             CHECK(metadata_checked IS NULL OR metadata_checked IN ('parsed','failed'))",
+        )?;
+    }
+    transaction.execute(
+        "INSERT INTO sync_migrations(version) VALUES (?1)",
+        [SCHEMA_VERSION_4],
+    )?;
+    transaction.commit()
+}
+
+fn is_recorded(transaction: &Transaction<'_>, version: i64) -> rusqlite::Result<bool> {
     transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM sync_migrations WHERE version = ?1)",
-        [SCHEMA_VERSION],
+        [version],
         |row| row.get(0),
     )
 }
@@ -119,9 +152,9 @@ mod tests {
     }
 
     #[test]
-    fn adds_nullable_columns_and_device_local_tables_and_records_version_3() {
+    fn adds_nullable_columns_and_device_local_tables_and_records_versions_3_and_4() {
         let conn = migrated();
-        assert_eq!(versions(&conn), vec![1, 2, 3]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4]);
         let columns = names(&conn, "SELECT name FROM pragma_table_info('books')");
         assert_eq!(
             columns,
@@ -142,7 +175,8 @@ mod tests {
                 "isbn10",
                 "isbn13",
                 "subjects_json",
-                "pages"
+                "pages",
+                "metadata_checked"
             ]
         );
         for table in [
@@ -237,7 +271,7 @@ mod tests {
         conn.execute("INSERT INTO settings(key,value) VALUES ('k','1')", [])
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4]);
 
         let mut failing = Connection::open_in_memory().unwrap();
         content_store::migrate(&mut failing).unwrap();
@@ -260,6 +294,71 @@ mod tests {
             .execute_batch("DROP TRIGGER inject_v3_failure")
             .unwrap();
         migrate(&mut failing).unwrap();
-        assert_eq!(versions(&failing), vec![1, 2, 3]);
+        assert_eq!(versions(&failing), vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_failing_version_4_rolls_back_alone_then_retries() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER inject_v4_failure BEFORE INSERT ON sync_migrations
+             WHEN NEW.version = 4
+             BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
+        )
+        .unwrap();
+        assert!(migrate(&mut conn).is_err());
+        assert_eq!(versions(&conn), vec![1, 2, 3]);
+        let columns = names(&conn, "SELECT name FROM pragma_table_info('books')");
+        assert!(columns.contains(&"pages".to_owned()), "version 3 was lost");
+        assert!(
+            !columns.contains(&"metadata_checked".to_owned()),
+            "column survived rollback"
+        );
+
+        conn.execute_batch("DROP TRIGGER inject_v4_failure")
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn version_4_keeps_rows_and_stages_nothing_and_bounds_the_marker() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        migrate_v3(&mut conn).unwrap();
+        let id = "c".repeat(64);
+        conn.execute(
+            "INSERT INTO books(id,title,author,filename) VALUES (?1,'T','A','t.epub')",
+            [&id],
+        )
+        .unwrap();
+        let before = outbox(&conn);
+
+        migrate(&mut conn).unwrap();
+
+        assert_eq!(outbox(&conn), before);
+        let marker: Option<String> = conn
+            .query_row(
+                "SELECT metadata_checked FROM books WHERE id=?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(marker, None);
+        for ok in ["parsed", "failed"] {
+            conn.execute(
+                "UPDATE books SET metadata_checked=?2 WHERE id=?1",
+                [&id, ok],
+            )
+            .unwrap();
+        }
+        assert!(conn
+            .execute(
+                "UPDATE books SET metadata_checked='other' WHERE id=?1",
+                [&id]
+            )
+            .is_err());
+        assert_eq!(outbox(&conn), before);
     }
 }

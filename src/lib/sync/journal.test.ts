@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
+import sharedFixture from '../../../src-tauri/src/journal_v2_fixture.json';
 import { appendChange, bookMetadataOf, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, withBookDefaults, type Change } from './journal';
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const bookId = 'a'.repeat(64);
@@ -57,6 +58,9 @@ const v1doc = (operations: unknown[]) => JSON.stringify({ version: 1, operations
 const v1book = { id: id(1), parents: [], kind: 'book', bookId, value: { title: 'T', author: 'A B', filename: 'a.epub' } };
 const v1progress = { id: id(2), parents: [], kind: 'progress', bookId, deviceId: id(50), value: { cfi: null, wordsPerMinute: 225, readAt: '2026-12-08T10:00:00Z' } };
 
+/** Upgrade defaults are published with stable operation ids: changing these bytes breaks identity. */
+const GOLDEN_UPGRADE = "{\"operations\":[{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"00000000-0000-4000-8000-000000000001\",\"kind\":\"book\",\"parents\":[],\"value\":{\"author\":\"A B\",\"authors\":[{\"name\":\"A B\",\"sort\":\"A B\"}],\"filename\":\"a.epub\",\"isbn10\":null,\"isbn13\":null,\"language\":null,\"pages\":null,\"published\":null,\"publisher\":null,\"series\":null,\"seriesIndex\":null,\"sources\":[],\"subjects\":[],\"subtitle\":null,\"title\":\"T\",\"titleSort\":\"T\"}},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"deviceId\":\"00000000-0000-4000-8000-000000000050\",\"id\":\"00000000-0000-4000-8000-000000000002\",\"kind\":\"progress\",\"parents\":[],\"value\":{\"cfi\":null,\"fraction\":null,\"readAt\":\"2026-12-08T10:00:00Z\",\"wordsPerMinute\":225}}],\"version\":2}";
+
 describe('journal format version 2', () => {
   it('upgrades a v1 document deterministically, keeping ids and parents', () => {
     const upgraded = decodeJournal(v1doc([v1book, v1progress]));
@@ -104,6 +108,29 @@ describe('journal format version 2', () => {
     for (const over of bad) expect(() => appendChange(emptyJournal(), richBook(over), id(1), []), JSON.stringify(over)).toThrow();
     expect(() => appendChange(emptyJournal(), richBook({ publisher: 'è'.repeat(512) }), id(1), [])).not.toThrow();
   });
+  it('bounds the filename in UTF-8 bytes and accepts a legacy-length title', () => {
+    expect(() => appendChange(emptyJournal(), richBook({ filename: 'è'.repeat(510) + '.epub' }), id(1), [])).toThrow();
+    expect(() => appendChange(emptyJournal(), richBook({ filename: 'è'.repeat(509) + '.epub' }), id(1), [])).not.toThrow();
+    // Deliberate legacy exception: v1 titles of up to 4096 code units keep upgrading.
+    expect(() => appendChange(emptyJournal(), richBook({ title: 'x'.repeat(4096) }), id(1), [])).not.toThrow();
+    expect(() => appendChange(emptyJournal(), richBook({ title: 'x'.repeat(4097) }), id(1), [])).toThrow();
+  });
+  it('requires published to be a real calendar value', () => {
+    for (const ok of ['2020', '2020-02', '2020-02-29', '2020-12-31']) {
+      expect(() => appendChange(emptyJournal(), richBook({ published: ok }), id(1), []), ok).not.toThrow();
+    }
+    for (const bad of ['2020-13-45', '2020-00', '2020-13', '2021-02-29', '2020-04-31', '2020-01-00', '2020-1-01']) {
+      expect(() => appendChange(emptyJournal(), richBook({ published: bad }), id(1), []), bad).toThrow();
+    }
+  });
+  it('refuses an author with an empty name or sort key', () => {
+    expect(() => appendChange(emptyJournal(), richBook({ authors: [{ name: '', sort: 'x' }] }), id(1), [])).toThrow();
+    expect(() => appendChange(emptyJournal(), richBook({ authors: [{ name: 'x', sort: '' }] }), id(1), [])).toThrow();
+  });
+  it('pins the exact bytes of an upgraded v1 document', () => {
+    const upgraded = encodeJournal(decodeJournal(v1doc([v1book, v1progress])));
+    expect(upgraded).toBe(GOLDEN_UPGRADE);
+  });
   it('accepts progress fractions of at most three decimals between 0 and 1', () => {
     const progress = (fraction: unknown) => ({ kind: 'progress', bookId, deviceId: id(50), value: { cfi: null, wordsPerMinute: 225, readAt: '2026-12-08T10:00:00Z', fraction } }) as unknown as Change;
     for (const ok of [0, 0.425, 1, null]) expect(() => appendChange(emptyJournal(), progress(ok), id(1), [])).not.toThrow();
@@ -118,5 +145,21 @@ describe('journal format version 2', () => {
     expect(decodeJournal(encodeJournal(undone))).toEqual(undone);
     expect(() => appendChange(emptyJournal(), finished({ finishedAt: 'never' }), id(3), [])).toThrow();
     expect(() => appendChange(done, highlight('x'), id(4), [id(1)])).toThrow('Unknown observed sync version');
+  });
+});
+
+describe('journal v2 shared fixture', () => {
+  it('is byte-identical to what encodeJournal writes, so the native parser tests the real format', () => {
+    const changes: [Change, string][] = [
+      [richBook(), id(1)],
+      [{ kind: 'highlight', bookId, highlightId: id(100), value: { id: id(100), cfi: 'epubcfi(/6/2)', section: 0, offset: 10, chapter: 'Chapter', text: 'Quote', note: 'n', createdAt: '2026-12-08' } }, id(2)],
+      [{ kind: 'progress', bookId, deviceId: id(50), value: { cfi: 'epubcfi(/6/4)', wordsPerMinute: 225, readAt: '2026-12-08T10:00:00Z', fraction: 0.425 } }, id(3)],
+      [{ kind: 'finished', bookId, value: { finishedAt: '2026-12-18T10:00:00Z' } }, id(4)],
+    ];
+    let journal = emptyJournal();
+    for (const [change, opId] of changes) journal = appendChange(journal, change, opId, []);
+    expect(sharedFixture.bookId).toBe(bookId);
+    expect(encodeJournal(journal)).toBe(sharedFixture.encoded);
+    expect(decodeJournal(sharedFixture.encoded)).toEqual(journal);
   });
 });

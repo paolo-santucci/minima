@@ -71,16 +71,27 @@ export function entityKey(change: Change): string {
   }
 }
 
+/** `YYYY`, `YYYY-MM` or `YYYY-MM-DD` naming a real calendar month or day (leap years included). */
+function calendarValue(s: unknown): s is string {
+  const match = typeof s === 'string' ? /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(s) : null;
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), match[2] === undefined ? 1 : Number(match[2]), match[3] === undefined ? 1 : Number(match[3])];
+  if (month < 1 || month > 12) return false;
+  return day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
 const ISBN10 = /^\d{9}[\dX]$/;
 const ISBN13 = /^\d{13}$/;
 function validBook(v: Record<string, unknown>): boolean {
   const { authors, subjects, sources } = v;
   const small = (s: unknown): s is string => bytes(s, 1024);
+  // Deliberate legacy exception: title, author, titleSort, subtitle and the authors' name and
+  // sort keep the v1 bound of 4096 UTF-16 code units so existing v1 titles keep upgrading.
+  // Every field that is new in v2 is bounded in UTF-8 bytes, 1024 at most (spec 6.1).
   const strings = text(v.title,4096) && text(v.author,4096) && text(v.titleSort,4096) && nullable(v.subtitle, (s): s is string => text(s,4096)) &&
-    text(v.filename,1024) && /\.epub$/i.test(v.filename);
+    bytes(v.filename,1024) && /\.epub$/i.test(v.filename);
   const people = Array.isArray(authors) && authors.length <= 32 &&
-    authors.every(a => object(a) && exactKeys(a,['name','sort']) && text(a.name,4096) && text(a.sort,4096));
-  const optional = nullable(v.published, (s): s is string => typeof s === 'string' && /^\d{4}(-\d{2}(-\d{2})?)?$/.test(s)) &&
+    authors.every(a => object(a) && exactKeys(a,['name','sort']) && text(a.name,4096) && a.name !== '' && text(a.sort,4096) && a.sort !== '');
+  const optional = nullable(v.published, calendarValue) &&
     nullable(v.series, small) && nullable(v.publisher, small) && nullable(v.language, small) &&
     nullable(v.isbn10, (s): s is string => typeof s === 'string' && ISBN10.test(s)) &&
     nullable(v.isbn13, (s): s is string => typeof s === 'string' && ISBN13.test(s)) &&
@@ -97,7 +108,6 @@ function validValue(op: Record<string, unknown>): boolean {
   const v = op.value;
   if (op.kind === 'highlight' && !isUuid(op.highlightId)) return false;
   if (op.kind === 'progress' && !isUuid(op.deviceId)) return false;
-  if (op.kind === 'finished' && v !== null && !object(v)) return false;
   if (!['book','highlight','progress','finished'].includes(String(op.kind))) return false;
   if (v === null) return true;
   if (!object(v)) return false;
@@ -220,7 +230,8 @@ export function normalizeChange(change: Change): Change {
 /** Normalizes a possibly sparse in-memory operation; anything that is not an operation passes through to validation. */
 function normalizeOperation(raw: unknown): unknown {
   if (!object(raw) || !object(raw.value) || (raw.kind !== 'book' && raw.kind !== 'progress')) return raw;
-  return normalizeChange(raw as unknown as Change) && { ...raw, value: (normalizeChange(raw as unknown as Change) as { value: unknown }).value };
+  const { value } = normalizeChange(raw as unknown as Change) as { value: unknown };
+  return { ...raw, value };
 }
 
 /**

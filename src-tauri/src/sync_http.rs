@@ -101,7 +101,14 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PUBLICATION_BYTES: usize = 50 * 1024 * 1024;
 const MAX_ENCODED_PUBLICATION: usize = ((MAX_PUBLICATION_BYTES + 2) / 3) * 4;
 const MAX_PROVIDER_REPLY: usize = 64 * 1024;
-const JOURNAL: &str = "minima-journal-v1.json";
+/// The only journal object Minima writes (journal format v2).
+const JOURNAL: &str = "minima-journal-v2.json";
+/// The legacy v1 journal object. It is READ-ONLY: a v2 client may download it
+/// to upgrade a v1 journal in memory, but it must never be written, deleted or
+/// overwritten. Leaving it untouched does NOT stop an un-upgraded v1 client: it
+/// keeps reading and conditionally rewriting this file and silently diverges
+/// from the v2 clients, because it never sees the v2 object.
+const JOURNAL_V1_READ_ONLY: &str = "minima-journal-v1.json";
 const DROPBOX_HOST: &str = "https://content.dropboxapi.com/2/files/";
 const DROPBOX_API_DELETE: &str = "https://api.dropboxapi.com/2/files/delete_v2";
 const PROBE_PREFIX: &str = "minima-probe-";
@@ -474,9 +481,18 @@ fn valid_revision(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128 && value.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn object_name(path: &str, publication: bool) -> Result<&str, SyncError> {
+/// Resolve the object a request may address, from the last path segment.
+///
+/// `read_only` is true only for a download. The v1 journal name is accepted
+/// for that case alone; any write, delete or overwrite of it is refused with
+/// `InvalidRequest`, like every other unlisted name.
+fn object_name(path: &str, publication: bool, read_only: bool) -> Result<&str, SyncError> {
     if !publication {
-        return Ok(JOURNAL);
+        return match path.rsplit('/').next() {
+            Some(JOURNAL) => Ok(JOURNAL),
+            Some(JOURNAL_V1_READ_ONLY) if read_only => Ok(JOURNAL_V1_READ_ONLY),
+            _ => Err(invalid_request()),
+        };
     }
     let name = path.rsplit('/').next().ok_or_else(invalid_request)?;
     let id = name
@@ -545,9 +561,8 @@ fn validate_for(
     let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     match kind {
         ProviderKind::Webdav => {
-            if url != webdav_url(destination, object_name(url.path(), publication)?)?
-                || get("dropbox-api-arg").is_some()
-            {
+            let name = object_name(url.path(), publication, method == Method::GET)?;
+            if url != webdav_url(destination, name)? || get("dropbox-api-arg").is_some() {
                 return Err(invalid_request());
             }
             if method == Method::GET {
@@ -590,12 +605,16 @@ fn validate_for(
                 .get("path")
                 .and_then(|v| v.as_str())
                 .ok_or_else(invalid_request)?;
-            let path = dropbox_path(destination, object_name(supplied_path, publication)?)?;
+            let download = url.as_str() == format!("{DROPBOX_HOST}download");
+            let path = dropbox_path(
+                destination,
+                object_name(supplied_path, publication, download)?,
+            )?;
             if arg.get("path").and_then(|v| v.as_str()) != Some(path.as_str()) {
                 return Err(invalid_request());
             }
             let fields = arg.as_object().ok_or_else(invalid_request)?;
-            if url.as_str() == format!("{DROPBOX_HOST}download") {
+            if download {
                 if fields.len() != 1 || request.body.is_some() {
                     return Err(invalid_request());
                 }
@@ -1610,7 +1629,8 @@ fn review_guard(
         return Err(storage_error());
     }
     let journal = value.get("journal").ok_or_else(storage_error)?;
-    if journal.get("version").and_then(Value::as_u64) != Some(1) {
+    // The outer document stays at version 1; the journal inside is v1 or v2.
+    if !matches!(journal.get("version").and_then(Value::as_u64), Some(1 | 2)) {
         return Err(storage_error());
     }
     let operations = journal
@@ -2847,7 +2867,7 @@ mod tests {
 
     #[test]
     fn restricts_webdav_and_requires_conditional_writes() {
-        let url = "https://dav.example.test/books/minima-journal-v1.json";
+        let url = "https://dav.example.test/books/minima-journal-v2.json";
         let content = ("Content-Type", "application/json;charset=utf-8");
         assert!(validate(ProviderKind::Webdav, DAV, &request("GET", url, &[], None)).is_ok());
         assert!(validate(
@@ -2873,7 +2893,7 @@ mod tests {
             DAV,
             &request(
                 "GET",
-                "https://other.example.test/books/minima-journal-v1.json",
+                "https://other.example.test/books/minima-journal-v2.json",
                 &[],
                 None
             )
@@ -2968,7 +2988,7 @@ mod tests {
             false
         )
         .is_err());
-        assert!(object_name("minima-book-v1-ABC.epub", true).is_err());
+        assert!(object_name("minima-book-v1-ABC.epub", true, false).is_err());
     }
 
     #[test]
@@ -3036,11 +3056,115 @@ mod tests {
     }
 
     #[test]
+    fn legacy_v1_journal_is_download_only_on_both_providers() {
+        let v1_dav = format!("{DAV}/{JOURNAL_V1_READ_ONLY}");
+        let json = ("Content-Type", "application/json;charset=utf-8");
+        // WebDAV: a download is allowed; PUT (conditional or create-only) and
+        // DELETE of the v1 name are refused with the typed InvalidRequest code.
+        assert!(validate(
+            ProviderKind::Webdav,
+            DAV,
+            &request("GET", &v1_dav, &[], None)
+        )
+        .is_ok());
+        for refused in [
+            request("PUT", &v1_dav, &[json, ("If-Match", "\"rev\"")], Some("{}")),
+            request("PUT", &v1_dav, &[json, ("If-None-Match", "*")], Some("{}")),
+            request("DELETE", &v1_dav, &[], None),
+        ] {
+            assert_eq!(
+                validate(ProviderKind::Webdav, DAV, &refused)
+                    .unwrap_err()
+                    .code,
+                SyncErrorCode::InvalidRequest
+            );
+        }
+        // v2 stays writable with its existing preconditions.
+        let v2_dav = format!("{DAV}/{JOURNAL}");
+        assert!(validate(
+            ProviderKind::Webdav,
+            DAV,
+            &request("PUT", &v2_dav, &[json, ("If-None-Match", "*")], Some("{}"))
+        )
+        .is_ok());
+        // Any other journal-looking name is still refused, for reads too.
+        for other in [
+            "minima-journal-v3.json",
+            "minima-journal.json",
+            "minima-journal-v1.json.bak",
+        ] {
+            let url = format!("{DAV}/{other}");
+            assert_eq!(
+                validate(ProviderKind::Webdav, DAV, &request("GET", &url, &[], None))
+                    .unwrap_err()
+                    .code,
+                SyncErrorCode::InvalidRequest,
+                "{other}"
+            );
+        }
+
+        // Dropbox: download allowed, upload (add or update) and delete refused.
+        let content = ("Content-Type", "application/octet-stream");
+        let download_url = "https://content.dropboxapi.com/2/files/download";
+        let upload_url = "https://content.dropboxapi.com/2/files/upload";
+        let read = format!(r#"{{"path":"{DROPBOX}/{JOURNAL_V1_READ_ONLY}"}}"#);
+        assert!(validate(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            &request(
+                "POST",
+                download_url,
+                &[("Dropbox-API-Arg", read.as_str())],
+                None
+            )
+        )
+        .is_ok());
+        let add = format!(
+            r#"{{"path":"{DROPBOX}/{JOURNAL_V1_READ_ONLY}","mode":"add","autorename":false,"strict_conflict":true}}"#
+        );
+        let update = format!(
+            r#"{{"path":"{DROPBOX}/{JOURNAL_V1_READ_ONLY}","mode":{{".tag":"update","update":"rev1"}},"autorename":false,"strict_conflict":true}}"#
+        );
+        for arg in [add.as_str(), update.as_str()] {
+            assert_eq!(
+                validate(
+                    ProviderKind::Dropbox,
+                    DROPBOX,
+                    &request(
+                        "POST",
+                        upload_url,
+                        &[content, ("Dropbox-API-Arg", arg)],
+                        Some("{}")
+                    )
+                )
+                .unwrap_err()
+                .code,
+                SyncErrorCode::InvalidRequest
+            );
+        }
+        assert_eq!(
+            validate(
+                ProviderKind::Dropbox,
+                DROPBOX,
+                &request(
+                    "POST",
+                    DROPBOX_API_DELETE,
+                    &[content, ("Dropbox-API-Arg", read.as_str())],
+                    Some("{}")
+                )
+            )
+            .unwrap_err()
+            .code,
+            SyncErrorCode::InvalidRequest
+        );
+    }
+
+    #[test]
     fn restricts_dropbox_to_journal_and_strict_creation() {
         let content = ("Content-Type", "application/octet-stream");
         let url = "https://content.dropboxapi.com/2/files/upload";
-        let good = r#"{"path":"/Books/minima-journal-v1.json","mode":"add","autorename":false,"strict_conflict":true}"#;
-        let bad = r#"{"path":"/Books/minima-journal-v1.json","mode":"overwrite","autorename":false,"strict_conflict":true}"#;
+        let good = r#"{"path":"/Books/minima-journal-v2.json","mode":"add","autorename":false,"strict_conflict":true}"#;
+        let bad = r#"{"path":"/Books/minima-journal-v2.json","mode":"overwrite","autorename":false,"strict_conflict":true}"#;
         assert!(validate(
             ProviderKind::Dropbox,
             DROPBOX,
@@ -3411,7 +3535,7 @@ mod tests {
         let invalid_requests = [
             request(
                 "GET",
-                "https://other.example.test/books/minima-journal-v1.json",
+                "https://other.example.test/books/minima-journal-v2.json",
                 &[],
                 None,
             ),
@@ -5428,6 +5552,45 @@ mod tests {
         });
         assert_eq!(error.code, SyncErrorCode::StaleSession);
         assert!(fixture.evidence_rows().is_empty());
+    }
+
+    #[test]
+    fn review_guard_reads_a_journal_v2_document_written_by_the_typescript_encoder() {
+        // Shared fixture: journal format v2 exactly as `encodeJournal` writes it.
+        let fixture = VerifyFixture::new();
+        let shared: serde_json::Value =
+            serde_json::from_str(include_str!("journal_v2_fixture.json")).unwrap();
+        let mut journal: serde_json::Value =
+            serde_json::from_str(shared["encoded"].as_str().unwrap()).unwrap();
+        for operation in journal["operations"].as_array_mut().unwrap() {
+            operation["bookId"] = serde_json::json!(fixture.book_id);
+        }
+        journal["operations"][0]["id"] = serde_json::json!(fixture.head_id);
+        let store_document = |journal: &serde_json::Value| {
+            let conn = rusqlite::Connection::open(&fixture.path).unwrap();
+            conn.execute(
+                "UPDATE sync_document SET document = ?1",
+                [serde_json::json!({
+                    "version": 1,
+                    "deviceId": "22222222-2222-2222-2222-222222222222",
+                    "journal": journal,
+                    "observed": {}
+                })
+                .to_string()],
+            )
+            .unwrap();
+            conn
+        };
+        let conn = store_document(&journal);
+        let request = fixture.request("run");
+        assert!(matches!(
+            review_guard(&conn, &request),
+            Ok(ReviewOutcome::Ready { .. })
+        ));
+        // An unknown journal version still fails closed.
+        journal["version"] = serde_json::json!(3);
+        let conn = store_document(&journal);
+        assert!(review_guard(&conn, &request).is_err());
     }
 
     #[test]

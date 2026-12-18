@@ -572,6 +572,25 @@ describe('persistent local journal',()=>{
     await repository().capture();
     expect((await repository().load()).operations[0]).toMatchObject({kind:'book',bookId,value:{title:'Title',author:'Author',filename:'a.epub'}});
   });
+  it('re-derives authors when a captured author edit differs from the observed one',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const stage=(sequence:number,title:string,author:string)=>{
+      storage.pending={sequence,kind:'book',bookId,payload:JSON.stringify({id:bookId,title,author,filename:'a.epub'}),capturedAt:'2026-12-08T10:00:00Z'};
+    };
+    stage(1,'Title','Author'); await repo.capture();
+    stage(2,'New Title','Author'); await repo.capture();
+    const titleEdit=(await repo.load()).operations.filter(op=>op.kind==='book');
+    expect(titleEdit).toHaveLength(2);
+    // A title edit keeps the previous sort key.
+    expect(titleEdit.find(op=>(op.value as {title:string}).title==='New Title')?.value).toMatchObject({titleSort:'Title'});
+    stage(3,'New Title','New Author'); await repo.capture();
+    const books=(await repo.load()).operations.filter(op=>op.kind==='book');
+    expect(books).toHaveLength(3);
+    expect(books.find(op=>(op.value as {author:string}).author==='New Author')?.value)
+      .toMatchObject({authors:[{name:'New Author',sort:'New Author'}]});
+    stage(4,'New Title','New Author'); await repo.capture();
+    expect((await repo.load()).operations.filter(op=>op.kind==='book')).toHaveLength(3);
+  });
   it('does not consume remote-only highlights as local deletions',async()=>{
     const {storage,repository}=setup();
     const repo=repository();

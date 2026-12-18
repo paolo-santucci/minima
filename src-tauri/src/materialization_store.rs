@@ -28,6 +28,7 @@ const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
 const MAX_HEAD_SET: usize = 128;
 const MAX_CFI_BYTES: usize = 8192;
 const MAX_SAFE_REVISION: i64 = (1_i64 << 53) - 1;
+const MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 const MAX_ENCODED_BOOK_BYTES: usize = MAX_BOOK_BYTES.div_ceil(3) * 4;
 
 /// Explicit content availability independent of metadata and causal status.
@@ -720,6 +721,9 @@ enum StoredKind {
     Book,
     Highlight,
     Progress,
+    /// Journal v2 "finished" marker. Parsed and graph-checked so a v2 document
+    /// is accepted, but never projected: no planner reads it yet.
+    Finished,
 }
 
 struct StoredOperation {
@@ -751,11 +755,17 @@ fn parse_book_payload(value: &Value, book_id: &str) -> Result<Option<BookMetadat
         return Ok(None);
     }
     let object = value.as_object().ok_or(())?;
-    if object.len() != 3
-        || !["title", "author", "filename"]
+    // Journal v1 stores exactly three keys; journal v2 stores the sixteen keys
+    // of BOOK_V2_KEYS. `parse_document` ties the shape to the journal version.
+    // Either way only the four-field catalog record is materialized: the native
+    // contract is not widened by the v2 enrichment.
+    let v1_shape = object.len() == 3
+        && ["title", "author", "filename"]
             .iter()
-            .all(|key| object.contains_key(*key))
-    {
+            .all(|key| object.contains_key(*key));
+    let v2_shape = object.len() == BOOK_V2_KEYS.len()
+        && BOOK_V2_KEYS.iter().all(|key| object.contains_key(*key));
+    if !v1_shape && !(v2_shape && validate_book_enrichment(object)) {
         return Err(());
     }
     let metadata = BookMetadata {
@@ -780,6 +790,139 @@ fn parse_book_payload(value: &Value, book_id: &str) -> Result<Option<BookMetadat
     Ok(Some(metadata))
 }
 
+const BOOK_V2_KEYS: [&str; 16] = [
+    "title",
+    "author",
+    "filename",
+    "subtitle",
+    "titleSort",
+    "authors",
+    "published",
+    "series",
+    "seriesIndex",
+    "publisher",
+    "language",
+    "isbn10",
+    "isbn13",
+    "subjects",
+    "pages",
+    "sources",
+];
+
+/// Bounds of a v2 book value, mirroring `validBook` in `src/lib/sync/journal.ts`.
+/// Strings that TypeScript bounds by `.length` are counted in UTF-16 units here.
+const MAX_V2_TEXT_UNITS: usize = 4096;
+const MAX_V2_SMALL_BYTES: usize = 1024;
+const MAX_V2_AUTHORS: usize = 32;
+const MAX_V2_SUBJECTS: usize = 32;
+const MAX_V2_SOURCES: usize = 16;
+const MAX_V2_SERIES_INDEX: f64 = 1e6;
+const MAX_V2_PAGES: u64 = 10_000_000;
+
+/// Whether the thirteen enrichment fields of a v2 book value have the shapes
+/// `validBook` accepts. Title, author and filename are checked by the catalog
+/// metadata validation that follows, exactly as for v1.
+fn validate_book_enrichment(object: &Map<String, Value>) -> bool {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|s| s.encode_utf16().count() <= MAX_V2_TEXT_UNITS)
+    };
+    let small = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|s| s.len() <= MAX_V2_SMALL_BYTES)
+    };
+    let nullable = |key: &str, check: &dyn Fn(&Value) -> bool| {
+        object
+            .get(key)
+            .is_some_and(|value| value.is_null() || check(value))
+    };
+    let isbn = |value: &Value, digits: usize, check_digit_x: bool| {
+        value.as_str().is_some_and(|s| {
+            let bytes = s.as_bytes();
+            bytes.len() == digits
+                && bytes[..digits - 1].iter().all(u8::is_ascii_digit)
+                && (bytes[digits - 1].is_ascii_digit()
+                    || (check_digit_x && bytes[digits - 1] == b'X'))
+        })
+    };
+    let authors_ok = object
+        .get("authors")
+        .and_then(Value::as_array)
+        .is_some_and(|authors| {
+            authors.len() <= MAX_V2_AUTHORS
+                && authors.iter().all(|author| {
+                    author.as_object().is_some_and(|a| {
+                        a.len() == 2
+                            && a.get("name").is_some_and(text)
+                            && a.get("sort").is_some_and(text)
+                    })
+                })
+        });
+    let subjects_ok = object
+        .get("subjects")
+        .and_then(Value::as_array)
+        .is_some_and(|subjects| subjects.len() <= MAX_V2_SUBJECTS && subjects.iter().all(small));
+    let sources_ok = object
+        .get("sources")
+        .and_then(Value::as_array)
+        .is_some_and(|sources| {
+            sources.len() <= MAX_V2_SOURCES
+                && sources.iter().all(|source| {
+                    source.as_object().is_some_and(|s| {
+                        s.len() == 3
+                            && s.get("path").and_then(Value::as_str).is_some_and(|path| {
+                                path.len() <= MAX_V2_SMALL_BYTES && is_safe_remote_path(path)
+                            })
+                            && s.get("revision")
+                                .is_some_and(|r| small(r) && r.as_str() != Some(""))
+                            && s.get("size")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|size| size <= MAX_SAFE_INTEGER)
+                    })
+                })
+        });
+    object.get("titleSort").is_some_and(text)
+        && nullable("subtitle", &text)
+        && nullable("published", &|v| v.as_str().is_some_and(is_partial_date))
+        && nullable("series", &small)
+        && nullable("publisher", &small)
+        && nullable("language", &small)
+        && nullable("isbn10", &|v| isbn(v, 10, true))
+        && nullable("isbn13", &|v| isbn(v, 13, false))
+        && nullable("seriesIndex", &|v| {
+            v.as_f64()
+                .is_some_and(|n| n.is_finite() && (0.0..=MAX_V2_SERIES_INDEX).contains(&n))
+        })
+        && nullable("pages", &|v| v.as_u64().is_some_and(|n| n <= MAX_V2_PAGES))
+        && authors_ok
+        && subjects_ok
+        && sources_ok
+}
+
+/// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, digits only.
+fn is_partial_date(raw: &str) -> bool {
+    let parts: Vec<&str> = raw.split('-').collect();
+    parts.len() <= 3
+        && parts
+            .iter()
+            .zip([4usize, 2, 2])
+            .all(|(part, width)| part.len() == width && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A provider-relative path: no leading slash, backslash or control character,
+/// no empty, "." or ".." segment. Mirrors `isSafeRemotePath` in `safe-path.ts`.
+fn is_safe_remote_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
 fn parse_highlight_payload(value: &Value, highlight_id: &str) -> Result<Option<Value>, ()> {
     if value.is_null() {
         return Ok(None);
@@ -794,12 +937,30 @@ fn validate_progress_payload(value: &Value) -> Result<(), ()> {
         return Ok(());
     }
     let object = value.as_object().ok_or(())?;
-    if object.len() != 3
-        || !["cfi", "wordsPerMinute", "readAt"]
+    // Journal v1: three keys. Journal v2 adds `fraction`; `parse_document`
+    // ties the shape to the journal version.
+    let v1_shape = object.len() == 3
+        && ["cfi", "wordsPerMinute", "readAt"]
             .iter()
-            .all(|key| object.contains_key(*key))
-    {
+            .all(|key| object.contains_key(*key));
+    let v2_shape = object.len() == 4
+        && ["cfi", "wordsPerMinute", "readAt", "fraction"]
+            .iter()
+            .all(|key| object.contains_key(*key));
+    if !v1_shape && !v2_shape {
         return Err(());
+    }
+    match object.get("fraction") {
+        None | Some(Value::Null) => {}
+        Some(Value::Number(number)) => {
+            // At most three decimals in 0..=1, as `validValue` requires.
+            let fraction = number.as_f64().ok_or(())?;
+            if !(0.0..=1.0).contains(&fraction) || (fraction * 1000.0).round() / 1000.0 != fraction
+            {
+                return Err(());
+            }
+        }
+        _ => return Err(()),
     }
     match object.get("cfi") {
         Some(Value::Null) => {}
@@ -813,6 +974,19 @@ fn validate_progress_payload(value: &Value) -> Result<(), ()> {
         .ok_or(())?;
     let read_at = object.get("readAt").and_then(Value::as_str).ok_or(())?;
     if read_at.is_empty() || read_at.len() > 64 {
+        return Err(());
+    }
+    Ok(())
+}
+
+/// Journal v2 "finished" value: a tombstone or exactly `{finishedAt}`.
+fn validate_finished_payload(value: &Value) -> Result<(), ()> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let object = value.as_object().ok_or(())?;
+    let finished_at = object.get("finishedAt").and_then(Value::as_str).ok_or(())?;
+    if object.len() != 1 || finished_at.is_empty() || finished_at.len() > 64 {
         return Err(());
     }
     Ok(())
@@ -835,9 +1009,12 @@ fn parse_document(raw_document: Option<&str>) -> Result<ParsedDocument, Document
         .get("journal")
         .and_then(Value::as_object)
         .ok_or(DocumentParseError::Corrupt)?;
-    if journal.get("version").and_then(Value::as_u64) != Some(1) {
-        return Err(DocumentParseError::Corrupt);
-    }
+    // The outer document stays at version 1; the journal inside is v1 or v2.
+    let journal_version = journal
+        .get("version")
+        .and_then(Value::as_u64)
+        .filter(|version| matches!(version, 1 | 2))
+        .ok_or(DocumentParseError::Corrupt)?;
     let raw_operations = journal
         .get("operations")
         .and_then(Value::as_array)
@@ -876,6 +1053,7 @@ fn parse_document(raw_document: Option<&str>) -> Result<ParsedDocument, Document
             "book" => StoredKind::Book,
             "highlight" => StoredKind::Highlight,
             "progress" => StoredKind::Progress,
+            "finished" if journal_version == 2 => StoredKind::Finished,
             _ => return Err(DocumentParseError::Corrupt),
         };
         let book_id = operation
@@ -906,7 +1084,9 @@ fn parse_document(raw_document: Option<&str>) -> Result<ParsedDocument, Document
             _ => None,
         };
         let expected_keys: &[&str] = match kind {
-            StoredKind::Book => &["id", "kind", "bookId", "parents", "value"],
+            StoredKind::Book | StoredKind::Finished => {
+                &["id", "kind", "bookId", "parents", "value"]
+            }
             StoredKind::Highlight => &["id", "kind", "bookId", "highlightId", "parents", "value"],
             StoredKind::Progress => &["id", "kind", "bookId", "deviceId", "parents", "value"],
         };
@@ -944,6 +1124,13 @@ fn parse_document(raw_document: Option<&str>) -> Result<ParsedDocument, Document
             StoredKind::Book => {
                 if let Some(value) = &value {
                     parse_book_payload(value, &book_id).map_err(|_| DocumentParseError::Corrupt)?;
+                    // v1 documents carry only v1 values and v2 documents only v2.
+                    let is_v2_value = value
+                        .as_object()
+                        .is_some_and(|o| o.len() == BOOK_V2_KEYS.len());
+                    if is_v2_value != (journal_version == 2) {
+                        return Err(DocumentParseError::Corrupt);
+                    }
                 }
             }
             StoredKind::Highlight => {
@@ -956,6 +1143,15 @@ fn parse_document(raw_document: Option<&str>) -> Result<ParsedDocument, Document
             StoredKind::Progress => {
                 if let Some(value) = &value {
                     validate_progress_payload(value).map_err(|_| DocumentParseError::Corrupt)?;
+                    let is_v2_value = value.as_object().is_some_and(|o| o.len() == 4);
+                    if is_v2_value != (journal_version == 2) {
+                        return Err(DocumentParseError::Corrupt);
+                    }
+                }
+            }
+            StoredKind::Finished => {
+                if let Some(value) = &value {
+                    validate_finished_payload(value).map_err(|_| DocumentParseError::Corrupt)?;
                 }
             }
         }
@@ -965,6 +1161,7 @@ fn parse_document(raw_document: Option<&str>) -> Result<ParsedDocument, Document
             StoredKind::Progress => {
                 format!("{book_id}/progress/{}", device_id.unwrap_or(""))
             }
+            StoredKind::Finished => format!("{book_id}/finished"),
         };
         let index = operations.len();
         by_id.insert(id.clone(), index);
@@ -10031,5 +10228,513 @@ mod tests {
         }
         let oversized = format!("epubcfi(/6/4[{}])", "a".repeat(8192));
         assert!(!is_valid_cfi_syntax(&oversized));
+    }
+
+    // ---- Journal format v2 ------------------------------------------------
+
+    /// Written by the TypeScript encoder; `src/lib/sync/journal.test.ts` asserts
+    /// `encodeJournal` still produces exactly these bytes, so the two languages
+    /// cannot drift apart silently.
+    const JOURNAL_V2_FIXTURE: &str = include_str!("journal_v2_fixture.json");
+
+    fn v2_fixture() -> (String, Value) {
+        let fixture: Value = serde_json::from_str(JOURNAL_V2_FIXTURE).unwrap();
+        let book_id = fixture["bookId"].as_str().unwrap().to_owned();
+        let journal = serde_json::from_str(fixture["encoded"].as_str().unwrap()).unwrap();
+        (book_id, journal)
+    }
+
+    fn v2_stored_document(journal: &Value) -> String {
+        json!({
+            "version": 1,
+            "deviceId": uuid(999),
+            "journal": journal,
+            "observed": {}
+        })
+        .to_string()
+    }
+
+    fn is_corrupt(journal: &Value) -> bool {
+        matches!(
+            parse_document(Some(&v2_stored_document(journal))),
+            Err(DocumentParseError::Corrupt)
+        )
+    }
+
+    fn op_value(journal: &mut Value, index: usize) -> &mut Map<String, Value> {
+        journal["operations"][index]["value"]
+            .as_object_mut()
+            .unwrap()
+    }
+
+    #[test]
+    fn journal_v2_document_written_by_the_typescript_encoder_parses() {
+        let (id, journal) = v2_fixture();
+        let Ok(parsed) = parse_document(Some(&v2_stored_document(&journal))) else {
+            panic!("the shared v2 fixture must parse");
+        };
+        let kinds: Vec<StoredKind> = parsed.operations.iter().map(|op| op.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                StoredKind::Book,
+                StoredKind::Highlight,
+                StoredKind::Progress,
+                StoredKind::Finished
+            ]
+        );
+        assert!(parsed.heads.contains_key(&format!("{id}/finished")));
+        // Only the four-field catalog record is materialized from a v2 book.
+        let book = parse_book_payload(parsed.operations[0].value.as_ref().unwrap(), &id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            book,
+            BookMetadata {
+                id,
+                title: "Il nome della rosa".into(),
+                author: "Umberto Eco".into(),
+                filename: "rosa.epub".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn journal_v1_documents_keep_parsing_with_their_exact_shapes() {
+        let id = "a".repeat(64);
+        let meta = metadata(&id, "Title", "a.epub");
+        let operations = vec![
+            book_op(&uuid(1), &id, &[], Some(book_value(&meta))),
+            progress_op(&uuid(2), &id, &uuid(50), &[], CFI, WPM),
+        ];
+        let doc = document(operations, BTreeMap::new());
+        assert!(parse_document(Some(&doc.to_string())).is_ok());
+
+        // A v1 journal never carries v2 shapes or the finished kind.
+        let (_, v2) = v2_fixture();
+        for (label, index) in [("v2 book value", 0), ("finished kind", 3)] {
+            let mut journal = v2.clone();
+            journal["version"] = json!(1);
+            journal["operations"] = json!([v2["operations"][index].clone()]);
+            assert!(is_corrupt(&journal), "{label} in a v1 journal");
+        }
+        let mut v1_values_in_v2 = doc["journal"].clone();
+        v1_values_in_v2["version"] = json!(2);
+        assert!(is_corrupt(&v1_values_in_v2), "3-key values in a v2 journal");
+    }
+
+    #[test]
+    fn journal_versions_other_than_one_and_two_are_corrupt() {
+        let (_, mut journal) = v2_fixture();
+        for version in [json!(0), json!(3), json!("2"), Value::Null] {
+            journal["version"] = version;
+            assert!(is_corrupt(&journal));
+        }
+    }
+
+    #[test]
+    fn malformed_journal_v2_shapes_are_corrupt() {
+        let (_, journal) = v2_fixture();
+        assert!(!is_corrupt(&journal));
+        let long = "x".repeat(1025);
+        let many = |n: usize, item: Value| Value::Array(vec![item; n]);
+        let cases: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+            (
+                "missing book key",
+                Box::new(|j| {
+                    op_value(j, 0).remove("pages");
+                }),
+            ),
+            (
+                "extra book key",
+                Box::new(|j| {
+                    op_value(j, 0).insert("extra".into(), json!(1));
+                }),
+            ),
+            (
+                "titleSort type",
+                Box::new(|j| {
+                    op_value(j, 0)["titleSort"] = json!(5);
+                }),
+            ),
+            (
+                "subtitle type",
+                Box::new(|j| {
+                    op_value(j, 0)["subtitle"] = json!(5);
+                }),
+            ),
+            (
+                "isbn10 length",
+                Box::new(|j| {
+                    op_value(j, 0)["isbn10"] = json!("12345678901");
+                }),
+            ),
+            (
+                "isbn10 lowercase x",
+                Box::new(|j| {
+                    op_value(j, 0)["isbn10"] = json!("123456789x");
+                }),
+            ),
+            (
+                "isbn13 digits",
+                Box::new(|j| {
+                    op_value(j, 0)["isbn13"] = json!("123456789012X");
+                }),
+            ),
+            (
+                "published month",
+                Box::new(|j| {
+                    op_value(j, 0)["published"] = json!("1980-1");
+                }),
+            ),
+            (
+                "published compact",
+                Box::new(|j| {
+                    op_value(j, 0)["published"] = json!("19800101");
+                }),
+            ),
+            (
+                "published four parts",
+                Box::new(|j| {
+                    op_value(j, 0)["published"] = json!("1980-01-01-01");
+                }),
+            ),
+            (
+                "series type",
+                Box::new(|j| {
+                    op_value(j, 0)["series"] = json!(5);
+                }),
+            ),
+            (
+                "language bytes",
+                Box::new(move |j| {
+                    op_value(j, 0)["language"] = json!("x".repeat(1025));
+                }),
+            ),
+            (
+                "seriesIndex range",
+                Box::new(|j| {
+                    op_value(j, 0)["seriesIndex"] = json!(2_000_000.0);
+                }),
+            ),
+            (
+                "seriesIndex type",
+                Box::new(|j| {
+                    op_value(j, 0)["seriesIndex"] = json!("1");
+                }),
+            ),
+            (
+                "pages negative",
+                Box::new(|j| {
+                    op_value(j, 0)["pages"] = json!(-1);
+                }),
+            ),
+            (
+                "pages fraction",
+                Box::new(|j| {
+                    op_value(j, 0)["pages"] = json!(1.5);
+                }),
+            ),
+            (
+                "pages bound",
+                Box::new(|j| {
+                    op_value(j, 0)["pages"] = json!(10_000_001);
+                }),
+            ),
+            (
+                "authors count",
+                Box::new(move |j| {
+                    op_value(j, 0)["authors"] = many(33, json!({"name":"a","sort":"a"}));
+                }),
+            ),
+            (
+                "author extra key",
+                Box::new(|j| {
+                    op_value(j, 0)["authors"] = json!([{"name":"a","sort":"a","x":1}]);
+                }),
+            ),
+            (
+                "author name type",
+                Box::new(|j| {
+                    op_value(j, 0)["authors"] = json!([{"name":1,"sort":"a"}]);
+                }),
+            ),
+            (
+                "subjects type",
+                Box::new(|j| {
+                    op_value(j, 0)["subjects"] = json!([1]);
+                }),
+            ),
+            (
+                "subjects bytes",
+                Box::new(move |j| {
+                    op_value(j, 0)["subjects"] = json!([long.clone()]);
+                }),
+            ),
+            (
+                "sources count",
+                Box::new(|j| {
+                    op_value(j, 0)["sources"] =
+                        Value::Array(vec![json!({"path":"a","revision":"r","size":1}); 17]);
+                }),
+            ),
+            (
+                "source parent path",
+                Box::new(|j| {
+                    op_value(j, 0)["sources"] = json!([{"path":"../a","revision":"r","size":1}]);
+                }),
+            ),
+            (
+                "source absolute path",
+                Box::new(|j| {
+                    op_value(j, 0)["sources"] = json!([{"path":"/a","revision":"r","size":1}]);
+                }),
+            ),
+            (
+                "source empty revision",
+                Box::new(|j| {
+                    op_value(j, 0)["sources"] = json!([{"path":"a","revision":"","size":1}]);
+                }),
+            ),
+            (
+                "source negative size",
+                Box::new(|j| {
+                    op_value(j, 0)["sources"] = json!([{"path":"a","revision":"r","size":-1}]);
+                }),
+            ),
+            (
+                "source extra key",
+                Box::new(|j| {
+                    op_value(j, 0)["sources"] = json!([{"path":"a","revision":"r","size":1,"x":1}]);
+                }),
+            ),
+            (
+                "book value not an object",
+                Box::new(|j| {
+                    j["operations"][0]["value"] = json!("x");
+                }),
+            ),
+            (
+                "progress without fraction",
+                Box::new(|j| {
+                    op_value(j, 2).remove("fraction");
+                }),
+            ),
+            (
+                "progress fraction above one",
+                Box::new(|j| {
+                    op_value(j, 2)["fraction"] = json!(1.5);
+                }),
+            ),
+            (
+                "progress fraction negative",
+                Box::new(|j| {
+                    op_value(j, 2)["fraction"] = json!(-0.1);
+                }),
+            ),
+            (
+                "progress fraction four decimals",
+                Box::new(|j| {
+                    op_value(j, 2)["fraction"] = json!(0.4251);
+                }),
+            ),
+            (
+                "progress fraction string",
+                Box::new(|j| {
+                    op_value(j, 2)["fraction"] = json!("0.5");
+                }),
+            ),
+            (
+                "progress extra key",
+                Box::new(|j| {
+                    op_value(j, 2).insert("extra".into(), json!(1));
+                }),
+            ),
+            (
+                "finished empty",
+                Box::new(|j| {
+                    op_value(j, 3)["finishedAt"] = json!("");
+                }),
+            ),
+            (
+                "finished too long",
+                Box::new(|j| {
+                    op_value(j, 3)["finishedAt"] = json!("x".repeat(65));
+                }),
+            ),
+            (
+                "finished type",
+                Box::new(|j| {
+                    op_value(j, 3)["finishedAt"] = json!(5);
+                }),
+            ),
+            (
+                "finished missing field",
+                Box::new(|j| {
+                    op_value(j, 3).clear();
+                }),
+            ),
+            (
+                "finished extra key",
+                Box::new(|j| {
+                    op_value(j, 3).insert("extra".into(), json!(1));
+                }),
+            ),
+            (
+                "finished string value",
+                Box::new(|j| {
+                    j["operations"][3]["value"] = json!("done");
+                }),
+            ),
+            (
+                "finished device id",
+                Box::new(|j| {
+                    j["operations"][3]["deviceId"] = json!(uuid(50));
+                }),
+            ),
+            (
+                "finished missing book id",
+                Box::new(|j| {
+                    j["operations"][3].as_object_mut().unwrap().remove("bookId");
+                }),
+            ),
+            (
+                "finished parent of another entity",
+                Box::new(|j| {
+                    j["operations"][3]["parents"] = json!([uuid(1)]);
+                }),
+            ),
+            (
+                "unknown kind",
+                Box::new(|j| {
+                    j["operations"][3]["kind"] = json!("archived");
+                }),
+            ),
+        ];
+        for (label, mutate) in cases {
+            let mut mutated = journal.clone();
+            mutate(&mut mutated);
+            assert!(is_corrupt(&mutated), "{label}");
+        }
+    }
+
+    #[test]
+    fn well_formed_journal_v2_variants_are_accepted() {
+        let (id, journal) = v2_fixture();
+        let variants: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+            (
+                "finished tombstone",
+                Box::new(|j| j["operations"][3]["value"] = Value::Null),
+            ),
+            (
+                "null fraction",
+                Box::new(|j| {
+                    op_value(j, 2)["fraction"] = Value::Null;
+                }),
+            ),
+            (
+                "whole fraction",
+                Box::new(|j| {
+                    op_value(j, 2)["fraction"] = json!(1);
+                }),
+            ),
+            (
+                "year-month date",
+                Box::new(|j| {
+                    op_value(j, 0)["published"] = json!("1980-05");
+                }),
+            ),
+            (
+                "full date",
+                Box::new(|j| {
+                    op_value(j, 0)["published"] = json!("1980-05-17");
+                }),
+            ),
+            (
+                "x check digit",
+                Box::new(|j| {
+                    op_value(j, 0)["isbn10"] = json!("080442957X");
+                }),
+            ),
+            (
+                "all optional fields null",
+                Box::new(|j| {
+                    for key in [
+                        "subtitle",
+                        "published",
+                        "series",
+                        "seriesIndex",
+                        "publisher",
+                        "language",
+                        "isbn10",
+                        "isbn13",
+                        "pages",
+                    ] {
+                        op_value(j, 0)[key] = Value::Null;
+                    }
+                    op_value(j, 0)["authors"] = json!([]);
+                    op_value(j, 0)["subjects"] = json!([]);
+                    op_value(j, 0)["sources"] = json!([]);
+                }),
+            ),
+        ];
+        for (label, mutate) in variants {
+            let mut mutated = journal.clone();
+            mutate(&mut mutated);
+            assert!(
+                parse_document(Some(&v2_stored_document(&mutated))).is_ok(),
+                "{label}"
+            );
+        }
+        assert!(!id.is_empty());
+    }
+
+    #[test]
+    fn a_finished_operation_in_a_v2_journal_changes_no_local_row_and_is_not_an_error() {
+        // The same remote change is applied from a v1 journal and from a v2
+        // journal that also carries a finished marker: the outcome and every
+        // local row must be identical.
+        let (_, fixture) = v2_fixture();
+        let enriched = fixture["operations"][0]["value"].clone();
+        let run = |as_v2: bool| {
+            let mut case = live_case();
+            if as_v2 {
+                let mut doc = case.document.clone();
+                doc["journal"]["version"] = json!(2);
+                for op in doc["journal"]["operations"].as_array_mut().unwrap() {
+                    if op["kind"] == "book" && op["value"].is_object() {
+                        let mut value = enriched.clone();
+                        for key in ["title", "author", "filename"] {
+                            value[key] = op["value"][key].clone();
+                        }
+                        op["value"] = value;
+                    }
+                }
+                doc["journal"]["operations"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({
+                        "id": uuid(60),
+                        "kind": "finished",
+                        "bookId": case.id,
+                        "parents": [],
+                        "value": { "finishedAt": "2026-12-18T10:00:00Z" }
+                    }));
+                set_document(&case.connection, REVISION, &doc);
+            }
+            let request = case.request();
+            let result =
+                apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                    .unwrap();
+            (result.outcome, snapshot(&case.connection))
+        };
+        let (v1_outcome, v1_rows) = run(false);
+        let (v2_outcome, v2_rows) = run(true);
+        assert!(matches!(v1_outcome, Outcome::Applied { .. }));
+        assert_eq!(v2_outcome, v1_outcome);
+        assert_eq!(v2_rows.books, v1_rows.books);
+        assert_eq!(v2_rows.content, v1_rows.content);
+        assert_eq!(v2_rows.states, v1_rows.states);
+        assert_eq!(v2_rows.outbox, v1_rows.outbox);
     }
 }

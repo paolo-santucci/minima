@@ -4,11 +4,14 @@ import { httpFailure, type HttpResponse, type HttpTransport } from './http';
 import { MAX_JOURNAL_BYTES } from './journal';
 
 const HOST = 'https://content.dropboxapi.com/2/files/';
-function journalPath(folder: string): string {
+const JOURNAL_NAME = 'minima-journal-v2.json';
+/** Read-only: the v1 object is downloaded to upgrade it and is never written. */
+const LEGACY_JOURNAL_NAME = 'minima-journal-v1.json';
+function journalPath(folder: string, name: string): string {
   const path = folder.replace(/\/+$/, '');
   if (path && (!path.startsWith('/') || path.slice(1).split('/').some(part => !part || part === '.' || part === '..') || /[\u0000-\u001f\\]/.test(path)))
     throw new Error('Invalid Dropbox folder');
-  return path + '/minima-journal-v1.json';
+  return path + '/' + name;
 }
 function apiArg(value: unknown): string {
   // HTTP header values must be ASCII, including non-ASCII folder names.
@@ -29,13 +32,18 @@ function pathError(response: HttpResponse, tag: string): boolean {
  * no authorization header and the adapter holds no token. */
 export class DropboxJournalProvider implements JournalProvider {
   private path: string;
+  private legacyPath: string;
   constructor(private transport: HttpTransport, folder: string) {
-    this.path = journalPath(folder);
+    this.path = journalPath(folder, JOURNAL_NAME);
+    this.legacyPath = journalPath(folder, LEGACY_JOURNAL_NAME);
   }
-  async read(): Promise<RemoteSnapshot | null> {
+  read(): Promise<RemoteSnapshot | null> { return this.download(this.path); }
+  /** Download-only access to the v1 journal for the upgrade read. */
+  readLegacy(): Promise<RemoteSnapshot | null> { return this.download(this.legacyPath); }
+  private async download(path: string): Promise<RemoteSnapshot | null> {
     const response = await this.transport.request({
       method:'POST',url:HOST+'download',headers:{
-        'Dropbox-API-Arg':apiArg({path:this.path}),
+        'Dropbox-API-Arg':apiArg({path}),
       },
     });
     if (pathError(response,'not_found')) return null;

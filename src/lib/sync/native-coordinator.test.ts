@@ -56,7 +56,10 @@ describe('native sync composition', () => {
     expect(cycle).toEqual({ status: 'reconciled', captured: 0, result: { attempts: 1, uploaded: false, operationCount: 0 } });
 
     const providerCalls = host.invoke.mock.calls.filter(([command]) => command === 'sync_provider_request');
-    expect(providerCalls).toHaveLength(1);
+    // The v2 journal is read first; its absence triggers the read-only v1 upgrade read.
+    expect(providerCalls).toHaveLength(2);
+    const legacyRequest = argsOf(providerCalls[1] as [string, Record<string, unknown>]).request as { method: string; url: string };
+    expect(legacyRequest).toMatchObject({ method: 'GET', url: 'https://dav.example.test/books/minima-journal-v1.json' });
     const [command, args] = providerCalls[0];
     expect(argsOf([command, args])).toEqual({
       kind: 'webdav',
@@ -64,7 +67,7 @@ describe('native sync composition', () => {
       destination: 'https://dav.example.test/books',
       request: {
         method: 'GET',
-        url: 'https://dav.example.test/books/minima-journal-v1.json',
+        url: 'https://dav.example.test/books/minima-journal-v2.json',
         headers: { Accept: 'application/json' },
       },
     });

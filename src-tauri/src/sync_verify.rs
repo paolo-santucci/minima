@@ -803,6 +803,7 @@ mod tests {
             format!("{PROBE_PREFIX}{}", "A".repeat(32)),
             format!("{PROBE_PREFIX}abc"),
             "minima-probe-".to_string(),
+            "minima-journal-v2.json".to_string(),
             "minima-journal-v1.json".to_string(),
         ] {
             assert_eq!(

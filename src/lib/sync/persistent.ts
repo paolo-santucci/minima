@@ -14,7 +14,7 @@ import type { Expected, Guard, Outcome, PublicationResult } from './materializat
 import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, normalizeChange, type Change, type Journal, type Operation } from './journal';
+import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, normalizeChange, withBookDefaults, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -163,9 +163,12 @@ function applyPending(doc: Document, pending: PendingSnapshot, createId: () => s
     // The outbox stages only title, author and filename. A captured book keeps the catalog
     // enrichment of the version it was observed against, so an unchanged book is recognized
     // as such (no echo, no duplicate edit) and a local edit never erases remote metadata.
-    // Until the outbox carries the enrichment, an edited title keeps its previous sort key.
+    // Until the outbox carries the enrichment, an edited title keeps its previous sort key,
+    // but an edited author re-derives `authors` by the withBookDefaults rule, because a stale
+    // array would name the previous author.
     const change: Change = captured.kind === 'book' && captured.value && old?.kind === 'book' && old.value
-      ? {...captured,value:{...old.value,...captured.value}}
+      ? {...captured,value:{...old.value,...captured.value,
+          ...(captured.value.author !== old.value.author && {authors:withBookDefaults(captured.value).authors})}}
       : captured;
     if (old && change.kind === 'progress' && old.kind === 'progress' && old.value && change.value &&
         old.value.cfi === change.value.cfi && old.value.wordsPerMinute === change.value.wordsPerMinute) continue;

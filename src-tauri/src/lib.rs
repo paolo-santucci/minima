@@ -370,7 +370,7 @@ mod tests {
     fn journal_get() -> Request {
         serde_json::from_value(serde_json::json!({
             "method": "GET",
-            "url": format!("{DAV}/minima-journal-v1.json"),
+            "url": format!("{DAV}/minima-journal-v2.json"),
             "headers": {},
             "body": null
         }))

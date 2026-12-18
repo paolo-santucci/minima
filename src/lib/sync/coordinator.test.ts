@@ -17,7 +17,7 @@ function setup() {
       return {captured:1,pending:false};
     }),
   };
-  const remote = {read:vi.fn(async () => null),compareAndSwap:vi.fn(async (_revision:string|null,_content:string) => true)};
+  const remote = {read:vi.fn(async () => null),readLegacy:vi.fn(async () => null),compareAndSwap:vi.fn(async (_revision:string|null,_content:string) => true)};
   const publications = {beforePublish:vi.fn(async () => {})};
   const coordinator = new SyncCoordinator(local,remote,publications);
   return {local,remote,publications,coordinator};

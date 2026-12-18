@@ -74,6 +74,12 @@ Follow-ups:
 - The owner approved this design and its two assumptions the same day: removal asks for confirmation rather than offering Undo, and Settings lists `Removed books` with `Restore`.
 - Documentation and mockups only; nothing implemented.
 
+## Owner request (2026-12-18) — reading progress, finished books, metadata placeholders
+
+- Covers show reading progress as a thin bar and a check when finished, never a number (LIB-014). `Mark as finished` and `Mark as unfinished` join the book actions; a book also becomes finished past its last page (LIB-015). The journal `progress` value gains `fraction` and a `finished` entity is added (journal v2).
+- Placeholders (OBS-010): `authors` and `genres` are lists that render as YAML lists in frontmatter; `|link` makes wikilinks; `pages`, `isbn`, `isbn13` and `number` are new; `number` replaces `series_index`. The catalog stores `isbn10`, `isbn13`, `subjects[]` and `pages` (LIB-003).
+- Requested by the owner; the details in the delta's §12 (assumptions A6 and A7) await confirmation. Documentation and mockups only.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

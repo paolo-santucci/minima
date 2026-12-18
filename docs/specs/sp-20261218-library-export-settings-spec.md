@@ -1,4 +1,4 @@
-> **Active delta, approved by the owner on 2026-12-18 (D1 to D14). Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
+> **Active delta, approved by the owner on 2026-12-18 (D1 to D14); D15 to D17 were requested by the owner the same day and their details (§12) await confirmation. Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
 
 # [SP-SPEC] Delta — Remote library, Obsidian canvas and quote export, Settings
 
@@ -40,6 +40,9 @@ The owner answered the clarification questions in the project thread. These answ
 | D12 | Export placement | Export acts on the whole book, so it is **not** a reading-bar item. The reading bar has three items: Contents, Highlights, Appearance. One Export button in the book map header opens the export sheet; `Export…` in the library book actions opens the same sheet. Export quote stays on the selection bar. |
 | D13 | Library book actions | A long press, right-click or the keyboard menu key on a book opens a sheet with `Export…`, `Remove downloaded copy`, `Clear highlights and notes` and `Remove from library` (LIB-013, §11.2). |
 | D14 | Removal | `Remove from library` removes the book permanently from the library on every device. It asks for confirmation, deletes only the copy Minima uploaded, never a file the user placed in the sync folder (A4), and Settings lists `Removed books` with `Restore`. |
+| D15 | Reading progress | Each cover shows how much of the book has been read: a thin bar under the cover while in progress, a check mark when finished, nothing when not started. No number is shown (LIB-014, §12.1). |
+| D16 | Mark as read | A book becomes finished when the reader turns past its last page, or with `Mark as finished` in the book actions; `Mark as unfinished` undoes it. Synchronized (LIB-015, §12.1). |
+| D17 | Metadata placeholders | `authors`, `title`, `year`, `publisher`, `pages`, `genres`, `series`, `number`, `isbn`, `isbn13`, `cover`. `authors` and `genres` are lists and render as YAML lists in frontmatter; `|link` turns items into `[[wikilinks]]` (OBS-010, §4.2). `{{number}}` replaces the earlier `{{series_index}}`. |
 
 ### 1.1 Assumptions to confirm
 
@@ -121,8 +124,11 @@ A changed revision of the same path is treated as a different file, consistent w
 | `authors[]` (display name + sort name) | `dc:creator` in document order; sort name from `opf:file-as` (EPUB 2) or a `file-as` refinement (EPUB 3); else derived as "Last, First" from the last whitespace-separated token |
 | `titleSort` | `calibre:title_sort`, else a `file-as` refinement of the title, else the title |
 | `published` | `dc:date` (EPUB 2 `opf:event="publication"` preferred), normalised to `YYYY`, `YYYY-MM` or `YYYY-MM-DD` |
-| `series`, `seriesIndex` | EPUB 3 `belongs-to-collection` with `collection-type` `series` and `group-position`; else `calibre:series` and `calibre:series_index` |
-| `publisher`, `language`, `isbn` | `dc:publisher`, first `dc:language`, the first `dc:identifier` that validates as an ISBN-10/13 |
+| `series`, `seriesIndex` (placeholder `{{number}}`) | EPUB 3 `belongs-to-collection` with `collection-type` `series` and `group-position`; else `calibre:series` and `calibre:series_index` |
+| `publisher`, `language` | `dc:publisher`, first `dc:language` |
+| `isbn10`, `isbn13` | every `dc:identifier` (and `urn:isbn:` value) is tested; the first that validates as an ISBN-13 and the first that validates as an ISBN-10 are kept, hyphens and spaces removed. If only one form exists, the other is derived when the rules allow it (an ISBN-10 always has a 978 ISBN-13; a 979 ISBN-13 has no ISBN-10) |
+| `subjects[]` (placeholder `{{genres}}`) | `dc:subject` in document order, trimmed, duplicates removed, at most 32 |
+| `pages` | `schema:numberOfPages` meta property; else the number of entries in the EPUB's `page-list` navigation; else empty. Minima does not invent a page count: its own "pages left" depends on the screen and the type size |
 
 `published` is the date the EPUB declares, often the edition's date rather than the first publication; the specification makes no stronger claim. Cover thumbnails stay device-local and are never synced (unchanged). A remote-only book gets its thumbnail from step 5. Each device makes its own.
 
@@ -199,11 +205,15 @@ Every destination (notes, note covers, canvases, map covers, quotes) is a **rela
 | Placeholder | Value | Note | Canvas | Quote |
 |---|---|:-:|:-:|:-:|
 | `{{title}}`, `{{subtitle}}` | title; subtitle if declared | ✓ | ✓ | ✓ |
-| `{{author}}` | all authors, display names joined with `, ` | ✓ | ✓ | ✓ |
+| `{{authors}}` | **list** of the authors' display names, in the book's order | ✓ | ✓ | ✓ |
+| `{{author}}` | the same names joined with `, ` (for titles and running text) | ✓ | ✓ | ✓ |
 | `{{author_sort}}` | first author's sort name | ✓ | ✓ | ✓ |
-| `{{year}}`, `{{published}}` | publication year; full declared date | ✓ | ✓ | ✓ |
-| `{{series}}`, `{{series_index}}` | series name and position | ✓ | ✓ | ✓ |
-| `{{publisher}}`, `{{language}}`, `{{isbn}}` | as stored | ✓ | ✓ | ✓ |
+| `{{year}}`, `{{published}}` | publication year (digits); full declared date | ✓ | ✓ | ✓ |
+| `{{publisher}}`, `{{language}}` | as stored | ✓ | ✓ | ✓ |
+| `{{pages}}` | number of pages the EPUB declares (digits), empty if it declares none (LIB-003) | ✓ | ✓ | ✓ |
+| `{{genres}}` | **list** of the book's subjects | ✓ | ✓ | ✓ |
+| `{{series}}`, `{{number}}` | series name; position in the series (digits, may be decimal such as `1.5`) | ✓ | ✓ | ✓ |
+| `{{isbn}}`, `{{isbn13}}` | ISBN-10 and ISBN-13, digits (and a final `X`) without hyphens | ✓ | ✓ | ✓ |
 | `{{minima_id}}` | SHA-256 identity | ✓ | ✓ | ✓ |
 | `{{cover}}` | vault-relative path of the exported cover, empty if none | ✓ | ✓ | |
 | `{{export_date}}` | local date `YYYY-MM-DD` | ✓ | ✓ | ✓ |
@@ -213,6 +223,31 @@ Every destination (notes, note covers, canvases, map covers, quotes) is a **rela
 | `{{chapter}}` | chapter label | | | ✓ |
 | `{{highlight_id}}` | highlight UUID | | | ✓ |
 | `{{created}}` | highlight creation, local `YYYY-MM-DD HH.mm` | | | ✓ |
+
+**Lists and links (owner decision, 2026-12-18).** `{{authors}}` and `{{genres}}` are list placeholders.
+
+- When a list placeholder is the **whole value of a frontmatter key** (`authors: {{authors}}`), it renders as a YAML block sequence: one item per line, indented two spaces, each a double-quoted string. Obsidian reads it as a list property. An empty list renders `[]`.
+- Anywhere else (the body, a title template, inside a quoted value) it renders the items joined with `, `.
+- The modifier `|link` wraps each item in an Obsidian wikilink: `{{authors|link}}` gives `"[[Marco Moretti]]"` per item. It is accepted on `authors`, `genres`, `series`, `publisher` and `cover` (for `cover` the link is to the file name). Inside a link the characters `[`, `]`, `|`, `#`, `^` and line breaks are removed from the item. An empty value renders nothing, never `[[]]`.
+- `{{year}}`, `{{pages}}` and `{{number}}` render digits only, so they can stand unquoted in frontmatter and become number properties. ISBNs should be quoted in the template, because an ISBN-10 can start with `0` or end with `X`.
+
+Example. For a book by Marco Moretti, Giovanni de Matteo and Sandro Battisti, `authors: {{authors}}` renders:
+
+```yaml
+authors:
+  - "Marco Moretti"
+  - "Giovanni de Matteo"
+  - "Sandro Battisti"
+```
+
+and `authors: {{authors|link}}` renders:
+
+```yaml
+authors:
+  - "[[Marco Moretti]]"
+  - "[[Giovanni de Matteo]]"
+  - "[[Sandro Battisti]]"
+```
 
 Title templates are single-line. The rendered name is ≤ 120 UTF-8 bytes before the extension. An empty result falls back to the OBS-001 name.
 
@@ -225,10 +260,18 @@ Title templates are single-line. The rendered name is ≤ 120 UTF-8 bytes before
 ```markdown
 ---
 title: "{{title}}"
-author: "{{author}}"
+authors: {{authors}}
+year: {{year}}
+publisher: "{{publisher}}"
+pages: {{pages}}
+genres: {{genres}}
+series: "{{series}}"
+number: {{number}}
+isbn: "{{isbn}}"
+isbn13: "{{isbn13}}"
+cover: "{{cover}}"
 minima_id: "{{minima_id}}"
 type: book
-cover: "{{cover}}"
 ---
 
 # {{title}}
@@ -354,7 +397,8 @@ The `book` operation value grows from `{title, author, filename}` to:
   "title": "…", "subtitle": null, "titleSort": "…",
   "authors": [{"name": "…", "sort": "…"}],
   "published": "1980", "series": null, "seriesIndex": null,
-  "publisher": null, "language": "it", "isbn": null,
+  "publisher": null, "language": "it", "isbn10": null, "isbn13": null,
+  "subjects": [], "pages": null,
   "filename": "…",
   "sources": [{"path": "Calibre/Umberto Eco/Il nome della rosa (12)/Il nome della rosa - Umberto Eco.epub",
                "revision": "…", "size": 1234567}]
@@ -382,7 +426,7 @@ The `book` operation value grows from `{title, author, filename}` to:
 | Change | Detail |
 |---|---|
 | `BookMetadata` (amended) | adds the LIB-003 fields; `author` stays as the joined display form for compatibility |
-| `books` (amended, migration) | adds nullable columns `subtitle`, `title_sort`, `authors_json`, `published`, `series`, `series_index REAL`, `publisher`, `language`, `isbn`; filled from the stored EPUB on migration, in bounded batches |
+| `books` (amended, migration) | adds nullable columns `subtitle`, `title_sort`, `authors_json`, `published`, `series`, `series_index REAL`, `publisher`, `language`, `isbn10`, `isbn13`, `subjects_json`, `pages INTEGER`; filled from the stored EPUB on migration, in bounded batches |
 | `remote_files` (new) | `provider`, `path`, `revision`, `size`, `provider_file_id` (Dropbox `id`, nullable), `metadata_json`, `status` (`pending`, `ready`, `unsupported`, `failed`), `fingerprint` (nullable, set on linking), `seen_at`; primary key (`provider`, `path`) |
 | `discovery_state` (new) | per provider: Dropbox cursor, WebDAV collection ETags, last full listing time |
 | `settings` (new) | §5; device-local, no trigger |
@@ -427,7 +471,7 @@ Unit tests come first (TDD) for: path validation, ZIP-tail and central-directory
 
 | Requirement | Status at this delta |
 |---|---|
-| LIB-008 to LIB-013, UX-017 to UX-019, OBS-009 to OBS-015, DAV-005, journal v2 | N (specified, not implemented) |
+| LIB-008 to LIB-015, UX-017 to UX-019, OBS-009 to OBS-015, DAV-005, journal v2 | N (specified, not implemented) |
 | LIB-001 to LIB-003, LIB-006, LIB-007, OBS-001, OBS-002, OBS-007, OBS-008, SYN-001, SYN-026, SYN-027, DBX-001, DBX-004, UX-002, UX-005, UX-009, §10.3, §11.4 | amended as above |
 
 Open decisions added or changed:
@@ -461,6 +505,7 @@ A long press (touch), right-click or keyboard menu key (Linux) on a book card op
 | Action | Shown when | Effect | Safeguard |
 |---|---|---|---|
 | `Export…` | The book is supported | Opens the export sheet. | None |
+| `Mark as finished` / `Mark as unfinished` | The book is supported | Sets or clears the finished state (LIB-015). The reading position does not move. | None; each undoes the other |
 | `Remove downloaded copy` | A local copy exists and a remote copy is known | Evicts the local file only. Highlights, notes and progress stay; the card shows `Not on this device` again. | None; opening the book downloads it again |
 | `Clear highlights and notes` | The book has at least one | Publishes a tombstone for every highlight and note of the book. Reading progress stays. | Confirmation that states the counts |
 | `Remove from library` | Always, including `Unsupported` entries | Publishes a book tombstone, evicts local copies and deletes the remote object only if Minima uploaded it. A file the user placed in the sync folder is never changed (A4); discovery ignores it while the tombstone stands. | Confirmation naming the book |
@@ -476,3 +521,32 @@ A long press (touch), right-click or keyboard menu key (Linux) on a book card op
 | AC-30: Remove downloaded copy of a synchronized book | Local file gone, card shows `Not on this device`, highlights and progress intact, no tombstone published; opening downloads it again |
 | AC-31: Clear highlights and notes, confirmed on device A | Confirmation states the counts; after sync, device B shows none; reading progress unchanged on both; Cancel changes nothing |
 | AC-32: Remove from library a book the user placed in the sync folder, then Restore | After confirmation the book disappears on A and, after sync, on B; the user's file is byte-identical in the folder; `Removed books` lists it; `Restore` brings it back at the next discovery cycle |
+
+---
+
+## 12. Reading progress, finished books and metadata placeholders (owner request D15 to D17, 2026-12-18)
+
+Consolidated into the parent spec (LIB-003, LIB-014, LIB-015, OBS-010, §10.3.1, §10.4, §12, AC-33 to AC-36) and the bible (§6.6, §6.8, §10). The placeholder table, the list and link rules and the default note template in §4.2 and §4.3 above already carry D17.
+
+### 12.1 Reading progress and finished books (new LIB-014, LIB-015; bible §6.6)
+
+| State | Signifier on the card | Accessible name adds |
+|---|---|---|
+| Not started | nothing | nothing |
+| In progress | a thin bar under the cover, filled to the fraction read | `42% read` |
+| Finished | a check mark in the cover's leading bottom corner; no bar | `finished` |
+
+- The `progress` journal value gains `fraction` (0 to 1, three decimals). The card uses this device's progress, or the latest `readAt` among devices if the book was never read here, so a book that is not on the device shows progress too.
+- No percentage, streak, count or goal is displayed (NG1). Series folders show no progress.
+- A new `finished` entity (`<bookId>/finished`, payload `finishedAt`, tombstone = not finished) is set automatically when the reader turns forward past the last page, or by `Mark as finished` in the book actions, after `Export…`. `Mark as unfinished` publishes the tombstone. Neither moves the reading position nor asks for confirmation. On a concurrent conflict, finished wins.
+
+### 12.2 Metadata for the placeholders (amends LIB-003, journal v2, data model)
+
+- `isbn` splits into `isbn10` and `isbn13`; one is derived from the other when the rules allow it.
+- New `subjects[]` from `dc:subject` (placeholder `{{genres}}`) and `pages` from `schema:numberOfPages`, else the `page-list` length, else empty.
+- **Assumption A6 (to confirm):** when the EPUB declares no page count, `{{pages}}` is empty. Minima does not estimate one, because its own page count depends on the screen and type size.
+- **Assumption A7 (to confirm):** links are chosen in the template with `|link`, per placeholder, and not with a switch in Settings. This adds no setting and lets authors be links while genres stay plain.
+
+### 12.3 Acceptance tests (add to spec §18.2)
+
+AC-33 (progress bar on a not-downloaded book after sync), AC-34 (finished state by last page and by hand, both ways, position unchanged), AC-35 (default template gives YAML list properties and number properties), AC-36 (`|link` output and sanitization). Full wording is in the parent spec §18.2.

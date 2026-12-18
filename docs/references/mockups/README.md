@@ -45,3 +45,5 @@ Source: the owner's private mockup canvas in Claude. When a screen changes,
 re-render it here in the same commit as the bible change.
 
 On 2026-12-18 the owner also decided that Export is not a reading-bar item: the bar has three items ([reading-controls-three](reading-controls-three-paper.png) supersedes the bar shown in the older `controls-*` renders), and Export opens from the book map header and the library book actions.
+
+Later on 2026-12-18 the library, series, book actions and settings renders gained the reading-progress bar, the finished check, `Mark as finished` and the default note template with the metadata placeholders (LIB-014, LIB-015, OBS-010). These details await the owner's approval.

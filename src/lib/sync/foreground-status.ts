@@ -23,6 +23,19 @@ export const SYNC_DISPLAY_STATES = [
 /** One displayed synchronization state. */
 export type SyncDisplayState = (typeof SYNC_DISPLAY_STATES)[number];
 
+/** One visible label per displayed state: the sync panel and the library header line. */
+export const FOREGROUND_STATE_LABELS: Record<SyncDisplayState, string> = {
+  disabled: 'Synchronization disabled',
+  authorizing: 'Authorizing the provider',
+  idle: 'Ready to synchronize',
+  pending: 'Pending changes',
+  synchronizing: 'Synchronizing',
+  offline: 'Provider unreachable',
+  'needs authorization': 'Authorization required',
+  conflict: 'Remote journal conflict; review required',
+  error: 'Synchronization failed',
+};
+
 /**
  * Closed vocabulary of foreground reasons. It repeats the native `SyncErrorCode`
  * entries because this module must stay free of a runtime `provider-session`

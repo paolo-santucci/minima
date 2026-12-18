@@ -8,6 +8,7 @@
      not a token. -->
 <script lang="ts">
   import {
+    FOREGROUND_STATE_LABELS,
     LOCAL_RETENTION_COPY,
     formatOutcome,
     foregroundDetailMessage,
@@ -45,17 +46,7 @@
    * One visible label per displayed state. The state itself stays machine readable on
    * the live region, so the surface can be asserted without reading the copy.
    */
-  const STATE_LABELS: Record<ForegroundStatusView['state'], string> = {
-    disabled: 'Synchronization disabled',
-    authorizing: 'Authorizing the provider',
-    idle: 'Ready to synchronize',
-    pending: 'Pending changes',
-    synchronizing: 'Synchronizing',
-    offline: 'Provider unreachable',
-    'needs authorization': 'Authorization required',
-    conflict: 'Remote journal conflict; review required',
-    error: 'Synchronization failed',
-  };
+  const STATE_LABELS = FOREGROUND_STATE_LABELS;
 
   const stateLabel = $derived(STATE_LABELS[status.state]);
   const reasonMessage = $derived(foregroundReasonMessage(status.reason));

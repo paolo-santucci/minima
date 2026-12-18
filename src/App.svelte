@@ -48,6 +48,7 @@
   import { nativeForegroundPorts } from './lib/sync/native-coordinator';
   import { projectForeground, type ProjectionControl } from './lib/sync/foreground-projection';
   import {
+    FOREGROUND_STATE_LABELS,
     mapForegroundStatus,
     type ForegroundProviderView,
     type ForegroundRunView,
@@ -200,6 +201,10 @@
   // unavailable, and `startForegroundSync`/`cancelForegroundSync` are the only two actions.
   // The settings panel never owns a run.
   let syncSnapshot = $state<SyncSettingsSnapshot | null>(null);
+  /** The sync panel behind the header's sync icon (bible §6.6). */
+  let syncOpen = $state(false);
+  let syncTrigger = $state<HTMLButtonElement>();
+  let syncSettingsPanel = $state<ReturnType<typeof SyncSettings>>();
   let syncSnapshotReady = $state(false);
   // A settings lifecycle operation is in flight: the foreground action is gated
   // so no acquisition can race the revocation of the changing configuration.
@@ -1187,7 +1192,22 @@
 <main data-appearance={appearance} style={Object.entries(cssVariables(appearance)).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
-      <header><h1>minima</h1><button class="icon-button" aria-label="Import EPUB" onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button></header>
+      <!-- Header (bible §6.6): wordmark, sync (settings and status behind it) and import. -->
+      <header>
+        <h1>minima</h1>
+        <button class="icon-button" aria-label="Synchronization" aria-expanded={syncOpen} bind:this={syncTrigger} onclick={() => syncSettingsPanel?.toggle()}><Icon name="sync" /></button>
+        <button class="icon-button" aria-label="Import EPUB" onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
+      </header>
+      {#if syncStatusView.state !== 'disabled'}<p class="sync-line muted">{FOREGROUND_STATE_LABELS[syncStatusView.state]}</p>{/if}
+      <!-- Opened by the header's sync icon, right under it. -->
+      <SyncSettings
+        bind:this={syncSettingsPanel}
+        trigger={syncTrigger}
+        onopenchange={value => { syncOpen = value; }}
+        foregroundReason={syncDisabledReason}
+        onbeforechange={beginSyncSettingsChange}
+        onchanged={endSyncSettingsChange}
+      />
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
       {#if continueBook}
@@ -1258,11 +1278,6 @@
       {/if}
       {#if lifecycleMessage}<p role="status" tabindex="-1" bind:this={lifecycleStatus} data-lifecycle-status>{lifecycleMessage}</p>{/if}
       {#if isTauri()}<RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} />{/if}
-      <SyncSettings
-        foregroundReason={syncDisabledReason}
-        onbeforechange={beginSyncSettingsChange}
-        onchanged={endSyncSettingsChange}
-      />
       {#if !isTauri() || syncSnapshotReady}
         <SyncStatus
           status={syncStatusView}

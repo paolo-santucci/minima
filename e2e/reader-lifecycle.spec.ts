@@ -96,7 +96,7 @@ async function visibleFraction(page: Page): Promise<number> {
   return first / LINES;
 }
 
-const status = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
+const status = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
 async function importFixture(page: Page) {
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles({ name: 'lifecycle.epub', mimeType: 'application/epub+zip', buffer: fixture() });

@@ -26,7 +26,7 @@ const METADATA = { title: 'Minima Fixture', author: 'Test Author', filename: 'fi
 const LEASE = '00000000-0000-4000-8000-0000000000ee';
 const HIGHLIGHT_TEXT = 'Reading is the quiet beginning.';
 const SECRET_PATH = '/home/user/secret.md';
-const STATUS_NAME = /(min left in chapter|End of chapter|Chapter time unavailable)$/;
+const STATUS_NAME = /(min left in chapter|End of chapter|Chapter time unavailable)/;
 
 const readerStatus = (page: Page) => page.getByRole('button', { name: STATUS_NAME });
 /** The keyboard way into the reading controls (bible §6.2); the status line itself switches time and pages. */
@@ -253,6 +253,7 @@ async function openReaderWithControls(page: Page) {
   await page.getByRole('button', { name: /Minima Fixture/ }).click();
   await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
   await openControls(page);
+  await page.getByRole('button', { name: 'Contents', exact: true }).click();
   await page.getByRole('button', { name: 'Export', exact: true }).click();
 }
 const nativeExportOptions = (extra: NativeOptions): NativeOptions =>

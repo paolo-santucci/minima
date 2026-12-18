@@ -26,9 +26,11 @@
     onnote: (item: Highlight, note: string) => void;
     ondelete: (item: Highlight) => void;
     onclose: () => void;
+    /** Opens the export sheet over the map (bible §6.3). */
+    onexport: () => void;
   }
   let { title, author, toc, highlights, filter, currentHref, fraction, remaining, activeCfi, paged,
-    onfilter, ongo, onnote, ondelete, onclose }: Props = $props();
+    onfilter, ongo, onnote, ondelete, onclose, onexport }: Props = $props();
 
   const FILTERS: { id: MapFilter; label: string }[] = [
     { id: 'everything', label: 'Everything' }, { id: 'chapters', label: 'Chapters' }, { id: 'highlights', label: 'Highlights' },
@@ -78,6 +80,8 @@
     <h2>{title}</h2>
     {#if author}<p class="author">{author}</p>{/if}
     <p class="summary">{summary}</p>
+    <!-- Export acts on the whole book, so it sits opposite Close in the map's header (bible §6.3). -->
+    <button class="icon-button trailing" aria-label="Export" onclick={onexport}><Icon name="export" /></button>
   </header>
   <div class="filters" role="group" aria-label="Show">
     {#each FILTERS as item (item.id)}
@@ -102,7 +106,7 @@
           <section class="highlight" class:active={activeCfi === item.cfi}>
             <button class="quote" onclick={() => ongo(item.cfi)}>{item.text}</button>
             <textarea aria-label="Personal note" placeholder="Personal note" value={item.note} oninput={e => onnote(item, e.currentTarget.value)}></textarea>
-            <button onclick={() => ondelete(item)}>Delete</button>
+            <button class="text-button danger" onclick={() => ondelete(item)}>Delete</button>
           </section>
         {/if}
       </li>

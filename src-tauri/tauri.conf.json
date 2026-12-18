@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Minima",
+        "title": "minima",
         "width": 800,
         "height": 900
       }

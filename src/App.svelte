@@ -75,7 +75,7 @@
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
   import { chapterPosition, type MapFilter } from './lib/book-map';
-  import { loadStatusMode, nextStatusMode, saveStatusMode, statusText, type StatusMode } from './lib/status-line';
+  import { loadStatusMode, nextStatusMode, saveStatusMode, statusLabel, statusText, type StatusMode } from './lib/status-line';
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
   import { importSelection, type ImportPorts, type ImportRefusal } from './lib/publication-import';
@@ -122,8 +122,10 @@
   let noteInput = $state<HTMLInputElement>();
   let nativeExport = $state(false);
   let controls = $state(false);
-  let panel = $state<'toc'|'highlights'|'appearance'|'export'|null>(null);
-  const PANEL_TITLES = { toc: 'Contents', highlights: 'Highlights', appearance: 'Appearance', export: 'Export' } as const;
+  /** The open panel; Export is a sheet over the book map (bible §6.3.1), tracked apart so it can be the topmost layer. */
+  let panel = $state<'toc'|'highlights'|'appearance'|'sync'|null>(null);
+  let exportOpen = $state(false);
+  const PANEL_TITLES = { toc: 'Contents', highlights: 'Highlights', appearance: 'Appearance', sync: 'Synchronization' } as const;
   let toc = $state<TocItem[]>([]);
   let selection = $state<Selection|null>(null);
   let minutes = $state<number|null>(null);
@@ -142,8 +144,12 @@
   /** Battery is offered only where the WebView reports a level (Chromium-based WebViews do). */
   const batterySupported = typeof navigator !== 'undefined' && 'getBattery' in navigator;
   const statusLine = $derived(statusText(statusMode, minutes, pagesLeft));
+  /** Value and action, so a screen reader hears what a tap does (bible §11). */
+  const statusName = $derived(statusLabel(statusMode, minutes, pagesLeft));
   let appearancePreference = $state<AppearancePreference>(loadAppearance());
   let systemDark = $state(false);
+  /** `prefers-contrast: more` raises muted ink to full ink (bible §4.1). */
+  let moreContrast = $state(false);
   const appearance = $derived(resolveAppearance(appearancePreference, systemDark));
   const APPEARANCE_LABELS: Record<AppearanceName, string> = { paper: 'Paper', night: 'Night', eink: 'E-ink' };
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
@@ -337,13 +343,31 @@
     // A failed save is reported through SaveStatus (notice with Retry) and by close().
     readerSession.enqueueState(snapshot, reason => console.error('Minima:', reason));
   }
-  /** The OS colour scheme, read for Follow system; the listener lives as long as the app. */
+  /** The OS colour scheme and contrast preference; the listeners live as long as the app. */
   $effect(() => {
     const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const contrast = matchMedia('(prefers-contrast: more)');
     systemDark = scheme.matches;
-    const change = (event: MediaQueryListEvent) => { systemDark = event.matches; };
-    scheme.addEventListener('change', change);
-    return () => scheme.removeEventListener('change', change);
+    moreContrast = contrast.matches;
+    const changeScheme = (event: MediaQueryListEvent) => { systemDark = event.matches; };
+    const changeContrast = (event: MediaQueryListEvent) => { moreContrast = event.matches; };
+    scheme.addEventListener('change', changeScheme);
+    contrast.addEventListener('change', changeContrast);
+    return () => { scheme.removeEventListener('change', changeScheme); contrast.removeEventListener('change', changeContrast); };
+  });
+  const pageVariables = $derived(cssVariables(appearance, moreContrast));
+  /** The root carries the tokens too, so the document behind `main` follows the appearance. */
+  $effect(() => {
+    const root = document.documentElement;
+    const entries = Object.entries(pageVariables);
+    for (const [name, value] of entries) root.style.setProperty(name, value);
+    return () => { for (const [name] of entries) root.style.removeProperty(name); };
+  });
+  /** A success toast (bible §6.7) goes after 6 s; a page turn dismisses it too (see relocate). */
+  $effect(() => {
+    if (!exportView?.success) return;
+    const timer = setTimeout(() => { exportOutcome = null; }, 6000);
+    return () => clearTimeout(timer);
   });
   /** The open book follows the resolved appearance, whether the reader or the OS changed it. */
   $effect(() => {
@@ -561,7 +585,7 @@
   // focus starting point.
   let statusButton = $state<HTMLButtonElement | null>(null);
   /** The status line lives in the position row while the controls are open, so focus goes to the page's copy once it is drawn again. */
-  function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; void tick().then(() => statusButton?.focus()); } }
+  function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; exportOpen = false; void tick().then(() => statusButton?.focus()); } }
   let libraryButton = $state<HTMLButtonElement | null>(null);
   let toolsNav = $state<HTMLElement | null>(null);
   /** The keyboard way in: focus moves into the controls so the next Tab reaches them. */
@@ -573,9 +597,24 @@
     const target = libraryButton && !libraryButton.disabled ? libraryButton : toolsNav?.querySelector('button');
     target?.focus();
   }
-  function closePanel() { panel = null; statusButton?.focus(); }
+  /** Closing a panel returns the focus to the control that opened it, so the reader's place in the chrome is kept. */
+  function closePanel() {
+    const closed = panel;
+    panel = null; exportOpen = false;
+    void tick().then(() => {
+      const opener = !controls ? statusButton
+        : closed === 'sync' ? readerSurface?.querySelector<HTMLElement>('.reader-title')
+        : toolsNav?.querySelector<HTMLElement>('[data-tab="' + closed + '"]');
+      (opener ?? statusButton)?.focus();
+    });
+  }
+  /** Escape closes the topmost layer: the export sheet, then the open panel, and only then the controls (bible §9.3). */
+  function closeExport() {
+    exportOpen = false;
+    void tick().then(() => readerSurface?.querySelector<HTMLElement>('.book-map .trailing')?.focus());
+  }
   /** Contents opens the map on everything, Highlights on the highlights (bible §6.3); a second tap closes. */
-  function openPanel(id: 'toc' | 'highlights' | 'appearance' | 'export') {
+  function openPanel(id: 'toc' | 'highlights' | 'appearance') {
     if (panel === id) { panel = null; return; }
     if (id === 'toc') mapFilter = 'everything';
     panel = id;
@@ -650,6 +689,7 @@
           chapterLabel = location.tocItem?.label ?? '';
           chapterHref = location.tocItem?.href ?? null;
           lastRead = { id: book.id, chapter: chapterLabel };
+          if (exportView?.success) exportOutcome = null; // a toast ends with the next page turn (bible §6.7)
           try { saveLastRead(lastRead); } catch { /* the card is a convenience; reading goes on without it */ }
           bookFraction = location.fraction ?? 0;
           const version = ++locationVersion;
@@ -842,11 +882,12 @@
   }
 
   /** The lifecycle controls a library row may offer, or null when it offers none. */
-  function libraryActions(bookId: string): { evict: boolean; remove: boolean; verify: boolean } | null {
+  function libraryActions(bookId: string): { evict: boolean; remove: boolean } | null {
     const entry = catalog?.entries.find(candidate => candidate.bookId === bookId);
     if (!entry) return null;
-    const actions = lifecycleRowActions(entry);
-    return actions.evict || actions.remove || actions.verify ? actions : null;
+    // Verify remote copy stays in the remote catalog (bible §6.6 lists no such row).
+    const { evict, remove } = lifecycleRowActions(entry);
+    return evict || remove ? { evict, remove } : null;
   }
 
   async function focusLifecyclePanel(): Promise<void> {
@@ -1081,7 +1122,7 @@
     ++locationVersion; resetPace();
     const previousEngine = engine;
     engine = undefined;
-    current = null; reading = null; selection = null; panel = null; controls = false; activeAnnotation = null;
+    current = null; reading = null; selection = null; panel = null; exportOpen = false; controls = false; activeAnnotation = null;
     try { previousEngine?.dispose(); }
     finally { await session?.close(); }
   }
@@ -1182,7 +1223,7 @@
   });
   function cycleStatus() { changeStatusMode(nextStatusMode(statusMode)); }
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
-  function go(target: string) { engine?.goTo(target).then(() => { panel = null; controls = false; }).catch(fail); }
+  function go(target: string) { engine?.goTo(target).then(() => { panel = null; exportOpen = false; controls = false; }).catch(fail); }
   function key(event: KeyboardEvent) {
     onLifecycleKeydown(event);
     if (event.defaultPrevented) return;
@@ -1191,14 +1232,18 @@
     // Text entry keeps its own keys; Escape must still work from buttons (FR-27). The status
     // button is the reader's resting focus, so page turns stay live while it holds focus.
     if (target?.matches('input, textarea, select')) return;
-    if (event.key === 'Escape') toggle();
+    if (event.key === 'Escape') {
+      if (exportOpen) closeExport();
+      else if (panel) closePanel();
+      else toggle();
+    }
     else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !target?.matches('button:not(.status)')) { event.preventDefault(); nav(event.key === 'ArrowLeft' ? -1 : 1); }
   }
 </script>
 
 <svelte:window onkeydown={key} />
 
-<main data-appearance={appearance} style={Object.entries(cssVariables(appearance)).map(([name, value]) => `${name}: ${value}`).join('; ')}>
+<main data-appearance={appearance} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
       <!-- Header (bible §6.6): wordmark, sync (settings and full status behind it) and import. -->
@@ -1271,16 +1316,13 @@
                   <div class="book-menu">
                   <div class="lifecycle-actions" role="group" aria-label="Book actions" aria-describedby={'book-title-' + book.id}>
                     {#if actions.evict}
-                      <button onclick={() => { bookMenu = null; requestLibraryLifecycle('evict', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Remove downloaded copy</button>
+                      <button class="text-button" onclick={() => { bookMenu = null; requestLibraryLifecycle('evict', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Remove downloaded copy</button>
                     {/if}
                     {#if actions.remove}
-                      <button onclick={() => { bookMenu = null; requestLibraryLifecycle('remove', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Remove from synchronized library</button>
-                    {/if}
-                    {#if actions.verify}
-                      <button onclick={() => { bookMenu = null; requestLibraryLifecycle('verify-copy', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Verify remote copy</button>
+                      <button class="text-button danger" onclick={() => { bookMenu = null; requestLibraryLifecycle('remove', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Remove from library</button>
                     {/if}
                   </div>
-                  <button onclick={() => { bookMenu = null; libraryRows[book.id]?.focus(); }}>Cancel</button>
+                  <button class="text-button" onclick={() => { bookMenu = null; libraryRows[book.id]?.focus(); }}>Cancel</button>
                   </div>
                 {/if}
               {/if}
@@ -1296,8 +1338,8 @@
           <h3>{lifecyclePlan.title}</h3>
           <p>{lifecyclePlan.consequence}</p>
           <div class="actions">
-            <button onclick={confirmLifecycle} disabled={lifecycleBusy}>{lifecyclePlan.confirmLabel}</button>
-            <button onclick={cancelLifecycle} disabled={lifecycleBusy}>Cancel</button>
+            <button class="filled-button" onclick={confirmLifecycle} disabled={lifecycleBusy}>{lifecyclePlan.confirmLabel}</button>
+            <button class="text-button" onclick={cancelLifecycle} disabled={lifecycleBusy}>Cancel</button>
           </div>
         </section>
       {/if}
@@ -1314,14 +1356,14 @@
       <!-- A tap switches between the time and the pages left (bible §4.5); it no longer opens the controls. -->
       <!-- Hidden, not removed, while the controls show it in the position row: its row keeps its
            height, so the publication never resizes (bible §6.1). -->
-      <button class="status" class:concealed={controls && !mapOpen} bind:this={statusButton} onclick={cycleStatus}>{statusLine}</button>
+      <button class="status" class:concealed={controls && !mapOpen} aria-label={statusName} bind:this={statusButton} onclick={cycleStatus}>{statusLine}</button>
       <!-- Opt-in page extras (bible §6.5): decoration for sighted readers, so hidden from screen readers. -->
       {#if extras.runningHead && chapterLabel && !controls}<p class="running-head" aria-hidden="true">{chapterLabel}</p>{/if}
       {#if extras.clock}<span class="page-extra clock" aria-hidden="true">{clockText(now)}</span>{/if}
       {#if extras.battery && batteryText(batteryLevel)}<span class="page-extra battery" aria-hidden="true">{batteryText(batteryLevel)}</span>{/if}
       <button class="reveal" onclick={() => nav(1)}>Next page</button>
-      <!-- CANON GAP: no canon placement for transient reader notices; the wrapper is out of the
-           grid flow so the saved line cannot resize the publication. -->
+      <!-- Notices are toasts and banners (bible §6.7); the wrapper is out of the grid flow so the
+           saved line cannot resize the publication. -->
       <div style="position:absolute;top:calc(var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
         <ReaderNotices
           {saveStatus}
@@ -1334,7 +1376,8 @@
       {#if controls && !mapOpen}
         <header class="reader-top">
           <button class="icon-button" aria-label="Library" bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
-          <div class="reader-title"><span class="book-title">{current.title}</span><span class="chapter">{chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync}</span></div>
+          <!-- The chapter and sync state is a 48 px button that opens the sync detail (bible §6.2). -->
+          <button class="reader-title" aria-label={current.title + '. ' + (chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync) + '. Show synchronization status'} aria-expanded={panel === 'sync'} onclick={() => { panel = panel === 'sync' ? null : 'sync'; }}><span class="book-title">{current.title}</span><span class="chapter">{chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync}</span></button>
           <span class="icon-spacer"></span>
         </header>
         <div class="reader-tools">
@@ -1342,38 +1385,58 @@
             <div class="track" aria-hidden="true"><span style:width={Math.round(bookFraction * 1000) / 10 + '%'}></span></div>
             <!-- While the controls are open the status line moves into this row, so nothing
                  sits under the bar (bible §6.2, approved mockup). -->
-            <p><span>{chapterPosition(toc, chapterHref) ?? chapterLabel}</span><button class="status" onclick={cycleStatus}>{statusLine}</button></p>
+            <p><span>{chapterPosition(toc, chapterHref) ?? chapterLabel}</span><button class="status" aria-label={statusName} onclick={cycleStatus}>{statusLine}</button></p>
           </div>
           <nav aria-label="Reading controls" bind:this={toolsNav}>
-            {#each [['toc', 'contents'], ['highlights', 'highlights'], ['appearance', 'appearance'], ['export', 'export']] as const as [id, icon] (id)}
-              <button class="tab" aria-pressed={panel === id} onclick={() => openPanel(id)}><span class="tab-icon"><Icon name={icon} /></span><span>{PANEL_TITLES[id]}</span></button>
+            {#each [['toc', 'contents'], ['highlights', 'highlights'], ['appearance', 'appearance']] as const as [id, icon] (id)}
+              <button class="tab" data-tab={id} aria-pressed={panel === id} onclick={() => openPanel(id)}><span class="tab-icon"><Icon name={icon} /></span><span>{PANEL_TITLES[id]}</span></button>
             {/each}
           </nav>
         </div>
       {/if}
       {#if selection}
-        <div class="selection"><button onpointerdown={e => e.preventDefault()} onclick={highlight}>Highlight selection</button></div>
+        <div class="selection"><button class="text-button" onpointerdown={e => e.preventDefault()} onclick={highlight}>Highlight selection</button></div>
       {/if}
       {#if mapOpen && current && reading}
         <BookMap title={current.title} author={current.author} {toc} highlights={reading.highlights}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
           remaining={statusLine} activeCfi={activeAnnotation} paged={appearance === 'eink'}
-          onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} />
-      {:else if panel === 'appearance' || panel === 'export'}
-        <aside class="panel" aria-label={PANEL_TITLES[panel]}>
-          <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
-          {#if panel === 'export'}
+          onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} onexport={() => { exportOpen = true; }} />
+      {/if}
+      {#if exportOpen && mapOpen}
+        <!-- The export sheet opens over the book map from its header (bible §6.3, §6.3.1). -->
+        <aside class="panel over-map" aria-label="Export">
+          <header><h2>Export</h2><button class="icon-button" aria-label="Close" onclick={closeExport}><Icon name="close" /></button></header>
             <div class="export-actions">
               <!-- The copy actions deliver by browser download, which the native WebView ignores. -->
               {#if nativeExport}
-                <button onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>
+                <button class="text-button" onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>
               {:else}
-                <button onclick={() => exportNote('snapshot')} disabled={exportBusy}>Export Markdown</button>
-                <button onclick={() => noteInput?.click()} disabled={exportBusy}>Update Markdown copy</button>
+                <button class="text-button" onclick={() => exportNote('snapshot')} disabled={exportBusy}>Export Markdown</button>
+                <button class="text-button" onclick={() => noteInput?.click()} disabled={exportBusy}>Update Markdown copy</button>
                 <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
               {/if}
             </div>
-          {:else if panel === 'appearance'}
+        </aside>
+      {/if}
+      {#if panel === 'appearance' || panel === 'sync'}
+        <aside class="panel" aria-label={PANEL_TITLES[panel]}>
+          <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
+          {#if panel === 'sync'}
+            <!-- The same status the library's sync icon opens (bible §6.2). -->
+            {#if !isTauri() || syncSnapshotReady}
+              <SyncStatus
+                status={syncStatusView}
+                outcome={foregroundState?.outcome ?? null}
+                progress={foregroundState?.progress ?? null}
+                running={foregroundState?.phase === 'admitted'}
+                disabledReason={syncDisabledReason}
+                materialization={lifecycleReport}
+                onstart={startForegroundSync}
+                oncancel={cancelForegroundSync}
+              />
+            {/if}
+          {:else}
             <div class="typography">
               <label>Font <select aria-label="Font" value={typography.font} onchange={e => changeTypography(normalizeTypography({...typography, font: e.currentTarget.value}))}><option value="serif">Serif</option><option value="sans">Sans</option><option value="original">Original</option></select></label>
               <label>Text size ({typography.size}%) <input aria-label="Text size" type="range" min="80" max="180" step="5" value={typography.size} onchange={e => changeTypography({size: e.currentTarget.valueAsNumber})} /></label>
@@ -1407,7 +1470,7 @@
                 <label><input type="radio" name="tap-zones" checked={extras.tapZones === 'edges'} onchange={() => changeExtras({ tapZones: 'edges' })} /> Edges</label>
                 <label><input type="radio" name="tap-zones" checked={extras.tapZones === 'forward'} onchange={() => changeExtras({ tapZones: 'forward' })} /> Forward anywhere</label>
               </fieldset>
-              <button onclick={() => changeTypography(DEFAULT_TYPOGRAPHY)}>Reset typography</button>
+              <button class="text-button" onclick={() => changeTypography(DEFAULT_TYPOGRAPHY)}>Reset typography</button>
             </div>
           {/if}
         </aside>
@@ -1417,10 +1480,10 @@
   {#if exportView}
     <div class="notice" role={exportView.success ? 'status' : 'alert'}>
       {exportView.text}
-      {#if exportCopy}<button onclick={downloadCopy}>Download a copy</button>{/if}
-      <button onclick={() => exportOutcome = null}>Dismiss</button>
+      {#if exportCopy}<button class="text-button" onclick={downloadCopy}>Download a copy</button>{/if}
+      <button class="text-button" onclick={() => exportOutcome = null}>Dismiss</button>
     </div>
   {/if}
   {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
-  {#if error}<div class="notice error" role="alert">{error}<button onclick={() => error = ''}>Dismiss</button></div>{/if}
+  {#if error}<div class="notice error" role="alert">{error}<button class="text-button" onclick={() => error = ''}>Dismiss</button></div>{/if}
 </main>

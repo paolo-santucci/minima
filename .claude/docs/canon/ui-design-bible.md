@@ -182,7 +182,7 @@ Controls appear on a centre tap, with Escape or Enter on Linux, or from the scre
 The design applies four wiki rules. [Hick](../../../docs/references/hicks-law.md): four choices instead of nine. [Fitts](../../../docs/references/fitts-law.md): equal, full-width targets in thumb reach. [Progressive disclosure](../../../docs/references/nielsen-progressive-disclosure.md): page turning already lives in the tap zones and keys, so it needs no buttons. [Calm technology](../../../docs/references/calm-technology.md): sync state is a quiet line of text, not a control.
 
 - **Top bar:** the library icon (back to the library), then two centred lines: the book title in the page serif, and under it the chapter and sync state in `page.ink-muted`, for example `Chapter 1 · Synced`. This line is P5's sync status. Its states are `Synced`, `Not synced yet`, `Syncing…` and `Sync off`, and tapping it opens the sync detail.
-- **Position row**, above the bottom bar: a 2 px track with the reader's position in the book, and under it `Chapter 1 of 61` on the left and the status line value on the right. It is read-only and gives the spatial cue a printed book gives ([paper vs screen](../../../docs/references/paper-vs-screen.md)).
+- **Position row**, above the bottom bar: a 2 px track with the reader's position in the book, and under it `Chapter 1 of 61` on the left and the share of the book read (`4% read`) on the right. The status line stays visible under the bar, so the row doesn't repeat it. It is read-only and gives the spatial cue a printed book gives ([paper vs screen](../../../docs/references/paper-vs-screen.md)).
 - **Bottom bar**, four tab items: § `Contents`, “ ” `Highlights`, A*a* `Appearance`, `Export`. Contents and Highlights open the book map (§6.3); Appearance and Export open their sheet. The export sheet lists the actions this platform supports, with "Save to vault" first where it exists (PR #17).
 - **No Previous and Next buttons.** Pages turn with the tap zones, swipes and keys (§9). Screen readers get "Next page" and "Previous page" as accessibility actions on the publication, so no one loses a way to turn pages.
 - In Italian the four labels are `Indice`, `Evidenziazioni`, `Aspetto` and `Esporta`. All four fit a 390 px phone at 12 px.
@@ -353,7 +353,7 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
   4. UX-016: from proposed to required, with E-ink. *Done with the appearance tokens.*
   5. LIB-003: covers move from "optional future catalog extension" to required: a cover thumbnail is extracted at import and stored with the catalog row, so catalog reads still exclude book BLOBs (LIB-004).
   6. §4.3 touch table: "Turn page" loses the temporary Previous and Next buttons; screen readers use accessibility actions. *Done with the reader controls: focus-only Previous page and Next page buttons.*
-  7. UX-006 and UX-007: the table of contents and the highlights list become one full-screen book map with filters (§6.3); in E-ink its lists are paged (§8.2).
+  7. UX-006 and UX-007: the table of contents and the highlights list become one full-screen book map with filters (§6.3); in E-ink its lists are paged (§8.2). *Done with the book map, except two parts still to build: each chapter's first line in italics, and long-press Edit note and Delete with an undo toast (the note field and Delete stay on the card for now).*
 
 ## 13. Open points
 

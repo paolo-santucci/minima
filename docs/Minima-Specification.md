@@ -195,8 +195,8 @@ This diagram describes target states. The current implementation keeps much of t
 | UX-003 | Opening | Show concise progress or busy state; prevent conflicting open/import commands. | I |
 | UX-004 | Reading | Publication plus a status line showing the time or the pages left in the chapter; a tap on the status line switches between the two and the choice persists on the device. No permanent toolbar. | A |
 | UX-005 | Temporary controls | A top bar with Library, the book title and the chapter; a position row; and four items: Contents, Highlights, Appearance (typography and theme) and Export. No previous/next buttons. Dismiss without changing position. | A |
-| UX-006 | Contents | Display nested TOC in publication order and navigate to the correct location. | A |
-| UX-007 | Highlights | List quotes and notes; jump to passage, edit note, delete highlight. | A/I |
+| UX-006 | Contents | One full-screen book map: the nested TOC in publication order, read, current and unread chapters, the highlights under their chapters, and filters Everything, Chapters and Highlights; navigate to the correct location. In E-ink the map is paged, each page ending on a whole entry. | A |
+| UX-007 | Highlights | The book map filtered to highlights: quotes and notes under their chapters; jump to passage, edit note, delete highlight. | A/I |
 | UX-008 | Typography | Present bounded preferences and reset action; reflow without losing location or highlights. | A for persistence; native/reflow corpus pending |
 | UX-009 | Sync settings | Choose provider, authorize, view status, trigger synchronization and disconnect. | N |
 | UX-010 | Conflict review | Present alternatives and explicit resolution without automatic destructive overwrite. | N (domain preserves versions) |
@@ -818,6 +818,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 | `src/lib/engine.ts`, `src/foliate.d.ts` | Foliate adapter, navigation, CFI, selection, annotation drawing and content isolation. |
 | `src/lib/epub-validation.ts` | Bounded ZIP structure and protected-publication preflight. |
 | `src/lib/chapter-time.ts`, `chapter-index.ts` | Readable text counting, semantic chapter bounds and remaining words. |
+| `src/lib/book-map.ts`, `src/BookMap.svelte` | Book map rows, summary and e-ink pages; the full-screen map component. |
 | `src/lib/status-line.ts` | Status line text in time or pages mode, and its device-local mode preference. |
 | `src/lib/reading-time.ts`, `reading-pace.ts` | Time conversion and adaptive estimate. |
 | `src/lib/typography.ts` | Normalized device preferences and constrained CSS. |

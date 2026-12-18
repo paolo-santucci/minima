@@ -1,0 +1,122 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- The book map (bible §6.3): contents and highlights on one full-screen rail.
+     Paper and Night scroll; E-ink pages the list so a page always ends on a
+     whole row (§8.2). The rail is decoration: screen readers get a plain list
+     of chapters and highlights, with the current chapter marked aria-current. -->
+<script lang="ts">
+  import { tick } from 'svelte';
+  import Icon from './Icon.svelte';
+  import { bookMapRows, mapPages, mapSummary, type MapFilter } from './lib/book-map';
+  import type { Highlight, TocItem } from './lib/model';
+
+  interface Props {
+    title: string;
+    author: string;
+    toc: TocItem[];
+    highlights: Highlight[];
+    filter: MapFilter;
+    currentHref: string | null;
+    fraction: number;
+    /** Shown under the current chapter, after "You are here". */
+    remaining: string;
+    activeCfi: string | null;
+    paged: boolean;
+    onfilter: (filter: MapFilter) => void;
+    ongo: (target: string) => void;
+    onnote: (item: Highlight, note: string) => void;
+    ondelete: (item: Highlight) => void;
+    onclose: () => void;
+  }
+  let { title, author, toc, highlights, filter, currentHref, fraction, remaining, activeCfi, paged,
+    onfilter, ongo, onnote, ondelete, onclose }: Props = $props();
+
+  const FILTERS: { id: MapFilter; label: string }[] = [
+    { id: 'everything', label: 'Everything' }, { id: 'chapters', label: 'Chapters' }, { id: 'highlights', label: 'Highlights' },
+  ];
+  const rows = $derived(bookMapRows(toc, highlights, currentHref, filter));
+  const summary = $derived(mapSummary(toc, currentHref, fraction, highlights.length));
+  /** The row the map opens on: the active highlight, else the current chapter. */
+  const anchor = $derived(Math.max(0, rows.findIndex(row => row.kind === 'highlight'
+    ? row.highlight.cfi === activeCfi : activeCfi === null && row.state === 'current')));
+
+  let list = $state<HTMLOListElement>();
+  let starts = $state([0]);
+  let page = $state(0);
+  /** While true every row is drawn, so the e-ink pages can be measured from real heights. */
+  let measuring = $state(true);
+  const first = $derived(paged ? starts[page] ?? 0 : 0);
+  const end = $derived(paged ? starts[page + 1] ?? rows.length : rows.length);
+
+  async function measure() {
+    measuring = true;
+    await tick();
+    if (!list) return;
+    const heights = Array.from(list.children, child => (child as HTMLElement).offsetHeight);
+    starts = mapPages(heights, list.clientHeight);
+    // The page holding the anchor is the last one starting at or before it.
+    page = Math.max(0, starts.filter(start => start <= anchor).length - 1);
+    measuring = false;
+  }
+  /** Re-measures when the rows, the layout or the window change; scroll layouts show the anchor instead. */
+  $effect(() => {
+    void rows; void paged;
+    if (!paged) {
+      measuring = false; starts = [0]; page = 0;
+      void tick().then(() => list?.children[anchor]?.scrollIntoView({ block: 'center' }));
+      return;
+    }
+    void measure();
+    const resize = () => { void measure(); };
+    addEventListener('resize', resize);
+    return () => removeEventListener('resize', resize);
+  });
+</script>
+
+<aside class="book-map" class:paged aria-label={filter === 'highlights' ? 'Highlights' : 'Contents'}>
+  <header>
+    <button class="icon-button" aria-label="Close" onclick={onclose}><Icon name="close" /></button>
+    <h2>{title}</h2>
+    {#if author}<p class="author">{author}</p>{/if}
+    <p class="summary">{summary}</p>
+  </header>
+  <div class="filters" role="group" aria-label="Show">
+    {#each FILTERS as item (item.id)}
+      <button aria-pressed={filter === item.id} onclick={() => onfilter(item.id)}>{item.label}</button>
+    {/each}
+  </div>
+  <ol class="rail" bind:this={list}>
+    {#each rows as row, index (row.key)}
+      <li class={row.kind === 'chapter' ? 'chapter ' + row.state : 'quote-row'} hidden={!measuring && (index < first || index >= end)}>
+        {#if row.kind === 'chapter'}
+          <span class="node" aria-hidden="true"></span>
+          {#if row.href !== null}
+            {@const href = row.href}
+            <button class="toc" style:padding-left={row.depth * 16 + 'px'} aria-current={row.state === 'current' ? 'location' : undefined} onclick={() => ongo(href)}>{row.label}</button>
+          {:else}
+            <p class="toc">{row.label}</p>
+          {/if}
+          {#if row.state === 'current'}<p class="here">You are here · {remaining}</p>{/if}
+        {:else}
+          {@const item = row.highlight}
+          <span class="node" aria-hidden="true">“</span>
+          <section class="highlight" class:active={activeCfi === item.cfi}>
+            <button class="quote" onclick={() => ongo(item.cfi)}>{item.text}</button>
+            <textarea aria-label="Personal note" placeholder="Personal note" value={item.note} oninput={e => onnote(item, e.currentTarget.value)}></textarea>
+            <button onclick={() => ondelete(item)}>Delete</button>
+          </section>
+        {/if}
+      </li>
+    {:else}
+      <li class="empty">{filter === 'highlights' ? 'No highlights yet.' : 'No table of contents.'}</li>
+    {/each}
+  </ol>
+  <!-- Always drawn in E-ink, so the list's measured height already leaves room for it. -->
+  {#if paged}
+    <nav class="pager" aria-label="Map pages">
+      <!-- A button that can't be used is hidden with its space kept, never dimmed (bible §8.2). -->
+      <button aria-label="Previous map page" style:visibility={page === 0 ? 'hidden' : 'visible'} onclick={() => page -= 1}>‹</button>
+      <span>Page {page + 1} of {starts.length}</span>
+      <button aria-label="Next map page" style:visibility={page === starts.length - 1 ? 'hidden' : 'visible'} onclick={() => page += 1}>›</button>
+    </nav>
+  {/if}
+</aside>

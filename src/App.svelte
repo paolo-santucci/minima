@@ -67,6 +67,8 @@
   import { remainingMinutes } from './lib/reading-time';
   import ReaderNotices from './ReaderNotices.svelte';
   import Icon from './Icon.svelte';
+  import BookMap from './BookMap.svelte';
+  import { chapterPosition, type MapFilter } from './lib/book-map';
   import { loadStatusMode, nextStatusMode, saveStatusMode, statusText, type StatusMode } from './lib/status-line';
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
@@ -109,6 +111,10 @@
   let pagesLeft = $state<number|null>(null);
   /** The current chapter's title and the reader's share of the book, for the controls' position row. */
   let chapterLabel = $state('');
+  let chapterHref = $state<string | null>(null);
+  /** The map's filter while it is open through Contents; the Highlights door always filters to highlights. */
+  let mapFilter = $state<'everything' | 'chapters'>('everything');
+  const mapOpen = $derived(panel === 'toc' || panel === 'highlights');
   let bookFraction = $state(0);
   let statusMode = $state<StatusMode>(loadStatusMode());
   const statusLine = $derived(statusText(statusMode, minutes, pagesLeft));
@@ -500,15 +506,28 @@
   let statusButton = $state<HTMLButtonElement | null>(null);
   function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; statusButton?.focus(); } }
   let libraryButton = $state<HTMLButtonElement | null>(null);
+  let toolsNav = $state<HTMLElement | null>(null);
   /** The keyboard way in: focus moves into the controls so the next Tab reaches them. */
   async function revealControls() {
     toggle();
-    if (controls) { await tick(); libraryButton?.focus(); }
+    if (!controls) return;
+    await tick();
+    // Library is disabled while a book operation runs; the first bar item then takes the focus.
+    const target = libraryButton && !libraryButton.disabled ? libraryButton : toolsNav?.querySelector('button');
+    target?.focus();
   }
   function closePanel() { panel = null; statusButton?.focus(); }
-  function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
-    return items.flatMap(item => [{ item, depth }, ...flatten(item.subitems ?? [], depth + 1)]);
+  /** Contents opens the map on everything, Highlights on the highlights (bible §6.3); a second tap closes. */
+  function openPanel(id: 'toc' | 'highlights' | 'appearance' | 'export') {
+    if (panel === id) { panel = null; return; }
+    if (id === 'toc') mapFilter = 'everything';
+    panel = id;
   }
+  function showMap(filter: MapFilter) {
+    if (filter === 'highlights') { panel = 'highlights'; return; }
+    mapFilter = filter; panel = 'toc';
+  }
+  function editNote(item: Highlight, note: string) { item.note = note; persist(); }
   /** Handles both `change` and `cancel` of the file chooser: an empty selection is the cancel path. */
   async function importFile(event: Event) {
     const chooser = event.currentTarget as HTMLInputElement;
@@ -570,6 +589,7 @@
           reading.cfi = locator.storedLocator(location);
           pagesLeft = location.pagesLeft ?? null;
           chapterLabel = location.tocItem?.label ?? '';
+          chapterHref = location.tocItem?.href ?? null;
           bookFraction = location.fraction ?? 0;
           const version = ++locationVersion;
           try {
@@ -1163,7 +1183,7 @@
           ondismissFallback={() => { resumeFallback = false; }}
         />
       </div>
-      {#if controls}
+      {#if controls && !mapOpen}
         <header class="reader-top">
           <button class="icon-button" aria-label="Library" bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
           <div class="reader-title"><span class="book-title">{current.title}</span>{#if chapterLabel}<span class="chapter">{chapterLabel}</span>{/if}</div>
@@ -1172,11 +1192,13 @@
         <div class="reader-tools">
           <div class="position">
             <div class="track" aria-hidden="true"><span style:width={Math.round(bookFraction * 1000) / 10 + '%'}></span></div>
-            <p><span>{chapterLabel}</span><span>{statusLine}</span></p>
+            <!-- The status line stays visible below the bar, so the row's right side gives the
+                 share of the book read instead of repeating it (bible §6.2). -->
+            <p><span>{chapterPosition(toc, chapterHref) ?? chapterLabel}</span><span>{Math.round(bookFraction * 100)}% read</span></p>
           </div>
-          <nav aria-label="Reading controls">
+          <nav aria-label="Reading controls" bind:this={toolsNav}>
             {#each [['toc', 'contents'], ['highlights', 'highlights'], ['appearance', 'appearance'], ['export', 'export']] as const as [id, icon] (id)}
-              <button class="tab" aria-pressed={panel === id} onclick={() => panel = panel === id ? null : id}><span class="tab-icon"><Icon name={icon} /></span><span>{PANEL_TITLES[id]}</span></button>
+              <button class="tab" aria-pressed={panel === id} onclick={() => openPanel(id)}><span class="tab-icon"><Icon name={icon} /></span><span>{PANEL_TITLES[id]}</span></button>
             {/each}
           </nav>
         </div>
@@ -1184,14 +1206,15 @@
       {#if selection}
         <div class="selection"><button onpointerdown={e => e.preventDefault()} onclick={highlight}>Highlight selection</button></div>
       {/if}
-      {#if panel}
+      {#if mapOpen && current && reading}
+        <BookMap title={current.title} author={current.author} {toc} highlights={reading.highlights}
+          filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
+          remaining={statusLine} activeCfi={activeAnnotation} paged={appearance === 'eink'}
+          onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} />
+      {:else if panel === 'appearance' || panel === 'export'}
         <aside class="panel" aria-label={PANEL_TITLES[panel]}>
           <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
-          {#if panel === 'toc'}
-            {#each flatten(toc) as {item, depth}}
-              <button class="toc" style:padding-left={depth * 16 + 8 + 'px'} onclick={() => go(item.href)}>{item.label}</button>
-            {:else}<p>No table of contents.</p>{/each}
-          {:else if panel === 'export'}
+          {#if panel === 'export'}
             <div class="export-actions">
               <!-- The copy actions deliver by browser download, which the native WebView ignores. -->
               {#if nativeExport}
@@ -1217,15 +1240,6 @@
               </fieldset>
               <button onclick={() => changeTypography(DEFAULT_TYPOGRAPHY)}>Reset typography</button>
             </div>
-          {:else if reading}
-            {#each reading.highlights as item (item.id)}
-              <section class:active={activeAnnotation === item.cfi} class="highlight">
-                <button class="quote" onclick={() => go(item.cfi)}>{item.text}</button>
-                <small>{item.chapter}</small>
-                <textarea aria-label="Personal note" placeholder="Personal note" bind:value={item.note} oninput={persist}></textarea>
-                <button onclick={() => deleteHighlight(item)}>Delete</button>
-              </section>
-            {:else}<p>No highlights yet.</p>{/each}
           {/if}
         </aside>
       {/if}

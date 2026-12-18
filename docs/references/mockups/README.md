@@ -16,6 +16,14 @@ Every screen exists in the three appearances: Paper, Night and E-ink.
 | Book map from § Contents | [book-map-contents-paper](book-map-contents-paper.png) | [book-map-contents-night](book-map-contents-night.png) | [book-map-contents-eink](book-map-contents-eink.png) | §6.3, §8.2 |
 | Book map from “ ” Highlights | [book-map-highlights-paper](book-map-highlights-paper.png) | [book-map-highlights-night](book-map-highlights-night.png) | [book-map-highlights-eink](book-map-highlights-eink.png) | §6.3, §8.2 |
 | Library | [library-paper](library-paper.png) | [library-night](library-night.png) | [library-eink](library-eink.png) | §6.6 |
+| Library grouped by author, with a series folder and books not on this device | [library-grouped-paper](library-grouped-paper.png) | [library-grouped-night](library-grouped-night.png) | [library-grouped-eink](library-grouped-eink.png) | §6.6 |
+| View sheet: group and sort | [library-view-sheet-paper](library-view-sheet-paper.png) | [library-view-sheet-night](library-view-sheet-night.png) | [library-view-sheet-eink](library-view-sheet-eink.png) | §6.6 |
+| Series folder, opened | [series-folder-paper](series-folder-paper.png) | [series-folder-night](series-folder-night.png) | [series-folder-eink](series-folder-eink.png) | §6.6 |
+| Settings (full length) | [settings-paper](settings-paper.png) | [settings-night](settings-night.png) | [settings-eink](settings-eink.png) | §6.8 |
+| Selection bar with Export quote | [selection-export-quote-paper](selection-export-quote-paper.png) | [selection-export-quote-night](selection-export-quote-night.png) | [selection-export-quote-eink](selection-export-quote-eink.png) | §6.4 |
+| Obsidian sheet: note and book map | [obsidian-sheet-paper](obsidian-sheet-paper.png) | [obsidian-sheet-night](obsidian-sheet-night.png) | [obsidian-sheet-eink](obsidian-sheet-eink.png) | §6.2, §6.3.1 |
+
+The six rows above it were added on 2026-12-18 for the remote library, export and settings specification; they are proposals awaiting the owner's approval. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
 
 [icons.png](icons.png) shows the approved icon family D (fine line + typographic) in
 all three appearances (bible §5).

@@ -17,6 +17,7 @@ export interface Publication {
   resolveHref?: (href: string) => { index: number; anchor: (doc: Document) => Node | number | null } | null;
   resolveCFI?: (cfi: string) => { index: number; anchor: (doc: Document) => unknown } | null;
   transformTarget?: EventTarget;
+  getCover?: () => Promise<Blob | null> | Blob | null;
   destroy?: () => void;
 }
 interface View extends HTMLElement {

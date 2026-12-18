@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 mod book_conflict;
 mod content_store;
+mod cover_thumbnails;
 mod epub_preflight;
 mod library_store;
 mod local_import;
@@ -16,6 +17,7 @@ mod sync_provider;
 mod sync_secret;
 mod sync_store;
 mod sync_verify;
+use cover_thumbnails::{read_cover_thumbnail, write_cover_thumbnail, CoverStore};
 use library_store::{list_library, read_publication, read_publication_v2, LibraryStore};
 use local_import::import_local_publication;
 use materialization_commands::{
@@ -155,6 +157,7 @@ where
 {
     app.manage(Mutex::new(ReadingStore::open(db)?));
     app.manage(Mutex::new(LibraryStore::open(db)?));
+    app.manage(Mutex::new(CoverStore::open(db)?));
     app.manage(Mutex::new(SyncStore::open(db)?));
     app.manage(materialization_commands::open(db)?);
     app.manage(Arc::new(BookLeaseRegistry::new()));
@@ -244,7 +247,9 @@ pub fn run() {
             verify_sync_recoverability,
             evict_sync_content,
             remove_sync_publication,
-            adopt_sync_resume
+            adopt_sync_resume,
+            read_cover_thumbnail,
+            write_cover_thumbnail
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -510,8 +515,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 37);
-        assert_eq!(handlers.len(), 37);
+        assert_eq!(manifest.len(), 39);
+        assert_eq!(handlers.len(), 39);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()
@@ -865,6 +870,72 @@ mod tests {
         assert_eq!(before, after);
         assert_eq!(before[0], 1, "the fixture row is observable");
     }
+    #[test]
+    fn cover_thumbnails_round_trip_through_ipc_with_their_wire_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                read_cover_thumbnail,
+                write_cover_thumbnail
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+        let id = "a".repeat(64);
+        rusqlite::Connection::open(&db)
+            .expect("connection")
+            .execute(
+                "INSERT INTO books (id, title, author, filename, removed)
+                 VALUES (?1, 'Title', 'Author', 'book.epub', 0)",
+                [&id],
+            )
+            .expect("book row");
+        let thumbnail = serde_json::json!({ "mime": "image/jpeg", "encoded": "/9j/4AAQ" });
+
+        assert_eq!(
+            invoke(
+                &main,
+                "read_cover_thumbnail",
+                &serde_json::json!({ "bookId": id })
+            ),
+            Ok(serde_json::Value::Null)
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "write_cover_thumbnail",
+                &serde_json::json!({ "bookId": id, "thumbnail": thumbnail }),
+            ),
+            Ok(serde_json::Value::Null)
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "read_cover_thumbnail",
+                &serde_json::json!({ "bookId": id })
+            ),
+            Ok(thumbnail)
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "write_cover_thumbnail",
+                &serde_json::json!({ "bookId": id, "thumbnail": { "mime": "image/gif", "encoded": "R0lG" } }),
+            ),
+            Err(serde_json::json!("invalid-image"))
+        );
+    }
+
     /// Invoke one registered command and return its JSON reply, or the JSON
     /// rejection value.
     fn invoke(

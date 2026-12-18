@@ -58,7 +58,7 @@
     type StatusReason,
   } from './lib/sync/foreground-status';
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
-  import { fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
+  import { coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
@@ -102,6 +102,17 @@
   let engine: ReaderEngine | undefined;
   /** @font-face CSS for the bundled reading fonts; empty until loaded, and the system fallbacks read meanwhile. */
   let readingFonts: ReadingFonts | null = null;
+  // Device-local cover thumbnails (LIB-003): object URLs owned by the shelf,
+  // keyed by book. A book without one shows its typographic cover.
+  const covers = coverShelf();
+  let coverUrls = $state<Record<string, string | null>>({});
+  async function loadCover(id: string): Promise<void> {
+    const url = await covers.url(id);
+    if (!destroyed) coverUrls = { ...coverUrls, [id]: url };
+  }
+  $effect(() => {
+    for (const book of books) if (!(book.id in untrack(() => coverUrls))) void loadCover(book.id);
+  });
   let busy = $state(false);
   let error = $state('');
   let exportOutcome = $state<ExportOutcome | null>(null);
@@ -354,6 +365,7 @@
       destroyed = true;
       readingFonts?.dispose();
       readingFonts = null;
+      covers.dispose();
       // Opening may still be in flight; its finally block owns cleanup.
       if (!openingReader) void stopReader().catch(fail);
       foregroundUnsubscribe?.();
@@ -611,6 +623,8 @@
       resumeFallback = plan.kind === 'fallback';
       const publication = await openPublication(new File([bytes], book.filename, { type: 'application/epub+zip' }));
       if (destroyed) { publication.destroy?.(); return; }
+      // First open on this device makes the library thumbnail; a failure keeps the typographic cover.
+      void covers.remember(book.id, () => publication.getCover?.() ?? null).then(made => { if (made && !destroyed) void loadCover(book.id); });
       toc = publication.toc ?? [];
       const chapterIndex = new ChapterIndex(publication);
       if (!host) { publication.destroy?.(); throw new Error('Reader host unavailable'); }
@@ -1180,7 +1194,7 @@
         {@const book = continueBook}
         <!-- Named "Continue reading" and described by the book, so the title names only its cover below. -->
         <button class="continue" aria-label="Continue reading" aria-describedby="continue-details" onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}>
-          <span class="continue-cover"><BookCover title={book.title} author={book.author} /></span>
+          <span class="continue-cover"><BookCover title={book.title} author={book.author} src={coverUrls[book.id]} /></span>
           <span class="continue-text" id="continue-details">
             <span class="eyebrow">Continue reading</span>
             <strong>{book.title}</strong>
@@ -1201,7 +1215,7 @@
                 oncontextmenu={event => { if (actions) { event.preventDefault(); bookMenu = book.id; } }}
                 onpointerdown={() => startLongPress(book.id, actions !== null)} onpointerup={cancelLongPress} onpointerleave={cancelLongPress} onpointercancel={cancelLongPress}
                 disabled={busy || closingReader || resume !== null}>
-                <BookCover title={book.title} author={book.author} />
+                <BookCover title={book.title} author={book.author} src={coverUrls[book.id]} />
                 <strong id={'book-title-' + book.id}>{book.title}</strong><span>{book.author}</span>
               </button>
               {#if actions}

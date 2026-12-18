@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-cover-thumbnail"
+description = "Enables the write_cover_thumbnail command without any pre-configured scope."
+commands.allow = ["write_cover_thumbnail"]
+
+[[permission]]
+identifier = "deny-write-cover-thumbnail"
+description = "Denies the write_cover_thumbnail command without any pre-configured scope."
+commands.deny = ["write_cover_thumbnail"]

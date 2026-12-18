@@ -3,7 +3,8 @@ import type { BookRecord, ReadingState } from './model';
 import { ReadingStateService } from './state-repository';
 import { nativeStateRepository } from './native-state';
 import { LibraryService, browserLibraryStore } from './library-repository';
-import { nativeLibrary } from './native-library';
+import { nativeCoverStore, nativeLibrary } from './native-library';
+import { CoverShelf } from './cover-thumbnails';
 import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactive-highlights';
 import { ContractError, type LocatorValidator } from './sync/materialization-contract';
 import {
@@ -19,13 +20,18 @@ import { syncFailure, syncForeground } from './sync/provider-session';
 import type { ForegroundFinishInput, ForegroundTarget } from './sync/foreground-session';
 import { ReaderSession } from './reader-session';
 
+/** Bytes, not a Blob: WebKit cannot store Blobs in IndexedDB in ephemeral sessions. */
+interface CoverRecord { id: string; type: string; bytes: ArrayBuffer }
+
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
   if (!connection) connection = new Promise((resolve, reject) => {
-    const req = indexedDB.open('minima-poc', 1);
+    const req = indexedDB.open('minima-poc', 2);
+    // Version 2 adds the device-local cover thumbnails; existing stores are kept.
     req.onupgradeneeded = () => {
-      req.result.createObjectStore('books', { keyPath: 'id' });
-      req.result.createObjectStore('states', { keyPath: 'id' });
+      for (const store of ['books', 'states', 'covers']) {
+        if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store, { keyPath: 'id' });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
@@ -43,7 +49,7 @@ async function read<T>(store: string, key?: string): Promise<T> {
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB read aborted: ' + store));
   });
 }
-async function write(store: string, value: BookRecord | ReadingState): Promise<void> {
+async function write(store: string, value: BookRecord | ReadingState | CoverRecord): Promise<void> {
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, 'readwrite');
@@ -82,6 +88,16 @@ const library = new LibraryService(native
       save: book => write('books', book),
     }));
 export const listBooks = () => library.list();
+/** Thumbnails for the library grid; one shelf per app, disposed with it. */
+export function coverShelf(): CoverShelf {
+  return new CoverShelf(nativeCoverStore() ?? {
+    read: async id => {
+      const record = await read<CoverRecord | undefined>('covers', id);
+      return record ? new Blob([record.bytes], { type: record.type }) : undefined;
+    },
+    write: async (id, image) => write('covers', { id, type: image.type, bytes: await image.arrayBuffer() }),
+  });
+}
 export const readBook = (id: string) => library.read(id);
 /** Explicit user import; see `LibraryStore.importLocal`. */
 export const importLocalBook = (book: BookRecord) => library.importLocal(book);

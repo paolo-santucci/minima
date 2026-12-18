@@ -406,8 +406,9 @@ test.describe('reader layout at the adopted touch target', () => {
   test('at 360x640 the toolbar and panel leave the status line and Library uncovered', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
     await openFixture(page);
-    const status = page.locator('.status');
     await revealControls(page);
+    // With the controls open the status line lives in the position row (bible §6.2).
+    const status = page.locator('.position .status');
     await page.getByRole('button', { name: 'Appearance', exact: true }).click();
     const panel = page.locator('aside.panel');
     await expect(panel).toBeVisible();
@@ -496,7 +497,7 @@ test.describe('reader layout around a wrapped toolbar', () => {
       await expect(page.locator('aside.panel')).toBeVisible();
       const tools = page.locator('.reader-tools');
       const used = (await boxOf(page.locator('.reader-top'))).height + (await boxOf(tools)).height
-        + (await boxOf(page.locator('.status'))).height;
+        + (await boxOf(page.locator('.reader > .status'))).height;
       expect(used).toBeLessThanOrEqual((await boxOf(page.locator('.reader'))).height);
       expect(await boxOf(publication)).toEqual(hidden);
       // Whatever the cap cuts off stays reachable by scrolling.

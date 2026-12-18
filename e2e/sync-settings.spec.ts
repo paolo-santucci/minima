@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 
+/** The full synchronization status sits behind the header's sync icon (bible §6.6): open it once. */
+async function openSyncPanel(page: Page) {
+  const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+  await expect(page.locator('section[aria-label="Synchronization settings"]')).toBeVisible();
+}
+
+
 /**
  * The library row the native mock exposes. The disconnect case asserts that
  * the library content does not change while the provider is disconnected.
@@ -663,12 +671,13 @@ test.describe('synchronization consent', () => {
       consent: null,
     });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
     await expect(page.locator('#sync-status-reason')).toContainText('consent');
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
 
-    await trigger(page).click();
+    await openSyncPanel(page);
     await fillWebdavFields(page, DESTINATION);
     await panel(page).getByRole('button', { name: 'Reauthorize', exact: true }).click();
     await expect(panel(page).getByRole('status')).toContainText(`WebDAV is connected to ${DESTINATION} (active).`);
@@ -709,12 +718,13 @@ test.describe('synchronization foreground ownership', () => {
       gateProvider: true,
     });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'synchronizing');
 
-    await trigger(page).click();
+    await openSyncPanel(page);
     await panel(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
 
     // The admitted run is cancelled before the new status is read.
@@ -770,11 +780,12 @@ test.describe('synchronization lifecycle transitions', () => {
       disconnectError: 'secure-storage-error',
     });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
 
-    await trigger(page).click();
+    await openSyncPanel(page);
     await panel(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
 
     // The lifecycle failure stays visible: the refresh never replaces it.
@@ -848,6 +859,7 @@ test.describe('synchronization lifecycle transitions', () => {
       gateProvider: true,
     });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
@@ -856,7 +868,7 @@ test.describe('synchronization lifecycle transitions', () => {
     // cancellation interrupts a provider call that really reached the wire.
     await expect.poll(() => providerRequests(page)).toBeGreaterThan(0);
 
-    await trigger(page).click();
+    await openSyncPanel(page);
     await fillWebdavFields(page, DESTINATION);
 
     // The decline writes nothing and never cancels the admitted run.
@@ -899,11 +911,12 @@ test.describe('synchronization lifecycle transitions', () => {
       deferDisconnect: true,
     });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
 
-    await trigger(page).click();
+    await openSyncPanel(page);
     await panel(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
 
     // The transition gates the action: an acquisition would race the revocation.

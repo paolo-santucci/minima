@@ -3,6 +3,14 @@ import { test, expect, type Page, type Frame } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
+/** The full synchronization status sits behind the header's sync icon (bible §6.6): open it once. */
+async function openSyncPanel(page: Page) {
+  const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+  await expect(page.locator('section[aria-label="Synchronization settings"]')).toBeVisible();
+}
+
+
 /**
  * A minimal publication used by the reader branch. The bytes are built once so the
  * fingerprint stays the identity the native store would compute for them.
@@ -729,6 +737,7 @@ test('the synchronization status keeps the journal-only row and adds independent
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
   });
   await page.goto('/');
+  await openSyncPanel(page);
 
   const status = page.locator('section[aria-label="Synchronization status"]');
   await expect(status.locator('[data-sync-materialization]')).toBeVisible();
@@ -955,6 +964,7 @@ test('the journal-only success stays shown alongside the materialization rows', 
     journalSync: true,
   });
   await page.goto('/');
+  await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
   const journal = page.locator('[data-sync-outcome="journal"]');
   await expect(journal).toHaveText('Synchronized (journal only)');

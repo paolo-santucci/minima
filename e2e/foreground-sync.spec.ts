@@ -2,6 +2,14 @@
 import { test, expect, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 
+/** The full synchronization status sits behind the header's sync icon (bible §6.6): open it once. */
+async function openSyncPanel(page: Page) {
+  const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+  await expect(page.locator('section[aria-label="Synchronization settings"]')).toBeVisible();
+}
+
+
 /**
  * A minimal publication used by the reader branch. The library mock stores it as
  * the stored book, so opening a book exercises the real reader surface without a
@@ -342,6 +350,7 @@ test.describe('foreground synchronization session', () => {
   }) => {
     await installNativeForegroundMock(page, { pendingBudget: 130, gateProvider: true });
     await page.goto('/');
+    await openSyncPanel(page);
 
     const region = statusRegion(page);
     await expect(region).toHaveAttribute('data-sync-state', 'idle');
@@ -355,13 +364,13 @@ test.describe('foreground synchronization session', () => {
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
 
-    // Closing and reopening the settings surface neither cancels nor restarts the run.
+    // Closing and reopening the panel behind the sync icon neither cancels nor restarts the run.
     const settings = page.locator('section[aria-label="Synchronization settings"]');
-    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-    await expect(settings.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
     await settings.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(settings.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Synchronization', exact: true })).toBeFocused();
+    await expect(page.locator('#sync-line')).toHaveText('Syncing…');
+    await openSyncPanel(page);
     await expect(region).toHaveAttribute('data-sync-state', 'synchronizing');
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
 
@@ -399,6 +408,7 @@ test.describe('foreground synchronization session', () => {
   test('a foreground cancellation is a separate action that settles without a success', async ({ page }) => {
     await installNativeForegroundMock(page, { pendingBudget: 130, gateProvider: true });
     await page.goto('/');
+    await openSyncPanel(page);
 
     const region = statusRegion(page);
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
@@ -425,6 +435,7 @@ test.describe('foreground synchronization session', () => {
   }) => {
     await installNativeForegroundMock(page, { pendingBudget: 130, gateProvider: true });
     await page.goto('/');
+    await openSyncPanel(page);
 
     const region = statusRegion(page);
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
@@ -449,6 +460,7 @@ test.describe('foreground synchronization session', () => {
     const libraryButton = page.getByRole('button', { name: 'Library', exact: true });
     await expect(libraryButton).toBeEnabled({ timeout: 20000 });
     await libraryButton.click();
+    await openSyncPanel(page);
     await expect(page.locator('section[aria-label="Synchronization status"]')).toBeVisible();
 
     // The library observes the same run, not a restarted one.
@@ -470,6 +482,7 @@ test.describe('foreground synchronization session', () => {
   test('a busy book import does not change the foreground action', async ({ page }) => {
     await installNativeForegroundMock(page, { gateImport: true });
     await page.goto('/');
+    await openSyncPanel(page);
 
     const action = page.getByRole('button', { name: 'Synchronize now', exact: true });
     await expect(action).toBeEnabled();
@@ -498,6 +511,7 @@ test.describe('foreground synchronization session', () => {
       },
     });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await expect(page.locator('[data-sync-last-success]')).toContainText(DESTINATION);
     await expect(page.locator('[data-sync-last-success]')).toContainText(
@@ -518,6 +532,7 @@ test.describe('foreground synchronization session', () => {
   test('an unreachable provider renders the offline state with its fixed sentence', async ({ page }) => {
     await installNativeForegroundMock(page, { pendingBudget: 130, providerFailure: 'offline' });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'offline');
@@ -530,6 +545,7 @@ test.describe('foreground synchronization session', () => {
   test('a contended journal renders the conflict state and no success time', async ({ page }) => {
     await installNativeForegroundMock(page, { pendingBudget: 130, providerFailure: 'conflict' });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'conflict');
@@ -542,6 +558,7 @@ test.describe('foreground synchronization session', () => {
   test('an unclassified provider failure renders the error state', async ({ page }) => {
     await installNativeForegroundMock(page, { pendingBudget: 130, providerFailure: 'error' });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'error');
@@ -563,6 +580,7 @@ test.describe('foreground synchronization session', () => {
       },
     });
     await page.goto('/');
+    await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
     await expect(page.locator('#sync-status-reason')).toContainText(
@@ -576,6 +594,7 @@ test.describe('foreground synchronization session', () => {
   }) => {
     await installPreviewCounter(page);
     await page.goto('/');
+    await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
     await expect(page.locator('#sync-status-reason')).toContainText(

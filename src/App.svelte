@@ -48,7 +48,7 @@
   import { nativeForegroundPorts } from './lib/sync/native-coordinator';
   import { projectForeground, type ProjectionControl } from './lib/sync/foreground-projection';
   import {
-    FOREGROUND_STATE_LABELS,
+    currentJournalSuccess,
     mapForegroundStatus,
     type ForegroundProviderView,
     type ForegroundRunView,
@@ -59,6 +59,7 @@
     type StatusReason,
   } from './lib/sync/foreground-status';
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
+  import { librarySyncLine, readerSyncState } from './lib/sync/sync-line';
   import { coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
@@ -312,6 +313,13 @@
     return { ...view, reason: 'contention' };
   });
 
+  /** The completion of the current configuration only, for the quiet sync lines. */
+  const currentSuccess = $derived(currentJournalSuccess(foregroundLastSuccess, foregroundScope));
+  /** Under the library header (bible §6.6); null while sync is off. */
+  const syncLine = $derived(librarySyncLine(syncStatusView.state, currentSuccess, now));
+  /** The reader top bar's short state (bible §6.2). */
+  const readerSync = $derived(readerSyncState(syncStatusView.state, currentSuccess));
+
   /** The reason the explicit action is unavailable, or null when it may be used. */
   const syncDisabledReason = $derived.by<StatusReason | null>(() => {
     // A transition in flight gates the action even when the configuration
@@ -552,7 +560,8 @@
   // stable place to return focus to: a removed focused node leaves WebKit without a sequential
   // focus starting point.
   let statusButton = $state<HTMLButtonElement | null>(null);
-  function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; statusButton?.focus(); } }
+  /** The status line lives in the position row while the controls are open, so focus goes to the page's copy once it is drawn again. */
+  function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; void tick().then(() => statusButton?.focus()); } }
   let libraryButton = $state<HTMLButtonElement | null>(null);
   let toolsNav = $state<HTMLElement | null>(null);
   /** The keyboard way in: focus moves into the controls so the next Tab reaches them. */
@@ -1192,13 +1201,13 @@
 <main data-appearance={appearance} style={Object.entries(cssVariables(appearance)).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
-      <!-- Header (bible §6.6): wordmark, sync (settings and status behind it) and import. -->
+      <!-- Header (bible §6.6): wordmark, sync (settings and full status behind it) and import. -->
       <header>
         <h1>minima</h1>
-        <button class="icon-button" aria-label="Synchronization" aria-expanded={syncOpen} bind:this={syncTrigger} onclick={() => syncSettingsPanel?.toggle()}><Icon name="sync" /></button>
+        <button class="icon-button" aria-label="Synchronization" aria-describedby={syncLine ? 'sync-line' : undefined} aria-expanded={syncOpen} bind:this={syncTrigger} onclick={() => syncSettingsPanel?.toggle()}><Icon name="sync" /></button>
         <button class="icon-button" aria-label="Import EPUB" onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
       </header>
-      {#if syncStatusView.state !== 'disabled'}<p class="sync-line muted">{FOREGROUND_STATE_LABELS[syncStatusView.state]}</p>{/if}
+      {#if syncLine}<p class="sync-line" id="sync-line" aria-live="polite">{syncLine}</p>{/if}
       <!-- Opened by the header's sync icon, right under it. -->
       <SyncSettings
         bind:this={syncSettingsPanel}
@@ -1208,6 +1217,20 @@
         onbeforechange={beginSyncSettingsChange}
         onchanged={endSyncSettingsChange}
       />
+      <!-- The full status (state, outcomes, Synchronize now) sits behind the sync icon with the
+           settings; the header line keeps the state in view while it is closed (bible §6.6). -->
+      {#if syncOpen && (!isTauri() || syncSnapshotReady)}
+        <SyncStatus
+          status={syncStatusView}
+          outcome={foregroundState?.outcome ?? null}
+          progress={foregroundState?.progress ?? null}
+          running={foregroundState?.phase === 'admitted'}
+          disabledReason={syncDisabledReason}
+          materialization={lifecycleReport}
+          onstart={startForegroundSync}
+          oncancel={cancelForegroundSync}
+        />
+      {/if}
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
       {#if continueBook}
@@ -1219,11 +1242,13 @@
             <span class="eyebrow">Continue reading</span>
             <strong>{book.title}</strong>
             {#if book.author}<span class="muted">{book.author}</span>{/if}
-            {#if lastRead?.chapter}<span class="muted">{lastRead.chapter}</span>{/if}
+            {#if lastRead?.chapter}<span class="where">{lastRead.chapter}</span>{/if}
           </span>
         </button>
       {/if}
       {#if books.length}
+        <!-- The list is named "Library"; the count is for sighted readers. -->
+        <p class="shelf-heading" aria-hidden="true">Library · {books.length === 1 ? '1 book' : books.length + ' books'}</p>
         <ul class="shelf" aria-label="Library">
           {#each books as book (book.id)}
             {@const actions = libraryActions(book.id)}
@@ -1278,18 +1303,6 @@
       {/if}
       {#if lifecycleMessage}<p role="status" tabindex="-1" bind:this={lifecycleStatus} data-lifecycle-status>{lifecycleMessage}</p>{/if}
       {#if isTauri()}<RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} />{/if}
-      {#if !isTauri() || syncSnapshotReady}
-        <SyncStatus
-          status={syncStatusView}
-          outcome={foregroundState?.outcome ?? null}
-          progress={foregroundState?.progress ?? null}
-          running={foregroundState?.phase === 'admitted'}
-          disabledReason={syncDisabledReason}
-          materialization={lifecycleReport}
-          onstart={startForegroundSync}
-          oncancel={cancelForegroundSync}
-        />
-      {/if}
     </section>
   {:else}
     <section class="reader" aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
@@ -1299,7 +1312,9 @@
       <button class="reveal" onclick={() => nav(-1)}>Previous page</button>
       <button class="reveal" onclick={revealControls} aria-expanded={controls}>Reading controls</button>
       <!-- A tap switches between the time and the pages left (bible §4.5); it no longer opens the controls. -->
-      <button class="status" bind:this={statusButton} onclick={cycleStatus}>{statusLine}</button>
+      <!-- Hidden, not removed, while the controls show it in the position row: its row keeps its
+           height, so the publication never resizes (bible §6.1). -->
+      <button class="status" class:concealed={controls && !mapOpen} bind:this={statusButton} onclick={cycleStatus}>{statusLine}</button>
       <!-- Opt-in page extras (bible §6.5): decoration for sighted readers, so hidden from screen readers. -->
       {#if extras.runningHead && chapterLabel && !controls}<p class="running-head" aria-hidden="true">{chapterLabel}</p>{/if}
       {#if extras.clock}<span class="page-extra clock" aria-hidden="true">{clockText(now)}</span>{/if}
@@ -1319,15 +1334,15 @@
       {#if controls && !mapOpen}
         <header class="reader-top">
           <button class="icon-button" aria-label="Library" bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
-          <div class="reader-title"><span class="book-title">{current.title}</span>{#if chapterLabel}<span class="chapter">{chapterLabel}</span>{/if}</div>
+          <div class="reader-title"><span class="book-title">{current.title}</span><span class="chapter">{chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync}</span></div>
           <span class="icon-spacer"></span>
         </header>
         <div class="reader-tools">
           <div class="position">
             <div class="track" aria-hidden="true"><span style:width={Math.round(bookFraction * 1000) / 10 + '%'}></span></div>
-            <!-- The status line stays visible below the bar, so the row's right side gives the
-                 share of the book read instead of repeating it (bible §6.2). -->
-            <p><span>{chapterPosition(toc, chapterHref) ?? chapterLabel}</span><span>{Math.round(bookFraction * 100)}% read</span></p>
+            <!-- While the controls are open the status line moves into this row, so nothing
+                 sits under the bar (bible §6.2, approved mockup). -->
+            <p><span>{chapterPosition(toc, chapterHref) ?? chapterLabel}</span><button class="status" onclick={cycleStatus}>{statusLine}</button></p>
           </div>
           <nav aria-label="Reading controls" bind:this={toolsNav}>
             {#each [['toc', 'contents'], ['highlights', 'highlights'], ['appearance', 'appearance'], ['export', 'export']] as const as [id, icon] (id)}

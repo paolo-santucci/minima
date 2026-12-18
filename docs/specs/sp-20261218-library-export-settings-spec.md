@@ -1,4 +1,4 @@
-> **Active delta, approved by the owner on 2026-12-18 (D1 to D14); D15 to D17 were requested by the owner the same day and their details (§12) await confirmation. Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
+> **Active delta, approved by the owner on 2026-12-18 (D1 to D17, assumptions A1 to A7). Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
 
 # [SP-SPEC] Delta — Remote library, Obsidian canvas and quote export, Settings
 
@@ -524,7 +524,7 @@ A long press (touch), right-click or keyboard menu key (Linux) on a book card op
 
 ---
 
-## 12. Reading progress, finished books and metadata placeholders (owner request D15 to D17, 2026-12-18)
+## 12. Reading progress, finished books and metadata placeholders (owner decisions D15 to D17, approved 2026-12-18)
 
 Consolidated into the parent spec (LIB-003, LIB-014, LIB-015, OBS-010, §10.3.1, §10.4, §12, AC-33 to AC-36) and the bible (§6.6, §6.8, §10). The placeholder table, the list and link rules and the default note template in §4.2 and §4.3 above already carry D17.
 
@@ -544,8 +544,8 @@ Consolidated into the parent spec (LIB-003, LIB-014, LIB-015, OBS-010, §10.3.1,
 
 - `isbn` splits into `isbn10` and `isbn13`; one is derived from the other when the rules allow it.
 - New `subjects[]` from `dc:subject` (placeholder `{{genres}}`) and `pages` from `schema:numberOfPages`, else the `page-list` length, else empty.
-- **Assumption A6 (to confirm):** when the EPUB declares no page count, `{{pages}}` is empty. Minima does not estimate one, because its own page count depends on the screen and type size.
-- **Assumption A7 (to confirm):** links are chosen in the template with `|link`, per placeholder, and not with a switch in Settings. This adds no setting and lets authors be links while genres stay plain.
+- **Assumption A6 (confirmed 2026-12-18):** when the EPUB declares no page count, `{{pages}}` is empty. Minima does not estimate one, because its own page count depends on the screen and type size.
+- **Assumption A7 (confirmed 2026-12-18):** links are chosen in the template with `|link`, per placeholder, and not with a switch in Settings. This adds no setting and lets authors be links while genres stay plain.
 
 ### 12.3 Acceptance tests (add to spec §18.2)
 

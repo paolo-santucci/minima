@@ -23,7 +23,7 @@ Every screen exists in the three appearances: Paper, Night and E-ink.
 | Selection bar with Export quote | [selection-export-quote-paper](selection-export-quote-paper.png) | [selection-export-quote-night](selection-export-quote-night.png) | [selection-export-quote-eink](selection-export-quote-eink.png) | §6.4 |
 | Obsidian sheet: note and book map | [obsidian-sheet-paper](obsidian-sheet-paper.png) | [obsidian-sheet-night](obsidian-sheet-night.png) | [obsidian-sheet-eink](obsidian-sheet-eink.png) | §6.2, §6.3.1 |
 
-The six rows above it were added on 2026-12-18 for the remote library, export and settings specification; they are proposals awaiting the owner's approval. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
+The six rows above it were added on 2026-12-18 for the remote library, export and settings specification; the owner approved the series folders and chose the View, Highlight, Add note and Export quote icons (V1, H2, Q1, E1) the same day; the screens otherwise remain proposals awaiting approval. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
 
 [icons.png](icons.png) shows the approved icon family D (fine line + typographic) in
 all three appearances (bible §5).

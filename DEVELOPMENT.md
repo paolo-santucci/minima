@@ -38,7 +38,7 @@ Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md
 
 ## Owner decisions (2026-12-17) — M5
 
-- The app declares a Tauri AppManifest: its 37 commands are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
+- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
 - Reader and library controls have a 48 CSS px minimum touch target on every platform.
 - The native app never reads, imports or deletes IndexedDB data. Books, highlights or notes that exist only there are no longer shown by the native app; the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded" instead of "Possible legacy copy". Browser preview is unchanged.
 - No installed-runtime, physical-device or live-provider evidence is claimed for these changes. Rubric v1 values are unchanged.
@@ -51,6 +51,12 @@ Follow-ups:
 - FU-4: add an evidence register row for the allowlist capability once a commit exists to bind it to.
 - Done: the reader header, panel, toolbar and chapter time are grid rows, so an open panel ends where a wrapped toolbar begins; on a short screen the toolbar scrolls.
 - Open, out of scope here: the selection button (`bottom: 7rem`) can still overlap a wrapped toolbar.
+
+## Owner decision (2026-12-18) — library cover thumbnails
+
+- Covers are a device-local cache (LIB-003): table `cover_thumbnails` (fingerprint, MIME, ≤ 256 KiB bytes) applied by `CoverStore::open` with `CREATE TABLE IF NOT EXISTS`, no migration version and no sync trigger. Commands `read_cover_thumbnail` / `write_cover_thumbnail` (base64 `{ mime, encoded }`, JPEG/PNG/WebP checked by magic bytes, visible catalog books only).
+- The WebView makes the thumbnail (`src/lib/cover-thumbnails.ts`, ≤ 240 × 360 JPEG) from `publication.getCover()` the first time a book opens on the device; import opens the book, so it is covered too. Browser preview keeps them in IndexedDB `minima-poc` version 2, store `covers`.
+- No installed-runtime or physical-device evidence is claimed.
 
 ## Work remaining
 

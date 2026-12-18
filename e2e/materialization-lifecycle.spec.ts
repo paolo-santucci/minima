@@ -794,7 +794,7 @@ function observedOptions(item: Partial<CatalogItemFixture> = {}): MockOptions {
 async function seedLegacyRow(page: Page): Promise<void> {
   await page.evaluate(
     ({ id, metadata }) => new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open('minima-poc', 1);
+      const request = indexedDB.open('minima-poc');
       request.onupgradeneeded = () => {
         request.result.createObjectStore('books', { keyPath: 'id' });
         request.result.createObjectStore('states', { keyPath: 'id' });

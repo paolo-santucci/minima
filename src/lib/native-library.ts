@@ -5,6 +5,7 @@ import { metadataOf, type LibraryStore } from './library-repository';
 import { nativeMaterializationIpc } from './sync/native-repository';
 import { MAX_PUBLICATION_BYTES } from './sync/publications';
 import { syncFailure, syncRejection } from './sync/provider-session';
+import { decodeThumbnail, encodeThumbnail, type CoverStore } from './cover-thumbnails';
 import { NATIVE_IMPORT_CODES, PublicationImportFailure, type NativeImportCode } from './publication-import';
 
 /** Native library adapter with additive M4 v2 publication reads. */
@@ -118,5 +119,21 @@ export function nativeLibrary(): NativeMaterializationLibrary | undefined {
     read: readPublication,
     readV2: id => materialization.readPublicationV2({ bookId: id }),
     importLocal: importLocalBook,
+  };
+}
+
+/** Device-local thumbnails through the native cover commands (LIB-003). */
+export function nativeCoverStore(): CoverStore | undefined {
+  if (!isTauri()) return undefined;
+  return {
+    async read(id) {
+      if (!FINGERPRINT.test(id)) return undefined;
+      const value = await invoke<unknown>('read_cover_thumbnail', { bookId: id });
+      return decodeThumbnail(value) ?? undefined;
+    },
+    async write(id, image) {
+      if (!FINGERPRINT.test(id)) throw syncFailure('invalid-request');
+      await invoke('write_cover_thumbnail', { bookId: id, thumbnail: await encodeThumbnail(image) });
+    },
   };
 }

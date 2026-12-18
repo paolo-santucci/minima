@@ -30,7 +30,7 @@ interface StoredState { id: string; cfi: string | null; wordsPerMinute: number }
 /** Reads the browser-preview reading state through a fresh IndexedDB connection. */
 async function storedState(page: Page): Promise<StoredState | undefined> {
   return page.evaluate(() => new Promise<StoredState | undefined>((resolve, reject) => {
-    const open = indexedDB.open('minima-poc', 1);
+    const open = indexedDB.open('minima-poc');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;
@@ -48,7 +48,7 @@ async function seedLocator(page: Page, cfi: string): Promise<void> {
   await page.reload();
   await expect(page.getByRole('button', { name: /Lifecycle Fixture/ })).toBeVisible();
   await page.evaluate(next => new Promise<void>((resolve, reject) => {
-    const open = indexedDB.open('minima-poc', 1);
+    const open = indexedDB.open('minima-poc');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;

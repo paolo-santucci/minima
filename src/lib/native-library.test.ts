@@ -10,7 +10,7 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
-import { nativeLibrary } from './native-library';
+import { nativeCoverStore, nativeLibrary } from './native-library';
 import { PublicationImportFailure } from './publication-import';
 
 const BOOK: BookMetadata = {
@@ -184,5 +184,38 @@ describe('native library adapter', () => {
       await rejection(library().importLocal({ ...record, id: 'not-hex' }));
       expect(host.invoke).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('native cover store', () => {
+  it('is unavailable in browser preview', () => {
+    host.isTauri.mockReturnValue(false);
+    expect(nativeCoverStore()).toBeUndefined();
+  });
+
+  it('writes and reads a thumbnail with the command wire names', async () => {
+    const covers = nativeCoverStore()!;
+    const image = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 1])], { type: 'image/jpeg' });
+    host.invoke.mockResolvedValueOnce(null);
+    await covers.write(BOOK.id, image);
+    expect(host.invoke).toHaveBeenLastCalledWith('write_cover_thumbnail', {
+      bookId: BOOK.id, thumbnail: { mime: 'image/jpeg', encoded: '/9j/AQ==' },
+    });
+    host.invoke.mockResolvedValueOnce({ mime: 'image/jpeg', encoded: '/9j/AQ==' });
+    const read = await covers.read(BOOK.id);
+    expect(host.invoke).toHaveBeenLastCalledWith('read_cover_thumbnail', { bookId: BOOK.id });
+    expect(new Uint8Array(await read!.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xd8, 0xff, 1]));
+  });
+
+  it('treats an absent or malformed reply as no thumbnail and never sends a bad id', async () => {
+    const covers = nativeCoverStore()!;
+    host.invoke.mockResolvedValueOnce(null);
+    expect(await covers.read(BOOK.id)).toBeUndefined();
+    host.invoke.mockResolvedValueOnce({ mime: 'text/html', encoded: SENTINEL });
+    expect(await covers.read(BOOK.id)).toBeUndefined();
+    host.invoke.mockClear();
+    expect(await covers.read('../x')).toBeUndefined();
+    await expect(covers.write('../x', new Blob(['x'], { type: 'image/jpeg' }))).rejects.toBeTruthy();
+    expect(host.invoke).not.toHaveBeenCalled();
   });
 });

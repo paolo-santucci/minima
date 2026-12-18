@@ -322,7 +322,7 @@ describe('native app has no IndexedDB path', () => {
 describe('browser preview storage composition', () => {
   /** Minimal in-memory stand-in for the two preview object stores. */
   function memoryIdb() {
-    const stores = {books:new Map<string,unknown>(),states:new Map<string,unknown>()};
+    const stores = {books:new Map<string,unknown>(),states:new Map<string,unknown>(),covers:new Map<string,unknown>()};
     const request = <T>(result: T, done: () => void = () => {}) => {
       const pending = {result, onsuccess: () => {}};
       queueMicrotask(() => { pending.onsuccess(); done(); });
@@ -360,7 +360,11 @@ describe('browser preview storage composition', () => {
     await storage.saveState(updated);
     expect(await storage.getState(BOOK)).toEqual(updated);
     expect(idb.stores.states.get(BOOK)).toEqual(updated);
-    expect(idb.open).toHaveBeenCalledWith('minima-poc', 1);
+    expect(idb.open).toHaveBeenCalledWith('minima-poc', 2);
+    const image = new Blob([new Uint8Array([0xff,0xd8,0xff])],{type:'image/jpeg'});
+    idb.stores.covers.set(BOOK,{id:BOOK,image});
+    vi.stubGlobal('URL',{createObjectURL:(blob: Blob) => (blob === image ? 'blob:cover' : 'blob:other'),revokeObjectURL:() => {}});
+    expect(await storage.coverShelf().url(BOOK)).toBe('blob:cover');
     expect(storage.nativeCatalogAvailability()).toBeUndefined();
     expect(host.invoke).not.toHaveBeenCalled();
   });

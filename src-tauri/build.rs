@@ -44,6 +44,8 @@ const COMMANDS: &[&str] = &[
     "evict_sync_content",
     "remove_sync_publication",
     "adopt_sync_resume",
+    "read_cover_thumbnail",
+    "write_cover_thumbnail",
 ];
 
 fn main() {

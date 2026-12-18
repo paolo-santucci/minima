@@ -208,8 +208,15 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 
 ### 6.4 Selection bar
 
-- Appears next to a text selection, above it, or below it when there's no room above. It never covers the selection. Actions: `Highlight`, then `Highlight and add note`.
+- **One bar, two uses (FR-28).** It appears next to a text selection, or after a tap on an existing highlight. It sits below the selection on touch (the OS selection menu is above it) and above it on desktop, flips when there's no room, and never covers the selection.
+- **Icon actions, 48 px each, 8 px apart,** each with an accessible name and, on desktop, a tooltip. A selection offers `Highlight` (marker) and `Add note` (note). An existing highlight offers `Edit note` or `Add note` and `Remove` (trash). E-ink: 2 px solid strokes, no grey fills, instant inversion when pressed.
+- `Highlight` draws the mark, clears the selection, closes the bar and returns focus to the text. There is no toast: the mark is the feedback. `Add note` creates the highlight first, then opens the **note sheet**.
+- **Note sheet.** A compact bottom sheet in the §6.3.1 pattern: a labelled textarea and `Done`, with the top bar and a strip of the page visible. The note is saved on every change. `Done`, Escape, Back and a tap on the page all save and close; none discards. An empty note leaves a plain highlight.
+- **Remove** closes the bar and shows the §6.7 toast `Highlight removed` with `Undo`. The removal is committed only when the toast ends, so `Undo` restores the highlight, its note and its ID without a sync operation. Closing the book or quitting commits it.
+- **Overlap merges.** A selection that overlaps or touches an existing highlight, or lies inside it, merges with it into one highlight instead of making a duplicate. Notes are kept: joined in document order with a blank line. *Proposed, to confirm:* the earliest-created highlight keeps its ID. `Undo` of a merge restores every merged highlight.
+- **Keys** (a selection or highlight is active; fixed, not configurable): `H` highlights, `N` highlights and opens the note sheet, Escape cancels. Right-click on a highlight opens the same bar.
 - Selecting text never turns a page, and a cancelled selection never moves the position (UX-011).
+- **Known gap.** Making a selection needs a pointer or touch. There is no keyboard or screen-reader way to start a highlight (owner decision, 2026-12-18); NFR-06 doesn't claim it.
 
 ### 6.5 Appearance panel (UX-008, UX-016)
 
@@ -248,7 +255,7 @@ There are three kinds, chosen by what the reader must do ([calm technology](../.
 
 | Kind | When | Look and behaviour |
 |---|---|---|
-| **Toast** | An event the reader caused: a highlight deleted, an export saved | One line at the top, an optional action (`Undo`), dismissed by the next page turn or after 6 s. `role="status"`. |
+| **Toast** | An event the reader caused: a highlight deleted, an export saved | One line at the top, an optional action (`Undo`), dismissed by the next page turn or after 6 s. `role="status"`. For a removed highlight the removal is committed when the toast ends (§6.4). |
 | **Banner** | A lasting state that needs action: sync paused, a file unavailable | Stays until resolved or dismissed. In the library, or in the reader only if data is at risk (D1). `role="status"` or `role="alert"`. |
 | **Dialog** | A decision that cannot be undone: removing from the synchronized library, resolving a conflict | Modal and titled. The destructive action is named by its result and uses `chrome.danger` with its label. Cancel is always present. |
 
@@ -306,6 +313,7 @@ A WebView cannot choose the panel's waveform. minima does what helps any wavefor
 
 - "Leading" and "trailing" follow the publication's reading direction, so they're mirrored for right-to-left books.
 - While controls are open, a tap on the page closes them. It never turns a page.
+- **A tap on a highlight opens the annotation bar (§6.4), in both presets, and never turns a page** (owner decision, 2026-12-18). Highlighted text is therefore not a turn zone, even inside the forward area; a tap beside it still turns.
 - These are two presets, not a gesture editor (NG3). Zone sizes are a baseline and get tuned on physical devices (UX-012).
 
 ### 9.2 Swipes
@@ -320,6 +328,7 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
 | ← / PageUp / Shift+Space / Volume up | Previous page |
 | Enter on the page, Escape | Show or hide controls; Escape closes the topmost panel first |
 | Tab | Moves through the controls when they're shown; focus never lands in hidden chrome |
+| H / N | With a selection or highlight active: highlight, or highlight and open the note sheet (§6.4) |
 
 ## 10. Copy and localization
 
@@ -354,7 +363,7 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
   4. UX-016: from proposed to required, with E-ink. *Done with the appearance tokens.*
   5. LIB-003: covers move from "optional future catalog extension" to required: a cover thumbnail is made on the device and stored beside the catalog row, so catalog reads still exclude book BLOBs (LIB-004). *Library grid, typographic covers, Continue reading and the book actions menu are done; stored cover thumbnails are done (device-local cache table, owner decision 2026-12-18). The header's sync icon opens the sync settings and the full status, and the line under the header reads `Synced with Dropbox 2 min ago`.*
   6. §4.3 touch table: "Turn page" loses the temporary Previous and Next buttons; screen readers use accessibility actions. *Done with the reader controls: focus-only Previous page and Next page buttons.*
-  7. UX-006 and UX-007: the table of contents and the highlights list become one full-screen book map with filters (§6.3); in E-ink its lists are paged (§8.2). *Done with the book map, except two parts still to build: each chapter's first line in italics, and long-press Edit note and Delete with an undo toast (the note field and Delete stay on the card for now).*
+  7. UX-006 and UX-007: the table of contents and the highlights list become one full-screen book map with filters (§6.3); in E-ink its lists are paged (§8.2). *Done with the book map, except two parts still to build: each chapter's first line in italics, and long-press Edit note and Delete with an undo toast (the note field and Delete stay on the card for now). The annotation bar, note sheet, deferred-commit undo, merge and tap-on-highlight rule of §6.4 and §9.1 (FR-28) are specified but not built: today a button floats at the bottom centre, a note needs the book map, and Delete has no undo.*
 
 ## 13. Open points
 

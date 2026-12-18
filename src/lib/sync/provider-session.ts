@@ -181,6 +181,11 @@ export const SYNC_ERROR_CODES = [
   'contention',
   'storage-error',
   'runtime-unavailable',
+  'library-too-large',
+  'range-unsupported',
+  'revision-changed',
+  'remote-file-gone',
+  'invalid-remote-path',
 ] as const;
 
 /** A code of the closed native error taxonomy. */

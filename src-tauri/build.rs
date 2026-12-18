@@ -50,6 +50,8 @@ const COMMANDS: &[&str] = &[
     "settings_save",
     "settings_reset",
     "backfill_catalog_metadata",
+    "discover_remote_files",
+    "list_remote_files",
 ];
 
 fn main() {

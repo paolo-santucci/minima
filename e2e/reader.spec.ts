@@ -60,6 +60,8 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Highlights',exact:true}).click();
   await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();
+  // The map covers the bar (bible §6.3): close it before opening Export.
+  await page.getByRole('button',{name:'Close',exact:true}).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button',{name:'Export',exact:true}).click();
   await page.getByRole('button',{name:'Export Markdown'}).click();

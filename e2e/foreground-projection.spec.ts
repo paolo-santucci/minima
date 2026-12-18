@@ -292,6 +292,8 @@ test('a publication open in the reader is reported deferred and left unchanged',
   await release(page, '__releaseProvider');
   await expect.poll(() => commandCount(page, 'finish_sync_run')).toBe(1);
   await expect(page.getByText('No highlights yet.')).toBeVisible();
+  // The map covers the top bar (bible §6.3): close it to reach Library.
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
 
   await expect(publicationRow(page, 'deferred')).toHaveText('Close the reader and start a fresh action.');

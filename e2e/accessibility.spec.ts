@@ -22,6 +22,21 @@ const fixture = () => Buffer.from(zipSync({
   'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p><p>' + 'word '.repeat(400) + '</p></body></html>'),
 }));
 
+/** A book with one short section per title, for lists longer than a screen. */
+const chaptersFixture = (titles: string[]) => {
+  const files: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+    'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-a11y-long</dc:identifier><dc:title>Long Fixture</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+      + titles.map((_, n) => '<item id="s' + n + '" href="s' + n + '.xhtml" media-type="application/xhtml+xml"/>').join('')
+      + '</manifest><spine>' + titles.map((_, n) => '<itemref idref="s' + n + '"/>').join('') + '</spine></package>'),
+    'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol>'
+      + titles.map((title, n) => '<li><a href="s' + n + '.xhtml">' + title + '</a></li>').join('') + '</ol></nav></body></html>'),
+  };
+  titles.forEach((title, n) => { files['s' + n + '.xhtml'] = strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>' + title + '</title></head><body><h1>' + title + '</h1><p>' + 'word '.repeat(50) + '</p></body></html>'); });
+  return Buffer.from(zipSync(files));
+};
+
 /** One interactive element that failed an accessibility rule, named for the report. */
 type Violation = { element: string; rule: string };
 
@@ -255,6 +270,10 @@ test.describe('keyboard walkthrough and accessible names', () => {
     expect(violations, 'controls without a name containing their text or without a focus indicator').toEqual([]);
 
     // The export action is reachable and operable with the keyboard alone.
+    // The map covers the bar: Escape closes it with the controls, which then open again.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('aside.book-map')).toHaveCount(0);
+    await revealControls(page);
     const download = page.waitForEvent('download');
     await tabTo(page, 'Export', e => e.includes('"Export"'));
     await page.keyboard.press('Enter');
@@ -338,6 +357,8 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
       await page.getByRole('button', { name: panelName, exact: true }).click();
       await expect(page.locator('aside[aria-label="' + panelName + '"]')).toBeVisible();
       await collect('reader ' + panelName);
+      // The map covers the bar, so every panel is closed before the next one opens.
+      await page.getByRole('button', { name: 'Close', exact: true }).click();
     }
     await page.getByRole('button', { name: 'Library', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
@@ -380,7 +401,7 @@ test.describe('reader layout at the adopted touch target', () => {
     await openFixture(page);
     const status = page.locator('.status');
     await revealControls(page);
-    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
     const panel = page.locator('aside.panel');
     await expect(panel).toBeVisible();
 
@@ -391,10 +412,10 @@ test.describe('reader layout at the adopted touch target', () => {
     expect((await boxOf(panel)).y).toBeGreaterThanOrEqual(header.y + header.height);
   });
 
-  test('a panel ends above a single-row toolbar', async ({ page }) => {
+  test('a sheet ends above the bottom bar', async ({ page }) => {
     await openFixture(page);
     await revealControls(page);
-    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
     const panel = await boxOf(page.locator('aside.panel'));
     expect(panel.y + panel.height).toBeLessThanOrEqual((await boxOf(page.locator('.reader-tools'))).y);
   });
@@ -418,7 +439,8 @@ test.describe('reader layout at the adopted touch target', () => {
   });
 });
 
-const PANELS = ['Contents', 'Highlights', 'Appearance', 'Export'];
+/** The sheets that keep the page in view; Contents and Highlights open the full-screen map. */
+const PANELS = ['Appearance', 'Export'];
 
 test.describe('reader layout around a wrapped toolbar', () => {
   /** Asserts that the open panel sits between the header and the toolbar. */
@@ -451,7 +473,7 @@ test.describe('reader layout around a wrapped toolbar', () => {
     await revealControls(page);
     await expect(page.locator('.reader-tools')).toBeVisible();
     expect(await boxOf(publication)).toEqual(hidden);
-    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
     await expect(page.locator('aside.panel')).toBeVisible();
     expect(await boxOf(publication)).toEqual(hidden);
   });
@@ -463,7 +485,7 @@ test.describe('reader layout around a wrapped toolbar', () => {
       const publication = page.locator('.publication');
       const hidden = await boxOf(publication);
       await revealControls(page);
-      await page.getByRole('button', { name: 'Contents', exact: true }).click();
+      await page.getByRole('button', { name: 'Export', exact: true }).click();
       await expect(page.locator('aside.panel')).toBeVisible();
       const tools = page.locator('.reader-tools');
       const used = (await boxOf(page.locator('.reader-top'))).height + (await boxOf(tools)).height
@@ -472,8 +494,65 @@ test.describe('reader layout around a wrapped toolbar', () => {
       expect(await boxOf(publication)).toEqual(hidden);
       // Whatever the cap cuts off stays reachable by scrolling.
       await expect(tools).toHaveCSS('overflow-y', 'auto');
-      await expectPanelBetween(page, 'Contents at ' + width + 'x' + height);
+      await expectPanelBetween(page, 'Export at ' + width + 'x' + height);
     }
+  });
+});
+
+test.describe('book map (bible §6.3)', () => {
+  test('Contents and Highlights open one full-screen map without the reader bar, and its filters switch the view', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await openFixture(page);
+    await createHighlight(page);
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    const map = page.locator('aside.book-map');
+    await expect(map).toHaveAttribute('aria-label', 'Contents');
+    expect(await boxOf(map)).toEqual(await boxOf(page.locator('.reader')));
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Chapter 1', exact: true })).toHaveAttribute('aria-current', 'location');
+    await expect(map.getByText(/^You are here · /)).toBeVisible();
+    await expect(map.getByRole('button', { name: 'Reading is the quiet beginning.' })).toBeVisible();
+
+    await map.getByRole('button', { name: 'Chapters', exact: true }).click();
+    await expect(map.getByRole('button', { name: 'Reading is the quiet beginning.' })).toHaveCount(0);
+    await map.getByRole('button', { name: 'Highlights', exact: true }).click();
+    await expect(map).toHaveAttribute('aria-label', 'Highlights');
+    await expect(map.getByRole('button', { name: 'Chapter 2', exact: true })).toHaveCount(0);
+
+    await map.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(map).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toBeVisible();
+  });
+
+  test('in E-ink the map turns whole pages and hides the button that cannot be used', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto('/');
+    const toc = Array.from({ length: 40 }, (_, n) => 'Chapter ' + (n + 1));
+    await page.locator('input[type=file]').setInputFiles({ name: 'long.epub', mimeType: 'application/epub+zip', buffer: chaptersFixture(toc) });
+    await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.getByRole('radio', { name: 'E-ink' }).check();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+
+    const pager = page.getByRole('navigation', { name: 'Map pages' });
+    await expect(pager).toHaveText(/^‹ Page 1 of \d+ ›$/);
+    const previous = pager.getByRole('button', { name: 'Previous map page' });
+    await expect(previous).toBeHidden();
+    const shown = () => page.locator('.book-map .rail > li:not([hidden])').count();
+    const firstPage = await shown();
+    expect(firstPage).toBeLessThan(40);
+    // Every row on the page fits whole inside the list.
+    const fits = await page.locator('.book-map .rail').evaluate(list => Array.from(list.children)
+      .filter(row => !(row as HTMLElement).hidden)
+      .every(row => row.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 0.5));
+    expect(fits).toBe(true);
+    await pager.getByRole('button', { name: 'Next map page' }).click();
+    await expect(pager).toContainText('Page 2 of');
+    await expect(previous).toBeVisible();
+    await expect(page.locator('.book-map')).toHaveCSS('overflow-y', 'hidden');
   });
 });
 

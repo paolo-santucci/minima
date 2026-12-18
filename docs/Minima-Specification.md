@@ -191,7 +191,7 @@ This diagram describes target states. The current implementation keeps much of t
 | ID | Screen or state | Required behavior | Baseline |
 | --- | --- | --- | --- |
 | UX-001 | Library, empty | Product identity and a clear import action; no account setup barrier. | A |
-| UX-002 | Library, populated | Display title and author; open an entry without loading all EPUB BLOBs into UI state. | A (native catalog query), I (native IPC) |
+| UX-002 | Library, populated | A Continue reading card for the book last read on this device (device-local, descriptive only), then a grid of covers with title and author; book actions open on a long press, right-click or a focus-only Actions button. A book without a stored cover image gets a typographic cover drawn from the appearance tokens. Open an entry without loading all EPUB BLOBs into UI state. | A (native catalog query), I (native IPC) |
 | UX-003 | Opening | Show concise progress or busy state; prevent conflicting open/import commands. | I |
 | UX-004 | Reading | Publication plus a status line showing the time or the pages left in the chapter; a tap on the status line switches between the two and the choice persists on the device. No permanent toolbar. | A |
 | UX-005 | Temporary controls | A top bar with Library, the book title and the chapter; a position row; and four items: Contents, Highlights, Appearance (typography and theme) and Export. No previous/next buttons. Dismiss without changing position. | A |
@@ -254,7 +254,7 @@ This diagram describes target states. The current implementation keeps much of t
 
 **LIB-002.** Exact-byte SHA-256 is the publication identity. Renaming a file does not create another book. A revised edition with different bytes is a distinct publication; automatic annotation migration across editions is out of MVP unless separately approved.
 
-**LIB-003.** Store title, author, original filename, fingerprint and immutable bytes. If title is unavailable, use a reasonable filename-derived title. Display extracted metadata as plain text, never raw HTML. The current model does not include covers, series, publisher, ISBN or a normalized author list; these are optional future catalog extensions.
+**LIB-003.** Store title, author, original filename, fingerprint and immutable bytes. If title is unavailable, use a reasonable filename-derived title. Display extracted metadata as plain text, never raw HTML. The current model does not store cover images (the library draws typographic covers, UX-002), series, publisher, ISBN or a normalized author list; stored cover thumbnails are the next catalog extension (UI design bible §12), the others remain optional.
 
 **LIB-004.** Catalog queries SHALL exclude publication BLOBs. Fetch only the requested publication when opening a book. Native SQLite already separates catalog metadata queries from binary reads. Browser preview may read legacy records one at a time; it is not the mobile production storage design.
 
@@ -823,6 +823,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 | `src/lib/epub-validation.ts` | Bounded ZIP structure and protected-publication preflight. |
 | `src/lib/chapter-time.ts`, `chapter-index.ts` | Readable text counting, semantic chapter bounds and remaining words. |
 | `src/lib/reading-fonts.ts`, `tap-zones.ts`, `page-extras.ts` | Bundled reading fonts as blob URLs for the publication frame; tap zone presets; page extras preferences. |
+| `src/lib/last-read.ts`, `src/BookCover.svelte` | The device-local last-read book for Continue reading; a book cover or its typographic stand-in. |
 | `src/lib/book-map.ts`, `src/BookMap.svelte` | Book map rows, summary and e-ink pages; the full-screen map component. |
 | `src/lib/status-line.ts` | Status line text in time or pages mode, and its device-local mode preference. |
 | `src/lib/reading-time.ts`, `reading-pace.ts` | Time conversion and adaptive estimate. |

@@ -916,6 +916,8 @@ test('every other lifecycle control is disabled while a confirmation is open', a
   await installNativeMock(page, observedOptions());
   await page.goto('/');
   await openCatalog(page);
+  // The library row's actions live behind its Actions menu (bible §6.6); open it so both rows' controls exist.
+  await page.getByRole('button', { name: 'Book actions', exact: true }).press('Enter');
   const controls = page.locator('.lifecycle-actions button');
   await expect(controls).toHaveCount(4);
   await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();

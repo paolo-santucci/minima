@@ -559,6 +559,25 @@ test.describe('book map (bible §6.3)', () => {
   });
 });
 
+test.describe('library (bible §6.6)', () => {
+  test('books show as covers, and the last book read gets a Continue reading card that opens it', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Continue reading' })).toHaveCount(0);
+    await page.locator('input[type=file]').setInputFiles({ name: 'a11y.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+    await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+
+    const shelf = page.getByRole('list', { name: 'Library' });
+    await expect(shelf.getByRole('button', { name: /Accessible Fixture/ })).toHaveCount(1);
+    await expect(shelf.locator('.cover')).toHaveCount(1);
+    const card = page.getByRole('button', { name: 'Continue reading' });
+    await expect(card).toHaveAccessibleDescription(/Accessible Fixture.*Test Author.*Chapter 1/);
+    await card.click();
+    await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+  });
+});
+
 test.describe('page extras and tap zones (bible §6.5 and §9.1)', () => {
   test('the chapter title and clock appear only when chosen, and Forward anywhere turns the page from the centre', async ({ page }) => {
     await page.goto('/');

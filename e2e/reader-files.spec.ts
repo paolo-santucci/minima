@@ -139,7 +139,7 @@ const savedMoveFrom = (page: Page, previous: string | null) =>
   expect.poll(async () => (await saves(page)).at(-1)?.cfi ?? previous, { timeout: SECTION_RENDER_MS }).not.toBe(previous);
 const openControls = (page: Page) => page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
 const nextPage = (page: Page) => page.getByRole('button', { name: 'Next page', exact: true }).press('Enter');
-const chapterTime = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
+const chapterTime = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
 
 async function publicationFrame(page: Page, text: string): Promise<Frame> {
   let found: Frame | undefined;

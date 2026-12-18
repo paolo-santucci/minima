@@ -43,7 +43,7 @@ type Violation = { element: string; rule: string };
 /** One measured control: the CSS-px box of an interactive element. */
 type Measure = { element: string; width: number; height: number };
 
-const STATUS = /(min left in chapter|End of chapter|Chapter time unavailable)$/;
+const STATUS = /(min left in chapter|End of chapter|Chapter time unavailable)/;
 
 /**
  * Reports, for the element that currently has focus, whether its accessible name
@@ -195,15 +195,15 @@ test.describe('keyboard walkthrough and accessible names', () => {
   test('the status line is named by its text and a tap switches between time and pages left', async ({ page }) => {
     const status = await openFixture(page);
     await expect(page.getByRole('button', { name: 'Toggle reading controls' })).toHaveCount(0);
-    await expect(status).toHaveAccessibleName(/min left in chapter$/);
+    await expect(status).toHaveAccessibleName(/min left in chapter\. Show pages left$/);
     await expect(status).not.toHaveAttribute('aria-expanded', /.*/);
     // The status line no longer opens the controls (spec change 1): Enter switches its mode.
     await status.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('button', { name: /(pages? left in chapter|Last page of chapter)$/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /(pages? left in chapter|Last page of chapter)\. Show time left$/ })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Reading controls' })).toHaveCount(0);
     await page.keyboard.press('Enter');
-    await expect(status).toHaveAccessibleName(/min left in chapter$/);
+    await expect(status).toHaveAccessibleName(/min left in chapter\. Show pages left$/);
   });
 
   test('the focus-only toggle opens the controls, reports its state and moves focus into them', async ({ page }) => {
@@ -274,10 +274,10 @@ test.describe('keyboard walkthrough and accessible names', () => {
     expect(violations, 'controls without a name containing their text or without a focus indicator').toEqual([]);
 
     // The export action is reachable and operable with the keyboard alone.
-    // The map covers the bar: Escape closes it with the controls, which then open again.
+    // Export lives in the book map's header (bible §6.3): Escape closes the map only, the controls stay.
     await page.keyboard.press('Escape');
     await expect(page.locator('aside.book-map')).toHaveCount(0);
-    await revealControls(page);
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
     const download = page.waitForEvent('download');
     await tabTo(page, 'Export', e => e.includes('"Export"'));
     await page.keyboard.press('Enter');
@@ -357,13 +357,21 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     await collect('reader');
     await createHighlight(page);
     await revealControls(page);
-    for (const panelName of ['Contents', 'Appearance', 'Highlights', 'Export']) {
+    for (const panelName of ['Contents', 'Appearance', 'Highlights']) {
       await page.getByRole('button', { name: panelName, exact: true }).click();
       await expect(page.locator('aside[aria-label="' + panelName + '"]')).toBeVisible();
       await collect('reader ' + panelName);
       // The map covers the bar, so every panel is closed before the next one opens.
       await page.getByRole('button', { name: 'Close', exact: true }).click();
     }
+    // Export is a sheet over the map, opened from the map's header.
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(page.locator('aside[aria-label="Export"]')).toBeVisible();
+    await collect('reader Export');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('aside.book-map')).toHaveCount(0);
     await page.getByRole('button', { name: 'Library', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
     await collect('library');
@@ -423,7 +431,7 @@ test.describe('reader layout at the adopted touch target', () => {
   test('a sheet ends above the bottom bar', async ({ page }) => {
     await openFixture(page);
     await revealControls(page);
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
     const panel = await boxOf(page.locator('aside.panel'));
     expect(panel.y + panel.height).toBeLessThanOrEqual((await boxOf(page.locator('.reader-tools'))).y);
   });
@@ -448,7 +456,7 @@ test.describe('reader layout at the adopted touch target', () => {
 });
 
 /** The sheets that keep the page in view; Contents and Highlights open the full-screen map. */
-const PANELS = ['Appearance', 'Export'];
+const PANELS = ['Appearance'];
 
 test.describe('reader layout around a wrapped toolbar', () => {
   /** Asserts that the open panel sits between the header and the toolbar. */
@@ -493,7 +501,7 @@ test.describe('reader layout around a wrapped toolbar', () => {
       const publication = page.locator('.publication');
       const hidden = await boxOf(publication);
       await revealControls(page);
-      await page.getByRole('button', { name: 'Export', exact: true }).click();
+      await page.getByRole('button', { name: 'Appearance', exact: true }).click();
       await expect(page.locator('aside.panel')).toBeVisible();
       const tools = page.locator('.reader-tools');
       const used = (await boxOf(page.locator('.reader-top'))).height + (await boxOf(tools)).height
@@ -502,7 +510,7 @@ test.describe('reader layout around a wrapped toolbar', () => {
       expect(await boxOf(publication)).toEqual(hidden);
       // Whatever the cap cuts off stays reachable by scrolling.
       await expect(tools).toHaveCSS('overflow-y', 'auto');
-      await expectPanelBetween(page, 'Export at ' + width + 'x' + height);
+      await expectPanelBetween(page, 'Appearance at ' + width + 'x' + height);
     }
   });
 });

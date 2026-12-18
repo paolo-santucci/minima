@@ -140,8 +140,8 @@
   {/if}
   <div class="actions">
     {#if review}
-      <button onclick={submit} disabled={!choice || pending || disabled}>Confirm resolution</button>
+      <button class="filled-button" onclick={submit} disabled={!choice || pending || disabled}>Confirm resolution</button>
     {/if}
-    <button onclick={cancel} disabled={pending}>Cancel</button>
+    <button class="text-button" onclick={cancel} disabled={pending}>Cancel</button>
   </div>
 </section>

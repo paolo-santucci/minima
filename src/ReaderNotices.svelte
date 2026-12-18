@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<!-- CANON GAP: the canonical UI bible is absent, so these notices reuse the existing
-     .notice/.error surface, the shared button rules and the palette of src/style.css. -->
+<!-- Reader notices (bible §6.7): a failed save is a banner (role="alert") because data is at risk;
+     the saved line is quiet text inside the controls. They share the .notice surface and the text button. -->
 <script lang="ts">
   import type { SaveStatus } from './lib/reader-session';
 
@@ -25,7 +25,7 @@
 {#if saveStatus.kind === 'failed'}
   <div class="notice reader-notice error" role="alert">
     <span>Reading position could not be saved.</span>
-    <button type="button" onclick={onretry}>Retry</button>
+    <button class="text-button" type="button" onclick={onretry}>Retry</button>
   </div>
 {:else if controlsVisible}
   <p class="save-line">{SAVE_LINES[saveStatus.kind]}</p>
@@ -33,6 +33,6 @@
 {#if resumeFallback}
   <div class="notice reader-notice" role="status">
     <span>Your saved position could not be restored. The book opened at a nearby position.</span>
-    <button type="button" onclick={ondismissFallback}>Dismiss</button>
+    <button class="text-button" type="button" onclick={ondismissFallback}>Dismiss</button>
   </div>
 {/if}

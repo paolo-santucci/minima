@@ -483,8 +483,8 @@
           </ul>
           <p>The former setup is disconnected first, and nothing is sent before you confirm.</p>
           <div class="actions">
-            <button onclick={confirmSwitch} disabled={busy}>Confirm switch</button>
-            <button onclick={declineSwitch} disabled={busy}>Keep current setup</button>
+            <button class="text-button" onclick={confirmSwitch} disabled={busy}>Confirm switch</button>
+            <button class="text-button" onclick={declineSwitch} disabled={busy}>Keep current setup</button>
           </div>
         </div>
       {/if}
@@ -492,19 +492,19 @@
     <div class="actions">
       {#if !preview}
         {#if !providerRecord}
-          <button onclick={connect} disabled={busy}>Connect</button>
+          <button class="text-button" onclick={connect} disabled={busy}>Connect</button>
         {:else if providerActive}
-          <button onclick={reauthorize} disabled={busy}>Reauthorize</button>
-          <button onclick={disconnect} disabled={busy}>Disconnect</button>
-          <button onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
+          <button class="text-button" onclick={reauthorize} disabled={busy}>Reauthorize</button>
+          <button class="text-button" onclick={disconnect} disabled={busy}>Disconnect</button>
+          <button class="text-button" onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
         {:else}
-          <button onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
+          <button class="text-button" onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
         {/if}
         {#if busy}
-          <button onclick={cancel}>Cancel</button>
+          <button class="text-button" onclick={cancel}>Cancel</button>
         {/if}
       {/if}
-      <button onclick={closePanel}>Close</button>
+      <button class="text-button" onclick={closePanel}>Close</button>
     </div>
 </section>
 {/if}

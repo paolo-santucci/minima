@@ -248,12 +248,12 @@
 <svelte:window onkeydown={onKeydown} />
 <section aria-label="Remote catalog" tabindex="-1" bind:this={catalogPanel}>
   {#if !open}
-    <button onclick={refresh} disabled={disabled} bind:this={catalogTrigger}>Remote catalog</button>
+    <button class="text-button" onclick={refresh} disabled={disabled} bind:this={catalogTrigger}>Remote catalog</button>
   {:else}
     <h2>Remote catalog</h2>
     <p>Last merged catalog on this device. Reviewed live versions of existing local books or unobserved remote-only books can be resolved. Content availability is independent of the causal status, and every download, eviction or removal is confirmed before it runs.</p>
-    <button onclick={refresh} disabled={busy || disabled}>Refresh catalog</button>
-    <button onclick={closeCatalog} disabled={busy}>Close catalog</button>
+    <button class="text-button" onclick={refresh} disabled={busy || disabled}>Refresh catalog</button>
+    <button class="text-button" onclick={closeCatalog} disabled={busy}>Close catalog</button>
     {#if outcome}<p role="status">{outcome}</p>{/if}
     {#if busy}
       <p role="status">Updating catalog…</p>
@@ -286,11 +286,11 @@
                     {#if review?.selection.bookId === entry.bookId && review.selection.selectedId === version.operationId}
                       <section aria-label="Review selected version" tabindex="-1" bind:this={reviewPanel}>
                         <p>Keep this version and resolve all displayed competing versions? {review.scope === 'local' ? 'Local EPUB bytes will be kept.' : 'The book will remain undownloaded.'}</p>
-                        <button onclick={confirmReview} disabled={disabled || busy}>Confirm selected version</button>
-                        <button onclick={cancelReview} disabled={disabled || busy}>Cancel review</button>
+                        <button class="filled-button" onclick={confirmReview} disabled={disabled || busy}>Confirm selected version</button>
+                        <button class="text-button" onclick={cancelReview} disabled={disabled || busy}>Cancel review</button>
                       </section>
                     {:else}
-                      <button data-review-id={version.operationId} onclick={event => openReview(choice, entry.local === 'native' ? 'local' : 'remote', event.currentTarget)} disabled={disabled || busy}>Review this version</button>
+                      <button class="text-button" data-review-id={version.operationId} onclick={event => openReview(choice, entry.local === 'native' ? 'local' : 'remote', event.currentTarget)} disabled={disabled || busy}>Review this version</button>
                     {/if}
                   {/if}
                 </li>
@@ -303,7 +303,7 @@
                 {#if annotation?.key === key}
                   <AnnotationReview load={annotation.flow.load} confirm={annotation.flow.confirm} cancel={cancelAnnotation} resolved={annotationResolved} {disabled} />
                 {:else}
-                  <button data-annotation={key} onclick={() => openAnnotation(entry.bookId, highlightId)} disabled={busy || disabled}>Review annotation conflict</button>
+                  <button class="text-button" data-annotation={key} onclick={() => openAnnotation(entry.bookId, highlightId)} disabled={busy || disabled}>Review annotation conflict</button>
                 {/if}
               {/each}
             {/if}
@@ -312,16 +312,16 @@
             <div class="lifecycle-actions">
               {#if row.transfer}
                 {@const transfer = row.transfer}
-                <button onclick={event => ask(transfer.kind, entry, event.currentTarget)} disabled={busy || disabled}>{transfer.label}</button>
+                <button class="text-button" onclick={event => ask(transfer.kind, entry, event.currentTarget)} disabled={busy || disabled}>{transfer.label}</button>
               {/if}
               {#if actions.evict}
-                <button onclick={event => ask('evict', entry, event.currentTarget)} disabled={busy || disabled}>Remove downloaded copy</button>
+                <button class="text-button" onclick={event => ask('evict', entry, event.currentTarget)} disabled={busy || disabled}>Remove downloaded copy</button>
               {/if}
               {#if actions.remove}
-                <button onclick={event => ask('remove', entry, event.currentTarget)} disabled={busy || disabled}>Remove from synchronized library</button>
+                <button class="text-button" onclick={event => ask('remove', entry, event.currentTarget)} disabled={busy || disabled}>Remove from synchronized library</button>
               {/if}
               {#if actions.verify}
-                <button onclick={event => ask('verify-copy', entry, event.currentTarget)} disabled={busy || disabled}>Verify remote copy</button>
+                <button class="text-button" onclick={event => ask('verify-copy', entry, event.currentTarget)} disabled={busy || disabled}>Verify remote copy</button>
               {/if}
             </div>
             <small>Publication {entry.bookId}</small>

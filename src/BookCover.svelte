@@ -23,8 +23,8 @@
   img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .typographic { box-sizing: border-box; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: .5rem;
     padding: .6rem; background: var(--page-sheet); border: 1px solid var(--page-ink-muted); border-radius: 8px; text-align: left; }
-  .title { font: 600 13px/1.15 Literata, Georgia, serif; color: var(--page-ink); overflow: hidden; display: -webkit-box;
+  .title { font: 600 13px/1.15 var(--page-serif); color: var(--page-ink); overflow: hidden; display: -webkit-box;
     -webkit-line-clamp: 5; line-clamp: 5; -webkit-box-orient: vertical; overflow-wrap: break-word; hyphens: auto; }
   .rule { width: 24px; height: 2px; background: var(--page-accent); flex: none; }
-  .author { font: 9px/1.2 Literata, Georgia, serif; color: var(--page-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .author { font: 9px/1.2 var(--page-serif); color: var(--page-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

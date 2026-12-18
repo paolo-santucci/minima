@@ -10,10 +10,10 @@
 The design system serves the north star: *when you open a book, nothing competes with the text until you ask for something* (NS). Five rules follow from it.
 
 1. **Two layers.** The *page* is the book: the publication, its typography and the marks the reader made. The *chrome* is everything else: controls, panels, notices, library, settings. The page has the screen to itself. The chrome is temporary and appears only when asked for (P1, UX-004, UX-005).
-2. **One quiet line.** Apart from the text, the reading view shows one line, the status line (time or pages left in the chapter). It sits at the bottom edge, small and muted, and never moves the text ([calm technology](../../../docs/references/calm-technology.md)).
-3. **Defaults over options.** Every setting must earn its place (B1, NG3). The chrome has two levels at most: the controls, then one panel. Inside a panel, at most one "More" group ([progressive disclosure](../../../docs/references/nielsen-progressive-disclosure.md)).
+2. **One quiet line.** Apart from the text, the reading view shows one line, the status line (time or pages left in the chapter). It sits at the bottom edge, small and muted, and never moves the text ([calm technology](../references/calm-technology.md)).
+3. **Defaults over options.** Every setting must earn its place (B1, NG3). The chrome has two levels at most: the controls, then one panel. Inside a panel, at most one "More" group ([progressive disclosure](../references/nielsen-progressive-disclosure.md)).
 4. **Black and white must work.** Every screen is designed so it still works in pure black on white with no motion, which is the E-ink appearance (§8). Colour and motion add comfort, never meaning.
-5. **Never colour alone.** Every state that colour shows is also shown by shape, position, text or an underline ([WCAG 1.4.1](../../../docs/references/wcag-22.md)).
+5. **Never colour alone.** Every state that colour shows is also shown by shape, position, text or an underline ([WCAG 1.4.1](../references/wcag-22.md)).
 
 Out of scope: the publication's own design (publisher CSS is respected except where the reader's typography overrides it, UX-015), and exported Markdown (governed by `docs/obsidian.md`).
 
@@ -25,7 +25,7 @@ One minima look on Linux, Android and iOS, in a single WebView UI (owner decisio
 |---|---|
 | Chrome typeface | The system UI font (`system-ui`). Never overridden in the chrome. |
 | Text scale | The chrome follows the OS text size. The page has its own size on top (§4.3). |
-| System bars | Hidden while reading on Android and iOS; they come back with the controls (owner decision 14, [mobile platforms](../../../docs/references/mobile-platforms.md)). Linux keeps its window decorations. |
+| System bars | Hidden while reading on Android and iOS; they come back with the controls (owner decision 14, [mobile platforms](../references/mobile-platforms.md)). Linux keeps its window decorations. |
 | Safe areas | Interactive elements and the status line stay inside the safe-area insets and away from system gesture edges (UX-013). |
 | Back | Android back and iOS edge-swipe close the topmost temporary layer: panel, then controls, then the book. Never more than one step. |
 | Colour scheme | "Follow system" maps light to Paper and dark to Night (§4.1). E-ink is never chosen by the system scheme. |
@@ -84,16 +84,16 @@ Ratios are against `page.sheet`, WCAG 2.x. Body ink is at least 7:1 in every app
 | Active highlight (just jumped to from the panel) | Underline at 2 px until the next page turn | Underline at 3 px until the next page turn |
 | Search or link target | Not styled by minima; the engine's default | Same |
 
-There is **one** highlight style, not a palette (owner decision 15, [Hick's law](../../../docs/references/hicks-law.md)). The tint alone is about 1.3:1 against the sheet, which is why every appearance also draws the underline (WCAG 1.4.1 and 1.4.11).
+There is **one** highlight style, not a palette (owner decision 15, [Hick's law](../references/hicks-law.md)). The tint alone is about 1.3:1 against the sheet, which is why every appearance also draws the underline (WCAG 1.4.1 and 1.4.11).
 
 ### 4.3 Typography
 
 | Token | Default | Bounds and choices | Notes |
 |---|---|---|---|
-| `page.font` | Serif | **Serif** = Literata; **Sans** = Atkinson Hyperlegible; **Original** = the publisher's fonts | Bundled under OFL with their licences, never fetched from the network ([reading fonts](../../../docs/references/reading-fonts.md)). Fallbacks: Georgia, serif / system-ui, sans-serif. |
+| `page.font` | Serif | **Serif** = Literata; **Sans** = Atkinson Hyperlegible; **Original** = the publisher's fonts | Bundled under OFL with their licences, never fetched from the network ([reading fonts](../references/reading-fonts.md)). Fallbacks: Georgia, serif / system-ui, sans-serif. |
 | `page.size` | 100% | 80–180%, step 5% | Existing (spec §4.4). |
-| `page.line-height` | 1.65 | 1.2–2.2, step 0.05 | Existing. Above Butterick's print range on purpose, for screens and WCAG 1.4.8 ([Butterick](../../../docs/references/butterick-practical-typography.md)). |
-| `page.align` | Justified | Justified or Ragged right | Owner decision 10. Justified always comes with `hyphens: auto` and the publication's `lang`. Ragged right is the WCAG 1.4.8 switch ([WCAG](../../../docs/references/wcag-22.md)). |
+| `page.line-height` | 1.65 | 1.2–2.2, step 0.05 | Existing. Above Butterick's print range on purpose, for screens and WCAG 1.4.8 ([Butterick](../references/butterick-practical-typography.md)). |
+| `page.align` | Justified | Justified or Ragged right | Owner decision 10. Justified always comes with `hyphens: auto` and the publication's `lang`. Ragged right is the WCAG 1.4.8 switch ([WCAG](../references/wcag-22.md)). |
 | `page.paragraph` | Publisher's | — | minima keeps the publisher's indents and paragraph spacing. Only `orphans: 2; widows: 2` are added. |
 
 Typography is injected as CSS through the engine. It never edits book files (UX-015). Values are normalized before CSS is generated.
@@ -102,8 +102,8 @@ Typography is injected as CSS through the engine. It never edits book files (UX-
 
 | Token | Value | Notes |
 |---|---|---|
-| `page.margin` | 24 px (12–48, step 4) | Existing. The margin frames the text; the measure cap, not the margin, controls line length ([Dyson](../../../docs/references/dyson-line-length.md)). |
-| `page.measure` | about 66 characters, never above 75 | Set the paginator's maximum inline size in `em` (start at 34em for Literata and calibrate per font) so the average line is 60–70 characters at any size ([Bringhurst](../../../docs/references/bringhurst-typographic-style.md)). |
+| `page.margin` | 24 px (12–48, step 4) | Existing. The margin frames the text; the measure cap, not the margin, controls line length ([Dyson](../references/dyson-line-length.md)). |
+| `page.measure` | about 66 characters, never above 75 | Set the paginator's maximum inline size in `em` (start at 34em for Literata and calibrate per font) so the average line is 60–70 characters at any size ([Bringhurst](../references/bringhurst-typographic-style.md)). |
 | `page.columns` | 1, or 2 when two full measures fit side by side | For tablets in landscape and desktop windows. Uses the paginator's column count, not a separate layout. |
 | `page.gap` | 2 × `page.margin` | The gutter between columns. |
 | `page.layout` | Pages | Pages or Scroll (owner decision 11). Scroll is not offered in E-ink. |
@@ -180,10 +180,10 @@ Bordered "pill" buttons are not part of the system.
 
 Controls appear on a centre tap, with Escape or Enter on Linux, or from the screen reader. They disappear on a tap on the page, Escape or Back. There is no "Hide" button: the page itself is the way back.
 
-The design applies four wiki rules. [Hick](../../../docs/references/hicks-law.md): three choices instead of nine. [Fitts](../../../docs/references/fitts-law.md): equal, full-width targets in thumb reach. [Progressive disclosure](../../../docs/references/nielsen-progressive-disclosure.md): page turning already lives in the tap zones and keys, so it needs no buttons. [Calm technology](../../../docs/references/calm-technology.md): sync state is a quiet line of text, not a control.
+The design applies four wiki rules. [Hick](../references/hicks-law.md): three choices instead of nine. [Fitts](../references/fitts-law.md): equal, full-width targets in thumb reach. [Progressive disclosure](../references/nielsen-progressive-disclosure.md): page turning already lives in the tap zones and keys, so it needs no buttons. [Calm technology](../references/calm-technology.md): sync state is a quiet line of text, not a control.
 
 - **Top bar:** the library icon (back to the library), then two centred lines: the book title in the page serif, and under it the chapter and sync state in `page.ink-muted`, for example `Chapter 1 · Synced`. This line is P5's sync status. Its states are `Synced`, `Not synced yet`, `Syncing…` and `Sync off`, and tapping it opens the sync detail.
-- **Position row**, above the bottom bar: a 6 px rounded track (`page.rule`, the part read in `page.ink`) with the reader's position in the book, and under it, in 12 px muted chrome text, `Chapter 1 of 61` on the left and the status line's value (`12 min left in chapter`, or the pages left) on the right. While the controls are shown, the status line moves into this row, so nothing sits under the bar. It is read-only and gives the spatial cue a printed book gives ([paper vs screen](../../../docs/references/paper-vs-screen.md)).
+- **Position row**, above the bottom bar: a 6 px rounded track (`page.rule`, the part read in `page.ink`) with the reader's position in the book, and under it, in 12 px muted chrome text, `Chapter 1 of 61` on the left and the status line's value (`12 min left in chapter`, or the pages left) on the right. While the controls are shown, the status line moves into this row, so nothing sits under the bar. It is read-only and gives the spatial cue a printed book gives ([paper vs screen](../references/paper-vs-screen.md)).
 - **Bottom bar**, three tab items: § `Contents`, “ ” `Highlights`, A*a* `Appearance`. Contents and Highlights open the book map (§6.3); Appearance opens its sheet. **Export is not on the bar** (owner decision, 2026-12-18): it acts on the whole book, not on the page, and is used about once per book, so it lives in the book map header (§6.3) and in the library book actions (§6.6).
 - **No Previous and Next buttons.** Pages turn with the tap zones, swipes and keys (§9). Screen readers get "Next page" and "Previous page" as accessibility actions on the publication, so no one loses a way to turn pages.
 - In Italian the three labels are `Indice`, `Evidenziazioni` and `Aspetto`. All three fit a 390 px phone at 12 px.
@@ -197,7 +197,7 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 - **Export** (owner decision, 2026-12-18): the header's trailing corner holds one `Export` icon button (the half-open book with →), opposite the close icon. The map shows the chapters, highlights and notes, so the reader exports what they see. It opens the export sheet (§6.3.1) over the map: `Save to vault` (marked with the Obsidian book icon) first where it exists (PR #17), then `Export map` (the book map as an Obsidian canvas, OBS-012), then the other actions this platform supports. With a vault chosen in Settings, both write directly with no dialog.
 - **Filters:** three pills, `Everything`, `Chapters`, `Highlights` (IT: `Tutto`, `Capitoli`, `Evidenziazioni`). The selected one is filled `page.ink` with `page.sheet` text (E-ink: black, white text).
 - **Rail:** a 1.5 px vertical line down the leading edge, `page.ink` for the part already read and `page.rule` after it (E-ink: black throughout). Each chapter is a node: a filled dot when read, an 18 px `page.accent` ring where the reader is now with `You are here · 12 min left` under the title, a hollow dot when unread. The chapter title is in the page serif, with its first line in italics under it.
-- **Highlights on the rail:** each sits under its chapter, marked on the rail with a “ in `page.highlight-mark`. It's a `page.card` with 14 px corners (E-ink: white with a 1.5 px black edge), the passage in italic page serif, the note under it in the chrome font. Tapping it jumps to the passage; long-press offers `Edit note` and `Delete`, with an undo toast rather than a confirmation ([Raskin](../../../docs/references/raskin-humane-interface.md)).
+- **Highlights on the rail:** each sits under its chapter, marked on the rail with a “ in `page.highlight-mark`. It's a `page.card` with 14 px corners (E-ink: white with a 1.5 px black edge), the passage in italic page serif, the note under it in the chrome font. Tapping it jumps to the passage; long-press offers `Edit note` and `Delete`, with an undo toast rather than a confirmation ([Raskin](../references/raskin-humane-interface.md)).
 - With `Highlights`, chapters without highlights are left out, and the chapter rows lose their first lines.
 - **Scrolling and pages:** Paper and Night scroll. E-ink pages the map (§8.2).
 - The current chapter has `aria-current`; the rail is decoration and hidden from screen readers, which read a plain list of chapters and highlights.
@@ -251,13 +251,13 @@ The library shows **covers** (owner decision, 2026-12-17).
 - **Series folders** (LIB-011, UX-019). Two or more books of one series fold into a card: the first book's cover over two 1 px offset frames in `page.rule`, the series title in the cover-title style and `N books` in the author style. It sits in the group of its lowest-positioned book. Tapping opens a full-screen list in the grid style, headed by the series title with a back action, in series order.
 - **Not on this device** (LIB-012). A book whose bytes are not local carries a 28 px `page.card` disc with a 1 px `page.rule` edge at the cover's bottom trailing corner, holding a 16 px cloud line icon in `page.ink-muted`. Downloading adds a 2 px `page.accent` progress ring; a failed download shows `!` in `chrome.danger`; a protected or broken file shows the label `Unsupported` instead of the disc. E-ink: white disc, black edge and icon, a percentage instead of the ring. Tapping the cover downloads and then opens the book; offline it explains `This book isn't on this device yet. Connect to download it.` The cover's accessible name includes the state.
 - **Covers** come from the EPUB's declared cover image. The first time a book is opened on a device (an import opens it straight away), a small thumbnail is made and kept in a device-local table beside the catalog, never synced and never loaded from the book BLOB for the list (LIB-003, LIB-004). A book without a cover gets a **typographic cover** drawn from page tokens, left-aligned and vertically centred: `page.sheet` ground, 1 px `page.ink-muted` frame, the title in the page serif (13 px, semibold), a 24 × 2 px `page.accent` rule and the author in the page serif (9 px, `page.ink-muted`). It follows the appearance, so it is black on white in E-ink. Real covers are shown as published in Paper and Night. In E-ink the panel renders them in grey, which the mockups simulate.
-- **Reading progress** (owner decision, 2026-12-18; LIB-014, LIB-015). A book in progress shows a bar directly under its cover, 6 px below it and as wide as the cover: a 3 px rounded track in `page.rule` with the part read in `page.ink` (E-ink: a 1 px black line for the track and a 3 px black bar for the part read; no greys). A book not started shows nothing. A finished book shows no bar and a check mark in the same 28 px disc as the availability signifier, in the cover's **leading** bottom corner; the cloud keeps the trailing corner. No percentage or count is drawn ([calm technology](../../../docs/references/calm-technology.md), NG1): the bar is peripheral, and the number is only in the accessible name (`42% read`, `finished`). Books without a bar keep the same 9 px gap, so titles stay aligned across a row. Series folders show no progress.
-- **Book actions** (owner decision, 2026-12-18; LIB-013): long-press (touch), right-click or the keyboard menu key (Linux) on a cover opens a sheet in the §6.3.1 pattern, headed by the book's title, author and state (`On this device`, `Not on this device`, `Unsupported`). A tap only ever opens the book, and no buttons sit on the grid. Rows, each 56 px with an icon and a label: `Export…` (opens the export sheet), `Mark as finished` or, on a finished book, `Mark as unfinished` (no confirmation: each undoes the other; LIB-015), `Remove downloaded copy` (no confirmation: notes stay and the book downloads again when opened), then, after a `page.rule` divider and in `danger`, `Clear highlights and notes` and `Remove from library`. Both destructive rows ask for confirmation in a dialog that names the consequence (`Clear 42 highlights and 7 notes on all devices?`, `Remove “Emma” from the library on all devices? Your file in the sync folder is not deleted.`), because they reach every device and cannot be undone from a toast ([Raskin](../../../docs/references/raskin-humane-interface.md)). The confirming button repeats the verb (`Clear`, `Remove`) in `danger`; `Cancel` has focus first. Rows that do not apply are left out, not disabled. Screen readers get the same actions as accessibility actions on the cover. Removed books can be restored from Settings → Synchronization → `Removed books`.
+- **Reading progress** (owner decision, 2026-12-18; LIB-014, LIB-015). A book in progress shows a bar directly under its cover, 6 px below it and as wide as the cover: a 3 px rounded track in `page.rule` with the part read in `page.ink` (E-ink: a 1 px black line for the track and a 3 px black bar for the part read; no greys). A book not started shows nothing. A finished book shows no bar and a check mark in the same 28 px disc as the availability signifier, in the cover's **leading** bottom corner; the cloud keeps the trailing corner. No percentage or count is drawn ([calm technology](../references/calm-technology.md), NG1): the bar is peripheral, and the number is only in the accessible name (`42% read`, `finished`). Books without a bar keep the same 9 px gap, so titles stay aligned across a row. Series folders show no progress.
+- **Book actions** (owner decision, 2026-12-18; LIB-013): long-press (touch), right-click or the keyboard menu key (Linux) on a cover opens a sheet in the §6.3.1 pattern, headed by the book's title, author and state (`On this device`, `Not on this device`, `Unsupported`). A tap only ever opens the book, and no buttons sit on the grid. Rows, each 56 px with an icon and a label: `Export…` (opens the export sheet), `Mark as finished` or, on a finished book, `Mark as unfinished` (no confirmation: each undoes the other; LIB-015), `Remove downloaded copy` (no confirmation: notes stay and the book downloads again when opened), then, after a `page.rule` divider and in `danger`, `Clear highlights and notes` and `Remove from library`. Both destructive rows ask for confirmation in a dialog that names the consequence (`Clear 42 highlights and 7 notes on all devices?`, `Remove “Emma” from the library on all devices? Your file in the sync folder is not deleted.`), because they reach every device and cannot be undone from a toast ([Raskin](../references/raskin-humane-interface.md)). The confirming button repeats the verb (`Clear`, `Remove`) in `danger`; `Cancel` has focus first. Rows that do not apply are left out, not disabled. Screen readers get the same actions as accessibility actions on the cover. Removed books can be restored from Settings → Synchronization → `Removed books`.
 - Empty state: *Nothing but the book. Import an EPUB to begin.* IT: *Nient'altro che il libro. Importa un EPUB per iniziare.*
 
 ### 6.7 Notices
 
-There are three kinds, chosen by what the reader must do ([calm technology](../../../docs/references/calm-technology.md)):
+There are three kinds, chosen by what the reader must do ([calm technology](../references/calm-technology.md)):
 
 | Kind | When | Look and behaviour |
 |---|---|---|
@@ -285,7 +285,7 @@ There's no other motion: no bounce, parallax, spinners on the page, or animated 
 
 ## 8. E-ink appearance
 
-minima's Android build is also used on e-ink devices; the owner's test device is a Bigme with a Kaleido colour panel, with a monochrome look (owner decision 5). E-ink is a full appearance, not a filter ([e-ink displays](../../../docs/references/eink-displays.md), [Readwise Reader](../../../docs/references/readwise-reader.md), [KOReader](../../../docs/references/koreader.md)).
+minima's Android build is also used on e-ink devices; the owner's test device is a Bigme with a Kaleido colour panel, with a monochrome look (owner decision 5). E-ink is a full appearance, not a filter ([e-ink displays](../references/eink-displays.md), [Readwise Reader](../references/readwise-reader.md), [KOReader](../references/koreader.md)).
 
 ### 8.1 Turning it on
 
@@ -326,7 +326,7 @@ A WebView cannot choose the panel's waveform. minima does what helps any wavefor
 
 ### 9.2 Swipes
 
-A horizontal swipe turns the page in the reading direction. Swipes that start within the system gesture inset are left to the OS ([mobile platforms](../../../docs/references/mobile-platforms.md)).
+A horizontal swipe turns the page in the reading direction. Swipes that start within the system gesture inset are left to the OS ([mobile platforms](../references/mobile-platforms.md)).
 
 ### 9.3 Keys
 

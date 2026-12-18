@@ -91,8 +91,8 @@ Read the relevant documentation and implementation before changing behavior.
 | `docs/sync.md` | Sync protocol, invariants and integration boundaries |
 | `docs/sync-probes.md` | Live provider validation and credential handling |
 | `DEVELOPMENT.md` | Current implementation status, CI evidence, remaining work and stable progress rubric |
-| `.claude/docs/canon/product-vision.md`, `product-narrative.md` | Approved north star, promises, non-goals, decision principles and voice |
-| `.claude/docs/canon/ui-design-bible.md` | UI design system: appearances (Paper, Night, E-ink), tokens, components, interaction and localization |
+| `docs/canon/product-vision.md`, `product-narrative.md` | Approved north star, promises, non-goals, decision principles and voice |
+| `docs/canon/ui-design-bible.md` | UI design system: appearances (Paper, Night, E-ink), tokens, components, interaction and localization |
 | `docs/references/README.md` | UX reference wiki: the sources behind the design rules |
 
 Before UX, interaction or styling work, read the UI design bible and the reference wiki index, `docs/references/README.md`, then only the wiki pages it points you to. Follow the wiki's rules when you update it: never copy copyrighted or copyleft text, and update a page when you learn something new about its source, for example on a physical e-ink device.

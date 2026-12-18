@@ -207,10 +207,10 @@ This diagram describes target states. The current implementation keeps much of t
 | ID | Screen or state | Required behavior | Baseline |
 | --- | --- | --- | --- |
 | UX-001 | Library, empty | Product identity and a clear import action; no account setup barrier. | A |
-| UX-002 | Library, populated | A Continue reading card for the book last read on this device (device-local, descriptive only), then the grouped grid of covers with title and author (LIB-010), series folders (LIB-011) and availability signifiers (LIB-012); book actions open on a long press, right-click or a focus-only Actions button. A book without a stored cover image gets a typographic cover drawn from the appearance tokens. Open an entry without loading all EPUB BLOBs into UI state. | A (native catalog query), I (native IPC) |
+| UX-002 | Library, populated | A Continue reading card for the book last read on this device (device-local, descriptive only), then the grouped grid of covers with title and author (LIB-010), series folders (LIB-011) and availability signifiers (LIB-012); book actions (LIB-013) open on a long press, right-click, the keyboard menu key or a focus-only Actions button. A book without a stored cover image gets a typographic cover drawn from the appearance tokens. Open an entry without loading all EPUB BLOBs into UI state. | A (native catalog query), I (native IPC) |
 | UX-003 | Opening | Show concise progress or busy state; prevent conflicting open/import commands. | I |
 | UX-004 | Reading | Publication plus a status line showing the time or the pages left in the chapter; a tap on the status line switches between the two and the choice persists on the device. No permanent toolbar. | A |
-| UX-005 | Temporary controls | A top bar with Library, the book title and the chapter; a position row; and four items: Contents, Highlights, Appearance (typography and theme) and Export. No previous/next buttons. Dismiss without changing position. | A |
+| UX-005 | Temporary controls | A top bar with Library, the book title and the chapter; a position row; and three items: Contents, Highlights and Appearance (typography and theme). Export is a book-level action and lives in the book map header and the library book actions (owner decision, 2026-12-18; §9.5.4, LIB-013). No previous/next buttons. Dismiss without changing position. | A |
 | UX-006 | Contents | One full-screen book map: the nested TOC in publication order, read, current and unread chapters, the highlights under their chapters, and filters Everything, Chapters and Highlights; navigate to the correct location. In E-ink the map is paged, each page ending on a whole entry. | A |
 | UX-007 | Highlights | The book map filtered to highlights: quotes and notes under their chapters; jump to passage, edit note, delete highlight. | A/I |
 | UX-008 | Typography | Present bounded preferences and reset action; reflow without losing location or highlights. | A for persistence; native/reflow corpus pending |
@@ -335,7 +335,18 @@ These limits are current conservative implementation limits, not EPUB standard l
 
 **LIB-005.** Reject a failed import without altering an existing valid book or its annotations. A failure SHALL be explainable as unsupported format/protection, malformed data, too large, unavailable file, insufficient storage or other recoverable error. A generic message is acceptable only when a more specific safe diagnosis is unavailable.
 
-**LIB-006 (target).** Library management SHALL distinguish downloaded, available remotely, downloading, failed download, local cache eviction and globally removed states. Removing a local cached copy SHALL NOT publish a deletion tombstone or delete notes. Global removal SHALL require a distinct explicit confirmation and shall preserve conflict history. Neither cache eviction nor global deletion is available as a complete user flow at baseline. LIB-012 refines the user-facing states.
+**LIB-006 (target).** Library management SHALL distinguish downloaded, available remotely, downloading, failed download, local cache eviction and globally removed states. Removing a local cached copy SHALL NOT publish a deletion tombstone or delete notes. Global removal SHALL require a distinct explicit confirmation and shall preserve conflict history. Neither cache eviction nor global deletion is available as a complete user flow at baseline. LIB-012 refines the user-facing states and LIB-013 defines the user-facing actions.
+
+**LIB-013 (new, owner decision 2026-12-18) — Book actions.** A long press (touch), right-click or keyboard menu key (Linux) on a book card opens a sheet headed by the book's title, author and state. A tap still only opens the book, and no action buttons sit on the grid. The sheet offers, in this order:
+
+| Action | Shown when | Effect | Safeguard |
+|---|---|---|---|
+| `Export…` | The book is supported | Opens the export sheet (§9.5.4). | None |
+| `Remove downloaded copy` | A local copy exists and a remote copy is known | Evicts the local file only (LIB-006). Highlights, notes and progress stay; the card shows `Not on this device` again. | None; opening the book downloads it again |
+| `Clear highlights and notes` | The book has at least one | Publishes a tombstone for every highlight and note of the book (ANN-004). Reading progress stays. | Confirmation that states the counts, for example `Clear 42 highlights and 7 notes on all devices?` |
+| `Remove from library` | Always, including `Unsupported` entries | Removes the book from the library on every device: publishes a book tombstone (SYN-027), evicts local copies and deletes the remote object only if Minima uploaded it (`minima-book-v1-…`). A file the user placed in the synchronized folder is never changed or deleted (assumption A4); discovery ignores it while the tombstone stands. Highlights and notes are kept in the journal history but are no longer shown. | Confirmation naming the book (LIB-006) |
+
+The two destructive actions come last, set apart and in the danger colour. Removed books are listed under Settings → Synchronization → `Removed books`, each with `Restore`, which clears the tombstone so that the next discovery cycle lists the book again. Series folders offer no actions (UX-019).
 
 **LIB-007 (proposed).** Provide a lightweight library search and sorting by title, author and recent reading. These are library-level conveniences, not permanent reader controls. A detailed catalog design, covers and collections require product approval. They must not block core mobile release work unless accepted into MVP.
 
@@ -707,6 +718,8 @@ type: quote
 
 #### 9.5.4 Export sheet (UI design bible §6.2, §6.3.1)
 
+Export acts on the whole book, so it is not a reading-toolbar item (owner decision, 2026-12-18). One `Export` button in the book map header (UX-006) opens the export sheet, and `Export…` in the library book actions (LIB-013) opens the same sheet. `Export quote` (OBS-014) stays on the selection bar because it acts on the passage in view.
+
 The export sheet lists, where supported: `Save to vault` (note), `Export map`, then the existing fallbacks. With a vault grant, `Save to vault` and `Export map` write directly with no dialog. Every action returns the existing typed `ExportOutcome`.
 
 ---
@@ -907,7 +920,7 @@ The transfer currently prepares only newly live book identities relative to the 
 
 **SYN-026.** Distinguish metadata availability from content availability. A remote-only book can appear in the catalog and be downloaded explicitly. Opening an unavailable book should offer download when online and a clear offline explanation otherwise. Once verified bytes are downloaded, reading works offline. Cache eviction removes only local bytes, not the synchronized book identity, highlights or progress. Amended 2026-12-18: opening is the explicit download (LIB-012). The non-null BLOB issue of the `books` table (O-07) is resolved by the separate `remote_files` table for discovered files plus the existing "known to the journal, not in the native catalog" state for journalled books.
 
-**SYN-027.** Global library removal is a deliberate user action with an explicit cross-device consequence. It creates a book tombstone, not immediate remote object deletion. The user should be able to distinguish removal, conflict resolution and local cache eviction; retention and restoration rules require product approval. Local book deletion is not yet a user-facing operation in the baseline.
+**SYN-027.** Global library removal is a deliberate user action with an explicit cross-device consequence. It creates a book tombstone, not immediate remote object deletion. LIB-013 defines the user-facing action, its confirmation and the `Removed books` restore list (owner decision, 2026-12-18). The user should be able to distinguish removal, conflict resolution and local cache eviction; retention and restoration rules require product approval. Local book deletion is not yet a user-facing operation in the baseline.
 
 ### 10.10 Sync scheduling, status and cancellation
 

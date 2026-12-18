@@ -21,9 +21,12 @@ Every screen exists in the three appearances: Paper, Night and E-ink.
 | Series folder, opened | [series-folder-paper](series-folder-paper.png) | [series-folder-night](series-folder-night.png) | [series-folder-eink](series-folder-eink.png) | §6.6 |
 | Settings (full length) | [settings-paper](settings-paper.png) | [settings-night](settings-night.png) | [settings-eink](settings-eink.png) | §6.8 |
 | Selection bar with Export quote | [selection-export-quote-paper](selection-export-quote-paper.png) | [selection-export-quote-night](selection-export-quote-night.png) | [selection-export-quote-eink](selection-export-quote-eink.png) | §6.4 |
-| Obsidian sheet: note and book map | [obsidian-sheet-paper](obsidian-sheet-paper.png) | [obsidian-sheet-night](obsidian-sheet-night.png) | [obsidian-sheet-eink](obsidian-sheet-eink.png) | §6.2, §6.3.1 |
+| Book map with Export, sheet open | [export-sheet-paper](export-sheet-paper.png) | [export-sheet-night](export-sheet-night.png) | [export-sheet-eink](export-sheet-eink.png) | §6.3, §6.3.1 |
+| Reading controls, three items | [reading-controls-three-paper](reading-controls-three-paper.png) | [reading-controls-three-night](reading-controls-three-night.png) | [reading-controls-three-eink](reading-controls-three-eink.png) | §6.2 |
+| Book actions sheet | [book-actions-paper](book-actions-paper.png) | [book-actions-night](book-actions-night.png) | [book-actions-eink](book-actions-eink.png) | §6.6 |
+| Confirm clearing highlights and notes | [confirm-clear-paper](confirm-clear-paper.png) | [confirm-clear-night](confirm-clear-night.png) | [confirm-clear-eink](confirm-clear-eink.png) | §6.6 |
 
-The six rows above it were added on 2026-12-18 for the remote library, export and settings specification; the owner approved the series folders and chose the View, Highlight, Add note and Export quote icons (V1, H2, Q1, E1) the same day; the screens otherwise remain proposals awaiting approval. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
+The rows from "Library, grouped" down were added on 2026-12-18 for the remote library, export and settings specification; the owner approved the series folders and chose the View, Highlight, Add note and Export quote icons (V1, H2, Q1, E1) the same day; the screens otherwise remain proposals awaiting approval. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
 
 [icons.png](icons.png) shows the approved icon family D (fine line + typographic) in
 all three appearances (bible §5).
@@ -40,3 +43,5 @@ Notes on reading them:
 
 Source: the owner's private mockup canvas in Claude. When a screen changes,
 re-render it here in the same commit as the bible change.
+
+On 2026-12-18 the owner also decided that Export is not a reading-bar item: the bar has three items ([reading-controls-three](reading-controls-three-paper.png) supersedes the bar shown in the older `controls-*` renders), and Export opens from the book map header and the library book actions.

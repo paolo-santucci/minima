@@ -102,7 +102,7 @@ async function importFixture(page: Page) {
   await page.locator('input[type=file]').setInputFiles({ name: 'lifecycle.epub', mimeType: 'application/epub+zip', buffer: fixture() });
   await expect(status(page)).toBeVisible({ timeout: 20000 });
 }
-async function openControls(page: Page) { await status(page).click(); }
+async function openControls(page: Page) { await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter'); }
 /** Jumps to the middle of the long section through the table of contents. */
 async function goToMiddle(page: Page) {
   await openControls(page);
@@ -113,10 +113,10 @@ async function goToMiddle(page: Page) {
 }
 async function setTextSize(page: Page, size: number) {
   await openControls(page);
-  await page.getByRole('button', { name: 'Typography', exact: true }).click();
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
   await page.getByLabel('Text size').fill(String(size));
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'Hide', exact: true }).click();
+  await page.keyboard.press('Escape');
 }
 test.describe('tap zones follow the visible page, not the whole section (UX-012)', () => {
   test('centre toggles controls and the outer edges turn pages, anywhere in a long section', async ({ page }) => {
@@ -131,7 +131,8 @@ test.describe('tap zones follow the visible page, not the whole section (UX-012)
     await clickAt(0.5);
     await expect(page.getByRole('button', { name: 'Library', exact: true })).toBeVisible();
     expect(await visibleFraction(page)).toBe(forward);
-    await page.getByRole('button', { name: 'Hide', exact: true }).click();
+    await clickAt(0.5);
+    await expect(page.getByRole('button', { name: 'Library', exact: true })).toHaveCount(0);
     await clickAt(0.1);
     await expect.poll(() => visibleFraction(page), { message: 'left edge turns back' }).toBeLessThan(forward);
   });

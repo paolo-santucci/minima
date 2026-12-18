@@ -30,11 +30,32 @@ h1 { font: 2.4rem Georgia, serif; margin: 0; }
 .publication { grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; }
 .status { grid-area: 4 / 1;  border: 0; border-radius: 0; font-size: .75rem; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); color: var(--page-ink-muted); width: 100%; }
 .reader-top, .reader-tools, .panel, .selection, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
-.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: .5rem; }
-.reader-top span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The cap keeps header, toolbar and chapter time within a short screen; further rows scroll. */
-.reader-tools { grid-area: 3 / 1; position: static; max-height: 50dvh; overflow-y: auto; display: flex; flex-wrap: wrap; justify-content: center; padding: .5rem; gap: .4rem; }
-.panel { grid-area: 2 / 1; position: static; justify-self: end; width: min(100%, 24rem); min-height: 0; overflow: auto; padding: 1rem; }
+/* Bible §6.2: a quiet top bar, a position row and four tab items; no bordered boxes. */
+.reader-top, .reader-tools { border: 0; }
+.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: .25rem .5rem; padding-top: max(.25rem, env(safe-area-inset-top)); display: grid; grid-template-columns: 3rem minmax(0,1fr) 3rem; align-items: center; border-bottom: 1px solid var(--page-rule); }
+.reader-title { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.reader-title span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-title .book-title { font-family: Georgia, serif; font-weight: 600; }
+.reader-title .chapter { font-size: .8rem; color: var(--page-ink-muted); }
+.icon-button { display: inline-grid; place-items: center; width: 3rem; height: 3rem; padding: 0; border: 0; border-radius: 1.5rem; background: transparent; color: var(--page-ink); }
+/* The cap keeps the controls within a short screen; further rows scroll. */
+.reader-tools { grid-area: 3 / 1; position: static; max-height: 50dvh; overflow-y: auto; border-top: 1px solid var(--page-rule); border-radius: 1.5rem 1.5rem 0 0; padding: .5rem .5rem 0; }
+.position .track { height: 2px; background: var(--page-rule); border-radius: 1px; overflow: hidden; }
+.position .track span { display: block; height: 100%; background: var(--page-accent); }
+.position p { display: flex; justify-content: space-between; gap: 1rem; margin: .4rem .25rem; font-size: .75rem; color: var(--page-ink-muted); }
+.position p span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-tools nav { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+.tab { display: flex; flex-direction: column; align-items: center; gap: .2rem; min-height: 3.5rem; padding: .25rem 0; border: 0; background: transparent; color: var(--page-ink-muted); font-size: .75rem; }
+.tab-icon { display: inline-grid; place-items: center; width: 3.5rem; height: 2rem; border-radius: 1rem; color: var(--page-ink); }
+.tab[aria-pressed="true"] { color: var(--page-ink); }
+.tab[aria-pressed="true"] .tab-icon { background: var(--page-card); color: var(--page-accent); }
+main[data-appearance="eink"] .tab[aria-pressed="true"] .tab-icon { background: transparent; outline: 1.5px solid #000; }
+/* Keyboard ways to the page-turn and controls actions; drawn only while focused. */
+.reveal { position: absolute; width: 0; height: 0; min-width: 0; min-height: 0; padding: 0; border: 0; overflow: hidden; white-space: nowrap; }
+.reveal:focus-visible { z-index: 5; width: auto; height: 3rem; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0 1rem; bottom: 2.5rem; left: 50%; transform: translateX(-50%); background: var(--page-sheet); border: 1px solid var(--page-accent); border-radius: 1.5rem; overflow: visible; }
+.export-actions { display: flex; flex-direction: column; gap: .6rem; }
+.panel { grid-area: 2 / 1; position: static; justify-self: end; width: min(100%, 24rem); min-height: 0; overflow: auto; padding: 1rem; border: 0; border-radius: 1.5rem 1.5rem 0 0; box-shadow: 0 -1px 0 var(--page-rule); }
+.panel header { display: flex; justify-content: space-between; align-items: center; }
 .panel h2 { font-size: 1rem; }
 .toc, .quote { display: block; width: 100%; border: 0; text-align: left; }
 .highlight { border-bottom: 1px solid var(--page-rule); padding: .8rem 0; }

@@ -66,6 +66,8 @@
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
   import ReaderNotices from './ReaderNotices.svelte';
+  import Icon from './Icon.svelte';
+  import { loadStatusMode, nextStatusMode, saveStatusMode, statusText, type StatusMode } from './lib/status-line';
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
   import { importSelection, type ImportPorts, type ImportRefusal } from './lib/publication-import';
@@ -99,10 +101,17 @@
   let noteInput = $state<HTMLInputElement>();
   let nativeExport = $state(false);
   let controls = $state(false);
-  let panel = $state<'toc'|'highlights'|'typography'|null>(null);
+  let panel = $state<'toc'|'highlights'|'appearance'|'export'|null>(null);
+  const PANEL_TITLES = { toc: 'Contents', highlights: 'Highlights', appearance: 'Appearance', export: 'Export' } as const;
   let toc = $state<TocItem[]>([]);
   let selection = $state<Selection|null>(null);
   let minutes = $state<number|null>(null);
+  let pagesLeft = $state<number|null>(null);
+  /** The current chapter's title and the reader's share of the book, for the controls' position row. */
+  let chapterLabel = $state('');
+  let bookFraction = $state(0);
+  let statusMode = $state<StatusMode>(loadStatusMode());
+  const statusLine = $derived(statusText(statusMode, minutes, pagesLeft));
   let appearancePreference = $state<AppearancePreference>(loadAppearance());
   let systemDark = $state(false);
   const appearance = $derived(resolveAppearance(appearancePreference, systemDark));
@@ -490,6 +499,12 @@
   // focus starting point.
   let statusButton = $state<HTMLButtonElement | null>(null);
   function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; statusButton?.focus(); } }
+  let libraryButton = $state<HTMLButtonElement | null>(null);
+  /** The keyboard way in: focus moves into the controls so the next Tab reaches them. */
+  async function revealControls() {
+    toggle();
+    if (controls) { await tick(); libraryButton?.focus(); }
+  }
   function closePanel() { panel = null; statusButton?.focus(); }
   function flatten(items: TocItem[], depth = 0): { item: TocItem; depth: number }[] {
     return items.flatMap(item => [{ item, depth }, ...flatten(item.subitems ?? [], depth + 1)]);
@@ -553,6 +568,9 @@
         relocate: location => {
           if (destroyed || readerSession !== session || !reading || reading.id !== book.id) return;
           reading.cfi = locator.storedLocator(location);
+          pagesLeft = location.pagesLeft ?? null;
+          chapterLabel = location.tocItem?.label ?? '';
+          bookFraction = location.fraction ?? 0;
           const version = ++locationVersion;
           try {
             const position = sectionPosition(location);
@@ -1044,6 +1062,10 @@
       if (!destroyed && readerSession === session) fail(e);
     }
   }
+  function cycleStatus() {
+    statusMode = nextStatusMode(statusMode);
+    try { saveStatusMode(statusMode); } catch (e) { fail(e); }
+  }
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; controls = false; }).catch(fail); }
   function key(event: KeyboardEvent) {
@@ -1123,7 +1145,13 @@
   {:else}
     <section class="reader" aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
       <div class="publication" bind:this={host}></div>
-      <button class="status" bind:this={statusButton} onclick={toggle} aria-expanded={controls}>{minutes === null ? 'Chapter time unavailable' : minutes === 0 ? 'End of chapter' : minutes + ' min left in chapter'}</button>
+      <!-- Keyboard and screen reader ways to what taps and arrow keys do; drawn only while
+           focused, so the page keeps only the book and the status line (P1, bible §6.2). -->
+      <button class="reveal" onclick={() => nav(-1)}>Previous page</button>
+      <button class="reveal" onclick={revealControls} aria-expanded={controls}>Reading controls</button>
+      <!-- A tap switches between the time and the pages left (bible §4.5); it no longer opens the controls. -->
+      <button class="status" bind:this={statusButton} onclick={cycleStatus}>{statusLine}</button>
+      <button class="reveal" onclick={() => nav(1)}>Next page</button>
       <!-- CANON GAP: no canon placement for transient reader notices; the wrapper is out of the
            grid flow so the saved line cannot resize the publication. -->
       <div style="position:absolute;top:calc(var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
@@ -1136,33 +1164,45 @@
         />
       </div>
       {#if controls}
-        <header class="reader-top"><button onclick={closeBook} disabled={busy || exportBusy || closingReader}>Library</button><span>{current.title}</span><button onclick={toggle}>Hide</button></header>
-        <nav class="reader-tools" aria-label="Reading controls">
-          <button onclick={() => nav(-1)}>Previous</button><button onclick={() => nav(1)}>Next</button>
-          <button onclick={() => panel = panel === 'toc' ? null : 'toc'}>Contents</button>
-          <button onclick={() => panel = panel === 'highlights' ? null : 'highlights'}>Highlights</button>
-          <button onclick={() => panel = panel === 'typography' ? null : 'typography'}>Typography</button>
-          <!-- The copy actions deliver by browser download, which the native WebView ignores. -->
-          {#if nativeExport}
-            <button onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>
-          {:else}
-            <button onclick={() => exportNote('snapshot')} disabled={exportBusy}>Export Markdown</button>
-            <button onclick={() => noteInput?.click()} disabled={exportBusy}>Update Markdown copy</button>
-            <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
-          {/if}
-        </nav>
+        <header class="reader-top">
+          <button class="icon-button" aria-label="Library" bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
+          <div class="reader-title"><span class="book-title">{current.title}</span>{#if chapterLabel}<span class="chapter">{chapterLabel}</span>{/if}</div>
+          <span class="icon-spacer"></span>
+        </header>
+        <div class="reader-tools">
+          <div class="position">
+            <div class="track" aria-hidden="true"><span style:width={Math.round(bookFraction * 1000) / 10 + '%'}></span></div>
+            <p><span>{chapterLabel}</span><span>{statusLine}</span></p>
+          </div>
+          <nav aria-label="Reading controls">
+            {#each [['toc', 'contents'], ['highlights', 'highlights'], ['appearance', 'appearance'], ['export', 'export']] as const as [id, icon] (id)}
+              <button class="tab" aria-pressed={panel === id} onclick={() => panel = panel === id ? null : id}><span class="tab-icon"><Icon name={icon} /></span><span>{PANEL_TITLES[id]}</span></button>
+            {/each}
+          </nav>
+        </div>
       {/if}
       {#if selection}
         <div class="selection"><button onpointerdown={e => e.preventDefault()} onclick={highlight}>Highlight selection</button></div>
       {/if}
       {#if panel}
-        <aside class="panel" aria-label={panel === 'toc' ? 'Contents' : panel === 'typography' ? 'Typography' : 'Highlights'}>
-          <header><h2>{panel === 'toc' ? 'Contents' : panel === 'typography' ? 'Typography' : 'Highlights'}</h2><button onclick={closePanel}>Close</button></header>
+        <aside class="panel" aria-label={PANEL_TITLES[panel]}>
+          <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
           {#if panel === 'toc'}
             {#each flatten(toc) as {item, depth}}
               <button class="toc" style:padding-left={depth * 16 + 8 + 'px'} onclick={() => go(item.href)}>{item.label}</button>
             {:else}<p>No table of contents.</p>{/each}
-          {:else if panel === 'typography'}
+          {:else if panel === 'export'}
+            <div class="export-actions">
+              <!-- The copy actions deliver by browser download, which the native WebView ignores. -->
+              {#if nativeExport}
+                <button onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>
+              {:else}
+                <button onclick={() => exportNote('snapshot')} disabled={exportBusy}>Export Markdown</button>
+                <button onclick={() => noteInput?.click()} disabled={exportBusy}>Update Markdown copy</button>
+                <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
+              {/if}
+            </div>
+          {:else if panel === 'appearance'}
             <div class="typography">
               <label>Font <select aria-label="Font" value={typography.font} onchange={e => changeTypography({font: e.currentTarget.value === 'sans' ? 'sans' : 'serif'})}><option value="serif">Serif</option><option value="sans">Sans serif</option></select></label>
               <label>Text size ({typography.size}%) <input aria-label="Text size" type="range" min="80" max="180" step="5" value={typography.size} onchange={e => changeTypography({size: e.currentTarget.valueAsNumber})} /></label>

@@ -96,6 +96,9 @@ async function walkTabOrder(page: Page): Promise<{ visited: string[]; violations
 }
 
 /** Presses Tab until the focused element satisfies the predicate; fails by naming the target. */
+/** The keyboard way into the reading controls (bible §6.2): Enter on the focus-only toggle. */
+const revealControls = (page: Page) => page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+
 async function tabTo(page: Page, label: string, matches: (element: string) => boolean) {
   for (let step = 0; step < 60; step += 1) {
     await page.keyboard.press('Tab');
@@ -170,25 +173,35 @@ async function openFixture(page: Page) {
 }
 
 test.describe('keyboard walkthrough and accessible names', () => {
-  test('the chapter-time control is named by its visible text and the old name is gone', async ({ page }) => {
+  test('the status line is named by its text and a tap switches between time and pages left', async ({ page }) => {
     const status = await openFixture(page);
     await expect(page.getByRole('button', { name: 'Toggle reading controls' })).toHaveCount(0);
-    await expect(page.locator('[aria-label="Toggle reading controls"]')).toHaveCount(0);
     await expect(status).toHaveAccessibleName(/min left in chapter$/);
-    await expect(status).toHaveAttribute('aria-expanded', 'false');
-    // Enter, not a pointer, toggles the temporary controls and reports the state.
+    await expect(status).not.toHaveAttribute('aria-expanded', /.*/);
+    // The status line no longer opens the controls (spec change 1): Enter switches its mode.
     await status.focus();
     await page.keyboard.press('Enter');
-    await expect(status).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /(pages? left in chapter|Last page of chapter)$/ })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toHaveCount(0);
     await page.keyboard.press('Enter');
-    await expect(status).toHaveAttribute('aria-expanded', 'false');
+    await expect(status).toHaveAccessibleName(/min left in chapter$/);
+  });
+
+  test('the focus-only toggle opens the controls, reports its state and moves focus into them', async ({ page }) => {
+    await openFixture(page);
+    const toggle = page.getByRole('button', { name: 'Reading controls', exact: true });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toBeVisible();
+    expect((await inspectFocused(page))?.name).toBe('Library');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toHaveCount(0);
   });
 
   test('every control reached with Tab has a named accessible name and a visible focus indicator', async ({ page }) => {
     const status = await openFixture(page);
-    await status.focus();
-    await page.keyboard.press('Enter');
+    await revealControls(page);
     const reached: string[] = [];
     const violations: Violation[] = [];
 
@@ -210,15 +223,15 @@ test.describe('keyboard walkthrough and accessible names', () => {
     await expect(page.locator('aside[aria-label="Contents"]')).toHaveCount(0);
     await status.focus();
 
-    // Typography exposes the select and the range inputs.
-    await tabTo(page, 'Typography', e => e.includes('"Typography"'));
+    // Appearance exposes the select, the range inputs and the appearance choices.
+    await tabTo(page, 'Appearance', e => e.includes('"Appearance"'));
     await page.keyboard.press('Enter');
-    await expect(page.locator('aside[aria-label="Typography"]')).toBeVisible();
+    await expect(page.locator('aside[aria-label="Appearance"]')).toBeVisible();
     const typography = await walkTabOrder(page);
     reached.push(...typography.visited);
     violations.push(...typography.violations);
     await page.keyboard.press('Escape'); // may be consumed by the focused control; the panel is closed explicitly below
-    if (await page.locator('aside[aria-label="Typography"]').count()) {
+    if (await page.locator('aside[aria-label="Appearance"]').count()) {
       await tabTo(page, 'Close', e => e.includes('"Close"'));
       await page.keyboard.press('Enter');
     }
@@ -243,6 +256,8 @@ test.describe('keyboard walkthrough and accessible names', () => {
 
     // The export action is reachable and operable with the keyboard alone.
     const download = page.waitForEvent('download');
+    await tabTo(page, 'Export', e => e.includes('"Export"'));
+    await page.keyboard.press('Enter');
     await tabTo(page, 'Export Markdown', e => e.includes('"Export Markdown"'));
     await page.keyboard.press('Enter');
     expect((await download).suggestedFilename()).toMatch(/\.md$/);
@@ -269,9 +284,8 @@ test.describe('keyboard walkthrough and accessible names', () => {
   });
 
   test('Escape with the highlights panel open closes it and leaves focus on a reachable control', async ({ page }) => {
-    const status = await openFixture(page);
-    await status.focus();
-    await page.keyboard.press('Enter');
+    await openFixture(page);
+    await revealControls(page);
     await tabTo(page, 'Highlights', e => e.includes('"Highlights"'));
     await page.keyboard.press('Enter');
     const panel = page.locator('aside[aria-label="Highlights"]');
@@ -287,9 +301,8 @@ test.describe('keyboard walkthrough and accessible names', () => {
 
 test.describe('panel dismissal by keyboard', () => {
   test('Enter on Close dismisses the highlights panel and Tab then reaches a named control', async ({ page }) => {
-    const status = await openFixture(page);
-    await status.focus();
-    await page.keyboard.press('Enter');
+    await openFixture(page);
+    await revealControls(page);
     await tabTo(page, 'Highlights', e => e.includes('"Highlights"'));
     await page.keyboard.press('Enter');
     const panel = page.locator('aside[aria-label="Highlights"]');
@@ -320,9 +333,8 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     };
     await collect('reader');
     await createHighlight(page);
-    await status.focus();
-    await page.keyboard.press('Enter');
-    for (const panelName of ['Contents', 'Typography', 'Highlights']) {
+    await revealControls(page);
+    for (const panelName of ['Contents', 'Appearance', 'Highlights', 'Export']) {
       await page.getByRole('button', { name: panelName, exact: true }).click();
       await expect(page.locator('aside[aria-label="' + panelName + '"]')).toBeVisible();
       await collect('reader ' + panelName);
@@ -339,7 +351,7 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
     // The three typography ranges, the three appearance choices and Follow system
     // (both measured by their label) and the note field must actually have been measured.
-    expect(all.filter(m => m.element.startsWith('reader Typography: input'))).toHaveLength(7);
+    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(7);
     const notes = all.filter(m => m.element.startsWith('reader Highlights: textarea'));
     expect(notes).toHaveLength(1);
     // The note field was already 4rem high and is never made smaller.
@@ -363,25 +375,25 @@ async function boxOf(target: Locator) {
 }
 
 test.describe('reader layout at the adopted touch target', () => {
-  test('at 360x640 the toolbar and panel leave the chapter time and Hide uncovered', async ({ page }) => {
+  test('at 360x640 the toolbar and panel leave the status line and Library uncovered', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
     await openFixture(page);
     const status = page.locator('.status');
-    await status.click();
+    await revealControls(page);
     await page.getByRole('button', { name: 'Contents', exact: true }).click();
     const panel = page.locator('aside.panel');
     await expect(panel).toBeVisible();
 
     for (const at of ['top', 'centre'] as const) expect(await isTopmost(status, at), 'status ' + at).toBe(true);
-    const hide = page.getByRole('button', { name: 'Hide', exact: true });
-    for (const at of ['centre', 'bottom'] as const) expect(await isTopmost(hide, at), 'Hide ' + at).toBe(true);
+    const library = page.getByRole('button', { name: 'Library', exact: true });
+    for (const at of ['centre', 'bottom'] as const) expect(await isTopmost(library, at), 'Library ' + at).toBe(true);
     const header = await boxOf(page.locator('.reader-top'));
     expect((await boxOf(panel)).y).toBeGreaterThanOrEqual(header.y + header.height);
   });
 
   test('a panel ends above a single-row toolbar', async ({ page }) => {
     await openFixture(page);
-    await page.locator('.status').click();
+    await revealControls(page);
     await page.getByRole('button', { name: 'Contents', exact: true }).click();
     const panel = await boxOf(page.locator('aside.panel'));
     expect(panel.y + panel.height).toBeLessThanOrEqual((await boxOf(page.locator('.reader-tools'))).y);
@@ -406,7 +418,7 @@ test.describe('reader layout at the adopted touch target', () => {
   });
 });
 
-const PANELS = ['Contents', 'Highlights', 'Typography'];
+const PANELS = ['Contents', 'Highlights', 'Appearance', 'Export'];
 
 test.describe('reader layout around a wrapped toolbar', () => {
   /** Asserts that the open panel sits between the header and the toolbar. */
@@ -421,7 +433,7 @@ test.describe('reader layout around a wrapped toolbar', () => {
     for (const width of [360, 320]) {
       await page.setViewportSize({ width, height: 640 });
       await openFixture(page);
-      await page.locator('.status').click();
+      await revealControls(page);
       expect((await boxOf(page.locator('.reader-tools'))).height).toBeGreaterThan(1.5 * 48);
       for (const name of PANELS) {
         await page.getByRole('button', { name, exact: true }).click();
@@ -436,7 +448,7 @@ test.describe('reader layout around a wrapped toolbar', () => {
     await openFixture(page);
     const publication = page.locator('.publication');
     const hidden = await boxOf(publication);
-    await page.locator('.status').click();
+    await revealControls(page);
     await expect(page.locator('.reader-tools')).toBeVisible();
     expect(await boxOf(publication)).toEqual(hidden);
     await page.getByRole('button', { name: 'Contents', exact: true }).click();
@@ -450,7 +462,7 @@ test.describe('reader layout around a wrapped toolbar', () => {
       await openFixture(page);
       const publication = page.locator('.publication');
       const hidden = await boxOf(publication);
-      await page.locator('.status').click();
+      await revealControls(page);
       await page.getByRole('button', { name: 'Contents', exact: true }).click();
       await expect(page.locator('aside.panel')).toBeVisible();
       const tools = page.locator('.reader-tools');
@@ -467,10 +479,9 @@ test.describe('reader layout around a wrapped toolbar', () => {
 
 test.describe('appearances (bible §4.1 and §8)', () => {
   test('E-ink paints the chrome in pure black and white only, and is remembered', async ({ page }) => {
-    const status = await openFixture(page);
-    await status.focus();
-    await page.keyboard.press('Enter');
-    await page.getByRole('button', { name: 'Typography', exact: true }).click();
+    await openFixture(page);
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
     await page.getByRole('radio', { name: 'E-ink' }).check();
     await expect(page.locator('main')).toHaveAttribute('data-appearance', 'eink');
     await expect(page.getByRole('checkbox', { name: 'Follow system' })).not.toBeChecked();

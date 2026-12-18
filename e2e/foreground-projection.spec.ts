@@ -251,7 +251,7 @@ async function openHighlights(page: Page): Promise<void> {
     }
     return frame !== undefined;
   }, { timeout: 15000 }).toBe(true);
-  await page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ }).click();
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Highlights', exact: true }).click();
 }
 

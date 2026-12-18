@@ -605,3 +605,41 @@ describe('ReaderEngine highlight marks', () => {
     expect(view.addAnnotation).toHaveBeenCalledWith({ value: (highlight as { cfi: string }).cfi });
   });
 });
+
+describe('ReaderEngine pages left in the section', () => {
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer = { setAttribute: vi.fn(), setStyles: vi.fn(), page: 3, pages: 12 } as Record<string, unknown>;
+    open = vi.fn(async () => undefined);
+    init = vi.fn(async () => undefined);
+    close = vi.fn();
+    relocate() { this.dispatchEvent(new CustomEvent('relocate', { detail: { cfi: 'epubcfi(/6/2)' } })); }
+  }
+  function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const host = { replaceChildren: vi.fn() } as unknown as HTMLElement;
+    const seen: (number | null | undefined)[] = [];
+    new ReaderEngine(host, { sections: [] } as Publication, [], {
+      relocate: location => seen.push(location.pagesLeft),
+      select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(),
+    });
+    return { view, seen };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('counts the content pages after the visible one, leaving out the two edge pages', () => {
+    const { view, seen } = setup();
+    view.relocate();
+    view.renderer.page = 10;
+    view.relocate();
+    expect(seen).toEqual([7, 0]);
+  });
+
+  it('is null where the renderer has no pages', () => {
+    const { view, seen } = setup();
+    view.renderer.pages = 0;
+    view.relocate();
+    expect(seen).toEqual([null]);
+  });
+});

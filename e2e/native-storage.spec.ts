@@ -125,7 +125,7 @@ test('native run never opens IndexedDB', async ({ page }) => {
   const reader = page.getByRole('region', { name: 'Reader' });
   await expect(reader).toBeVisible();
   await expect.poll(async () => (await recorded(page)).commands).toContain('write_leased_reading_state');
-  await page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ }).click();
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await expect.poll(async () => (await recorded(page)).commands).toContain('release_book_lease');
 

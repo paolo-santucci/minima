@@ -29,6 +29,8 @@ const SECRET_PATH = '/home/user/secret.md';
 const STATUS_NAME = /(min left in chapter|End of chapter|Chapter time unavailable)$/;
 
 const readerStatus = (page: Page) => page.getByRole('button', { name: STATUS_NAME });
+/** The keyboard way into the reading controls (bible §6.2); the status line itself switches time and pages. */
+const openControls = (page: Page) => page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
 
 async function epubInput(page: Page, name: string, buffer: Buffer) {
   await page.locator('.library input[type=file]').setInputFiles({ name, mimeType: 'application/epub+zip', buffer });
@@ -50,7 +52,7 @@ async function storedBooks(page: Page): Promise<number> {
 
 async function openReaderAndReturnToLibrary(page: Page) {
   await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
-  await readerStatus(page).click();
+  await openControls(page);
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
 }
@@ -213,7 +215,7 @@ test.describe('native-mocked import', () => {
     await epubInput(page, 'another-name.epub', FIXTURE);
     await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
     expect(await callsOf(page, 'import_local_publication')).toHaveLength(1);
-    await readerStatus(page).click();
+    await openControls(page);
     await page.getByRole('button', { name: 'Library', exact: true }).click();
     await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
   });
@@ -250,7 +252,8 @@ async function openReaderWithControls(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: /Minima Fixture/ }).click();
   await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
-  await readerStatus(page).click();
+  await openControls(page);
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
 }
 const nativeExportOptions = (extra: NativeOptions): NativeOptions =>
   ({ library: [{ id: FINGERPRINT, ...METADATA }], highlight: true, capability: true, ...extra });

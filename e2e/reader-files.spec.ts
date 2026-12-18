@@ -137,6 +137,8 @@ const SECTION_RENDER_MS = 15000;
  * A move can load a new section first, so the wait has the same budget as a section render. */
 const savedMoveFrom = (page: Page, previous: string | null) =>
   expect.poll(async () => (await saves(page)).at(-1)?.cfi ?? previous, { timeout: SECTION_RENDER_MS }).not.toBe(previous);
+const openControls = (page: Page) => page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+const nextPage = (page: Page) => page.getByRole('button', { name: 'Next page', exact: true }).press('Enter');
 const chapterTime = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
 
 async function publicationFrame(page: Page, text: string): Promise<Frame> {
@@ -175,10 +177,10 @@ test('failed save shows a Retry alert with controls hidden; retry clears it and 
   // A page turn captures a new position that fails as well.
   await firstSave(page);
   const start = (await saves(page)).at(-1)?.cfi ?? null;
-  await chapterTime(page).click();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await nextPage(page);
   await savedMoveFrom(page, start);
-  await page.getByRole('button', { name: 'Hide', exact: true }).click();
+  // Chapter 2 is rendered, so its relocates have all been captured (and failed) before saves recover.
+  await publicationFrame(page, 'Another quiet page.');
   await expect(saveAlert(page)).toBeVisible();
 
   await setSaveMode(page, 'ok');
@@ -186,7 +188,7 @@ test('failed save shows a Retry alert with controls hidden; retry clears it and 
   await expect(saveAlert(page)).toHaveCount(0);
   // Hidden controls show no saved line; the controls carry it.
   await expect(page.getByText('Saved', { exact: true })).toHaveCount(0);
-  await chapterTime(page).click();
+  await openControls(page);
   const controls = page.getByRole('navigation', { name: 'Reading controls' });
   await expect(controls).toBeVisible();
   await expect(page.locator('.save-line')).toHaveText('Saved');
@@ -201,13 +203,13 @@ test('three failed captures then retry persists the final captured position', as
   await firstSave(page);
   const start = (await saves(page)).at(-1)?.cfi ?? null;
 
-  await chapterTime(page).click();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await nextPage(page);
   await savedMoveFrom(page, start);
   // Chapter 2 is rendered, so its relocates have all been captured before the next move.
   await publicationFrame(page, 'Another quiet page.');
   const second = (await saves(page)).at(-1)?.cfi ?? null;
   // The table of contents jumps back deterministically in both engines.
+  await openControls(page);
   await page.getByRole('button', { name: 'Contents', exact: true }).click();
   await page.getByRole('button', { name: 'Chapter 1', exact: true }).click();
   await savedMoveFrom(page, second);
@@ -234,7 +236,7 @@ test('closing with a retained failure reports it once and releases the lease aft
   await firstSave(page);
   await expect(saveAlert(page)).toBeVisible();
 
-  await chapterTime(page).click();
+  await openControls(page);
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   const report = page.getByRole('alert').filter({ hasText: 'Reading position could not be saved.' });
   await expect(report).toHaveCount(1);
@@ -254,7 +256,7 @@ test('a failing save of book A leaves no trace on book B and B saves carry only 
   await openBook(page, /Minima Fixture/);
   await expect.poll(() => page.evaluate(() => (window as unknown as Controls).__heldCount())).toBe(1);
 
-  await chapterTime(page).click();
+  await openControls(page);
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   // The close waits for the held save, so no other book can open before it settles.
   await expect(chapterTime(page)).toHaveCount(0);
@@ -275,7 +277,7 @@ test('a failing save of book A leaves no trace on book B and B saves carry only 
 
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByText('could not be saved')).toHaveCount(0);
-  await chapterTime(page).click();
+  await openControls(page);
   await expect(page.locator('.save-line')).toHaveText('Saved');
   const forB = (await saves(page)).slice(aSaves);
   expect(forB.length).toBeGreaterThan(0);
@@ -299,8 +301,7 @@ test('an out-of-range saved locator opens at the start with a dismissible notice
   await expect(notice).toHaveCount(0);
   expect((await saves(page)).every(save => save.cfi === OUT_OF_RANGE)).toBe(true);
 
-  await chapterTime(page).click();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await nextPage(page);
   await expect.poll(async () => (await saves(page)).at(-1)?.cfi).not.toBe(OUT_OF_RANGE);
   const last = (await saves(page)).at(-1);
   expect(last?.cfi).toMatch(/^epubcfi\(/);
@@ -328,8 +329,11 @@ test('at rest with a failed save the reader adds only the alert to the book and 
   const reader = page.getByRole('region', { name: 'Reader' });
   await expect(reader.locator(':scope > .publication')).toHaveCount(1);
   await expect(reader.locator(':scope > button.status')).toHaveCount(1);
+  // The focus-only keyboard ways in draw nothing until focused (bible §6.2).
+  await expect(reader.locator(':scope > button.reveal')).toHaveCount(3);
+  for (const reveal of await reader.locator(':scope > button.reveal').all()) expect((await reveal.boundingBox())?.width ?? 0).toBe(0);
   // Everything else inside the reader is the one notice wrapper holding the alert.
-  const others = reader.locator(':scope > :not(.publication):not(button.status)');
+  const others = reader.locator(':scope > :not(.publication):not(button.status):not(button.reveal)');
   await expect(others).toHaveCount(1);
   await expect(others.first().locator('> *')).toHaveCount(1);
   await expect(others.first().getByRole('alert')).toHaveCount(1);

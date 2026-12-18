@@ -28,7 +28,8 @@ interface View extends HTMLElement {
   getCFI(index: number, range: Range): string;
   addAnnotation(annotation: { value: string }): Promise<unknown>;
   deleteAnnotation(annotation: { value: string }): Promise<unknown>;
-  renderer: HTMLElement & { setStyles?: (css: string) => void };
+  /** `page` and `pages` count the paginator's pages, including one empty page at each end. */
+  renderer: HTMLElement & { setStyles?: (css: string) => void; page?: number; pages?: number };
 }
 export function metadataText(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -110,7 +111,7 @@ export class ReaderEngine {
     this.view.style.cssText = 'display:block;width:100%;height:100%';
     this.host.replaceChildren(this.view);
     this.on('relocate', event => {
-      this.location = { ...event.detail as Location, forwardPageTurn: this.forwardPageTurn, navigated: this.navigated };
+      this.location = { ...event.detail as Location, pagesLeft: this.pagesLeft(), forwardPageTurn: this.forwardPageTurn, navigated: this.navigated };
       this.forwardPageTurn = false;
       this.navigated = false;
       events.relocate(this.location);
@@ -126,6 +127,12 @@ export class ReaderEngine {
       });
     });
     this.on('load', event => this.bindDocument(event.detail.doc, event.detail.index));
+  }
+  /** Content pages after the visible one in this section, for the status line (bible §4.5). */
+  private pagesLeft(): number | null {
+    const { page, pages } = this.view.renderer;
+    if (typeof page !== 'number' || typeof pages !== 'number' || pages <= 2) return null;
+    return Math.max(0, pages - 2 - page);
   }
   private on(name: string, listener: (event: CustomEvent) => void) {
     this.view.addEventListener(name, listener as EventListener, { signal: this.abort.signal });

@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/**
+ * The one line minima keeps on the page (bible §4.5, P1). A tap on it switches
+ * between the time and the pages left in the chapter (owner decision,
+ * 2026-12-17). The choice is device-local and never synchronized.
+ */
+export type StatusMode = 'time' | 'pages';
+
+/** `59 min`, `1 h`, `1 h 20 min`. */
+export function formatMinutes(minutes: number): string {
+  if (minutes < 60) return minutes + ' min';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? hours + ' h' : hours + ' h ' + rest + ' min';
+}
+
+/**
+ * The text of the status line. `pagesLeft` is null where the renderer has no
+ * pages (scrolled layout, or before the first layout); the line then shows the
+ * time rather than a guess.
+ */
+export function statusText(mode: StatusMode, minutes: number | null, pagesLeft: number | null): string {
+  if (mode === 'pages' && pagesLeft !== null) {
+    if (pagesLeft === 0) return 'Last page of chapter';
+    return pagesLeft === 1 ? '1 page left in chapter' : pagesLeft + ' pages left in chapter';
+  }
+  if (minutes === null) return 'Chapter time unavailable';
+  return minutes === 0 ? 'End of chapter' : formatMinutes(minutes) + ' left in chapter';
+}
+
+export function nextStatusMode(mode: StatusMode): StatusMode {
+  return mode === 'time' ? 'pages' : 'time';
+}
+
+export function normalizeStatusMode(value: unknown): StatusMode {
+  return value === 'pages' ? 'pages' : 'time';
+}
+
+const KEY = 'minima.status-line.v1';
+export function loadStatusMode(): StatusMode {
+  try { return normalizeStatusMode(localStorage.getItem(KEY)); }
+  catch { return 'time'; }
+}
+export function saveStatusMode(mode: StatusMode): void {
+  localStorage.setItem(KEY, mode);
+}

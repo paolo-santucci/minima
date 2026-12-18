@@ -1,0 +1,42 @@
+# Mobile platforms: Android and iOS
+
+**Kind:** platform documentation, notes only · **Supports:** UX-013, immersive reading, back gesture, volume keys
+
+> Android Developers. "Hide system bars for immersive mode".
+> [developer.android.com/develop/ui/views/layout/immersive](https://developer.android.com/develop/ui/views/layout/immersive)
+>
+> Apple. *Human Interface Guidelines*.
+> [developer.apple.com/design/human-interface-guidelines](https://developer.apple.com/design/human-interface-guidelines)
+
+Verified 2026-12-17: the Android page exists at that address. API names below
+are given for orientation and must be checked against the current SDK before
+use.
+
+## Key ideas, in our words
+
+- **Immersive mode (Android).** An app can hide the status and navigation
+  bars; the reader brings them back temporarily with a swipe from the edge.
+  It is meant for reading, video and games. (`WindowInsetsControllerCompat`,
+  `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`.)
+- **Edge-to-edge and insets.** Content draws behind system bars; the app keeps
+  interactive elements inside the safe insets and the gesture areas.
+- **Back is the system's.** On Android the back gesture closes the topmost
+  temporary thing (panel, controls) before leaving the book; it must never
+  exit the book by surprise (spec §4.3, "Exit panel").
+- **iOS.** The home indicator and status bar can be hidden in a full-screen
+  reading context; the edge-swipe back gesture belongs to navigation and
+  should not fight with page-turn swipes.
+- **Hardware keys.** Android delivers volume key events to the foreground
+  app; using them for page turns is common in reading apps and must be
+  opt-in or clearly a reading-mode behaviour, since they otherwise control
+  volume.
+
+## What it means for minima
+
+- System bars hide while reading and return with the controls (owner
+  decision 14). The status line stays above the bottom inset.
+- Back: panel → controls → library, one step at a time.
+- Volume keys turn pages on Android when the setting is on (default on in
+  E-ink, off otherwise; owner decision 7). Up is back, down is forward.
+- Page-turn swipes start away from the screen edges so they do not collide
+  with system edge gestures.

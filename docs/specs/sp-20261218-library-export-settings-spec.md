@@ -37,11 +37,11 @@ The owner answered the clarification questions in the project thread. These answ
 
 ### 1.1 Assumptions to confirm
 
-These were not answered explicitly. The delta uses them; the owner may overturn any of them before approval.
+A1, A2 and A3 were confirmed by the owner on 2026-12-18 and are now binding. A4 and A5 are design consequences the delta relies on; the owner may still overturn them before approval.
 
-- **A1 — Export destination is on the device.** Notes, canvases, covers and quotes are written to a folder on the device that the user grants once with the system folder picker (Linux file chooser, Android Storage Access Framework tree, iOS security-scoped bookmark). Writing into the Dropbox or WebDAV account instead is out of scope.
-- **A2 — One vault folder, relative destinations.** The user grants the **Obsidian vault folder** once. Every destination in Settings (notes, covers, canvases, quotes) is a path relative to it. Reason: JSON Canvas `file` nodes and embeds need vault-relative paths, and one grant means one permission to keep alive on mobile.
-- **A3 — Unsupported books are shown, not hidden.** A discovered EPUB that is protected (DRM) or malformed appears with an `Unsupported` label and cannot be opened. Hiding it would leave the user wondering why a file in the folder is missing.
+- **A1 — Export destination is on the device.** *(confirmed)* Notes, canvases, covers and quotes are written to a folder on the device that the user grants once with the system folder picker (Linux file chooser, Android Storage Access Framework tree, iOS security-scoped bookmark). Writing into the Dropbox or WebDAV account instead is out of scope.
+- **A2 — One vault folder, relative destinations.** *(confirmed)* The user grants the **Obsidian vault folder** once. Every destination in Settings (notes, covers, canvases, quotes) is a path relative to it. Reason: JSON Canvas `file` nodes and embeds need vault-relative paths, and one grant means one permission to keep alive on mobile.
+- **A3 — Unsupported books are shown, not hidden.** *(confirmed)* A discovered EPUB that is protected (DRM) or malformed appears with an `Unsupported` label and cannot be opened. Hiding it would leave the user wondering why a file in the folder is missing.
 - **A4 — Minima never changes the user's files in the remote folder.** It reads them; it writes only its own journal and its own content-addressed copies, as today.
 - **A5 — Journal format version 2.** The richer book metadata and the path-to-identity link need new journal fields; v1 accepts no extension fields (spec §10.3). No released client exists, so v2 is introduced with a one-way v1 → v2 upgrade.
 
@@ -426,7 +426,7 @@ Open decisions added or changed:
 | ID | Decision | Recommended disposition |
 |---|---|---|
 | O-07 | Remote-only catalog | Resolved by `remote_files` + journal state (§6.2) |
-| O-20 | A1, A2, A3 assumptions | Owner confirmation before consolidation |
+| O-20 | A4 and A5 | A1 to A3 confirmed 2026-12-18; A4 and A5 stand unless the owner objects before consolidation |
 | O-21 | Large libraries on mobile (10,000 EPUBs, data use of first discovery) | Measure on reference devices; the per-cycle bound of 200 extractions may need tuning |
 | O-22 | WebDAV servers without `Range` support | Collect in the DAV-004 server matrix |
 | O-23 | Other formats in a dropped Calibre library (MOBI, AZW3, PDF) | Ignored in MVP per D9; revisit post-MVP |

@@ -4,7 +4,7 @@
      icon is decoration: its control carries the visible label or accessible name, and the
      marks are drawn by CSS so they never enter the control's text. -->
 <script lang="ts">
-  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'close';
+  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'close';
   let { name }: { name: IconName } = $props();
 </script>
 
@@ -18,6 +18,8 @@
   <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
     {#if name === 'library'}
       <path d="M5 4v16M9 4v16" /><path d="M13 5.5l3.5-1 3.5 15-3.5 1z" /><path d="M3 20h18" />
+    {:else if name === 'import'}
+      <path d="M4 5.5c2.5-.8 5.5-.6 8 1v13c-2.5-1.6-5.5-1.8-8-1z" /><path d="M12 6.5c1.2-.8 2.6-1.2 4-1.3" /><path d="M18 9v6M15 12h6" />
     {:else if name === 'export'}
       <path d="M4 5.5c2.5-.8 5.5-.6 8 1v13c-2.5-1.6-5.5-1.8-8-1z" /><path d="M12 6.5c1.2-.8 2.6-1.2 4-1.3" /><path d="M15 12h6M18 9l3 3-3 3" />
     {:else}

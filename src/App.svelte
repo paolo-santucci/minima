@@ -68,6 +68,8 @@
   import ReaderNotices from './ReaderNotices.svelte';
   import Icon from './Icon.svelte';
   import BookMap from './BookMap.svelte';
+  import BookCover from './BookCover.svelte';
+  import { loadLastRead, saveLastRead, type LastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
   import { chapterPosition, type MapFilter } from './lib/book-map';
@@ -225,6 +227,19 @@
   let readerSurface = $state<HTMLElement>();
   /** The library rows, so the focus can move to the row that survived a refresh. */
   const libraryRows: Record<string, HTMLElement | undefined> = {};
+  /** The library book whose actions menu is open (bible §6.6). */
+  let bookMenu = $state<string | null>(null);
+  let longPressTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Set when a long press opened the menu, so the release does not also open the book. */
+  let longPressed = false;
+  let lastRead = $state<LastRead | null>(loadLastRead());
+  const continueBook = $derived(lastRead ? books.find(book => book.id === lastRead?.id) ?? null : null);
+  function startLongPress(bookId: string, hasActions: boolean) {
+    cancelLongPress();
+    if (!hasActions) return;
+    longPressTimer = setTimeout(() => { longPressed = true; bookMenu = bookId; }, 500);
+  }
+  function cancelLongPress() { clearTimeout(longPressTimer); longPressTimer = undefined; }
 
   const foregroundRun = $derived.by<ForegroundRunView | null>(() => {
     const state = foregroundState;
@@ -606,6 +621,8 @@
           pagesLeft = location.pagesLeft ?? null;
           chapterLabel = location.tocItem?.label ?? '';
           chapterHref = location.tocItem?.href ?? null;
+          lastRead = { id: book.id, chapter: chapterLabel };
+          try { saveLastRead(lastRead); } catch { /* the card is a convenience; reading goes on without it */ }
           bookFraction = location.fraction ?? 0;
           const version = ++locationVersion;
           try {
@@ -1156,29 +1173,62 @@
 <main data-appearance={appearance} style={Object.entries(cssVariables(appearance)).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
-      <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}>Import EPUB</button></header>
+      <header><h1>minima</h1><button class="icon-button" aria-label="Import EPUB" onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button></header>
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if books.length === 0}<p class="empty">Nothing but the book. Import an EPUB to begin.</p>{/if}
-      {#each books as book (book.id)}
-        {@const actions = libraryActions(book.id)}
-        <div class="library-row">
-          <button class="book" bind:this={libraryRows[book.id]} onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}><strong>{book.title}</strong><span>{book.author}</span></button>
-          <!-- The lifecycle controls sit outside the whole-row opening control. -->
-          {#if actions}
-            <div class="lifecycle-actions">
-              {#if actions.evict}
-                <button onclick={event => requestLibraryLifecycle('evict', book.id, event.currentTarget)} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}>Remove downloaded copy</button>
+      {#if continueBook}
+        {@const book = continueBook}
+        <!-- Named "Continue reading" and described by the book, so the title names only its cover below. -->
+        <button class="continue" aria-label="Continue reading" aria-describedby="continue-details" onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}>
+          <span class="continue-cover"><BookCover title={book.title} author={book.author} /></span>
+          <span class="continue-text" id="continue-details">
+            <span class="eyebrow">Continue reading</span>
+            <strong>{book.title}</strong>
+            {#if book.author}<span class="muted">{book.author}</span>{/if}
+            {#if lastRead?.chapter}<span class="muted">{lastRead.chapter}</span>{/if}
+          </span>
+        </button>
+      {/if}
+      {#if books.length}
+        <ul class="shelf" aria-label="Library">
+          {#each books as book (book.id)}
+            {@const actions = libraryActions(book.id)}
+            <li class="library-row">
+              <!-- Book actions open on a long press or right-click (bible §6.6); keyboards
+                   and screen readers reach them through the focus-only Actions button. -->
+              <button class="book" bind:this={libraryRows[book.id]}
+                onclick={() => { if (longPressed) { longPressed = false; return; } openExisting(book); }}
+                oncontextmenu={event => { if (actions) { event.preventDefault(); bookMenu = book.id; } }}
+                onpointerdown={() => startLongPress(book.id, actions !== null)} onpointerup={cancelLongPress} onpointerleave={cancelLongPress} onpointercancel={cancelLongPress}
+                disabled={busy || closingReader || resume !== null}>
+                <BookCover title={book.title} author={book.author} />
+                <strong id={'book-title-' + book.id}>{book.title}</strong><span>{book.author}</span>
+              </button>
+              {#if actions}
+                <!-- Named by its visible text and described by the book's title, so the title names only the cover. -->
+                <button class="reveal book-actions" aria-expanded={bookMenu === book.id} aria-describedby={'book-title-' + book.id} onclick={() => { bookMenu = bookMenu === book.id ? null : book.id; }}>Book actions</button>
+                {#if bookMenu === book.id}
+                  {@const lifecycleDisabled = busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}
+                  <div class="book-menu">
+                  <div class="lifecycle-actions" role="group" aria-label="Book actions" aria-describedby={'book-title-' + book.id}>
+                    {#if actions.evict}
+                      <button onclick={() => { bookMenu = null; requestLibraryLifecycle('evict', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Remove downloaded copy</button>
+                    {/if}
+                    {#if actions.remove}
+                      <button onclick={() => { bookMenu = null; requestLibraryLifecycle('remove', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Remove from synchronized library</button>
+                    {/if}
+                    {#if actions.verify}
+                      <button onclick={() => { bookMenu = null; requestLibraryLifecycle('verify-copy', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Verify remote copy</button>
+                    {/if}
+                  </div>
+                  <button onclick={() => { bookMenu = null; libraryRows[book.id]?.focus(); }}>Cancel</button>
+                  </div>
+                {/if}
               {/if}
-              {#if actions.remove}
-                <button onclick={event => requestLibraryLifecycle('remove', book.id, event.currentTarget)} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}>Remove from synchronized library</button>
-              {/if}
-              {#if actions.verify}
-                <button onclick={event => requestLibraryLifecycle('verify-copy', book.id, event.currentTarget)} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}>Verify remote copy</button>
-              {/if}
-            </div>
-          {/if}
-        </div>
-      {/each}
+            </li>
+          {/each}
+        </ul>
+      {/if}
       {#if resume}
         <ResumeReview result={resume.result} confirm={confirmResume} keepLocal={keepLocalPosition} cancel={cancelResume} />
       {/if}

@@ -1,34 +1,35 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-:root { font-family: system-ui, sans-serif; color: #292923; background: #f5f2e9;
+/* Colours come from the active appearance (src/lib/appearance.ts, bible §4.1 and §5):
+   main carries them as --page-* custom properties. Muted text is a colour, never an
+   opacity, because opacity draws greys on e-ink. */
+:root { font-family: system-ui, sans-serif; color: #23211D; background: #FCFAF6;
   /* Adopted minimum size of reader and library controls on every platform. Reader
      overlays are offset by it, so they stay clear of the controls they sit beside. */
   --minima-touch-target: 48px; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-main { height: 100dvh; color: #292923; background: #f5f2e9; }
-main.dark { color: #e7e4da; background: #20211f; }
+main { height: 100dvh; color: var(--page-ink); background: var(--page-sheet); }
 button, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid currentColor; border-radius: .4rem; background: transparent; padding: .5rem .7rem; }
 input, select { font: inherit; color: inherit; background: inherit; border: 1px solid currentColor; padding: .4rem; }
 button, select, input:not([type=range], [type=checkbox], [type=radio]) { min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #aa842a; outline-offset: 3px; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--page-accent); outline-offset: 3px; }
 /* Border-less buttons sit against a clipping edge, so their outline is drawn inside. */
-.toc:focus-visible, .quote:focus-visible, .status:focus-visible { outline: 2px solid #aa842a; outline-offset: -2px; }
-button:disabled { opacity: .5; cursor: default; }
+.toc:focus-visible, .quote:focus-visible, .status:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
+button:disabled { color: var(--page-ink-muted); cursor: default; }
 .library { max-width: 46rem; margin: auto; padding: 2rem 1rem; height: 100%; overflow: auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 h1 { font: 2.4rem Georgia, serif; margin: 0; }
-.empty { opacity: .7; margin-top: 3rem; }
-.book { display: flex; flex-direction: column; text-align: left; width: 100%; margin-top: 1rem; border-color: #9997; padding: 1rem; gap: .4rem; }
-.book span { opacity: .7; }
+.empty { color: var(--page-ink-muted); margin-top: 3rem; }
+.book { display: flex; flex-direction: column; text-align: left; width: 100%; margin-top: 1rem; border-color: var(--page-rule); padding: 1rem; gap: .4rem; }
+.book span { color: var(--page-ink-muted); }
 /* Header, panel, toolbar and chapter time are rows, so a panel ends where the toolbar begins
    however often it wraps. The publication spans the first three rows: it does not resize when
    the controls come and go. Notices and the selection button stay out of the flow. */
 .reader { height: 100%; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto auto; position: relative; }
 .publication { grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; }
-.status { grid-area: 4 / 1;  border: 0; border-radius: 0; font-size: .75rem; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); opacity: .75; width: 100%; }
-.reader-top, .reader-tools, .panel, .selection, .notice { position: absolute; z-index: 3; background: #f5f2e9; color: #292923; border: 1px solid #9997; }
-.dark .reader-top, .dark .reader-tools, .dark .panel, .dark .selection, .dark .notice { background: #20211f; color: #e7e4da; }
+.status { grid-area: 4 / 1;  border: 0; border-radius: 0; font-size: .75rem; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); color: var(--page-ink-muted); width: 100%; }
+.reader-top, .reader-tools, .panel, .selection, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
 .reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: .5rem; }
 .reader-top span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The cap keeps header, toolbar and chapter time within a short screen; further rows scroll. */
@@ -36,20 +37,22 @@ h1 { font: 2.4rem Georgia, serif; margin: 0; }
 .panel { grid-area: 2 / 1; position: static; justify-self: end; width: min(100%, 24rem); min-height: 0; overflow: auto; padding: 1rem; }
 .panel h2 { font-size: 1rem; }
 .toc, .quote { display: block; width: 100%; border: 0; text-align: left; }
-.highlight { border-bottom: 1px solid #9997; padding: .8rem 0; }
-.highlight.active { border-left: 3px solid #d5aa40; }
+.highlight { border-bottom: 1px solid var(--page-rule); padding: .8rem 0; }
+.highlight.active { border-left: 3px solid var(--page-highlight-mark); }
 .quote { font-family: Georgia, serif; line-height: 1.5; }
-textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; background: transparent; border: 1px solid #9997; }
+textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; background: transparent; border: 1px solid var(--page-ink-muted); }
 .selection { bottom: 7rem; left: 50%; transform: translateX(-50%); padding: .3rem; border-radius: .5rem; white-space: nowrap; z-index: 4; }
 .notice { position: fixed; top: .5rem; left: .5rem; right: .5rem; z-index: 6; padding: .8rem; }
-.error { border-color: #b64e3e; display: flex; justify-content: space-between; gap: 1rem; }
+.error { border-color: var(--page-danger); display: flex; justify-content: space-between; gap: 1rem; }
 .reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 /* The first notice is one target high plus its padding, border and top offset. */
 .reader-notice + .reader-notice { top: calc(var(--minima-touch-target) + 2.6rem); }
-.save-line { margin: 0; font-size: .75rem; opacity: .75; text-align: center; }
+.save-line { margin: 0; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
 
 .typography { display: grid; gap: 1rem; }
 .typography label { display: grid; gap: .4rem; }
+.typography .appearance { display: grid; gap: .25rem; margin: 0; padding: .5rem .75rem; border: 1px solid var(--page-rule); border-radius: 14px; }
+.typography .appearance label { display: flex; align-items: center; gap: .5rem; min-height: var(--minima-touch-target); }
 /* The shared input rule must not restyle the native range control. */
 .typography input[type=range] { min-height: var(--minima-touch-target); width: 100%; border: 0; padding: 0; background: transparent; color: initial; }
 
@@ -57,10 +60,10 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
    spacing values; no new token is introduced for this surface. */
 .sync-status { margin-top: 1.5rem; display: grid; gap: .5rem; }
 .sync-status p { margin: 0; }
-.sync-reason, .sync-detail, .sync-progress, .sync-retention, .sync-last-success { opacity: .75; font-size: .9rem; }
+.sync-reason, .sync-detail, .sync-progress, .sync-retention, .sync-last-success { color: var(--page-ink-muted); font-size: .9rem; }
 .sync-outcomes { margin: 0; display: grid; gap: .3rem; }
 .sync-outcomes > div { display: flex; justify-content: space-between; gap: 1rem; }
-.sync-outcomes dt { opacity: .7; }
+.sync-outcomes dt { color: var(--page-ink-muted); }
 .sync-outcomes dd { margin: 0; text-align: right; }
 .sync-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
@@ -68,7 +71,7 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
    spacing values of the outcome rows; no new token is introduced for it. */
 .sync-materialization { margin: 0; display: grid; gap: .3rem; }
 .sync-materialization > div { display: flex; justify-content: space-between; gap: 1rem; }
-.sync-materialization dt { opacity: .7; }
+.sync-materialization dt { color: var(--page-ink-muted); }
 .sync-materialization dd { margin: 0; text-align: right; }
 
 /* The annotation and resume review panels. CANON GAP: no traced baseline; they reuse
@@ -78,11 +81,11 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .review-panel p, .review-panel blockquote { margin: 0; }
 .review-panel blockquote { font-family: Georgia, serif; line-height: 1.5; }
 .review-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
-.review-panel li { display: grid; gap: .3rem; border-bottom: 1px solid #9997; padding-bottom: .4rem; }
+.review-panel li { display: grid; gap: .3rem; border-bottom: 1px solid var(--page-rule); padding-bottom: .4rem; }
 /* The whole label row is the radio's target; the radio keeps its native size. */
 .review-panel label { display: flex; align-items: center; gap: .4rem; min-height: var(--minima-touch-target); }
 .review-panel label input[type=radio] { flex: none; }
-.review-panel .review-note { opacity: .75; font-size: .9rem; }
+.review-panel .review-note { color: var(--page-ink-muted); font-size: .9rem; }
 .review-panel .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .reader:focus { outline: none; }
 

@@ -337,8 +337,9 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
 
     const undersized = all.filter(m => m.width < token || m.height < token);
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
-    // The three typography ranges and the note field must actually have been measured.
-    expect(all.filter(m => m.element.startsWith('reader Typography: input'))).toHaveLength(3);
+    // The three typography ranges, the three appearance choices and Follow system
+    // (both measured by their label) and the note field must actually have been measured.
+    expect(all.filter(m => m.element.startsWith('reader Typography: input'))).toHaveLength(7);
     const notes = all.filter(m => m.element.startsWith('reader Highlights: textarea'));
     expect(notes).toHaveLength(1);
     // The note field was already 4rem high and is never made smaller.
@@ -461,5 +462,41 @@ test.describe('reader layout around a wrapped toolbar', () => {
       await expect(tools).toHaveCSS('overflow-y', 'auto');
       await expectPanelBetween(page, 'Contents at ' + width + 'x' + height);
     }
+  });
+});
+
+test.describe('appearances (bible §4.1 and §8)', () => {
+  test('E-ink paints the chrome in pure black and white only, and is remembered', async ({ page }) => {
+    const status = await openFixture(page);
+    await status.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Typography', exact: true }).click();
+    await page.getByRole('radio', { name: 'E-ink' }).check();
+    await expect(page.locator('main')).toHaveAttribute('data-appearance', 'eink');
+    await expect(page.getByRole('checkbox', { name: 'Follow system' })).not.toBeChecked();
+
+    // Every painted colour of the chrome, the open panel included, is black or white.
+    const colours = await page.evaluate(() => {
+      const seen = new Set<string>();
+      for (const el of [document.querySelector('main')!, ...Array.from(document.querySelectorAll('main *'))]) {
+        if (el.tagName.toLowerCase() === 'foliate-view') continue;
+        const style = getComputedStyle(el);
+        for (const value of [style.color, style.backgroundColor, style.borderTopColor, style.outlineColor]) seen.add(value);
+      }
+      return [...seen];
+    });
+    const allowed = ['rgb(0, 0, 0)', 'rgb(255, 255, 255)', 'rgba(0, 0, 0, 0)'];
+    expect(colours.filter(value => !allowed.includes(value))).toEqual([]);
+
+    await page.reload();
+    await expect(page.locator('main')).toHaveAttribute('data-appearance', 'eink');
+  });
+
+  test('Follow system switches between Paper and Night with the OS scheme', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/');
+    await expect(page.locator('main')).toHaveAttribute('data-appearance', 'night');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(page.locator('main')).toHaveAttribute('data-appearance', 'paper');
   });
 });

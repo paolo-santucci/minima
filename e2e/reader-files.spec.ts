@@ -130,9 +130,13 @@ const commands = (page: Page) => page.evaluate(() => (window as unknown as Contr
 const setSaveMode = (page: Page, mode: SaveMode) => page.evaluate(m => { (window as unknown as Controls).__saveMode = m; }, mode);
 /** Waits until at least one save was attempted; relocates may repeat, so counts are never exact. */
 const firstSave = (page: Page) => expect.poll(async () => (await saves(page)).length).toBeGreaterThan(0);
-/** Waits for the newest attempted save to carry a cfi other than `previous`. */
+/** The budget for rendering a section, shared by every wait that depends on one. */
+const SECTION_RENDER_MS = 15000;
+
+/** Waits for the newest attempted save to carry a cfi other than `previous`.
+ * A move can load a new section first, so the wait has the same budget as a section render. */
 const savedMoveFrom = (page: Page, previous: string | null) =>
-  expect.poll(async () => (await saves(page)).at(-1)?.cfi ?? previous).not.toBe(previous);
+  expect.poll(async () => (await saves(page)).at(-1)?.cfi ?? previous, { timeout: SECTION_RENDER_MS }).not.toBe(previous);
 const chapterTime = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
 
 async function publicationFrame(page: Page, text: string): Promise<Frame> {
@@ -145,7 +149,7 @@ async function publicationFrame(page: Page, text: string): Promise<Frame> {
       } catch { /* a paginator frame may have been replaced */ }
     }
     return false;
-  }, { message: 'Find publication text: ' + text, timeout: 15000 }).toBe(true);
+  }, { message: 'Find publication text: ' + text, timeout: SECTION_RENDER_MS }).toBe(true);
   if (!found) throw new Error('Publication frame missing');
   return found;
 }

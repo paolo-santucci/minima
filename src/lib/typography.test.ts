@@ -8,10 +8,14 @@ describe('typography preferences', () => {
       .toEqual({font:'serif',size:180,lineHeight:1.2,margin:24});
   });
   it('generates only whitelisted font and numeric CSS', () => {
-    const css = readerCSS(true, {font:'sans',size:130,lineHeight:1.8,margin:32});
+    const css = readerCSS('night', {font:'sans',size:130,lineHeight:1.8,margin:32});
     expect(css).toContain('font-size: 130%');
     expect(css).toContain('system-ui, sans-serif');
     expect(css).toContain('line-height: 1.8');
-    expect(css).toContain('#e7e4da');
+    expect(css).toContain('#DDD5C4');
+  });
+  it('takes the ink of the chosen appearance', () => {
+    expect(readerCSS('paper', DEFAULT_TYPOGRAPHY)).toContain('color: #23211D');
+    expect(readerCSS('eink', DEFAULT_TYPOGRAPHY)).toContain('color: #000000');
   });
 });

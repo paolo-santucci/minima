@@ -58,6 +58,14 @@ Follow-ups:
 - The WebView makes the thumbnail (`src/lib/cover-thumbnails.ts`, ≤ 240 × 360 JPEG) from `publication.getCover()` the first time a book opens on the device; import opens the book, so it is covered too. Browser preview keeps them in IndexedDB `minima-poc` version 2, store `covers`.
 - No installed-runtime or physical-device evidence is claimed.
 
+## Owner decision (2026-12-18) — remote library, canvas and quote export, Settings
+
+- Approved and consolidated into the [specification](docs/Minima-Specification.md) and the UI design bible; delta archived at [`docs/specs/archive/sp-20261218-library-export-settings-spec.md`](docs/specs/archive/sp-20261218-library-export-settings-spec.md). All of it is MVP, Mandatory.
+- Library: EPUBs placed anywhere under the sync folder (`Apps/minima` on Dropbox, app-folder access) are discovered recursively; metadata and cover come from range reads; a provisional path + revision identity is linked to SHA-256 on first download; grouping (author, year, title letter) and sorting (date, author, title) are the user's choice; series fold into folders from two books; opening downloads. Minima never changes user files in the folder. Journal format v2 adds metadata and `sources` (LIB-008 to LIB-012, §10.3.1).
+- Export: vault folder granted once on the device, destinations relative to it; title and note templates with placeholders; notes found by `minima_id`; cover export; book map as a JSON Canvas mind map with edit-preserving re-export; single-quote export (folder on Linux, share sheet on mobile) (OBS-009 to OBS-015).
+- Settings: gear in the library header; device-local; provider setup moves there, the sync icon keeps status and Synchronize now (UX-017 to UX-019).
+- Documentation only; nothing implemented. Rubric v1 values are unchanged.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

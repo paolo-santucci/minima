@@ -1,3 +1,5 @@
+**LIB-007 (proposed; sorting superseded by LIB-010).** Provide a lightweight library search. It is a library-level convenience, not a permanent reader control, and must not block core mobile release work unless accepted into MVP. Covers, grouping, sorting and series folders were approved on 2026-12-18 (§5.4).
+
 # Minima — Product and Technical Specification
 
 > Nothing but the book.
@@ -14,6 +16,7 @@
 | Inspected baseline | [`e54b2f2dd7c4ee6d98395dc0f534d61d7f9f2a7e`](https://github.com/paolo-santucci/minima/tree/e54b2f2dd7c4ee6d98395dc0f534d61d7f9f2a7e) (`main`) |
 | Application version in manifests | 0.1.0 |
 | Development milestone | v0.4 synchronization in progress |
+| Last amendment | 2026-12-18: remote library, canvas and quote export, Settings (owner decision; archived delta `docs/specs/archive/sp-20261218-library-export-settings-spec.md`) |
 | License | Mozilla Public License 2.0 (MPL-2.0) |
 | Audience | Product owner, developers, QA engineers, maintainers and contributors |
 
@@ -113,10 +116,19 @@ The product is intended primarily for phones and tablets running iOS or Android.
 | Dropbox and WebDAV synchronization, including offline reconciliation and conflict preservation | Mandatory |
 | Real iOS and Android applications with native file access and validated lifecycle behavior | Mandatory |
 | Linux desktop support, keyboard navigation and native export | Secondary; required for a supported Linux release |
+| Remote library discovery: every EPUB in the sync folder and its subfolders, with metadata and cover read without a full download | Mandatory |
+| Library grouping (author, publication year, title letter) and sorting (publication date, author, title), chosen by the user | Mandatory |
+| Series shown as folders when the library holds two or more books of the series | Mandatory |
+| Download on first opening, with a visible "not on this device" signifier | Mandatory |
+| Book map export as an Obsidian canvas (JSON Canvas 1.0) | Mandatory |
+| Single-quote export as a Markdown note, share sheet on mobile | Mandatory |
+| Settings view: synchronization, Obsidian note export, map export, quote export, with metadata placeholders in templates | Mandatory |
 | Readium LCP | Post-MVP, feasibility and certification dependent |
 | Adobe DRM | Post-MVP, SDK and licensing dependent |
 
 The intended EPUB scope is reflowable text first. Fixed-layout EPUB, complex scripts, vertical writing, media overlays and embedded audio/video need explicit compatibility testing before support claims. Support for PDF, MOBI, AZW, CBZ, audiobooks, book purchasing, OPDS browsing, social reading and a server-hosted Minima account is not part of this MVP specification. No feature shall be added merely to match the feature count of another reader.
+
+The owner approved covers in the grid, grouping, sorting and series folders on 2026-12-18 (§5.4). Library search remains proposed (LIB-007).
 
 ### 2.4 Product principles
 
@@ -162,7 +174,7 @@ The intended EPUB scope is reflowable text first. Fixed-layout EPUB, complex scr
 
 ### 4.1 Information architecture
 
-The library is the entry point when no publication is open. The primary navigation path is library → book → reading. There is no permanent tab bar inside the reader. A book contains transient reader controls, contents, highlights, typography and export operations. Sync setup and status should live at library level, rather than compete with the reading surface: the library header's sync icon (named Synchronization) opens the sync settings together with the full synchronization status and the explicit "Synchronize now" action, and one muted line under the header names the synchronization state once a provider is set up (UI design bible §6.6).
+The library is the entry point when no publication is open. The primary navigation path is library → book → reading. There is no permanent tab bar inside the reader. A book contains transient reader controls, contents, highlights, typography and export operations. Sync setup and status should live at library level, rather than compete with the reading surface: the library header's sync icon (named Synchronization) opens the full synchronization status and the explicit "Synchronize now" action, provider setup lives in the Settings view (UX-017) opened by the header's Settings button, and one muted line under the header names the synchronization state once a provider is set up (UI design bible §6.6).
 
 ```mermaid
 stateDiagram-v2
@@ -182,6 +194,10 @@ stateDiagram-v2
     Reading --> Selecting: Select text
     Selecting --> Reading: Save or cancel highlight
     Controls --> Library: Close book
+    Library --> Settings: Settings button
+    Settings --> Library: Back
+    Library --> SeriesFolder: Open series
+    SeriesFolder --> Reading: Open book
 ```
 
 This diagram describes target states. The current implementation keeps much of this state inside `src/App.svelte`; it is not a formal state-machine library.
@@ -191,15 +207,18 @@ This diagram describes target states. The current implementation keeps much of t
 | ID | Screen or state | Required behavior | Baseline |
 | --- | --- | --- | --- |
 | UX-001 | Library, empty | Product identity and a clear import action; no account setup barrier. | A |
-| UX-002 | Library, populated | A Continue reading card for the book last read on this device (device-local, descriptive only), then a grid of covers with title and author; book actions open on a long press, right-click or a focus-only Actions button. A book without a stored cover image gets a typographic cover drawn from the appearance tokens. Open an entry without loading all EPUB BLOBs into UI state. | A (native catalog query), I (native IPC) |
+| UX-002 | Library, populated | A Continue reading card for the book last read on this device (device-local, descriptive only), then the grouped grid of covers with title and author (LIB-010), series folders (LIB-011) and availability signifiers (LIB-012); book actions open on a long press, right-click or a focus-only Actions button. A book without a stored cover image gets a typographic cover drawn from the appearance tokens. Open an entry without loading all EPUB BLOBs into UI state. | A (native catalog query), I (native IPC) |
 | UX-003 | Opening | Show concise progress or busy state; prevent conflicting open/import commands. | I |
 | UX-004 | Reading | Publication plus a status line showing the time or the pages left in the chapter; a tap on the status line switches between the two and the choice persists on the device. No permanent toolbar. | A |
 | UX-005 | Temporary controls | A top bar with Library, the book title and the chapter; a position row; and four items: Contents, Highlights, Appearance (typography and theme) and Export. No previous/next buttons. Dismiss without changing position. | A |
 | UX-006 | Contents | One full-screen book map: the nested TOC in publication order, read, current and unread chapters, the highlights under their chapters, and filters Everything, Chapters and Highlights; navigate to the correct location. In E-ink the map is paged, each page ending on a whole entry. | A |
 | UX-007 | Highlights | The book map filtered to highlights: quotes and notes under their chapters; jump to passage, edit note, delete highlight. | A/I |
 | UX-008 | Typography | Present bounded preferences and reset action; reflow without losing location or highlights. | A for persistence; native/reflow corpus pending |
-| UX-009 | Sync settings | Choose provider, authorize, view status, trigger synchronization and disconnect. | N |
+| UX-009 | Sync settings | Choose provider, authorize, view status, trigger synchronization and disconnect. Provider setup is the Synchronization section of Settings (UX-017); the header sync icon keeps the status and "Synchronize now". | N |
 | UX-010 | Conflict review | Present alternatives and explicit resolution without automatic destructive overwrite. | N (domain preserves versions) |
+| UX-017 | Settings | Full-screen settings page from the library header: Synchronization, Obsidian, Book map, Quote export (§4.5). | N |
+| UX-018 | Library view sheet | Group by, Sort by and order, beside the grid (§4.5). | N |
+| UX-019 | Series folder | Folder card and full-screen series list (§4.5). | N |
 
 ### 4.3 Touch interactions and desktop equivalents
 
@@ -238,6 +257,24 @@ This diagram describes target states. The current implementation keeps much of t
 
 **UX-016.** The appearance preference SHALL persist on the device and offer Paper (default), Night and E-ink (pure black on white, for e-paper panels). Follow system, on by default, SHALL switch between Paper and Night with the OS colour scheme; choosing an appearance by hand turns it off, and E-ink is never followed. Every colour of the page and the chrome SHALL come from the active appearance's tokens (UI design bible §4.1 and §5), with body text at least 7:1 and muted text at least 4.5:1; E-ink SHALL paint the chrome in pure black and white only. Avoid decorative animation. OS accessibility overrides SHALL take priority over purely aesthetic defaults where feasible.
 
+### 4.5 Settings, library view and series folders
+
+**UX-017 (new, owner decision 2026-12-18) — Settings view.** The library header gains a `Settings` icon button (gear, 24 px line icon, accessible name `Settings`) after sync and import. It opens a full-screen settings page in the UI design bible §6.8 style (chrome tokens, plain form, full sentences), with a back action. Sections, in order:
+
+1. **Synchronization** — today's UX-009 content (provider choice, authorization, folder, status, disconnect) moves here. The header sync icon stays: it shows the state and opens a small panel with the full status and `Synchronize now` (§4.1).
+2. **Obsidian** — `Vault folder` (system picker; shows the folder name or `Not chosen`), `Notes folder`, `Covers folder` (empty = do not export covers), `Note title template`, `Note template`.
+3. **Book map** — `Canvas folder`, `Covers folder`, `Canvas title template`.
+4. **Quote export** (called "Export" by the owner) — `Quotes folder` (default: same as notes), `Quote title template`, `Quote template`.
+
+- Folder fields are relative-path text fields with a `Choose` button that opens the picker inside the vault where the platform allows. Folders are disabled until a vault is chosen.
+- Template fields are textareas (≥ 64 px, UX-014) with an expandable `Placeholders` list taken from §9.5, inline validation, and `Reset to default`.
+- Changes save on input, with no Save button, matching the appearance panel.
+- Persistence: a device-local native SQLite table `settings` (`key TEXT PRIMARY KEY`, `value TEXT` JSON) with no sync trigger and no outbox capture. The vault grant lives only on the native side. Browser preview uses `localStorage` `minima.settings.v1` and has no vault (download fallback).
+
+**UX-018 (new, owner decision 2026-12-18) — Library view sheet.** The `Library · N books` heading row gains a trailing `View` button. It opens a sheet (UI design bible §6.3.1 pattern) with two radio groups, `Group by` (Author · Publication year · Title) and `Sort by` (Publication date · Author · Title), plus an order switch (Ascending · Descending). Changes apply immediately. These are view choices, so they sit beside the grid and not in Settings.
+
+**UX-019 (new, owner decision 2026-12-18) — Series folder.** A folder card shows the cover of its first book over two 1 px offset frames (a stack), the series title (page serif, 13 px, two lines at most) and `N books`. Tapping opens a full-screen list in the grid style with a back action, the series title as heading, and the LIB-011 order. Long-press on a folder offers no actions.
+
 ## 5. Library and publication management
 
 ### 5.1 Import workflow
@@ -250,11 +287,34 @@ This diagram describes target states. The current implementation keeps much of t
 6. If an identical fingerprint exists, retain its existing record and reading state rather than add a duplicate.
 7. Open the canonical stored record; on failure, surface a recoverable error and return to a usable library state.
 
-**LIB-001.** The app SHALL import valid, supported DRM-free EPUB publications from a user-authorized source. It SHALL NOT require the original source file to remain accessible once a complete local copy has been saved. The existing browser input supports `.epub`; mobile Files/SAF and Open With integrations remain to be implemented/verified.
+**LIB-001 (amended, owner decision 2026-12-18).** Books enter the library in two ways:
 
-**LIB-002.** Exact-byte SHA-256 is the publication identity. Renaming a file does not create another book. A revised edition with different bytes is a distinct publication; automatic annotation migration across editions is out of MVP unless separately approved.
+1. **Import** on a device, unchanged: the EPUB is validated and stored locally. When sync is enabled, the next cycle uploads it as `minima-book-v1-<sha256>.epub` (§10.8, unchanged).
+2. **Discovery** (LIB-008): an EPUB the user places anywhere under the remote folder.
 
-**LIB-003.** Store title, author, original filename, fingerprint and immutable bytes. If title is unavailable, use a reasonable filename-derived title. Display extracted metadata as plain text, never raw HTML. The current model does not store series, publisher, ISBN or a normalized author list; those remain optional. Cover images are kept as **device-local thumbnails** (owner decision, 2026-12-18): the first time a book is opened on a device, the WebView draws the EPUB's declared cover at most 240 × 360 px as JPEG and the native store keeps it in its own `cover_thumbnails` table (browser preview: the `covers` IndexedDB store), at most 256 KiB, keyed by fingerprint and only for a visible catalog book. Thumbnails are a cache: they are never synced, exported or read by catalog queries, and a missing or failed thumbnail leaves the typographic cover (UX-002).
+The browser input supports `.epub`; mobile Files/SAF and Open With integrations remain to be implemented/verified. Import SHALL NOT require the original source file to remain accessible once a complete local copy has been saved.
+
+**LIB-002 (amended, owner decision 2026-12-18) — Identity.** Exact-byte SHA-256 stays the publication identity. A discovered book that has not been downloaded has a **provisional identity**: provider, path and revision (Dropbox `rev`, WebDAV strong ETag) plus size. When it is first downloaded, its SHA-256 is computed and the provisional entry is **linked** to that identity:
+
+- If the SHA-256 is new, a book entry is created with that identity.
+- If it already exists (the same bytes were imported elsewhere, or the file is a copy), the entry merges into the existing book; highlights and progress are kept, and the library shows one book.
+- The link (path + revision → SHA-256) is published in the journal (§10.3.1), so other devices merge the entry without downloading it.
+
+A changed revision of the same path is treated as a different file, consistent with "a revised edition is a distinct publication". The old linked book, its highlights and its local bytes are kept. Automatic annotation migration across editions is out of MVP unless separately approved.
+
+**LIB-003 (amended 2026-12-18).** Store title, author, original filename, fingerprint and immutable bytes. If title is unavailable, use a reasonable filename-derived title. Display extracted metadata as plain text, never raw HTML. Cover images are kept as **device-local thumbnails** (owner decision, 2026-12-18): the first time a book is opened on a device, the WebView draws the EPUB's declared cover at most 240 × 360 px as JPEG and the native store keeps it in its own `cover_thumbnails` table (browser preview: the `covers` IndexedDB store), at most 256 KiB, keyed by fingerprint and only for a visible catalog book. Thumbnails are a cache: they are never synced, exported or read by catalog queries, and a missing or failed thumbnail leaves the typographic cover (UX-002).
+
+In addition to title, author, original filename and fingerprint, the catalog stores:
+
+| Field | Source, first match wins |
+|---|---|
+| `authors[]` (display name + sort name) | `dc:creator` in document order; sort name from `opf:file-as` (EPUB 2) or a `file-as` refinement (EPUB 3); else derived as "Last, First" from the last whitespace-separated token |
+| `titleSort` | `calibre:title_sort`, else a `file-as` refinement of the title, else the title |
+| `published` | `dc:date` (EPUB 2 `opf:event="publication"` preferred), normalised to `YYYY`, `YYYY-MM` or `YYYY-MM-DD` |
+| `series`, `seriesIndex` | EPUB 3 `belongs-to-collection` with `collection-type` `series` and `group-position`; else `calibre:series` and `calibre:series_index` |
+| `publisher`, `language`, `isbn` | `dc:publisher`, first `dc:language`, the first `dc:identifier` that validates as an ISBN-10/13 |
+
+`published` is the date the EPUB declares, often the edition's date rather than the first publication; the specification makes no stronger claim. Cover thumbnails stay device-local and are never synced (unchanged). A remote-only book gets its thumbnail from step 5. Each device makes its own.
 
 **LIB-004.** Catalog queries SHALL exclude publication BLOBs. Fetch only the requested publication when opening a book. Native SQLite already separates catalog metadata queries from binary reads. Browser preview may read legacy records one at a time; it is not the mobile production storage design.
 
@@ -275,13 +335,91 @@ These limits are current conservative implementation limits, not EPUB standard l
 
 **LIB-005.** Reject a failed import without altering an existing valid book or its annotations. A failure SHALL be explainable as unsupported format/protection, malformed data, too large, unavailable file, insufficient storage or other recoverable error. A generic message is acceptable only when a more specific safe diagnosis is unavailable.
 
-**LIB-006 (target).** Library management SHALL distinguish downloaded, available remotely, downloading, failed download, local cache eviction and globally removed states. Removing a local cached copy SHALL NOT publish a deletion tombstone or delete notes. Global removal SHALL require a distinct explicit confirmation and shall preserve conflict history. Neither cache eviction nor global deletion is available as a complete user flow at baseline.
+**LIB-006 (target).** Library management SHALL distinguish downloaded, available remotely, downloading, failed download, local cache eviction and globally removed states. Removing a local cached copy SHALL NOT publish a deletion tombstone or delete notes. Global removal SHALL require a distinct explicit confirmation and shall preserve conflict history. Neither cache eviction nor global deletion is available as a complete user flow at baseline. LIB-012 refines the user-facing states.
 
 **LIB-007 (proposed).** Provide a lightweight library search and sorting by title, author and recent reading. These are library-level conveniences, not permanent reader controls. A detailed catalog design, covers and collections require product approval. They must not block core mobile release work unless accepted into MVP.
 
 ### 5.3 Publication availability states
 
 Target transitions: `remote-only → downloading → available locally`; a failed download returns to `remote-only` with retryable error. A downloaded book may be evicted to `remote-only` only when recoverable remote bytes have been verified or when the user explicitly accepts the consequences of deletion. A local-only book must never be treated as an expendable cache entry. Metadata and annotations remain independently available where possible. Physical remote object garbage collection is out of scope until the retention and multi-device protocol is defined.
+
+### 5.4 Remote discovery, library views and availability
+
+**LIB-008 (new, owner decision 2026-12-18) — Remote discovery.** Each sync cycle lists the remote folder recursively and records every regular file whose name ends in `.epub` (case-insensitive).
+
+- Dropbox: `files/list_folder` with `recursive: true`, continued with the persisted cursor (`list_folder/continue`) on later cycles. DBX-004's cursor workflow becomes required.
+- WebDAV: `PROPFIND` with `Depth: 1`, walking collections breadth-first (servers often refuse `Depth: infinity`). A collection whose `getetag` is unchanged since the last cycle may be skipped where the server supplies one.
+- Names starting with `.` are skipped, as are Minima's own journal and its `minima-book-v1-*.epub` objects (which are already known by identity).
+- Bounds: depth ≤ 16 levels below the root; ≤ 50,000 listed entries; ≤ 10,000 EPUBs. Reaching a bound stops discovery for that cycle with a sanitized `library-too-large` notice; what was found stays.
+- Paths are untrusted. A path is kept only if it is relative to the root, has no `..` or empty segment, no backslash, and is at most 1,024 UTF-8 bytes. The path is metadata for addressing the file inside the authorized folder, never a local path.
+- Other file types, including Calibre's `metadata.opf` and `cover.jpg`, are ignored.
+
+#### 5.4.1 Metadata extraction without a full download
+
+**LIB-009 (new, owner decision 2026-12-18).** For each discovered, unlinked file, Minima reads with HTTP range requests (Dropbox `files/download` and WebDAV `GET`, both with `Range`):
+
+| Step | Read | Bound |
+|---|---|---|
+| 1 | End of the ZIP (end-of-central-directory record and comment) | last 64 KiB |
+| 2 | Central directory | ≤ 2 MiB |
+| 3 | `META-INF/container.xml` | ≤ 64 KiB inflated |
+| 4 | Package document (OPF) | ≤ 1 MiB inflated |
+| 5 | Declared cover image | ≤ 5 MiB, then thumbnailed per LIB-003 |
+
+- The per-file total is ≤ 8 MiB of transfer. A server that answers a range request with `200` (whole body) is read only up to the step's bound and the step is abandoned. In that case the file falls back to a **transient full download** (≤ 50 MiB, §5.2), whose bytes are used for extraction and identity and then discarded; the book stays remote-only.
+- The structural and protection checks of §5.2 that the central directory allows (entry count, declared sizes, path rules, `encryption.xml`, `rights.xml`, `license.lcpl`, encrypted entries) run at step 2. A failure marks the book `Unsupported` and stops extraction.
+- XML is parsed with DTDs and external entities disabled. All metadata is plain text (LIB-003).
+- Extraction runs in the sync session, single-flight, cancellable and bounded per cycle (≤ 200 files per cycle). It never blocks reading.
+
+#### 5.4.2 Grouping and sorting
+
+**LIB-010 (new 2026-12-18; supersedes the sorting part of LIB-007).** The library grid can be **grouped** and **sorted**. Both choices are the user's and persist on the device (`minima.library-view.v1`, not synced).
+
+| Grouping | Group key | Group order | Default |
+|---|---|---|---|
+| Author | sort name of the **first** author | A → Z by sort name; `Unknown author` last | **yes** |
+| Publication year | `published` year | newest first; `Unknown year` last | |
+| Title | first letter of `titleSort`, after removing diacritics: `A–C`, `D–F`, `G–I`, `J–L`, `M–O`, `P–R`, `S–U`, `V–Z`; anything else under `#` | A–C … V–Z, then `#` | |
+
+| Sort (within a group) | Key, then tie-breakers | Default |
+|---|---|---|
+| Publication date | `published` ascending, then `titleSort`; undated books last | **yes** |
+| Author | first author sort name, then `published`, then `titleSort` | |
+| Title | `titleSort`, then first author sort name | |
+
+- Each sort can be reversed (Ascending / Descending). Default: ascending.
+- Comparison uses the device locale's collation, case- and accent-insensitive (`Intl.Collator` with `sensitivity: 'base'`).
+- Group headings are plain text in the UI design bible §6.6 heading style.
+- Continue reading stays above the groups, unchanged.
+- The grid heading `Library · N books` counts books, not folders.
+
+#### 5.4.3 Series folders
+
+**LIB-011 (new, owner decision 2026-12-18).** Books whose `series` values match (case- and accent-insensitive, trimmed) form a series.
+
+- A series is shown as a **folder** only when the library holds **two or more** of its books. A series with a single book shows that book as an ordinary cover.
+- The folder sits in the group of its book with the **lowest series position**, and sorts among the other cards by that book's sort key.
+- Inside the folder, books are ordered by `seriesIndex` ascending. Books without an index follow, by `titleSort`. Equal indexes are ordered by `titleSort`.
+- Remote-only books count toward the two-book threshold and carry their own signifier inside the folder.
+
+#### 5.4.4 Availability and first-open download
+
+**LIB-012 (new 2026-12-18; refines LIB-006, SYN-026).** Opening a book that is not on the device **is** the explicit download request. No separate download step exists.
+
+| State | Cover signifier (bottom trailing corner) | Tap |
+|---|---|---|
+| On this device | none | opens the book |
+| Not on this device | cloud icon | downloads, verifies, then opens |
+| Downloading | cloud icon inside a determinate progress ring | cancels after confirmation-free toast `Download cancelled` |
+| Download failed | cloud icon with `!` | retries |
+| Unsupported | `Unsupported` label, no cloud | explains why it cannot be opened |
+
+- Download verifies size, SHA-256 (linking per LIB-002) and the full §5.2 preflight, then installs through the existing guarded selected-download path (§10.8, SYN-023). It never goes through ordinary import.
+- Offline, a not-on-device book explains: `This book isn't on this device yet. Connect to download it.` Nothing else changes.
+- The cover's accessible name includes its state (for example "Il nome della rosa, Umberto Eco, not on this device").
+- A remote file that disappears: if it was never downloaded and has no annotations, its entry is removed at the next cycle. If it was downloaded, the local copy, highlights and progress stay, the book is marked `No remote copy` in its actions, and Minima does **not** upload it again (the user may have deleted it on purpose). `Remove downloaded copy` is then unavailable, because it would be the only copy (§5.3).
+
+---
 
 ## 6. Reading engine and navigation
 
@@ -385,9 +523,27 @@ A 300-word passage read in 60 seconds updates the default 225 wpm to 240 wpm. Re
 
 ### 9.1 Output contract
 
-**OBS-001.** Each publication SHALL have one stable, user-selectable Markdown note identity. New exports use a filename comprising a sanitized title/author prefix, underscore and full SHA-256 fingerprint, followed by `.md`. The current prefix is bounded to 120 UTF-8 bytes after sanitation/truncation; the identity suffix distinguishes editions. The user may choose a different filename/path, but future updates must target the same note identity.
+**OBS-001 (amended, owner decision 2026-12-18).** A **new** note's file name comes from the note title template (default `{{title}} - {{author}}`). A name that is taken by a file with a different `minima_id` gets ` (2)`, ` (3)` … Names are sanitized for portable file systems (no path separators, control or reserved characters) and bounded to 120 UTF-8 bytes before the extension. The SHA-256 suffix is no longer part of the name; notes created before this change keep their names. Each publication keeps one stable Markdown note identity, `minima_id` in the frontmatter (OBS-015). The user may rename or move the note inside the notes folder.
 
-**OBS-002.** A new managed note SHALL include YAML frontmatter containing title, author, `minima_id` and `type: book`, a heading, and an owned highlight region. Highlights SHALL be ordered by section, text offset and stable ID as a deterministic tie-breaker. Each quote uses Markdown blockquote syntax; each highlight carries `<!-- minima:<uuid> -->`. Personal notes authored in Minima accompany their corresponding highlights.
+**OBS-002.** A new managed note SHALL include YAML frontmatter containing at least `minima_id`, a heading, and an owned highlight region. Highlights SHALL be ordered by section, text offset and stable ID as a deterministic tie-breaker. Each quote uses Markdown blockquote syntax; each highlight carries `<!-- minima:<uuid> -->`. Personal notes authored in Minima accompany their corresponding highlights.
+
+Amended 2026-12-18: a new note is rendered from the note template. Default, equivalent to today's output plus a cover:
+
+```markdown
+---
+title: "{{title}}"
+author: "{{author}}"
+minima_id: "{{minima_id}}"
+type: book
+cover: "{{cover}}"
+---
+
+# {{title}}
+
+{{highlights}}
+```
+
+`minima_id` is mandatory: if the template's frontmatter lacks it, Minima adds it; if the template has no frontmatter, Minima adds one holding only `minima_id`. A template without exactly one `{{highlights}}` line cannot be saved.
 
 Illustrative file structure (digest and UUID are placeholders, not actual generated values):
 
@@ -435,11 +591,17 @@ This is user-owned content outside the managed region.
 | Update Markdown copy | Select existing UTF-8 `.md`, merge and download a copy; original unchanged | Same safe portable fallback on mobile |
 | Save to vault | Desktop-only native save dialog; guarded replacement | Native user-authorized location access where supported, explicit fallback otherwise |
 
-**OBS-007.** Desktop native code SHALL accept a user-selected file, not an arbitrary untrusted path supplied by JavaScript. The implementation uses a one-use selection token, a size-bounded read, symlink/regular-file checks, a temporary file in the same directory and a final comparison of original content before replacement. New files use a no-clobber create. Existing permissions are preserved where possible. A small external-writer race remains between final comparison and rename; this is not a true filesystem CAS. Document the limitation and test competing writers.
+**OBS-007.** Desktop native code SHALL accept a user-selected file, not an arbitrary untrusted path supplied by JavaScript. The implementation uses a one-use selection token, a size-bounded read, symlink/regular-file checks, a temporary file in the same directory and a final comparison of original content before replacement. New files use a no-clobber create. Existing permissions are preserved where possible. A small external-writer race remains between final comparison and rename; this is not a true filesystem CAS. Document the limitation and test competing writers. Amended 2026-12-18: Writes go only inside the granted vault, using the existing guarded write: a no-clobber create for new files, and for updates a bounded read, a final comparison and a same-directory temporary file. The JavaScript side names a destination by its setting key and a sanitized file name, never by an absolute path.
 
-**OBS-008.** Mobile SHALL offer a native document export/share mechanism suitable for saving to a vault or a user-accessible location. iOS security-scoped access and Android persisted content URI permissions require OS-specific implementations. If direct vault update is impossible or the permission is revoked, provide a safe updated copy and explain how to replace the original. Do not request broad filesystem access merely to simplify integration.
+**OBS-008.** Mobile SHALL offer a native document export/share mechanism suitable for saving to a vault or a user-accessible location. iOS security-scoped access and Android persisted content URI permissions require OS-specific implementations. If direct vault update is impossible or the permission is revoked, provide a safe updated copy and explain how to replace the original. Do not request broad filesystem access merely to simplify integration. Amended 2026-12-18: without a vault grant, the existing behaviour is the fallback: the desktop save dialog, and on mobile the share sheet with the file.
 
-**OBS-009 (proposed).** Remember a book-to-note destination using an OS-authorized bookmark or document URI where feasible, with explicit unlink/change destination and permission recovery. Current paths are not remembered. Do not sync absolute file paths, bookmarks or content URI grants across devices.
+**OBS-009 (promoted from proposed to required, owner decision 2026-12-18).** In Settings the user grants the **vault folder** once:
+
+- Linux: native folder chooser; the native side stores the path, the WebView sees only its display name.
+- Android: Storage Access Framework tree URI with a persisted permission.
+- iOS: document picker in folder mode with a security-scoped bookmark.
+
+Every destination (notes, note covers, canvases, map covers, quotes) is a **relative path** inside the vault: no leading `/`, no `..`, no empty segment, each segment sanitized with the OBS-001 rules. Missing folders are created on first write. Grants and paths are device-local and never synced. A revoked or stale grant yields the `denied` outcome and asks the user to choose the vault again; no export silently falls back to another location.
 
 ### 9.4 Acceptance criteria
 
@@ -454,6 +616,101 @@ This is user-owned content outside the managed region.
 | Existing destination changes during operation | Refuse if detected; never silently retry over changed content |
 | Mobile share/save canceled | No error that implies successful export; reader remains usable |
 
+### 9.5 Templates, note lookup, covers, canvas and quotes
+
+**OBS-010 (new, owner decision 2026-12-18).** Templates use `{{name}}` placeholders. An unknown placeholder is rejected when the template is saved, with an inline error naming it. `\{{` writes a literal `{{`. A placeholder with no value renders as an empty string. Inside YAML frontmatter, a value is escaped for a YAML double-quoted string. In a file name, it is sanitized per OBS-001. In the body, it is plain text with marker escaping (OBS-006).
+
+| Placeholder | Value | Note | Canvas | Quote |
+|---|---|:-:|:-:|:-:|
+| `{{title}}`, `{{subtitle}}` | title; subtitle if declared | ✓ | ✓ | ✓ |
+| `{{author}}` | all authors, display names joined with `, ` | ✓ | ✓ | ✓ |
+| `{{author_sort}}` | first author's sort name | ✓ | ✓ | ✓ |
+| `{{year}}`, `{{published}}` | publication year; full declared date | ✓ | ✓ | ✓ |
+| `{{series}}`, `{{series_index}}` | series name and position | ✓ | ✓ | ✓ |
+| `{{publisher}}`, `{{language}}`, `{{isbn}}` | as stored | ✓ | ✓ | ✓ |
+| `{{minima_id}}` | SHA-256 identity | ✓ | ✓ | ✓ |
+| `{{cover}}` | vault-relative path of the exported cover, empty if none | ✓ | ✓ | |
+| `{{export_date}}` | local date `YYYY-MM-DD` | ✓ | ✓ | ✓ |
+| `{{highlights}}` | the managed highlights block (required, once, on its own line, outside frontmatter) | ✓ | | |
+| `{{quote}}` | the passage as a Markdown blockquote (every line prefixed `> `) | | | ✓ |
+| `{{note}}` | the personal note, Markdown | | | ✓ |
+| `{{chapter}}` | chapter label | | | ✓ |
+| `{{highlight_id}}` | highlight UUID | | | ✓ |
+| `{{created}}` | highlight creation, local `YYYY-MM-DD HH.mm` | | | ✓ |
+
+Title templates are single-line. The rendered name is ≤ 120 UTF-8 bytes before the extension. An empty result falls back to the filename-derived title (LIB-003).
+
+**OBS-015 (new, owner decision 2026-12-18) — Finding an existing note.** Minima looks for the book's note in this order:
+
+1. The device-local remembered relative path for the book, if the file there still has the matching `minima_id`.
+2. A scan of the notes folder and its subfolders, bounded to 5,000 `.md` files and to the first 16 KiB of each, for frontmatter `minima_id` equal to the book's.
+
+If exactly one note is found, it is merged under the unchanged OBS-003 to OBS-006 rules, and its file is never renamed. If none is found, a new note is created. If more than one is found, the export is `refused` with `Two notes claim this book. Keep one and export again.` Changing a template never rewrites existing notes.
+
+#### 9.5.1 Covers
+
+**OBS-011 (new, owner decision 2026-12-18).** When a cover folder is set, export writes the EPUB's declared cover image, at original resolution and ≤ 5 MiB, as `<rendered title>.<ext>`. The extension comes from the magic bytes (JPEG, PNG, WebP or GIF). The note and the map each have their own cover folder; when both point to the same folder, one file serves both. An existing file with identical bytes is `unchanged`. An existing different file is **kept**, because the user may have replaced it. `{{cover}}` then points to that file. The book must be on the device to export (true whenever it is open).
+
+#### 9.5.2 Book map as canvas
+
+**OBS-012 (new, owner decision 2026-12-18) — Output.** `Export map` writes a JSON Canvas 1.0 file (`.canvas`) into the canvas folder, named by the canvas title template (default `{{title}} - Map`). It is a radial **mind map**:
+
+- **Centre:** one text node holding `![[{{cover}}]]` (when a cover was exported), the title as a heading and the author.
+- **Ring 1:** the top-level TOC entries that contain at least one highlight, in reading order, clockwise from 12 o'clock.
+- **Ring 2 and further:** nested TOC entries with highlights, attached to their parent entry.
+- **Highlights:** one text node per highlight: the passage in italics, then the personal note, then a link back as `minima` text, not a URI. Each is attached to the deepest TOC entry that contains it and placed outward from it.
+- **Edges:** parent → child, `toEnd: "none"`, sides chosen by angle. No preset colours; Obsidian's theme applies.
+- **Layout:** a deterministic radial tree. Each node gets an angular sector proportional to the number of highlights beneath it. Ring radii grow with the widest card on the inner ring. Highlight cards are 400 px wide, with height estimated from text length. A first export has no overlapping Minima nodes.
+- Chapters without highlights are omitted. A book without highlights exports only the centre node.
+
+**OBS-013 (new, owner decision 2026-12-18) — Re-export.** Minima nodes and edges use ids `minima:<kind>:<key>:<h>`. `kind` is `book`, `toc` or `hl`. `key` is the book SHA-256, the TOC href or the highlight UUID. `h` is the first 16 hex digits of SHA-256 over the text Minima generated for that node. On re-export Minima reads the existing file (≤ 8 MiB, valid UTF-8 JSON) and:
+
+| Existing element | Action |
+|---|---|
+| No `minima:book:<this book>` node, or JSON invalid | `refused`; the file is untouched; the user can export to a new file |
+| Minima node whose text still hashes to `h` (unedited) | text updated to current content, id renamed with the new `h` (every edge referring to it follows), **position, size and colour kept** |
+| Minima node whose text was edited | left exactly as it is; reported as kept |
+| Unedited Minima node whose highlight or chapter no longer qualifies | removed with the edges that touch it |
+| Edited node whose highlight was deleted | kept |
+| New highlight or chapter | added in free space in its parent's sector |
+| User node or edge (id without `minima:`), unknown fields | preserved byte-for-byte in meaning; key order may change |
+
+Output is deterministic for the same input. Identical output does not rewrite the file. Replacement uses the OBS-007 guarded write. The outcome reports added, updated, kept-because-edited and removed counts in one toast line, for example `Map updated · 3 added · 1 kept as you edited it`.
+
+#### 9.5.3 Quote export
+
+**OBS-014 (new, owner decision 2026-12-18).** The selection bar (UI design bible §6.4) gains `Export quote`, a 48 px icon action using the Export icon.
+
+- On a **selection** it saves the highlight first (same rules as `Highlight`, including overlap merge), then exports it. On an **existing highlight** it exports that highlight.
+- **Linux:** writes a new note into the quotes folder (default: the notes folder) using the quote title template (default `{{title}} - {{created}}`) and the quote template. The write is create-only; a taken name gets ` (2)` and so on. A quote note is a snapshot: Minima never updates it later. Toast: `Quote saved`. Without a vault grant, the save dialog opens (OBS-008).
+- **iOS and Android:** open the system share sheet with the rendered note as text **and** as a `.md` file named by the quote title template. A dismissed sheet is `cancelled` and shows nothing. The OS usually does not report whether a share succeeded, so no success toast is shown.
+- Default quote template:
+
+```markdown
+---
+title: "{{title}}"
+author: "{{author}}"
+chapter: "{{chapter}}"
+minima_id: "{{minima_id}}"
+minima_highlight: "{{highlight_id}}"
+type: quote
+---
+
+{{quote}}
+
+— {{author}}, *{{title}}*
+
+{{note}}
+```
+
+- Key: `E` exports the active selection or highlight (UI design bible §6.4 keys).
+
+#### 9.5.4 Export sheet (UI design bible §6.2, §6.3.1)
+
+The export sheet lists, where supported: `Save to vault` (note), `Export map`, then the existing fallbacks. With a vault grant, `Save to vault` and `Export map` write directly with no dialog. Every action returns the existing typed `ExportOutcome`.
+
+---
+
 ## 10. Synchronization architecture and requirements
 
 ### 10.1 User-visible contract
@@ -462,12 +719,12 @@ Synchronization is an opt-in, local-first feature, not a prerequisite for readin
 
 | ID | Requirement | Baseline |
 | --- | --- | --- |
-| SYN-001 | Keep EPUB bytes, catalog metadata, highlights, notes and reading positions consistent across authorized devices. | P: protocol and adapters exist; end-to-end integration absent |
+| SYN-001 | Keep EPUB bytes, catalog metadata, highlights, notes and reading positions consistent across authorized devices, including the path-to-identity links of discovered books (`sources`, §10.3.1). | P: protocol and adapters exist; end-to-end integration absent |
 | SYN-002 | Preserve local changes across process termination, network failure and restarts. | A for transactional staging; P for full orchestration |
 | SYN-003 | Transfer immutable book bytes separately from versioned changes. Never sync the database file. | A for domain contracts; binary network transport absent |
 | SYN-004 | Never replace unseen concurrent edits by timestamp or arbitrary device order. | A for journal heads; UI resolution absent |
 | SYN-005 | Use conditional remote writes and bounded retries. | A for journal engine and mocked providers |
-| SYN-006 | Allow selective download and offline access to cached books. | N for remote catalog and selective download |
+| SYN-006 | Allow selective download and offline access to cached books; opening a book is the download request (LIB-012). | N for remote catalog and selective download |
 | SYN-007 | Distinguish eviction of a local cache from removal from the synchronized library. | N for user-facing operations; tombstone protocol exists |
 | SYN-008 | Authenticate and store credentials through native secure storage; do not synchronize credentials. | N |
 | SYN-009 | Display progress and last successful synchronization, with useful failure recovery. | N |
@@ -501,11 +758,11 @@ The implemented production data path currently ends at local SQLite persistence 
 
 ### 10.3 Remote object layout and format
 
-All paths are relative to the user-authorized, existing remote folder. The v1 layout intentionally uses flat filenames so provider-specific directory creation is unnecessary.
+All paths are relative to the user-authorized, existing remote folder. Minima's own objects use flat filenames so provider-specific directory creation is unnecessary. The folder may also hold user files in any subfolder structure, which Minima discovers (LIB-008) and only reads: Minima never creates, renames, moves or deletes a file it did not create (owner decision, 2026-12-18).
 
 | Object | Filename | Payload | Mutability |
 | --- | --- | --- | --- |
-| Journal | `minima-journal-v1.json` | UTF-8 JSON, versioned causal operation list | Revision-conditional replacement only |
+| Journal | `minima-journal-v2.json` (a v1 journal is read and upgraded, §10.3.1) | UTF-8 JSON, versioned causal operation list | Revision-conditional replacement only |
 | Publication | `minima-book-v1-<sha256>.epub` | Exact imported EPUB bytes | Immutable, create-only |
 
 Example logical journal, with illustrative identifiers:
@@ -534,6 +791,26 @@ Example logical journal, with illustrative identifiers:
 ```
 
 Whitespace and key ordering in this illustration are for readability. The wire encoder sorts operation IDs, parent IDs and object keys for deterministic canonical encoding. No arbitrary extension fields are accepted in v1. Metadata and notes are plaintext within the user's provider account; TLS protects transport, not data against the storage provider. End-to-end encryption is not part of the current design and must not be implied in privacy claims.
+
+#### 10.3.1 Journal format version 2 (owner decision, 2026-12-18)
+
+The `book` operation value grows from `{title, author, filename}` to:
+
+```json
+{
+  "title": "…", "subtitle": null, "titleSort": "…",
+  "authors": [{"name": "…", "sort": "…"}],
+  "published": "1980", "series": null, "seriesIndex": null,
+  "publisher": null, "language": "it", "isbn": null,
+  "filename": "…",
+  "sources": [{"path": "Calibre/Umberto Eco/Il nome della rosa (12)/Il nome della rosa - Umberto Eco.epub",
+               "revision": "…", "size": 1234567}]
+}
+```
+
+- `sources` records the remote paths and revisions whose bytes hash to this book (LIB-002). Merging keeps the union of sources across concurrent heads; a source disappears only in a later operation that observed it.
+- The journal file becomes `minima-journal-v2.json`. A v2 client reads a v1 journal, upgrades it in one conditional write, and keeps the v1 file. A v1 client finds no v2 journal it understands and stays as it is (fail closed). Canonical encoding and bounds rules (§10.3, O-08) are unchanged; per-field bounds: strings ≤ 1,024 bytes, ≤ 32 authors, ≤ 16 sources per book.
+- Unlinked discovered files are **not** journalled. Each device keeps them in a device-local `remote_files` table (§12.2) and rediscovers them by listing.
 
 ### 10.4 Causal operation model
 
@@ -628,7 +905,7 @@ The transfer currently prepares only newly live book identities relative to the 
 
 **SYN-025.** Preserve all concurrent heads in durable state. An unresolved annotation conflict may have a clearly marked reader projection, but the canonical alternatives remain recoverable. The projection must not cause an accidental deletion when later local state is captured. Book metadata, highlights and progress shall be materializable without requiring the corresponding EPUB bytes immediately, subject to the selected catalog design.
 
-**SYN-026.** Distinguish metadata availability from content availability. A remote-only book can appear in the catalog and be downloaded explicitly. Opening an unavailable book should offer download when online and a clear offline explanation otherwise. Once verified bytes are downloaded, reading works offline. Cache eviction removes only local bytes, not the synchronized book identity, highlights or progress. The current native `books` table requires a non-null BLOB, so this target needs a schema evolution or separate remote catalog representation.
+**SYN-026.** Distinguish metadata availability from content availability. A remote-only book can appear in the catalog and be downloaded explicitly. Opening an unavailable book should offer download when online and a clear offline explanation otherwise. Once verified bytes are downloaded, reading works offline. Cache eviction removes only local bytes, not the synchronized book identity, highlights or progress. Amended 2026-12-18: opening is the explicit download (LIB-012). The non-null BLOB issue of the `books` table (O-07) is resolved by the separate `remote_files` table for discovered files plus the existing "known to the journal, not in the native catalog" state for journalled books.
 
 **SYN-027.** Global library removal is a deliberate user action with an explicit cross-device consequence. It creates a book tombstone, not immediate remote object deletion. The user should be able to distinguish removal, conflict resolution and local cache eviction; retention and restoration rules require product approval. Local book deletion is not yet a user-facing operation in the baseline.
 
@@ -667,13 +944,13 @@ The domain interfaces (`JournalProvider`, `PublicationObjects`, `HttpTransport`,
 
 ### 11.2 Dropbox
 
-**DBX-001.** Use a scoped Dropbox app with the least privileges needed for app-folder access; a dedicated folder is preferred. The application owner must register the Dropbox app and configure approved redirect URI(s). No production app key, secret, token or registration is established by this specification.
+**DBX-001.** Use a scoped Dropbox app with the least privileges needed for app-folder access; a dedicated folder is preferred. The application owner must register the Dropbox app and configure approved redirect URI(s). No production app key, secret, token or registration is established by this specification. The app is registered with the lowercase name `minima`, so its folder is `Apps/minima` (owner decision, 2026-12-18). Scopes: `files.metadata.read`, `files.content.read`, `files.content.write`.
 
 **DBX-002.** Native authorization SHALL use an external system browser, authorization code with PKCE S256, a cryptographically random verifier and state, verification of the redirect and single-use completion. A public mobile client SHALL NOT embed a client secret. Access tokens SHALL be refreshed when needed using secure refresh-token storage where supported; revocation, expired tokens and canceled consent SHALL be handled explicitly. Never log the callback query or token response.
 
 **DBX-003.** For current v1 object operations, use `https://content.dropboxapi.com/2/files/download` and `/upload` only. Metadata revision is taken from the download `Dropbox-API-Result` header and validated. `Dropbox-API-Arg` contains an ASCII-safe JSON representation of the authorized object path and strict operation mode. `autorename:false` prevents creation of duplicate objects on conflict. Only the exact recognized path/not_found and path/conflict errors map to missing-object and CAS outcomes; unrelated 409 responses are errors.
 
-**DBX-004.** A future production adapter SHALL support the required authorization and connectivity verification, including validating the selected account/folder, scope and provider conditional semantics before enabling sync. Cursor-based delta listing is a possible future optimization; the current v1 design reads a single journal and does not implement a production cursor workflow. The Python probe performs upload/download, duplicate and stale-revision tests and cursor continuation against an explicitly selected test folder.
+**DBX-004.** A future production adapter SHALL support the required authorization and connectivity verification, including validating the selected account/folder, scope and provider conditional semantics before enabling sync. Recursive `list_folder` with `list_folder/continue` and a persisted cursor is required for discovery (LIB-008); a `reset` error restarts the listing. The Python probe performs upload/download, duplicate and stale-revision tests and cursor continuation against an explicitly selected test folder.
 
 ### 11.3 WebDAV
 
@@ -685,11 +962,15 @@ The domain interfaces (`JournalProvider`, `PublicationObjects`, `HttpTransport`,
 
 **DAV-004.** Test representative WebDAV servers before compatibility claims, including differing ETag formatting, Unicode/escaped paths, authentication failures, rate limits, redirects, stale revisions and network interruption. No broad claim of compatibility with every WebDAV implementation is approved.
 
+**DAV-005 (owner decision, 2026-12-18).** WebDAV discovery uses `PROPFIND Depth: 1` with a bounded multistatus response (≤ 4 MiB per collection), and `GET` with `Range` for LIB-009. The non-destructive probe (DAV-003) also checks that a range `GET` on the probe object answers `206`; if it does not, discovery still works but uses the transient full-download fallback, and the settings page says so.
+
 ### 11.4 Current native HTTP transport and gaps
 
 The Rust journal client uses `reqwest` with rustls TLS, HTTPS only, redirects disabled, a 10-second connect timeout, a 60-second overall timeout, bounded request/response sizes (8 MiB for journal traffic), bounded headers and method/path/conditional-header validation. It marks authorization headers sensitive and sanitizes transport errors. Response bodies are received with a byte limit. Success bodies must be valid UTF-8; structured errors are interpreted by the adapter. The allowed response header set includes ETag and Dropbox API metadata.
 
 The registered transport command currently receives its scope and authorization from the caller. This is a protocol-validation boundary, not a trusted user-consent boundary. Before production enablement, bind it to a native, user-authorized configuration and resolve credentials inside the trusted native layer. Publication frames must not have access to sync IPC. The binary adapter currently has only an injected contract and tests; no native binary transport has been integrated. A production binary path must enforce equivalent endpoint restrictions, create-only writes, bounded request and streaming response limits, interruption handling and verified content identity. It must not bypass the existing EPUB validation contract.
+
+**Discovery reads (owner decision, 2026-12-18).** The transport today accepts only content-addressed names. It gains two read-only operations, both bound to the approved provider and folder: `list` (paginated, bounded as LIB-008) and `read_range(path, offset, length)` (≤ 5 MiB per call, path validated per LIB-008). Full-file `download` accepts a validated discovered path as well as a content-addressed name. **Writes are unchanged**: journal and create-only content-addressed EPUBs only.
 
 ## 12. Data model and persistence
 
@@ -697,7 +978,7 @@ The registered transport command currently receives its scope and authorization 
 
 | Type | Fields | Meaning |
 | --- | --- | --- |
-| `BookMetadata` | `id`, `title`, `author`, `filename` | Identity and display metadata; no EPUB bytes. |
+| `BookMetadata` | `id`, `title`, `author`, `filename`; since 2026-12-18 also `subtitle`, `titleSort`, `authors[]`, `published`, `series`, `seriesIndex`, `publisher`, `language`, `isbn` (LIB-003) | Identity and display metadata; no EPUB bytes. |
 | `BookRecord` | `BookMetadata` + `data` | Imported immutable bytes (`ArrayBuffer` or legacy `Blob`). |
 | `Highlight` | `id`, `cfi`, `section`, `chapter`, `offset`, `text`, `note`, `createdAt` | Durable annotation and reading-order information. |
 | `ReadingState` | `id`, `cfi`, `highlights`, `wordsPerMinute` | Local per-book snapshot; default CFI null, speed 225, empty highlights. |
@@ -752,6 +1033,19 @@ erDiagram
 ```
 
 Relationships in the diagram are logical, not a claim that SQL foreign-key constraints currently enforce them. Remote-only books, conflict projections and transactionally suppressed remote application require schema evolution. Use explicit versioned migrations for future changes. Migration must preserve data and tolerate application interruption; never use destructive reset as a normal upgrade path.
+
+Schema changes approved on 2026-12-18 (remote library, export and settings):
+
+| Change | Detail |
+|---|---|
+| `BookMetadata` (amended, owner decision 2026-12-18) | adds the LIB-003 fields; `author` stays as the joined display form for compatibility |
+| `books` (amended, migration) | adds nullable columns `subtitle`, `title_sort`, `authors_json`, `published`, `series`, `series_index REAL`, `publisher`, `language`, `isbn`; filled from the stored EPUB on migration, in bounded batches |
+| `remote_files` (new, owner decision 2026-12-18) | `provider`, `path`, `revision`, `size`, `provider_file_id` (Dropbox `id`, nullable), `metadata_json`, `status` (`pending`, `ready`, `unsupported`, `failed`), `fingerprint` (nullable, set on linking), `seen_at`; primary key (`provider`, `path`) |
+| `discovery_state` (new, owner decision 2026-12-18) | per provider: Dropbox cursor, WebDAV collection ETags, last full listing time |
+| `settings` (new, owner decision 2026-12-18) | UX-017; device-local, no trigger |
+| `note_destinations` (new, owner decision 2026-12-18) | `book_id`, `kind` (`note`, `canvas`), relative path; device-local memory for OBS-015 step 1 |
+
+All new tables are device-local caches or preferences: no sync trigger, no outbox capture. Migrations are versioned and non-destructive (§12.2).
 
 ### 12.3 Browser preview storage
 
@@ -966,6 +1260,13 @@ MVP accepts DRM-free EPUB. The current preflight conservatively rejects encrypte
 
 **DRM-003.** Adobe DRM is a separate post-MVP feasibility milestone. Assess vendor SDK availability, commercial terms, supported platforms, activation/device limits, distribution and MPL-2.0 compatibility. Keep proprietary components separately identifiable and avoid importing their code into MPL-covered files without license review. No vendor commitment or SDK integration exists in the inspected repository.
 
+### 15.5 Remote library and export surfaces (owner decision, 2026-12-18)
+
+- The new read surface (listing, range reads) is restricted natively to the approved provider and folder. Remote paths, ZIP central directories, OPF XML and cover bytes are untrusted input with the bounds above. No remote value can name a local path.
+- Templates are user content. Rendering cannot produce a path outside the vault: file names are sanitized after rendering, and folders are validated relative paths.
+- The vault grant is the narrowest grant the platform offers. No broad storage permission is requested (OBS-008 unchanged).
+- Discovery reads only the user's own sync folder. Nothing leaves the device except requests to the chosen provider. No telemetry.
+
 ## 16. Non-functional requirements
 
 Numerical values in this section are proposed initial engineering targets, not measured baseline performance or approved service guarantees. Establish a reproducible device corpus and measurement method before adopting them as release thresholds.
@@ -1048,8 +1349,23 @@ Errors SHALL be actionable and non-destructive. Preserve the last known committe
 | AC-14: malicious EPUB | Import fixtures with scripts, event handlers, remote URLs, unsafe archive and protection markers. | Invalid inputs refused; legitimate inert content has no privileged or unsolicited network access. |
 | AC-15: corrupt remote | Return malformed journal or mismatched EPUB hash. | No destructive materialization; clear recoverable status. |
 | AC-16: migration and contention | Upgrade an existing native SQLite library across a content schema version; simulate disk failure and concurrent state change. | Existing canonical state retained; no stale acknowledgement deletes newer local edits. |
+| AC-17: A Calibre-style tree (`Author/Title (id)/book.epub`, three levels, 30 books, 2 protected) is dropped into the remote folder | After one cycle: 28 books appear as not on this device with title, author and cover, 2 as `Unsupported`; transfer ≤ 8 MiB per book with a range-capable fake server; no file in the folder is written |
+| AC-18: Range ignored by the server | Metadata still appears through the transient full download; bytes are not kept |
+| AC-19: Open a not-on-device book | Download with progress, verification, open; offline shows the explanation and changes nothing |
+| AC-20: The same EPUB is imported on device A and found in a subfolder on device B | After A syncs and B opens or lists, one book with A's highlights |
+| AC-21: Grouping × sorting matrix on a fixture library with missing dates, several authors, accents and digits | Groups and orders match §5.4.2 exactly |
+| AC-22: Series with 1, 2 and 3 books, missing and equal indexes, a series spanning two authors | Folders only for ≥ 2, order per LIB-011, folder placed per its lowest position |
+| AC-23: Note export with a custom template, twice, then the template changed | First: new note at the templated name; second: `unchanged`; after the change: existing note updated in place, not renamed |
+| AC-24: Note moved to a subfolder of the notes folder in Obsidian | Found by `minima_id` and updated; two notes with the same id → `refused` |
+| AC-25: Canvas export, user moves two cards, edits one, adds a card and an edge; then one highlight is added and two deleted (one of them the edited card) | Moved cards keep positions; edited card kept; user card and edge kept; new card added; the unedited deleted card removed |
+| AC-26: First canvas export of a book with 40 highlights in 12 nested chapters | Valid JSON Canvas 1.0; no overlapping Minima nodes; deterministic bytes |
+| AC-27: Quote export on Linux with a vault, without a vault, and on mobile | File in quotes folder / save dialog / share sheet with text and `.md`; cancel shows nothing |
+| AC-28: Invalid template (unknown placeholder, no `{{highlights}}`, two `{{highlights}}`) | Cannot be saved; inline error names the problem; the previous template stays in effect |
+| AC-29: Vault grant revoked (Android SAF, iOS bookmark stale) | `denied`; Settings asks to choose the vault again; nothing written elsewhere |
 
-AC-01 through AC-16 are release acceptance scenarios, not a claim that the current tests cover every step. Each primary platform must have recorded evidence for applicable scenarios. Run sync cases independently for Dropbox and WebDAV; do not treat one provider as evidence for the other.
+Unit tests come first (TDD) for: path validation, ZIP-tail and central-directory parsing, OPF metadata extraction (EPUB 2, EPUB 3, Calibre), grouping and sorting, series folding, template parsing and rendering, note lookup, the radial layout, canvas merge, and journal v1 → v2. The pure modules live outside `App.svelte` (NFR-10, AGENTS.md modularity).
+
+AC-01 through AC-29 are release acceptance scenarios, not a claim that the current tests cover every step. Each primary platform must have recorded evidence for applicable scenarios. Run sync cases independently for Dropbox and WebDAV; do not treat one provider as evidence for the other.
 
 ### 18.3 CI and build workflow
 
@@ -1146,13 +1462,14 @@ This matrix provides a compact requirement-to-code/evidence index. A status of A
 | --- | --- | --- |
 | PRD-001–006, UX-001–008 | `App.svelte`, `style.css`, browser E2E | A/P; mobile UX unverified |
 | UX-009–010 | sync domain only | N for UI |
+| UX-017–019, LIB-008–012, OBS-009–015, DAV-005, journal v2 | specified 2026-12-18 | N |
 | UX-011–014, PLAT-001–005 | `engine.ts`, typography tests, Tauri configuration | P; native/mobile acceptance open |
 | Library import and identity | `epub-validation.ts`, `storage.ts`, `library-repository.ts`, `library_store.rs` | A; native import runtime and remote availability open |
 | Reading navigation and CFI | `engine.ts`, `reader.spec.ts` | A for browser fixtures; native/real-book corpus open |
 | Reading time and pace | `chapter-index.ts`, `chapter-time.ts`, `reading-pace.ts`, related tests | A; swipe and language-aware counting pending |
 | Highlights and personal notes | `model.ts`, `App.svelte`, engine annotation adapter, Rust state storage | A/P; native selection and conflict projection open |
 | OBS-001–007 | `export.ts`, `obsidian-note.ts`, `obsidian-export.ts`, `obsidian_file.rs`, tests | A/I; native interactive workflow not proven |
-| OBS-008–009 | mobile export and remembered destination | N/proposed |
+| OBS-008 | mobile export | N |
 | SYN-013–020 | `journal.ts`, `engine.ts`, `persistent.ts`, `sync_store.rs`, `sync_schema.sql`, tests | A for components; P for orchestration |
 | SYN-022–023 | `publications.ts`, `publication-providers.ts`, tests | A for domain/contracts; N for native binary transport |
 | SYN-024–028 | remote projection, availability, removal, status and scheduling | N/P |
@@ -1176,7 +1493,7 @@ The inspected baseline's application and container workflows are green. No chang
 | O-04 | Dropbox app registration, callback and OAuth token lifecycle | Obtain authorized registration; no client secret embedded in public apps. |
 | O-05 | WebDAV compatibility and private CA support | Define supported server matrix and mandatory non-destructive probe; no insecure fallback. |
 | O-06 | Remote materialization and observed-version consistency | Specify transactional projection and outbox suppression before exposing production sync. |
-| O-07 | Remote-only catalog and local eviction | Evolve non-null BLOB schema or add separate catalog/content representation; preserve annotations. |
+| O-07 | Remote-only catalog and local eviction | Resolved 2026-12-18: `remote_files` table plus journal state (SYN-026); preserve annotations. |
 | O-08 | Journal growth / 8 MiB and 20,000-operation limits | Design versioned safe compaction and retention that respects offline devices. No unsafe history pruning. |
 | O-09 | EPUB 50 MiB cap and Base64 IPC memory cost | Measure primary devices and implement streaming/staging if required. |
 | O-10 | Reading-time chapter policy and multilingual word counting | Test varied TOC structures and scripts; decide nested chapter semantics and segmentation. |
@@ -1190,6 +1507,10 @@ The inspected baseline's application and container workflows are green. No chang
 | O-18 | Store packaging, Linux package formats and version policy | Approve identity, signing, supported channels and versioning before release. |
 | O-19 | LCP and Adobe DRM feasibility | Separate legal/commercial/technical decisions after MVP. |
 | O-20 | Upstream engine lifecycle | Pin revisions, monitor security and maintain compatibility tests for upgrades. |
+| O-21 | Large libraries on mobile (10,000 EPUBs, data use of first discovery) | Measure on reference devices; the per-cycle bound of 200 extractions may need tuning. |
+| O-22 | WebDAV servers without `Range` support | Collect in the DAV-004 server matrix. |
+| O-23 | Other formats in a dropped Calibre library (MOBI, AZW3, PDF) | Ignored in MVP (owner decision, 2026-12-18); revisit post-MVP. |
+| O-24 | Series spanning several authors under Author grouping | The folder lives under the author of its lowest-positioned book (LIB-011); confirm in device testing that this reads naturally. |
 
 The most important release risks are not absence of a reader engine: they are the unverified native mobile behavior, incomplete production synchronization/materialization, credentials, and publication isolation. The mobile-first target clarification makes these critical-path items. Numerical NFR thresholds, scheduling policy, exact supported versions and packaging choices in this document are recommendations for approval rather than unilateral final product decisions.
 
@@ -1217,6 +1538,10 @@ The most important release risks are not absence of a reader engine: they are th
 | PKCE | Proof Key for Code Exchange, used to protect public-client OAuth authorization code flows. |
 | SAF | Android Storage Access Framework, for user-authorized documents and URIs. |
 | Managed region | Checksum-protected Markdown section owned by Minima, separate from manual content. |
+| Discovery | Recursive listing of the sync folder that finds user-placed EPUBs (LIB-008). |
+| Provisional identity | Provider, path, revision and size of a discovered book not yet downloaded (LIB-002). |
+| Vault folder | The Obsidian vault folder the user grants once; every export destination is relative to it (OBS-009). |
+| JSON Canvas | Open file format for infinite-canvas data used by Obsidian `.canvas` files, version 1.0 (OBS-012). |
 | DRM | Digital rights management; protected publication support is deferred beyond MVP. |
 | LCP | Readium Licensed Content Protection. |
 | TDD / SOLID / SLAP | Test-driven development, object-oriented design principles, and Single Level of Abstraction Principle. |

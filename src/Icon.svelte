@@ -29,7 +29,7 @@
 <style>
   svg { stroke-width: var(--icon-stroke, 1.5); display: block; }
   .glyph { display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center;
-    font: 400 21px/1 Georgia, serif; }
+    font: 400 21px/1 Literata, Georgia, serif; }
   [data-mark]::before { content: attr(data-mark); }
   .quotes { font-size: 24px; padding-top: 9px; box-sizing: border-box; }
 </style>

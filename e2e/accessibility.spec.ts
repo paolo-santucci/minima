@@ -370,9 +370,10 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
 
     const undersized = all.filter(m => m.width < token || m.height < token);
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
-    // The three typography ranges, the three appearance choices and Follow system
+    // The three typography ranges, the two alignments, the three appearance choices, Follow system,
+    // the three page extras, the two status line modes and the two tap zone presets
     // (both measured by their label) and the note field must actually have been measured.
-    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(7);
+    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(16);
     const notes = all.filter(m => m.element.startsWith('reader Highlights: textarea'));
     expect(notes).toHaveLength(1);
     // The note field was already 4rem high and is never made smaller.
@@ -553,6 +554,34 @@ test.describe('book map (bible §6.3)', () => {
     await expect(pager).toContainText('Page 2 of');
     await expect(previous).toBeVisible();
     await expect(page.locator('.book-map')).toHaveCSS('overflow-y', 'hidden');
+  });
+});
+
+test.describe('page extras and tap zones (bible §6.5 and §9.1)', () => {
+  test('the chapter title and clock appear only when chosen, and Forward anywhere turns the page from the centre', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('input[type=file]').setInputFiles({ name: 'long.epub', mimeType: 'application/epub+zip', buffer: chaptersFixture(['Chapter 1', 'Chapter 2', 'Chapter 3']) });
+    await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('.running-head, .page-extra')).toHaveCount(0);
+
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Show chapter title' }).check();
+    await page.getByRole('checkbox', { name: 'Show clock' }).check();
+    await page.getByRole('radio', { name: 'Forward anywhere' }).check();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.keyboard.press('Escape');
+
+    const head = page.locator('.running-head');
+    await expect(head).toHaveText('Chapter 1');
+    await expect(page.locator('.page-extra.clock')).toHaveText(/^\d{1,2}:\d{2}/);
+    const host = (await page.locator('.publication').boundingBox())!;
+    await page.mouse.click(host.x + host.width / 2, host.y + host.height / 2);
+    await expect(head).toHaveText('Chapter 2');
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toHaveCount(0);
+    // The top band opens the controls instead.
+    await page.mouse.click(host.x + host.width / 2, host.y + host.height * 0.05);
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toBeVisible();
   });
 });
 

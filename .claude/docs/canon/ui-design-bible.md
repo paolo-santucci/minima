@@ -348,8 +348,8 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
 - **Tests first.** Add unit tests for token contrast (compute the ratios in §4.1 and §5 from the token table), for status line formatting in EN and IT (59 → `59 min`, 60 → `1 h`, 80 → `1 h 20 min`, plurals), for preference normalization, and an E2E test that the E-ink appearance produces no non-black, non-white computed colours in the chrome.
 - **Spec changes** this bible needs, to make in the same commit as the implementation:
   1. §4.3 table, "Reveal/hide controls" (owner decision, 2026-12-17): the status line cycles Time and Pages instead of opening controls. Controls open from the centre, keys and the screen reader. *Done with the reader controls.*
-  2. §4.4 table: fonts (Literata, Atkinson Hyperlegible, Original), alignment, layout, status line mode and extras, tap zone preset, volume keys, and theme = Paper, Night, E-ink with Follow system, persisted (closes O-11's theme part).
-  3. UX-012: the two tap presets.
+  2. §4.4 table: fonts (Literata, Atkinson Hyperlegible, Original), alignment, layout, status line mode and extras, tap zone preset, volume keys, and theme = Paper, Night, E-ink with Follow system, persisted (closes O-11's theme part). *Done with the Appearance sheet, except Layout (Pages or Scroll) and volume keys, which need the paginator's scroll mode and the Android shell.*
+  3. UX-012: the two tap presets. *Done.*
   4. UX-016: from proposed to required, with E-ink. *Done with the appearance tokens.*
   5. LIB-003: covers move from "optional future catalog extension" to required: a cover thumbnail is extracted at import and stored with the catalog row, so catalog reads still exclude book BLOBs (LIB-004).
   6. §4.3 touch table: "Turn page" loses the temporary Previous and Next buttons; screen readers use accessibility actions. *Done with the reader controls: focus-only Previous page and Next page buttons.*

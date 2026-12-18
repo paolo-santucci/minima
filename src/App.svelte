@@ -68,6 +68,8 @@
   import ReaderNotices from './ReaderNotices.svelte';
   import Icon from './Icon.svelte';
   import BookMap from './BookMap.svelte';
+  import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
+  import { batteryText, clockText, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
   import { chapterPosition, type MapFilter } from './lib/book-map';
   import { loadStatusMode, nextStatusMode, saveStatusMode, statusText, type StatusMode } from './lib/status-line';
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
@@ -96,6 +98,8 @@
   let host = $state<HTMLElement>();
   let input = $state<HTMLInputElement>();
   let engine: ReaderEngine | undefined;
+  /** @font-face CSS for the bundled reading fonts; empty until loaded, and the system fallbacks read meanwhile. */
+  let readingFonts: ReadingFonts | null = null;
   let busy = $state(false);
   let error = $state('');
   let exportOutcome = $state<ExportOutcome | null>(null);
@@ -117,6 +121,11 @@
   const mapOpen = $derived(panel === 'toc' || panel === 'highlights');
   let bookFraction = $state(0);
   let statusMode = $state<StatusMode>(loadStatusMode());
+  let extras = $state<PageExtras>(loadPageExtras());
+  let now = $state(new Date());
+  let batteryLevel = $state<number | null>(null);
+  /** Battery is offered only where the WebView reports a level (Chromium-based WebViews do). */
+  const batterySupported = typeof navigator !== 'undefined' && 'getBattery' in navigator;
   const statusLine = $derived(statusText(statusMode, minutes, pagesLeft));
   let appearancePreference = $state<AppearancePreference>(loadAppearance());
   let systemDark = $state(false);
@@ -309,6 +318,11 @@
   }
   onMount(() => {
     typography = loadTypography();
+    loadReadingFonts().then(fonts => {
+      if (destroyed) { fonts.dispose(); return; }
+      readingFonts = fonts;
+      engine?.setFontFaces(fonts.css);
+    }).catch(e => console.error('Minima: reading fonts unavailable, using system fonts', e));
     nativeExportAvailable().then(value => { if (!destroyed) nativeExport = value; }).catch(fail);
     listBooks().then(value => { if (!destroyed) books = value; }).catch(fail);
     // The immutable publication preparation is composed by the native coordinator, so
@@ -323,6 +337,8 @@
     window.addEventListener('pagehide', resetPace);
     return () => {
       destroyed = true;
+      readingFonts?.dispose();
+      readingFonts = null;
       // Opening may still be in flight; its finally block owns cleanup.
       if (!openingReader) void stopReader().catch(fail);
       foregroundUnsubscribe?.();
@@ -611,6 +627,8 @@
         error: e => { if (!destroyed && readerSession === session) fail(e); },
         annotation: cfi => { if (!destroyed && readerSession === session) { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; } },
       });
+      if (readingFonts) engine.setFontFaces(readingFonts.css);
+      engine.tapPreset = extras.tapZones;
       await engine.start(startLocator(plan), appearance, $state.snapshot(typography));
     } catch (e) {
       await stopReader();
@@ -1082,10 +1100,42 @@
       if (!destroyed && readerSession === session) fail(e);
     }
   }
-  function cycleStatus() {
-    statusMode = nextStatusMode(statusMode);
+  function changeExtras(change: Partial<PageExtras>) {
+    extras = normalizePageExtras({ ...extras, ...change });
+    try { savePageExtras(extras); } catch (e) { fail(e); }
+  }
+  function changeStatusMode(mode: StatusMode) {
+    statusMode = mode;
     try { saveStatusMode(statusMode); } catch (e) { fail(e); }
   }
+  /** The page's tap zones follow the preference, for the open book and the next one. */
+  $effect(() => {
+    const preset = extras.tapZones;
+    untrack(() => { if (engine) engine.tapPreset = preset; });
+  });
+  /** The clock ticks only while it is shown, at the minute's change so it never shows a stale minute. */
+  $effect(() => {
+    if (!extras.clock || !current) return;
+    // Local dates only: reading `now` here would make the effect re-run on its own writes.
+    const untilNextMinute = (at: Date) => 60000 - at.getSeconds() * 1000 - at.getMilliseconds();
+    const start = new Date();
+    now = start;
+    let timer = setTimeout(function tick() { const at = new Date(); now = at; timer = setTimeout(tick, untilNextMinute(at)); }, untilNextMinute(start));
+    return () => clearTimeout(timer);
+  });
+  /** The battery level is read only while it is shown; the listener goes with it. */
+  $effect(() => {
+    if (!extras.battery || !current || !batterySupported) return;
+    let manager: { level: number; addEventListener(type: string, listener: () => void): void; removeEventListener(type: string, listener: () => void): void } | null = null;
+    let stopped = false;
+    const update = () => { if (manager) batteryLevel = manager.level; };
+    (navigator as Navigator & { getBattery(): Promise<NonNullable<typeof manager>> }).getBattery().then(value => {
+      if (stopped) return;
+      manager = value; update(); value.addEventListener('levelchange', update);
+    }).catch(() => { batteryLevel = null; });
+    return () => { stopped = true; manager?.removeEventListener('levelchange', update); };
+  });
+  function cycleStatus() { changeStatusMode(nextStatusMode(statusMode)); }
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; controls = false; }).catch(fail); }
   function key(event: KeyboardEvent) {
@@ -1171,6 +1221,10 @@
       <button class="reveal" onclick={revealControls} aria-expanded={controls}>Reading controls</button>
       <!-- A tap switches between the time and the pages left (bible §4.5); it no longer opens the controls. -->
       <button class="status" bind:this={statusButton} onclick={cycleStatus}>{statusLine}</button>
+      <!-- Opt-in page extras (bible §6.5): decoration for sighted readers, so hidden from screen readers. -->
+      {#if extras.runningHead && chapterLabel && !controls}<p class="running-head" aria-hidden="true">{chapterLabel}</p>{/if}
+      {#if extras.clock}<span class="page-extra clock" aria-hidden="true">{clockText(now)}</span>{/if}
+      {#if extras.battery && batteryText(batteryLevel)}<span class="page-extra battery" aria-hidden="true">{batteryText(batteryLevel)}</span>{/if}
       <button class="reveal" onclick={() => nav(1)}>Next page</button>
       <!-- CANON GAP: no canon placement for transient reader notices; the wrapper is out of the
            grid flow so the saved line cannot resize the publication. -->
@@ -1227,16 +1281,37 @@
             </div>
           {:else if panel === 'appearance'}
             <div class="typography">
-              <label>Font <select aria-label="Font" value={typography.font} onchange={e => changeTypography({font: e.currentTarget.value === 'sans' ? 'sans' : 'serif'})}><option value="serif">Serif</option><option value="sans">Sans serif</option></select></label>
+              <label>Font <select aria-label="Font" value={typography.font} onchange={e => changeTypography(normalizeTypography({...typography, font: e.currentTarget.value}))}><option value="serif">Serif</option><option value="sans">Sans</option><option value="original">Original</option></select></label>
               <label>Text size ({typography.size}%) <input aria-label="Text size" type="range" min="80" max="180" step="5" value={typography.size} onchange={e => changeTypography({size: e.currentTarget.valueAsNumber})} /></label>
               <label>Line spacing ({typography.lineHeight.toFixed(2)}) <input type="range" min="1.2" max="2.2" step="0.05" value={typography.lineHeight} onchange={e => changeTypography({lineHeight: e.currentTarget.valueAsNumber})} /></label>
               <label>Page margin ({typography.margin}px) <input type="range" min="12" max="48" step="4" value={typography.margin} onchange={e => changeTypography({margin: e.currentTarget.valueAsNumber})} /></label>
+              <fieldset class="appearance">
+                <legend>Alignment</legend>
+                <label><input type="radio" name="align" value="justify" checked={typography.align === 'justify'} onchange={() => changeTypography({align: 'justify'})} /> Justified</label>
+                <label><input type="radio" name="align" value="left" checked={typography.align === 'left'} onchange={() => changeTypography({align: 'left'})} /> Ragged right</label>
+              </fieldset>
               <fieldset class="appearance">
                 <legend>Appearance</legend>
                 {#each APPEARANCES as name (name)}
                   <label><input type="radio" name="appearance" value={name} checked={appearance === name} onchange={() => changeAppearance(chooseAppearance(name))} /> {APPEARANCE_LABELS[name]}</label>
                 {/each}
                 <label><input type="checkbox" checked={appearancePreference.followSystem} onchange={e => changeAppearance(setFollowSystem(appearancePreference, e.currentTarget.checked))} /> Follow system</label>
+              </fieldset>
+              <fieldset class="appearance">
+                <legend>Page</legend>
+                <label><input type="checkbox" checked={extras.runningHead} onchange={e => changeExtras({ runningHead: e.currentTarget.checked })} /> Show chapter title</label>
+                <label><input type="checkbox" checked={extras.clock} onchange={e => changeExtras({ clock: e.currentTarget.checked })} /> Show clock</label>
+                {#if batterySupported}<label><input type="checkbox" checked={extras.battery} onchange={e => changeExtras({ battery: e.currentTarget.checked })} /> Show battery</label>{/if}
+              </fieldset>
+              <fieldset class="appearance">
+                <legend>Status line</legend>
+                <label><input type="radio" name="status-mode" checked={statusMode === 'time'} onchange={() => changeStatusMode('time')} /> Time</label>
+                <label><input type="radio" name="status-mode" checked={statusMode === 'pages'} onchange={() => changeStatusMode('pages')} /> Pages</label>
+              </fieldset>
+              <fieldset class="appearance">
+                <legend>Tap zones</legend>
+                <label><input type="radio" name="tap-zones" checked={extras.tapZones === 'edges'} onchange={() => changeExtras({ tapZones: 'edges' })} /> Edges</label>
+                <label><input type="radio" name="tap-zones" checked={extras.tapZones === 'forward'} onchange={() => changeExtras({ tapZones: 'forward' })} /> Forward anywhere</label>
               </fieldset>
               <button onclick={() => changeTypography(DEFAULT_TYPOGRAPHY)}>Reset typography</button>
             </div>

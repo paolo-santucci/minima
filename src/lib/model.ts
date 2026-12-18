@@ -33,4 +33,8 @@ export interface Location {
   tocItem?: TocItem;
   range?: Range;
   time?: { section: number; total: number };
+  /** Fraction of the whole book before this position, from foliate's section progress. */
+  fraction?: number;
+  /** Whole pages after the visible one in this section; null without pages (scrolled layout). */
+  pagesLeft?: number | null;
 }

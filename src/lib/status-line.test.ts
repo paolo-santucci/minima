@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { describe, expect, it } from 'vitest';
+import { formatMinutes, nextStatusMode, normalizeStatusMode, statusText } from './status-line';
+
+describe('status line (bible §4.5)', () => {
+  it('shows hours and minutes past an hour', () => {
+    expect(formatMinutes(1)).toBe('1 min');
+    expect(formatMinutes(59)).toBe('59 min');
+    expect(formatMinutes(60)).toBe('1 h');
+    expect(formatMinutes(80)).toBe('1 h 20 min');
+    expect(formatMinutes(125)).toBe('2 h 5 min');
+  });
+
+  it('says the time left in the chapter', () => {
+    expect(statusText('time', 12, 8)).toBe('12 min left in chapter');
+    expect(statusText('time', 80, 8)).toBe('1 h 20 min left in chapter');
+    expect(statusText('time', 0, 0)).toBe('End of chapter');
+    expect(statusText('time', null, 8)).toBe('Chapter time unavailable');
+  });
+
+  it('says the pages left in the chapter', () => {
+    expect(statusText('pages', 12, 8)).toBe('8 pages left in chapter');
+    expect(statusText('pages', 12, 1)).toBe('1 page left in chapter');
+    expect(statusText('pages', 0, 0)).toBe('Last page of chapter');
+  });
+
+  it('falls back to the time where pages are unknown, as in scrolled layout', () => {
+    expect(statusText('pages', 12, null)).toBe('12 min left in chapter');
+  });
+
+  it('switches between time and pages on each tap', () => {
+    expect(nextStatusMode('time')).toBe('pages');
+    expect(nextStatusMode('pages')).toBe('time');
+  });
+
+  it('defaults to time', () => {
+    expect(normalizeStatusMode(null)).toBe('time');
+    expect(normalizeStatusMode('words')).toBe('time');
+    expect(normalizeStatusMode('pages')).toBe('pages');
+  });
+});

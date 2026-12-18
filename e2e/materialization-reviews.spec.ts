@@ -290,7 +290,7 @@ test('annotation review lists complete facts without preselection and resolves b
 
   // The reader reopens from the committed projection.
   await bookRow(page).click();
-  await reader(page).click();
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Highlights', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Personal note' })).toHaveValue('first note');
 });

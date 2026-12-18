@@ -445,7 +445,7 @@ test.describe('foreground synchronization session', () => {
     expect(await commandCount(page, 'finish_sync_run')).toBe(0);
 
     // The reading controls are hidden by default: reveal them before leaving the reader.
-    await chapterStatus.click();
+    await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
     const libraryButton = page.getByRole('button', { name: 'Library', exact: true });
     await expect(libraryButton).toBeEnabled({ timeout: 20000 });
     await libraryButton.click();

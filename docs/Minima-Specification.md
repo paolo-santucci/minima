@@ -120,7 +120,7 @@ The intended EPUB scope is reflowable text first. Fixed-layout EPUB, complex scr
 
 ### 2.4 Product principles
 
-**PRD-001 — Reading first.** The normal reading view SHALL contain the publication and the chapter-time indicator only, except for transient system UI or necessary accessibility and error feedback.
+**PRD-001 — Reading first.** The normal reading view SHALL contain the publication and the status line (time or pages left in the chapter) only, except for transient system UI or necessary accessibility and error feedback.
 
 **PRD-002 — Offline first.** Local reading and annotation operations SHALL NOT require a network connection, login or successful synchronization.
 
@@ -193,8 +193,8 @@ This diagram describes target states. The current implementation keeps much of t
 | UX-001 | Library, empty | Product identity and a clear import action; no account setup barrier. | A |
 | UX-002 | Library, populated | Display title and author; open an entry without loading all EPUB BLOBs into UI state. | A (native catalog query), I (native IPC) |
 | UX-003 | Opening | Show concise progress or busy state; prevent conflicting open/import commands. | I |
-| UX-004 | Reading | Publication plus chapter-time indicator; no permanent toolbar. | A |
-| UX-005 | Temporary controls | Access library, previous/next, contents, highlights, typography, theme and export; dismiss without changing position. | A |
+| UX-004 | Reading | Publication plus a status line showing the time or the pages left in the chapter; a tap on the status line switches between the two and the choice persists on the device. No permanent toolbar. | A |
+| UX-005 | Temporary controls | A top bar with Library, the book title and the chapter; a position row; and four items: Contents, Highlights, Appearance (typography and theme) and Export. No previous/next buttons. Dismiss without changing position. | A |
 | UX-006 | Contents | Display nested TOC in publication order and navigate to the correct location. | A |
 | UX-007 | Highlights | List quotes and notes; jump to passage, edit note, delete highlight. | A/I |
 | UX-008 | Typography | Present bounded preferences and reset action; reflow without losing location or highlights. | A for persistence; native/reflow corpus pending |
@@ -205,8 +205,8 @@ This diagram describes target states. The current implementation keeps much of t
 
 | Action | Mobile target | Linux equivalent | Status |
 | --- | --- | --- | --- |
-| Turn page | Tap left/right edge or horizontal swipe, respecting reading direction | Edge tap, keyboard arrows, temporary buttons | Edge taps and arrows implemented; swipe behavior/learning requires device tests |
-| Reveal/hide controls | Tap central region or status indicator | Click central region/status or Escape | Implemented |
+| Turn page | Tap left/right edge or horizontal swipe, respecting reading direction | Edge tap, keyboard arrows, focus-only Previous page and Next page buttons for screen readers | Edge taps and arrows implemented; swipe behavior/learning requires device tests |
+| Reveal/hide controls | Tap central region | Click central region, Escape, or the focus-only Reading controls button | Implemented. The status line switches between time and pages left instead (owner decision, 2026-12-17) |
 | Select text | Native long-press and selection handles; explicit highlight action | Mouse/keyboard selection and highlight action | Browser selection validated; mobile gestures unverified |
 | Return to library | Temporary Library action; OS back behavior where appropriate | Library action | Explicit action implemented; native back integration pending |
 | Open contents or highlights | Temporary action; accessible panel | Temporary action | Implemented |
@@ -818,6 +818,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 | `src/lib/engine.ts`, `src/foliate.d.ts` | Foliate adapter, navigation, CFI, selection, annotation drawing and content isolation. |
 | `src/lib/epub-validation.ts` | Bounded ZIP structure and protected-publication preflight. |
 | `src/lib/chapter-time.ts`, `chapter-index.ts` | Readable text counting, semantic chapter bounds and remaining words. |
+| `src/lib/status-line.ts` | Status line text in time or pages mode, and its device-local mode preference. |
 | `src/lib/reading-time.ts`, `reading-pace.ts` | Time conversion and adaptive estimate. |
 | `src/lib/typography.ts` | Normalized device preferences and constrained CSS. |
 | `src/lib/model.ts` | Shared local data contracts. |

@@ -57,10 +57,11 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
     doc.dispatchEvent(new Event('selectionchange'));
   });
   await page.getByRole('button',{name:'Highlight selection'}).click();
-  await status.click();
+  await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Highlights',exact:true}).click();
   await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();
   const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export',exact:true}).click();
   await page.getByRole('button',{name:'Export Markdown'}).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^Minima_Fixture_-_Test_Author_[a-f0-9]{64}\.md$/);
@@ -83,12 +84,12 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   await page.getByRole('button',{name:'Contents',exact:true}).click();
   await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
   await publicationFrame(page, 'Another quiet page.');
-  await status.click();
+  await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Library',exact:true}).click();
   await page.reload();
   await page.getByRole('button',{name:/Minima Fixture/}).click();
   await publicationFrame(page, 'Another quiet page.');
-  await status.click();
+  await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Highlights',exact:true}).click();
   await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();
   expect(remoteRequests).toEqual([]);
@@ -106,8 +107,8 @@ test('semantic chapter spans spine sections; typography survives reopening', asy
   const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
   await expect(status).toHaveText('3 min left in chapter', {timeout: 20000});
   let frame = await publicationFrame(page, 'Beginning');
-  await status.click();
-  await page.getByRole('button',{name:'Typography',exact:true}).click();
+  await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
+  await page.getByRole('button',{name:'Appearance',exact:true}).click();
   await page.getByLabel('Font', {exact:true}).selectOption('sans');
   await expect.poll(async () => frame.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).toContain('system-ui');
   await page.getByRole('button',{name:'Library',exact:true}).click();
@@ -115,7 +116,7 @@ test('semantic chapter spans spine sections; typography survives reopening', asy
   await page.getByRole('button',{name:/Minima Fixture/}).click();
   frame = await publicationFrame(page, 'Beginning');
   await expect.poll(async () => frame.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).toContain('system-ui');
-  await status.click();
+  await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Contents',exact:true}).click();
   await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
   await expect(status).toHaveText('1 min left in chapter');

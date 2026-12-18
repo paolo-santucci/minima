@@ -42,8 +42,8 @@ describe('vault paths', () => {
 });
 
 describe('file names', () => {
-  it('replaces forbidden characters and whitespace like the existing note names', () => {
-    expect(sanitizeFileName('A: b/c  d?')).toBe('A__b_c_d_');
+  it('replaces forbidden characters, keeps single spaces and trims the ends', () => {
+    expect(sanitizeFileName('A: b/c  d?')).toBe('A_ b_c d_');
     expect(sanitizeFileName('Name. ')).toBe('Name');
     expect(sanitizeFileName('...')).toBe('');
   });

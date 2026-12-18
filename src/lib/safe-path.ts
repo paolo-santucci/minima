@@ -66,11 +66,11 @@ export function truncateUtf8(text: string, maxBytes: number): string {
 
 /**
  * Makes rendered text a safe file name stem (OBS-001): forbidden characters
- * and whitespace become "_", trailing dots and spaces go, and the result is at
+ * become "_", runs of whitespace become one space, trailing dots and spaces go, and the result is at
  * most 120 UTF-8 bytes. May return an empty string; the caller supplies the
  * fallback name.
  */
 export function sanitizeFileName(name: string): string {
-  const cleaned = name.replace(/[.\s]+$/g, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, '_');
+  const cleaned = name.replace(/[.\s]+$/g, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trimStart();
   return truncateUtf8(cleaned, MAX_FILE_NAME_BYTES).replace(/[. ]+$/g, '');
 }

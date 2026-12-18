@@ -59,7 +59,7 @@ describe('template rendering', () => {
     expect(renderTemplate('\\{{x}} [{{subtitle}}]', 'body', {})).toBe('{{x}} []');
   });
   it('renders a title as a safe file name stem', () => {
-    expect(renderTemplate('{{title}} - {{author}}', 'title', { title: 'A/B: C', author: 'Eco' })).toBe('A_B__C_-_Eco');
+    expect(renderTemplate('{{title}} - {{author}}', 'title', { title: 'A/B: C', author: 'Eco' })).toBe('A_B_ C - Eco');
     expect(renderTemplate('{{subtitle}}', 'title', {})).toBe('');
   });
 });

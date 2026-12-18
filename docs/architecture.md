@@ -34,6 +34,7 @@ Credential and consent ownership: the user consents through a native command, an
 SQLite stays authoritative for catalog, content, reading state, journal and observations; the WebView plans and requests, native code rechecks and writes. Content availability, global visibility and recoverability evidence are separate facts (content schema v2). Behavior is described in [Synchronization](sync.md#m4-materialization). Validation is deterministic only; installed, physical-device and live-provider acceptance remain open.
 
 - `content_store.rs` and `content_schema_v2.sql` — the schema migration, `publication_content`, `content_recoverability` and their generation and evidence rules.
+- `catalog_schema.rs` and `catalog_schema_v3.sql` — schema version 3: nullable catalog metadata columns on `books` and the device-local `remote_files`, `discovery_state`, `settings` and `note_destinations` tables. None is synchronized or staged to the outbox; the metadata backfill from stored EPUBs is not implemented yet.
 - `materialization_store.rs` — the guarded transactions for publication projection, annotation resolution, install, redownload, eviction, global removal and resume adoption.
 - `materialization_commands.rs` — the IPC surface of those transactions: binds the invoking window, the lease registry and a dedicated connection, and runs each on the blocking pool.
 - `reader_lease.rs` — one reader or mutation owner per book, shared in-process with the TypeScript `ReaderSessionGate`. It is not cross-process; SQLite compare-and-swap guards cover that case.

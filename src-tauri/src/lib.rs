@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 mod book_conflict;
+mod catalog_schema;
 mod content_store;
 mod cover_thumbnails;
 mod epub_preflight;

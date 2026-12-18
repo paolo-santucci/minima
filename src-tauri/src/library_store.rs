@@ -115,6 +115,7 @@ impl LibraryStore {
         let mut connection = connection;
         connection.busy_timeout(Duration::from_secs(5))?;
         content_store::migrate(&mut connection)?;
+        crate::catalog_schema::migrate(&mut connection)?;
         Ok(Self(connection))
     }
 

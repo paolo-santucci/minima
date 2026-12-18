@@ -1,0 +1,265 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+//! Catalog schema version 3: richer book metadata and device-local tables.
+//!
+//! Adds nullable metadata columns to `books` (subtitle, sort keys, authors,
+//! publication date, series, publisher, language, ISBNs, subjects, pages) and
+//! the device-local tables `remote_files`, `discovery_state`, `settings` and
+//! `note_destinations`. None of them is synchronized: the outbox triggers keep
+//! staging only the four fields they staged before, so this migration neither
+//! creates echo nor changes what a sync cycle captures.
+//!
+//! The migration runs after [`crate::content_store::migrate`] in one
+//! `IMMEDIATE` transaction and is recorded as version 3 in `sync_migrations`.
+//! New columns stay NULL until the catalog is refreshed from the stored EPUB;
+//! that backfill needs the package parser and is a separate step, so existing
+//! rows, bytes, outbox sequences and triggers are untouched here.
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+const SCHEMA_VERSION: i64 = 3;
+
+/// Catalog columns appended to `books`. All are nullable: a book imported
+/// before this version, or whose EPUB declares nothing, simply has no value.
+const BOOK_COLUMNS: [(&str, &str); 12] = [
+    ("subtitle", "TEXT"),
+    ("title_sort", "TEXT"),
+    ("authors_json", "TEXT"),
+    ("published", "TEXT"),
+    ("series", "TEXT"),
+    ("series_index", "REAL"),
+    ("publisher", "TEXT"),
+    ("language", "TEXT"),
+    ("isbn10", "TEXT"),
+    ("isbn13", "TEXT"),
+    ("subjects_json", "TEXT"),
+    ("pages", "INTEGER"),
+];
+
+/// Bring the shared database to catalog schema version 3.
+///
+/// Requires the content schema v2 tables, so call it after
+/// [`crate::content_store::migrate`]. A database already at version 3 is not
+/// modified. Any error rolls the whole transaction back and a later run retries.
+///
+/// # Errors
+///
+/// Returns the SQLite error when a statement is rejected, for example when
+/// `books` does not exist because the content migration did not run.
+pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if is_recorded(&transaction)? {
+        transaction.commit()?;
+        return Ok(());
+    }
+    for (name, sql_type) in BOOK_COLUMNS {
+        // Guard each column so a retry after a partial manual change still converges.
+        if !books_has_column(&transaction, name)? {
+            transaction
+                .execute_batch(&format!("ALTER TABLE books ADD COLUMN {name} {sql_type}"))?;
+        }
+    }
+    transaction.execute_batch(include_str!("catalog_schema_v3.sql"))?;
+    transaction.execute(
+        "INSERT INTO sync_migrations(version) VALUES (?1)",
+        [SCHEMA_VERSION],
+    )?;
+    transaction.commit()
+}
+
+fn is_recorded(transaction: &Transaction<'_>) -> rusqlite::Result<bool> {
+    transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sync_migrations WHERE version = ?1)",
+        [SCHEMA_VERSION],
+        |row| row.get(0),
+    )
+}
+
+fn books_has_column(transaction: &Transaction<'_>, name: &str) -> rusqlite::Result<bool> {
+    transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('books') WHERE name = ?1)",
+        [name],
+        |row| row.get(0),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content_store;
+
+    fn migrated() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap();
+        conn
+    }
+
+    fn names(conn: &Connection, sql: &str) -> Vec<String> {
+        let mut statement = conn.prepare(sql).unwrap();
+        let rows = statement.query_map([], |row| row.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn versions(conn: &Connection) -> Vec<i64> {
+        let mut statement = conn
+            .prepare("SELECT version FROM sync_migrations ORDER BY version")
+            .unwrap();
+        let rows = statement.query_map([], |row| row.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn outbox(conn: &Connection) -> Vec<(i64, String, String)> {
+        let mut statement = conn
+            .prepare("SELECT sequence, kind, payload FROM sync_outbox ORDER BY sequence")
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn adds_nullable_columns_and_device_local_tables_and_records_version_3() {
+        let conn = migrated();
+        assert_eq!(versions(&conn), vec![1, 2, 3]);
+        let columns = names(&conn, "SELECT name FROM pragma_table_info('books')");
+        assert_eq!(
+            columns,
+            [
+                "id",
+                "title",
+                "author",
+                "filename",
+                "removed",
+                "subtitle",
+                "title_sort",
+                "authors_json",
+                "published",
+                "series",
+                "series_index",
+                "publisher",
+                "language",
+                "isbn10",
+                "isbn13",
+                "subjects_json",
+                "pages"
+            ]
+        );
+        for table in [
+            "remote_files",
+            "discovery_state",
+            "settings",
+            "note_destinations",
+        ] {
+            let found = names(
+                &conn,
+                &format!("SELECT name FROM sqlite_master WHERE type='table' AND name='{table}'"),
+            );
+            assert_eq!(found, [table], "missing table {table}");
+        }
+    }
+
+    #[test]
+    fn preserves_rows_and_leaves_the_outbox_untouched() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        let id = "a".repeat(64);
+        conn.execute(
+            "INSERT INTO books(id,title,author,filename) VALUES (?1,'T','A','t.epub')",
+            [&id],
+        )
+        .unwrap();
+        let before = outbox(&conn);
+        assert_eq!(before.len(), 1);
+
+        migrate(&mut conn).unwrap();
+
+        assert_eq!(outbox(&conn), before);
+        let row: (String, Option<String>, Option<i64>) = conn
+            .query_row(
+                "SELECT title, series, pages FROM books WHERE id=?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("T".to_owned(), None, None));
+    }
+
+    #[test]
+    fn new_tables_stage_nothing_and_book_triggers_keep_their_four_fields() {
+        let conn = migrated();
+        conn.execute_batch(
+            "INSERT INTO settings(key,value) VALUES ('quote.folder','\"Quotes\"');
+             INSERT INTO note_destinations(book_id,kind,path) VALUES ('b','note','Books/T.md');
+             INSERT INTO discovery_state(provider) VALUES ('dropbox');
+             INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
+             VALUES ('dropbox','A/b.epub','r1',10,'pending','2026-12-18T00:00:00Z');",
+        )
+        .unwrap();
+        assert!(outbox(&conn).is_empty());
+
+        let id = "b".repeat(64);
+        conn.execute(
+            "INSERT INTO books(id,title,author,filename,series,pages) VALUES (?1,'T','A','t.epub','S',9)",
+            [&id],
+        )
+        .unwrap();
+        let staged = outbox(&conn);
+        assert_eq!(staged.len(), 1);
+        let payload: serde_json::Value = serde_json::from_str(&staged[0].2).unwrap();
+        let mut keys: Vec<_> = payload.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["author", "filename", "id", "title"]);
+    }
+
+    #[test]
+    fn constraints_reject_bad_values() {
+        let conn = migrated();
+        let bad = [
+            "INSERT INTO settings(key,value) VALUES ('k','not json')",
+            "INSERT INTO settings(key,value) VALUES ('','1')",
+            "INSERT INTO note_destinations(book_id,kind,path) VALUES ('b','other','p')",
+            "INSERT INTO remote_files(provider,path,revision,size,status,seen_at) VALUES ('d','p','r',1,'weird','t')",
+            "INSERT INTO remote_files(provider,path,revision,size,status,seen_at) VALUES ('d','p','r',-1,'pending','t')",
+            "INSERT INTO remote_files(provider,path,revision,size,status,fingerprint,seen_at) VALUES ('d','p','r',1,'ready','short','t')",
+        ];
+        for statement in bad {
+            assert!(
+                conn.execute(statement, []).is_err(),
+                "accepted: {statement}"
+            );
+        }
+    }
+
+    #[test]
+    fn rerun_changes_nothing_and_a_failure_rolls_back_then_retries() {
+        let mut conn = migrated();
+        conn.execute("INSERT INTO settings(key,value) VALUES ('k','1')", [])
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(versions(&conn), vec![1, 2, 3]);
+
+        let mut failing = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut failing).unwrap();
+        failing
+            .execute_batch(
+                "CREATE TRIGGER inject_v3_failure BEFORE INSERT ON sync_migrations
+                 WHEN NEW.version = 3
+                 BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
+            )
+            .unwrap();
+        assert!(migrate(&mut failing).is_err());
+        assert_eq!(versions(&failing), vec![1, 2]);
+        let columns = names(&failing, "SELECT name FROM pragma_table_info('books')");
+        assert!(
+            !columns.contains(&"series".to_owned()),
+            "column survived rollback"
+        );
+
+        failing
+            .execute_batch("DROP TRIGGER inject_v3_failure")
+            .unwrap();
+        migrate(&mut failing).unwrap();
+        assert_eq!(versions(&failing), vec![1, 2, 3]);
+    }
+}

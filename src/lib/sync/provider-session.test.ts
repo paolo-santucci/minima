@@ -84,6 +84,16 @@ function describeCode(code: SyncErrorCode): string {
       return 'contention';
     case 'storage-error':
       return 'storage error';
+    case 'library-too-large':
+      return 'library too large';
+    case 'range-unsupported':
+      return 'range unsupported';
+    case 'revision-changed':
+      return 'revision changed';
+    case 'remote-file-gone':
+      return 'remote file gone';
+    case 'invalid-remote-path':
+      return 'invalid remote path';
     case 'runtime-unavailable':
       return 'runtime unavailable';
     default: {
@@ -309,9 +319,9 @@ describe('command arguments on a mocked native host', () => {
 });
 
 describe('shared error union', () => {
-  it('carries the 28 codes of spec §5.1 once each', () => {
-    expect(SYNC_ERROR_CODES).toHaveLength(28);
-    expect(new Set(SYNC_ERROR_CODES).size).toBe(28);
+  it('carries the 33 codes of spec §5.1 and the discovery notices once each', () => {
+    expect(SYNC_ERROR_CODES).toHaveLength(33);
+    expect(new Set(SYNC_ERROR_CODES).size).toBe(33);
     expect(SYNC_ERROR_CODES).toContain('provider-request-failed');
     expect(SYNC_ERROR_CODES).toContain('storage-error');
   });

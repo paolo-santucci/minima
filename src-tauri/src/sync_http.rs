@@ -111,6 +111,12 @@ const JOURNAL: &str = "minima-journal-v2.json";
 const JOURNAL_V1_READ_ONLY: &str = "minima-journal-v1.json";
 const DROPBOX_HOST: &str = "https://content.dropboxapi.com/2/files/";
 const DROPBOX_API_DELETE: &str = "https://api.dropboxapi.com/2/files/delete_v2";
+/// Dropbox listing endpoints, reachable only through the native discovery builders.
+pub(crate) const DROPBOX_LIST_FOLDER: &str = "https://api.dropboxapi.com/2/files/list_folder";
+pub(crate) const DROPBOX_LIST_FOLDER_CONTINUE: &str =
+    "https://api.dropboxapi.com/2/files/list_folder/continue";
+/// Largest native request body (a PROPFIND or a Dropbox listing argument).
+const MAX_NATIVE_BODY: usize = 16 * 1024;
 const PROBE_PREFIX: &str = "minima-probe-";
 const MAX_PROBE_BODY: usize = 64 * 1024;
 const MAX_DESTINATION: usize = 4096;
@@ -188,6 +194,20 @@ pub enum SyncErrorCode {
     Contention,
     StorageError,
     RuntimeUnavailable,
+    /// Remote discovery stopped at a bound of LIB-008; what was found stays.
+    LibraryTooLarge,
+    /// The provider answered a range read with the whole body (LIB-009).
+    // Constructed by the range reader of the next increment.
+    #[allow(dead_code)]
+    RangeUnsupported,
+    /// The remote file no longer has the revision that was listed.
+    #[allow(dead_code)]
+    RevisionChanged,
+    /// The remote file is gone.
+    #[allow(dead_code)]
+    RemoteFileGone,
+    /// A remote path failed the path rules of LIB-008.
+    InvalidRemotePath,
 }
 
 impl SyncErrorCode {
@@ -229,6 +249,13 @@ impl SyncErrorCode {
             Self::RuntimeUnavailable => {
                 "Synchronization is unavailable on this system; no provider request was sent."
             }
+            Self::LibraryTooLarge => {
+                "The remote folder holds more books than Minima lists; discovery stopped early."
+            }
+            Self::RangeUnsupported => "The provider does not support partial reads of this file.",
+            Self::RevisionChanged => "The remote file changed after it was listed.",
+            Self::RemoteFileGone => "The remote file is no longer available.",
+            Self::InvalidRemotePath => "The remote path is not valid.",
         }
     }
 }
@@ -469,7 +496,7 @@ fn dropbox_path(folder: &str, name: &str) -> Result<String, SyncError> {
     Ok(format!("{folder}/{name}"))
 }
 
-fn strong_etag(value: &str) -> bool {
+pub(crate) fn strong_etag(value: &str) -> bool {
     value.len() >= 2
         && value.starts_with('"')
         && value.ends_with('"')
@@ -477,7 +504,7 @@ fn strong_etag(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-fn valid_revision(value: &str) -> bool {
+pub(crate) fn valid_revision(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128 && value.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
@@ -909,6 +936,132 @@ pub(crate) fn native_probe(
     }
 }
 
+/// One bounded native reply. `over_limit` means the body exceeded the per-call
+/// limit: it was not read, and `body` is empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NativeReply {
+    pub(crate) status: u16,
+    pub(crate) body: Vec<u8>,
+    pub(crate) over_limit: bool,
+}
+
+/// Confine a [`NativeRequest`] to what remote discovery lists, and nothing else.
+///
+/// Enforced here, and only this:
+///
+/// - **Dropbox**: a `POST` to `files/list_folder` whose JSON body names exactly the
+///   approved folder as its `path` (`""` for the root) and only listing options, or
+///   to `files/list_folder/continue` whose body is exactly one non-empty `cursor`.
+/// - **WebDAV**: a `PROPFIND` (exact upper-case method) on the origin of the
+///   approved folder, at or below its path, where no segment as written is a dot
+///   segment or hides a slash or backslash behind percent-encoding.
+/// - No header beyond lower-case `content-type`, `accept` and, on a `PROPFIND`, a
+///   `depth` of 0 or 1; each at most 256 bytes. So no conditional header, no
+///   `range` and no caller-chosen `authorization`.
+/// - No body over [`MAX_NATIVE_BODY`].
+///
+/// A read of file bytes (`GET`, `Range`) is not allowed yet: it joins when its
+/// own slice defines the range rules. `destination` is the canonical stored one.
+fn native_parts(
+    kind: ProviderKind,
+    destination: &str,
+    request: &NativeRequest,
+) -> Result<(Method, Url, HeaderMap), SyncError> {
+    let method = Method::from_bytes(request.method.as_bytes()).map_err(|_| invalid_request())?;
+    let url = secure_url(&request.url)?;
+    if request.body.as_ref().map_or(0, String::len) > MAX_NATIVE_BODY {
+        return Err(invalid_request());
+    }
+    let in_scope = match kind {
+        ProviderKind::Dropbox => {
+            method == Method::POST
+                && dropbox_listing_body_matches(url.as_str(), destination, request.body.as_deref())
+        }
+        ProviderKind::Webdav => {
+            request.method == "PROPFIND"
+                && webdav_listing_url_matches(&request.url, &url, &secure_url(destination)?)
+        }
+    };
+    if !in_scope {
+        return Err(invalid_request());
+    }
+    let mut headers = HeaderMap::new();
+    for (name, value) in &request.headers {
+        let allowed = match name.as_str() {
+            "content-type" | "accept" => true,
+            "depth" => request.method == "PROPFIND" && matches!(value.as_str(), "0" | "1"),
+            _ => false,
+        };
+        if !allowed || value.len() > 256 {
+            return Err(invalid_request());
+        }
+        let header = HeaderValue::from_str(value).map_err(|_| invalid_request())?;
+        headers.insert(
+            HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid_request())?,
+            header,
+        );
+    }
+    Ok((method, url, headers))
+}
+
+/// Whether `body` is a listing request for exactly the approved Dropbox folder (or
+/// a bare continuation) at `url`.
+fn dropbox_listing_body_matches(url: &str, destination: &str, body: Option<&str>) -> bool {
+    let Some(Ok(Value::Object(fields))) = body.map(serde_json::from_str::<Value>) else {
+        return false;
+    };
+    match url {
+        DROPBOX_LIST_FOLDER => {
+            let folder = if destination == "/" { "" } else { destination };
+            fields.get("path").and_then(Value::as_str) == Some(folder)
+                && fields.keys().all(|name| {
+                    matches!(
+                        name.as_str(),
+                        "path"
+                            | "recursive"
+                            | "include_deleted"
+                            | "include_non_downloadable_files"
+                            | "limit"
+                    )
+                })
+        }
+        DROPBOX_LIST_FOLDER_CONTINUE => {
+            fields.len() == 1
+                && fields
+                    .get("cursor")
+                    .and_then(Value::as_str)
+                    .is_some_and(|cursor| !cursor.is_empty() && cursor.len() <= 8192)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a parsed WebDAV `url` is on the folder's origin at or below its path
+/// and its path, as written in `raw`, is plain: the URL parser resolves dot
+/// segments and decodes some escapes before any prefix check could see them.
+fn webdav_listing_url_matches(raw: &str, url: &Url, folder: &Url) -> bool {
+    let after_scheme = raw.split_once("://").map_or(raw, |(_, rest)| rest);
+    let written = after_scheme
+        .find('/')
+        .map_or("", |index| &after_scheme[index..]);
+    let plain = written.split('/').all(|segment| {
+        let lower = segment.to_ascii_lowercase();
+        !lower.contains("%2f")
+            && !lower.contains("%5c")
+            && !lower.contains('\\')
+            && !matches!(
+                lower.as_str(),
+                "." | ".." | "%2e" | ".%2e" | "%2e." | "%2e%2e"
+            )
+    });
+    let base = folder.path().trim_end_matches('/');
+    let below = url
+        .path()
+        .strip_prefix(base)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    plain && below && url.origin() == folder.origin()
+}
+
 #[derive(Debug)]
 pub(crate) struct PreparedRequest {
     method: Method,
@@ -1114,6 +1267,86 @@ where
             })
     }
 
+    /// The gates every provider request passes first, in the normative order:
+    /// session generation, provider row state, destination policy and exact
+    /// match, then publication disclosure. No credential is touched. Returns the
+    /// approved row and its canonical destination.
+    ///
+    /// # Errors
+    ///
+    /// `StaleSession`, the provider state code, `InvalidDestination`,
+    /// `DestinationMismatch` or `Unapproved`, in that order.
+    fn gate(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+    ) -> Result<(SyncProviderRow, String), SyncError> {
+        if session != self.session.current() {
+            return Err(SyncError::new(SyncErrorCode::StaleSession));
+        }
+        let row = self.approved_row(kind)?;
+        let stored = validate_destination(kind, &row.destination)?;
+        if destination != stored {
+            return Err(SyncError::new(SyncErrorCode::DestinationMismatch));
+        }
+        // Publication approval is native durable state, not a frontend claim. A
+        // row from the pre-disclosure setup flow, or one whose consent columns
+        // no longer form the exact current disclosure, may not address a
+        // provider object - even when a caller invokes the transport command
+        // directly instead of going through an admitted foreground run.
+        if stored_consent(&row).is_none() {
+            return Err(SyncError::new(SyncErrorCode::Unapproved));
+        }
+        Ok((row, stored))
+    }
+
+    /// Load the credential and build the single synthesised `Authorization`
+    /// header, re-checking the session generation after the load and again after
+    /// the Dropbox access token is resolved. No guard is held across an `await`.
+    ///
+    /// # Errors
+    ///
+    /// The credential-load code, `StaleSession`, `CredentialAbsent`, the
+    /// token-resolution code or `InvalidCredential`.
+    async fn authorization_for(
+        &self,
+        kind: ProviderKind,
+        row: &SyncProviderRow,
+        session: u64,
+    ) -> Result<HeaderValue, SyncError> {
+        let credential = self.load_credential(row).await?;
+        if session != self.session.current() {
+            return Err(SyncError::new(SyncErrorCode::StaleSession));
+        }
+        let grant = row
+            .grant_id
+            .clone()
+            .ok_or_else(|| SyncError::new(SyncErrorCode::CredentialAbsent))?;
+        let authorization = match (kind, &credential) {
+            (ProviderKind::Dropbox, SecretCredential::DropboxRefreshToken(refresh_token))
+                if !refresh_token.is_empty() =>
+            {
+                // The schema guarantees an app key for a Dropbox row; fail
+                // closed rather than refresh an unaddressable grant.
+                let app_key = row
+                    .app_key
+                    .as_deref()
+                    .ok_or_else(|| SyncError::new(SyncErrorCode::ReauthorizationRequired))?;
+                let access_token = self.access_token(&grant, app_key, refresh_token).await;
+                // A reauthorization or disconnect during the refresh must not
+                // inject a token minted for the previous grant, whether or not
+                // the refresh itself succeeded.
+                if session != self.session.current() {
+                    return Err(SyncError::new(SyncErrorCode::StaleSession));
+                }
+                bearer_header(&access_token?)?
+            }
+            _ => authorization_header(kind, &credential)?,
+        };
+        Ok(authorization)
+    }
+
     /// Resolve one provider-scoped request up to the point of sending.
     ///
     /// The order is normative (spec §5.1): caller authorization, session
@@ -1142,58 +1375,15 @@ where
         publication: bool,
     ) -> Result<PreparedRequest, SyncError> {
         reject_caller_authorization(request)?;
-        if session != self.session.current() {
-            return Err(SyncError::new(SyncErrorCode::StaleSession));
-        }
-        let row = self.approved_row(kind)?;
-        let stored = validate_destination(kind, &row.destination)?;
-        if destination != stored {
-            return Err(SyncError::new(SyncErrorCode::DestinationMismatch));
-        }
-        // Publication approval is native durable state, not a frontend claim. A
-        // row from the pre-disclosure setup flow, or one whose consent columns
-        // no longer form the exact current disclosure, may not address a
-        // provider object - even when a caller invokes the transport command
-        // directly instead of going through an admitted foreground run.
-        if stored_consent(&row).is_none() {
-            return Err(SyncError::new(SyncErrorCode::Unapproved));
-        }
+        let (row, stored) = self.gate(kind, session, destination)?;
         let (method, url, headers) = validate_for(kind, &stored, request, publication)?;
         let body = match (request.body.as_ref(), publication) {
             (Some(encoded), true) => Some(decode_publication(encoded)?),
             (Some(raw), false) => Some(raw.clone().into_bytes()),
             (None, _) => None,
         };
-        let credential = self.load_credential(&row).await?;
-        if session != self.session.current() {
-            return Err(SyncError::new(SyncErrorCode::StaleSession));
-        }
-        let grant = row
-            .grant_id
-            .clone()
-            .ok_or_else(|| SyncError::new(SyncErrorCode::CredentialAbsent))?;
+        let authorization = self.authorization_for(kind, &row, session).await?;
         let mut headers = headers;
-        let authorization = match (kind, &credential) {
-            (ProviderKind::Dropbox, SecretCredential::DropboxRefreshToken(refresh_token))
-                if !refresh_token.is_empty() =>
-            {
-                // The schema guarantees an app key for a Dropbox row; fail
-                // closed rather than refresh an unaddressable grant.
-                let app_key = row
-                    .app_key
-                    .as_deref()
-                    .ok_or_else(|| SyncError::new(SyncErrorCode::ReauthorizationRequired))?;
-                let access_token = self.access_token(&grant, app_key, refresh_token).await;
-                // A reauthorization or disconnect during the refresh must not
-                // inject a token minted for the previous grant, whether or not
-                // the refresh itself succeeded.
-                if session != self.session.current() {
-                    return Err(SyncError::new(SyncErrorCode::StaleSession));
-                }
-                bearer_header(&access_token?)?
-            }
-            _ => authorization_header(kind, &credential)?,
-        };
         headers.insert(AUTHORIZATION, authorization);
         Ok(PreparedRequest {
             method,
@@ -1252,6 +1442,96 @@ where
         result
     }
 
+    /// Resolve a request built by a native builder (remote discovery) up to the
+    /// point of sending.
+    ///
+    /// The gate order is the one of [`Self::prepare`]: session generation,
+    /// provider row state, destination policy and exact match, disclosure, then
+    /// request policy with no credential present, one credential load, the
+    /// generation re-checks and one synthesised header. The request is a
+    /// crate-private [`NativeRequest`], never an IPC value, and
+    /// [`native_parts`] confines it to the approved folder, so this entry does
+    /// not widen what [`Self::prepare`] accepts from the WebView.
+    ///
+    /// # Errors
+    ///
+    /// The same codes as [`Self::prepare`]; `InvalidRequest` for a request outside
+    /// the native policy.
+    async fn prepare_native(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+        request: &NativeRequest,
+    ) -> Result<PreparedRequest, SyncError> {
+        let (row, stored) = self.gate(kind, session, destination)?;
+        let (method, url, mut headers) = native_parts(kind, &stored, request)?;
+        let authorization = self.authorization_for(kind, &row, session).await?;
+        headers.insert(AUTHORIZATION, authorization);
+        Ok(PreparedRequest {
+            method,
+            url,
+            headers,
+            body: request.body.clone().map(String::into_bytes),
+        })
+    }
+
+    /// Resolve and send one native listing request, reading at most `limit`
+    /// reply bytes.
+    ///
+    /// # Errors
+    ///
+    /// Every [`Self::prepare_native`] code, `StaleSession` when the generation
+    /// was invalidated while the transport was awaited (checked before the reply
+    /// is looked at), `ReauthorizationRequired` for a 401 reply and the transport
+    /// codes. A 403 is returned as a reply: it means "this object is forbidden" for
+    /// one WebDAV collection and "reauthorize" for the folder itself, which only the
+    /// caller can tell. A reply over `limit` is not an error: it is
+    /// `NativeReply::over_limit`.
+    pub(crate) async fn native_send(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+        request: &NativeRequest,
+        limit: usize,
+    ) -> Result<NativeReply, SyncError> {
+        let prepared = self
+            .prepare_native(kind, session, destination, request)
+            .await?;
+        let result = self.client.send_bounded(prepared, limit).await;
+        self.ensure_current(session)?;
+        let reply = result?;
+        if reply.status == 401 {
+            return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
+        }
+        Ok(reply)
+    }
+
+    /// A hash naming what saved discovery progress belongs to: the provider, the
+    /// approved destination and the approved grant. After a change of folder or of
+    /// account the hash differs, so the saved cursor, ETags and walk are discarded
+    /// (see `remote_files_store::bind_scope`). It passes the same gates as a request
+    /// up to the consent check and loads no credential.
+    ///
+    /// # Errors
+    ///
+    /// `StaleSession`, the provider state code, `InvalidDestination`,
+    /// `DestinationMismatch`, `Unapproved` or `CredentialAbsent` (a row with no grant).
+    pub(crate) fn approved_scope(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+    ) -> Result<String, SyncError> {
+        let (row, stored) = self.gate(kind, session, destination)?;
+        let grant = row
+            .grant_id
+            .ok_or_else(|| SyncError::new(SyncErrorCode::CredentialAbsent))?;
+        let scope = format!("minima-discovery-scope\0{kind:?}\0{stored}\0{grant}");
+        Ok(format!("{:x}", Sha256::digest(scope.as_bytes())))
+    }
+
     /// Reject a transport result that completes after the generation it was
     /// dispatched under was invalidated.
     ///
@@ -1291,6 +1571,7 @@ struct StubReply {
 enum StubResult {
     Text(Result<Response, SyncError>),
     Binary(Result<BinaryResponse, SyncError>),
+    Native(Result<NativeReply, SyncError>),
 }
 
 #[cfg(test)]
@@ -1330,7 +1611,9 @@ impl SyncHttp {
         self.sends.load(Ordering::Relaxed)
     }
 
-    async fn send_raw(
+    /// Send a prepared request and return the reply head and the unread body,
+    /// whatever the status.
+    async fn dispatch(
         &self,
         prepared: PreparedRequest,
     ) -> Result<(u16, BTreeMap<String, String>, reqwest::Response), SyncError> {
@@ -1348,9 +1631,6 @@ impl SyncHttp {
             .await
             .map_err(|error| classify_transport(&error))?;
         let status = response.status().as_u16();
-        if status == 401 || status == 403 {
-            return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
-        }
         let mut headers = BTreeMap::new();
         for name in ["etag", "dropbox-api-result"] {
             if let Some(value) = response.headers().get(name).and_then(|v| v.to_str().ok()) {
@@ -1358,6 +1638,19 @@ impl SyncHttp {
                     headers.insert(name.to_string(), value.to_string());
                 }
             }
+        }
+        Ok((status, headers, response))
+    }
+
+    /// [`Self::dispatch`] for the provider requests whose 401 and 403 mean
+    /// `ReauthorizationRequired`.
+    async fn send_raw(
+        &self,
+        prepared: PreparedRequest,
+    ) -> Result<(u16, BTreeMap<String, String>, reqwest::Response), SyncError> {
+        let (status, headers, response) = self.dispatch(prepared).await?;
+        if status == 401 || status == 403 {
+            return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
         }
         Ok((status, headers, response))
     }
@@ -1370,7 +1663,7 @@ impl SyncHttp {
             stub.wait();
             return match stub.reply {
                 StubResult::Text(result) => result,
-                StubResult::Binary(_) => panic!("binary stub used for a text request"),
+                _ => panic!("a binary or native stub used for a text request"),
             };
         }
         let (status, headers, response) = self.send_raw(prepared).await?;
@@ -1398,7 +1691,7 @@ impl SyncHttp {
             stub.wait();
             return match stub.reply {
                 StubResult::Binary(result) => result,
-                StubResult::Text(_) => panic!("text stub used for a binary request"),
+                _ => panic!("a text or native stub used for a binary request"),
             };
         }
         let download = prepared.body.is_none();
@@ -1415,6 +1708,40 @@ impl SyncHttp {
         })
     }
 
+    /// Send one prepared native listing request, reading at most `limit` bytes.
+    /// Every status is a reply: a 403 on one WebDAV collection is not a reason to
+    /// reauthorize, so the caller decides (see [`SyncRequestState::native_send`]).
+    async fn send_bounded(
+        &self,
+        prepared: PreparedRequest,
+        limit: usize,
+    ) -> Result<NativeReply, SyncError> {
+        #[cfg(test)]
+        let stub = self.stub.lock().unwrap().take();
+        #[cfg(test)]
+        if let Some(stub) = stub {
+            stub.wait();
+            return match stub.reply {
+                StubResult::Native(result) => result,
+                _ => panic!("a text or binary stub used for a native request"),
+            };
+        }
+        let (status, _headers, response) = self.dispatch(prepared).await?;
+        let reply = match bounded_body_or_overflow(response, limit).await? {
+            Some(body) => NativeReply {
+                status,
+                body,
+                over_limit: false,
+            },
+            None => NativeReply {
+                status,
+                body: Vec::new(),
+                over_limit: true,
+            },
+        };
+        Ok(reply)
+    }
+
     /// Send one prepared publication read with the bounded immutable-read
     /// limit and the same HTTPS-only/no-redirect client policy.
     async fn send_publication_read(
@@ -1427,9 +1754,20 @@ impl SyncHttp {
     }
 }
 
-async fn bounded_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, SyncError> {
+async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, SyncError> {
+    bounded_body_or_overflow(response, limit)
+        .await?
+        .ok_or_else(|| SyncError::new(SyncErrorCode::ProviderRequestFailed))
+}
+
+/// Read a reply of at most `limit` bytes; `None` means it was larger, and the
+/// rest of it is not read.
+async fn bounded_body_or_overflow(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, SyncError> {
     if response.content_length().is_some_and(|n| n > limit as u64) {
-        return Err(SyncError::new(SyncErrorCode::ProviderRequestFailed));
+        return Ok(None);
     }
     let mut body = Vec::new();
     while let Some(chunk) = response
@@ -1438,11 +1776,11 @@ async fn bounded_body(mut response: reqwest::Response, limit: usize) -> Result<V
         .map_err(|_| SyncError::new(SyncErrorCode::ProviderRequestFailed))?
     {
         if chunk.len() > limit.saturating_sub(body.len()) {
-            return Err(SyncError::new(SyncErrorCode::ProviderRequestFailed));
+            return Ok(None);
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(body)
+    Ok(Some(body))
 }
 
 /// One bounded immutable publication read reply.
@@ -4239,6 +4577,740 @@ mod tests {
         assert_eq!(harness.state.client.sent(), 0);
     }
 
+    fn native(
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> NativeRequest {
+        NativeRequest {
+            method: method.to_string(),
+            url: url.to_string(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            body: body.map(str::to_string),
+        }
+    }
+
+    fn propfind(url: &str) -> NativeRequest {
+        native("PROPFIND", url, &[("depth", "1")], None)
+    }
+
+    #[test]
+    fn native_requests_pass_the_same_gates_in_the_same_order_before_any_credential() {
+        let request = propfind("https://dav.example.test/books/");
+        let stale = harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        );
+        let error = block_on(
+            stale
+                .state
+                .prepare_native(ProviderKind::Webdav, 0, DAV, &request),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::StaleSession);
+
+        let mismatch = block_on(stale.state.prepare_native(
+            ProviderKind::Webdav,
+            1,
+            "https://dav.example.test/other",
+            &request,
+        ))
+        .unwrap_err();
+        assert_eq!(mismatch.code, SyncErrorCode::DestinationMismatch);
+
+        let unverified = harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Unverified,
+            1,
+            Some(&basic()),
+        );
+        let error = block_on(unverified.state.prepare_native(
+            ProviderKind::Webdav,
+            1,
+            DAV,
+            &request,
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::Unverified);
+
+        let legacy = legacy_harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        );
+        let error = block_on(
+            legacy
+                .state
+                .prepare_native(ProviderKind::Webdav, 1, DAV, &request),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::Unapproved);
+
+        let absent = harness(ProviderKind::Webdav, DAV, Verification::Verified, 1, None);
+        let error = block_on(
+            absent
+                .state
+                .prepare_native(ProviderKind::Webdav, 1, DAV, &request),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::CredentialAbsent);
+
+        for harness in [&stale, &unverified, &legacy] {
+            assert_eq!(harness.backend.reads(), 0);
+            assert_eq!(harness.state.client.sent(), 0);
+        }
+    }
+
+    #[test]
+    fn a_native_request_outside_the_listing_policy_is_refused_before_any_credential() {
+        let dav = harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        );
+        let inside = "https://dav.example.test/books/a/";
+        let hostile = [
+            native("PUT", inside, &[], Some("x")),
+            native("DELETE", inside, &[], None),
+            native("POST", inside, &[], None),
+            native("GET", inside, &[], Some("x")),
+            native("MKCOL", inside, &[], None),
+            native(
+                "PROPFIND",
+                "https://other.example.test/books/",
+                &[("depth", "1")],
+                None,
+            ),
+            native(
+                "PROPFIND",
+                "http://dav.example.test/books/",
+                &[("depth", "1")],
+                None,
+            ),
+            native(
+                "PROPFIND",
+                "https://dav.example.test:8443/books/",
+                &[("depth", "1")],
+                None,
+            ),
+            native(
+                "PROPFIND",
+                "https://dav.example.test/books-evil/",
+                &[("depth", "1")],
+                None,
+            ),
+            native(
+                "PROPFIND",
+                "https://dav.example.test/other/",
+                &[("depth", "1")],
+                None,
+            ),
+            native(
+                "PROPFIND",
+                "https://dav.example.test/books/%2e%2e/other/",
+                &[("depth", "1")],
+                None,
+            ),
+            native(
+                "PROPFIND",
+                "https://dav.example.test/books/?x=1",
+                &[("depth", "1")],
+                None,
+            ),
+            native(
+                "PROPFIND",
+                "https://user@dav.example.test/books/",
+                &[("depth", "1")],
+                None,
+            ),
+            native("PROPFIND", inside, &[("depth", "infinity")], None),
+            native(
+                "PROPFIND",
+                inside,
+                &[("depth", "1"), ("authorization", "Bearer x")],
+                None,
+            ),
+            native("GET", inside, &[("range", "bytes=0-9")], None),
+            native("GET", inside, &[("if-match", "\"e\"")], None),
+            native(
+                "PROPFIND",
+                inside,
+                &[("depth", "1")],
+                Some(&"x".repeat(MAX_NATIVE_BODY + 1)),
+            ),
+            native("GET", inside, &[("depth", "1")], None),
+        ];
+        for request in &hostile {
+            let error = block_on(
+                dav.state
+                    .prepare_native(ProviderKind::Webdav, 1, DAV, request),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, SyncErrorCode::InvalidRequest, "{request:?}");
+        }
+        let dropbox = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        for request in [
+            native(
+                "POST",
+                "https://content.dropboxapi.com/2/files/download",
+                &[],
+                None,
+            ),
+            native("POST", DROPBOX_API_DELETE, &[], None),
+            native(
+                "POST",
+                "https://api.dropboxapi.com/2/files/list_folder/get_latest_cursor",
+                &[],
+                None,
+            ),
+            native("GET", DROPBOX_LIST_FOLDER, &[], None),
+            native("PROPFIND", DROPBOX_LIST_FOLDER, &[("depth", "1")], None),
+        ] {
+            let error = block_on(dropbox.state.prepare_native(
+                ProviderKind::Dropbox,
+                1,
+                DROPBOX,
+                &request,
+            ))
+            .unwrap_err();
+            assert_eq!(error.code, SyncErrorCode::InvalidRequest, "{request:?}");
+        }
+        assert_eq!(dav.backend.reads(), 0);
+        assert_eq!(dropbox.backend.reads(), 0);
+        assert_eq!(dav.state.client.sent(), 0);
+    }
+
+    #[test]
+    fn a_native_listing_request_gets_one_sensitive_authorization_header() {
+        let dav = harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        );
+        for request in [
+            propfind("https://dav.example.test/books"),
+            native(
+                "PROPFIND",
+                "https://dav.example.test/books/Calibre/",
+                &[("depth", "1"), ("content-type", "application/xml")],
+                Some("<propfind/>"),
+            ),
+            native(
+                "PROPFIND",
+                "https://dav.example.test/books/a%20b/",
+                &[("depth", "0")],
+                None,
+            ),
+        ] {
+            let prepared =
+                block_on(
+                    dav.state
+                        .prepare_native(ProviderKind::Webdav, 1, DAV, &request),
+                )
+                .unwrap();
+            let authorization = prepared.headers.get(AUTHORIZATION).unwrap();
+            assert!(authorization.is_sensitive());
+            assert_eq!(prepared.headers.get_all(AUTHORIZATION).iter().count(), 1);
+            assert_eq!(prepared.body, request.body.clone().map(String::into_bytes));
+        }
+        assert_eq!(dav.backend.reads(), 3);
+    }
+
+    /// Release a stubbed transport once it is in flight, without changing authority.
+    fn release_when_in_flight(
+        entered: std::sync::mpsc::Receiver<()>,
+        release: std::sync::mpsc::Sender<()>,
+    ) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            entered
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the transport is in flight");
+            release.send(()).expect("release the transport");
+        })
+    }
+
+    fn native_reply(status: u16) -> NativeReply {
+        NativeReply {
+            status,
+            body: b"body".to_vec(),
+            over_limit: false,
+        }
+    }
+
+    fn dav_harness() -> Harness {
+        harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        )
+    }
+
+    #[test]
+    fn a_native_reply_passes_through_whatever_its_status_except_401() {
+        for status in [200, 207, 403, 404, 423, 429, 500] {
+            let harness = dav_harness();
+            let (entered, release) = stub_transport(
+                &harness.state.client,
+                StubResult::Native(Ok(native_reply(status))),
+            );
+            let released = release_when_in_flight(entered, release);
+            let reply = block_on(harness.state.native_send(
+                ProviderKind::Webdav,
+                1,
+                DAV,
+                &propfind("https://dav.example.test/books/"),
+                1024,
+            ))
+            .unwrap();
+            released.join().unwrap();
+            assert_eq!(
+                reply,
+                native_reply(status),
+                "a {status} is the caller's to read"
+            );
+        }
+        let harness = dav_harness();
+        let (entered, release) = stub_transport(
+            &harness.state.client,
+            StubResult::Native(Ok(native_reply(401))),
+        );
+        let released = release_when_in_flight(entered, release);
+        let error = block_on(harness.state.native_send(
+            ProviderKind::Webdav,
+            1,
+            DAV,
+            &propfind("https://dav.example.test/books/"),
+            1024,
+        ))
+        .unwrap_err();
+        released.join().unwrap();
+        assert_eq!(error.code, SyncErrorCode::ReauthorizationRequired);
+    }
+
+    #[test]
+    fn an_over_limit_native_reply_is_a_reply_not_an_error() {
+        let harness = dav_harness();
+        let over = NativeReply {
+            status: 207,
+            body: Vec::new(),
+            over_limit: true,
+        };
+        let (entered, release) =
+            stub_transport(&harness.state.client, StubResult::Native(Ok(over.clone())));
+        let released = release_when_in_flight(entered, release);
+        let reply = block_on(harness.state.native_send(
+            ProviderKind::Webdav,
+            1,
+            DAV,
+            &propfind("https://dav.example.test/books/"),
+            16,
+        ))
+        .unwrap();
+        released.join().unwrap();
+        assert_eq!(reply, over);
+    }
+
+    #[test]
+    fn a_native_result_that_completes_after_the_session_changed_is_discarded() {
+        let results = [
+            Ok(native_reply(207)),
+            Ok(native_reply(401)),
+            Ok(native_reply(403)),
+            Err(SyncError::new(SyncErrorCode::Offline)),
+            Err(SyncError::new(SyncErrorCode::ProviderRequestFailed)),
+        ];
+        for scripted in results {
+            let harness = dav_harness();
+            let (entered, release) =
+                stub_transport(&harness.state.client, StubResult::Native(scripted.clone()));
+            let changer = advance_while_in_flight(harness.session.clone(), entered, release);
+            let error = match block_on(harness.state.native_send(
+                ProviderKind::Webdav,
+                1,
+                DAV,
+                &propfind("https://dav.example.test/books/"),
+                1024,
+            )) {
+                Ok(_) => panic!("a stale native success must not be returned: {scripted:?}"),
+                Err(error) => error,
+            };
+            assert_eq!(changer.join().unwrap(), 2);
+            assert_eq!(error.code, SyncErrorCode::StaleSession, "{scripted:?}");
+            assert_eq!(harness.state.client.sent(), 0, "the seam opens no socket");
+        }
+    }
+
+    /// Serve one canned HTTP response on loopback and return its URL. The
+    /// bounded reader is exercised on a real response, so the byte accounting of
+    /// the chunk loop is the production code's.
+    fn serve_once(response: Vec<u8>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut socket, _)) = listener.accept() {
+                let mut seen = Vec::new();
+                let mut buffer = [0u8; 512];
+                while !seen.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match socket.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => seen.extend_from_slice(&buffer[..n]),
+                    }
+                }
+                let _ = socket.write_all(&response);
+            }
+        });
+        format!("http://{address}/")
+    }
+
+    fn chunked(chunks: &[usize]) -> Vec<u8> {
+        let mut out =
+            b"HTTP/1.1 207 Multi-Status\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                .to_vec();
+        for size in chunks {
+            out.extend_from_slice(format!("{size:x}\r\n").as_bytes());
+            out.extend(std::iter::repeat(b'x').take(*size));
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\n\r\n");
+        out
+    }
+
+    fn with_length(length: usize, sent: usize) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 207 Multi-Status\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+        )
+        .into_bytes();
+        out.extend(std::iter::repeat(b'x').take(sent));
+        out
+    }
+
+    fn read_bounded(response: Vec<u8>, limit: usize) -> Result<Option<Vec<u8>>, SyncError> {
+        let url = serve_once(response);
+        block_on(async move {
+            let reply = reqwest::Client::new().get(url).send().await.unwrap();
+            bounded_body_or_overflow(reply, limit).await
+        })
+    }
+
+    #[test]
+    fn the_bounded_reader_stops_on_the_declared_length_and_on_the_chunk_loop() {
+        // Declared over the limit: refused before a body byte is read.
+        assert_eq!(read_bounded(with_length(100, 100), 50).unwrap(), None);
+        assert_eq!(read_bounded(with_length(100, 0), 50).unwrap(), None);
+        // No declared length: the chunk loop counts what arrives.
+        assert_eq!(
+            read_bounded(chunked(&[100]), 50).unwrap(),
+            None,
+            "one chunk over"
+        );
+        assert_eq!(
+            read_bounded(chunked(&[30, 30]), 50).unwrap(),
+            None,
+            "chunks that add up over"
+        );
+        // At or under the limit the whole body is returned.
+        assert_eq!(
+            read_bounded(with_length(50, 50), 50)
+                .unwrap()
+                .map(|b| b.len()),
+            Some(50)
+        );
+        assert_eq!(
+            read_bounded(chunked(&[25, 25]), 50)
+                .unwrap()
+                .map(|b| b.len()),
+            Some(50)
+        );
+        assert_eq!(read_bounded(chunked(&[]), 50).unwrap(), Some(Vec::new()));
+        // A connection that dies mid-body is a provider failure, not a short body.
+        let error = read_bounded(with_length(40, 10), 50).unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::ProviderRequestFailed);
+    }
+
+    #[test]
+    fn combined_gate_failures_report_the_first_gate_in_the_normative_order() {
+        let wrong = "https://dav.example.test/other";
+        let request = propfind("https://dav.example.test/books/");
+        let first = |harness: &Harness, session: u64| {
+            block_on(
+                harness
+                    .state
+                    .prepare_native(ProviderKind::Webdav, session, wrong, &request),
+            )
+            .unwrap_err()
+            .code
+        };
+        // A stale session wins over everything behind it.
+        let unverified = harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Unverified,
+            1,
+            Some(&basic()),
+        );
+        assert_eq!(first(&unverified, 0), SyncErrorCode::StaleSession);
+        // Then the provider state, before the destination is compared.
+        assert_eq!(first(&unverified, 1), SyncErrorCode::Unverified);
+        // Then the destination, before the disclosure consent.
+        let legacy = legacy_harness(
+            ProviderKind::Webdav,
+            DAV,
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        );
+        assert_eq!(first(&legacy, 1), SyncErrorCode::DestinationMismatch);
+        let empty = empty_harness(ProviderKind::Webdav, 1);
+        assert_eq!(first(&empty, 0), SyncErrorCode::StaleSession);
+        assert_eq!(first(&empty, 1), SyncErrorCode::Unapproved);
+        // The same order for the scope that binds saved progress.
+        for (harness, session, code) in [
+            (&unverified, 0, SyncErrorCode::StaleSession),
+            (&unverified, 1, SyncErrorCode::Unverified),
+            (&legacy, 1, SyncErrorCode::DestinationMismatch),
+            (&empty, 1, SyncErrorCode::Unapproved),
+        ] {
+            let error = harness
+                .state
+                .approved_scope(ProviderKind::Webdav, session, wrong)
+                .unwrap_err();
+            assert_eq!(error.code, code);
+        }
+        for harness in [&unverified, &legacy, &empty] {
+            assert_eq!(
+                harness.backend.reads(),
+                0,
+                "no gate failure loads a credential"
+            );
+        }
+    }
+
+    #[test]
+    fn the_scope_names_the_destination_and_the_grant_and_reveals_neither() {
+        let one = dav_harness();
+        let scope = one
+            .state
+            .approved_scope(ProviderKind::Webdav, 1, DAV)
+            .unwrap();
+        assert_eq!(scope.len(), 64);
+        assert!(scope.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(!scope.contains("example") && !scope.contains("books"));
+        assert_eq!(
+            one.state
+                .approved_scope(ProviderKind::Webdav, 1, DAV)
+                .unwrap(),
+            scope,
+            "the same approval gives the same scope"
+        );
+        assert_eq!(one.backend.reads(), 0, "no credential is loaded");
+        let other_account = dav_harness();
+        assert_ne!(
+            other_account
+                .state
+                .approved_scope(ProviderKind::Webdav, 1, DAV)
+                .unwrap(),
+            scope,
+            "another grant is another scope"
+        );
+        let other_folder = harness(
+            ProviderKind::Webdav,
+            "https://dav.example.test/other",
+            Verification::Verified,
+            1,
+            Some(&basic()),
+        );
+        assert_ne!(
+            other_folder
+                .state
+                .approved_scope(ProviderKind::Webdav, 1, "https://dav.example.test/other")
+                .unwrap(),
+            scope
+        );
+    }
+
+    #[test]
+    fn the_native_policy_accepts_exactly_the_listing_requests() {
+        let dropbox = |url: &str, body: &str| native("POST", url, &[], Some(body));
+        let dropbox_ok = [
+            dropbox(
+                DROPBOX_LIST_FOLDER,
+                r#"{"path":"/Books","recursive":true,"limit":2000}"#,
+            ),
+            dropbox(DROPBOX_LIST_FOLDER, r#"{"path":"/Books"}"#),
+            dropbox(DROPBOX_LIST_FOLDER_CONTINUE, r#"{"cursor":"AAA"}"#),
+        ];
+        for request in &dropbox_ok {
+            assert!(
+                native_parts(ProviderKind::Dropbox, "/Books", request).is_ok(),
+                "{request:?}"
+            );
+        }
+        assert!(native_parts(
+            ProviderKind::Dropbox,
+            "/",
+            &dropbox(DROPBOX_LIST_FOLDER, r#"{"path":""}"#)
+        )
+        .is_ok());
+        let long_cursor = format!(r#"{{"cursor":"{}"}}"#, "x".repeat(8193));
+        let dropbox_bad = [
+            dropbox(DROPBOX_LIST_FOLDER, r#"{"path":"/Other"}"#),
+            dropbox(DROPBOX_LIST_FOLDER, r#"{"path":"/books"}"#),
+            dropbox(DROPBOX_LIST_FOLDER, r#"{"path":"/Books/Sub"}"#),
+            dropbox(DROPBOX_LIST_FOLDER, r#"{"path":""}"#),
+            dropbox(DROPBOX_LIST_FOLDER, r#"{"recursive":true}"#),
+            dropbox(
+                DROPBOX_LIST_FOLDER,
+                r#"{"path":"/Books","include_media_info":true}"#,
+            ),
+            dropbox(DROPBOX_LIST_FOLDER, r#"{"path":"/Books","cursor":"x"}"#),
+            dropbox(DROPBOX_LIST_FOLDER, r#"{"path":null}"#),
+            dropbox(DROPBOX_LIST_FOLDER, r#"["/Books"]"#),
+            dropbox(DROPBOX_LIST_FOLDER, "not json"),
+            native("POST", DROPBOX_LIST_FOLDER, &[], None),
+            dropbox(DROPBOX_LIST_FOLDER_CONTINUE, r#"{"cursor":""}"#),
+            dropbox(
+                DROPBOX_LIST_FOLDER_CONTINUE,
+                r#"{"cursor":"a","path":"/Books"}"#,
+            ),
+            dropbox(DROPBOX_LIST_FOLDER_CONTINUE, r#"{"path":"/Books"}"#),
+            dropbox(DROPBOX_LIST_FOLDER_CONTINUE, r#"{"cursor":7}"#),
+            dropbox(DROPBOX_LIST_FOLDER_CONTINUE, &long_cursor),
+            native("POST", DROPBOX_LIST_FOLDER_CONTINUE, &[], None),
+            native(
+                "post",
+                DROPBOX_LIST_FOLDER,
+                &[],
+                Some(r#"{"path":"/Books"}"#),
+            ),
+        ];
+        for request in &dropbox_bad {
+            assert!(
+                native_parts(ProviderKind::Dropbox, "/Books", request).is_err(),
+                "{request:?}"
+            );
+        }
+
+        let base = "https://dav.example.test/books/";
+        for ok in [
+            native("PROPFIND", base, &[("depth", "1")], None),
+            native("PROPFIND", base, &[("depth", "0")], None),
+            native("PROPFIND", "https://dav.example.test/books", &[], None),
+            native(
+                "PROPFIND",
+                "https://dav.example.test/books/A/B%20C/",
+                &[("depth", "1"), ("content-type", "application/xml")],
+                Some("<propfind/>"),
+            ),
+            native(
+                "PROPFIND",
+                "https://dav.example.test/books/a..b/",
+                &[("accept", "*/*")],
+                None,
+            ),
+        ] {
+            assert!(
+                native_parts(ProviderKind::Webdav, DAV, &ok).is_ok(),
+                "{ok:?}"
+            );
+        }
+        let hostile = [
+            // Encoded separators and dots, in either case of the hex digits.
+            "https://dav.example.test/books/a%2fb/",
+            "https://dav.example.test/books/a%2Fb/",
+            "https://dav.example.test/books/a%5cb/",
+            "https://dav.example.test/books/a%5Cb/",
+            "https://dav.example.test/books/%2e%2e/",
+            "https://dav.example.test/books/%2E%2E/",
+            "https://dav.example.test/books/%2e/",
+            "https://dav.example.test/books/.%2e/",
+            "https://dav.example.test/books/%2e./",
+            "https://dav.example.test/books/a/%2e%2e/b/",
+            "https://dav.example.test/books/a/../b/",
+            "https://dav.example.test/books/a/./b/",
+            "https://dav.example.test/books/a\\b/",
+            // Not the folder's origin or not below its path.
+            "https://dav.example.test/books-evil/",
+            "https://dav.example.test/book/",
+            "https://dav.example.test/",
+            "https://dav.example.test/other/books/",
+            "https://dav.example.test:8443/books/",
+            "https://other.example.test/books/",
+            "http://dav.example.test/books/",
+            "https://dav.example.test/books/?q=1",
+            "https://dav.example.test/books/#f",
+            "https://user:pw@dav.example.test/books/",
+        ];
+        for url in hostile {
+            let request = native("PROPFIND", url, &[("depth", "1")], None);
+            assert!(
+                native_parts(ProviderKind::Webdav, DAV, &request).is_err(),
+                "{url}"
+            );
+        }
+        // Method and header names are matched exactly, in lower or upper case as written.
+        for request in [
+            native("propfind", base, &[("depth", "1")], None),
+            native("Propfind", base, &[("depth", "1")], None),
+            native("PROPFIND ", base, &[("depth", "1")], None),
+            native("GET", base, &[], None),
+            native("HEAD", base, &[], None),
+            native("PROPFIND", base, &[("Depth", "1")], None),
+            native("PROPFIND", base, &[("DEPTH", "1")], None),
+            native("PROPFIND", base, &[("depth", "infinity")], None),
+            native("PROPFIND", base, &[("depth", "2")], None),
+            native("PROPFIND", base, &[("depth", "")], None),
+            native(
+                "PROPFIND",
+                base,
+                &[("Content-Type", "application/xml")],
+                None,
+            ),
+            native("PROPFIND", base, &[("Authorization", "Bearer x")], None),
+            native("PROPFIND", base, &[("range", "bytes=0-1")], None),
+            native("PROPFIND", base, &[("if-none-match", "*")], None),
+            native(
+                "PROPFIND",
+                base,
+                &[("content-type", &"x".repeat(257))],
+                None,
+            ),
+        ] {
+            assert!(
+                native_parts(ProviderKind::Webdav, DAV, &request).is_err(),
+                "{request:?}"
+            );
+        }
+        // No file read yet: GET is not part of the listing policy at all.
+        for url in [base, "https://dav.example.test/books/a.epub"] {
+            assert!(
+                native_parts(ProviderKind::Webdav, DAV, &native("GET", url, &[], None)).is_err()
+            );
+        }
+    }
+
     #[test]
     fn session_change_during_credential_load_discards_the_credential() {
         let harness = harness(
@@ -4610,7 +5682,7 @@ mod tests {
     // Error contract and session counter
     // ------------------------------------------------------------------
 
-    const ALL_CODES: [SyncErrorCode; 28] = [
+    const ALL_CODES: [SyncErrorCode; 33] = [
         SyncErrorCode::InvalidDestination,
         SyncErrorCode::InvalidCredential,
         SyncErrorCode::InvalidAppKey,
@@ -4639,6 +5711,11 @@ mod tests {
         SyncErrorCode::Contention,
         SyncErrorCode::StorageError,
         SyncErrorCode::RuntimeUnavailable,
+        SyncErrorCode::LibraryTooLarge,
+        SyncErrorCode::RangeUnsupported,
+        SyncErrorCode::RevisionChanged,
+        SyncErrorCode::RemoteFileGone,
+        SyncErrorCode::InvalidRemotePath,
     ];
 
     fn serialized(code: SyncErrorCode) -> String {
@@ -4665,7 +5742,7 @@ mod tests {
         let mut rust: Vec<String> = ALL_CODES.iter().copied().map(serialized).collect();
         typescript.sort();
         rust.sort();
-        assert_eq!(typescript.len(), 28);
+        assert_eq!(typescript.len(), 33);
         assert_eq!(typescript, rust);
     }
 

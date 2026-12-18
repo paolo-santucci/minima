@@ -122,12 +122,27 @@ fn validate(key: &str, value: &str) -> Result<(), SettingsErrorCode> {
 
 /// A vault-relative path that cannot leave the vault. Empty is allowed: it
 /// means the vault root (or, for covers, no export).
+///
+/// This is the strict twin of `parseVaultPath` in `src/lib/safe-path.ts`:
+/// no empty, "." or ".." segment, none of `<>:"|?*`, no segment ending in a
+/// dot or space (unsafe on Windows and Obsidian), no backslash, no control
+/// character (C0, DEL and C1), no leading "/". The shared table
+/// `settings_path_cases.json` pins both implementations to one verdict.
 fn is_safe_relative_path(path: &str) -> bool {
+    if path.is_empty() {
+        return true;
+    }
     path.len() <= MAX_FOLDER_BYTES
-        && !path.starts_with('/')
         && !path.contains('\\')
         && !path.chars().any(char::is_control)
-        && path.split('/').all(|segment| segment != "..")
+        && path.split('/').all(is_safe_segment)
+}
+
+/// One path segment; the leading "/" case is an empty first segment.
+fn is_safe_segment(segment: &str) -> bool {
+    !matches!(segment, "" | "." | "..")
+        && !segment.contains(['<', '>', ':', '"', '|', '?', '*'])
+        && !segment.ends_with(['.', ' '])
 }
 
 fn locked(
@@ -298,6 +313,40 @@ mod tests {
         save(&store, "quote.folder", &at_bound).unwrap();
         let template = serde_json::to_string("../x\\ line\nbreak").unwrap();
         save(&store, "quote.template", &template).unwrap();
+    }
+
+    /// Shared with the TypeScript test of `parseVaultPath`: both sides must
+    /// give the same verdict for every row.
+    #[test]
+    fn path_verdicts_match_the_shared_parity_table() {
+        #[derive(Deserialize)]
+        struct Case {
+            path: String,
+            valid: bool,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("settings_path_cases.json")).unwrap();
+        assert!(cases.len() >= 40);
+        for case in cases {
+            assert_eq!(
+                is_safe_relative_path(&case.path),
+                case.valid,
+                "{:?}",
+                case.path
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_setting_is_refused_through_the_strict_path_rules() {
+        let store = memory_store();
+        for folder in ["\"a//b\"", "\"x:y\"", "\"a.\"", "\"a \""] {
+            assert_eq!(
+                save(&store, "map.coversFolder", folder),
+                Err(SettingsErrorCode::InvalidRequest),
+                "{folder}"
+            );
+        }
     }
 
     #[test]

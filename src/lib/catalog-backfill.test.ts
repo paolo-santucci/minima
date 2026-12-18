@@ -36,6 +36,26 @@ describe('decodeBackfillReport', () => {
   });
 });
 
+describe('backfillUntilDone cancellation', () => {
+  it('makes no call when already cancelled', async () => {
+    const { step, calls } = script(report(1, 1));
+    expect(await backfillUntilDone(step, () => true)).toEqual(report(0, 0, 0));
+    expect(calls).toHaveLength(0);
+  });
+
+  it('stops after the call in flight when cancelled meanwhile, keeping its totals', async () => {
+    const { step, calls } = script(report(8, 10), report(8, 2));
+    let cancelled = false;
+    const result = await backfillUntilDone(async () => {
+      const next = await step();
+      cancelled = true;
+      return next;
+    }, () => cancelled);
+    expect(result).toEqual(report(8, 10));
+    expect(calls).toHaveLength(1);
+  });
+});
+
 describe('backfillUntilDone', () => {
   it('loops until nothing remains and sums what each call handled', async () => {
     const { step, calls } = script(report(8, 10, 0), report(7, 2, 1), report(2, 0, 0));

@@ -154,7 +154,7 @@ test('native run never opens IndexedDB', async ({ page }) => {
   expect(commands).not.toContain('import_publication');
 });
 
-test('native run drains the catalog metadata backfill after the shelf shows, then reads the catalog again', async ({ page }) => {
+test('native run drains the catalog metadata backfill after the shelf shows without reading the catalog again', async ({ page }) => {
   await installNativeMock(page, [
     { updated: 1, remaining: 1, failed: 0 },
     { updated: 0, remaining: 0, failed: 1 },
@@ -165,11 +165,12 @@ test('native run drains the catalog metadata backfill after the shelf shows, the
   const backfills = async () =>
     (await recorded(page)).commands.filter(command => command === 'backfill_catalog_metadata').length;
   await expect.poll(backfills).toBe(2);
-  // The first mount reads the catalog once; filling a book makes it read once more.
-  await expect
-    .poll(async () => (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length)
-    .toBe(2);
+  // Nothing displays the new columns yet: the mount reads the catalog once and a fill does not repeat it.
+  const catalogReads = async () =>
+    (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length;
+  await expect.poll(catalogReads).toBe(1);
   const { commands } = await recorded(page);
+  expect(commands.filter(command => command === 'list_materialization_catalog')).toHaveLength(1);
   expect(commands.indexOf('backfill_catalog_metadata')).toBeGreaterThan(commands.indexOf('list_library'));
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
@@ -180,7 +181,8 @@ test('a failed catalog metadata backfill reaches the notice and leaves the shelf
 
   await expect(page.getByRole('button', { name: /Native Book/ })).toBeVisible();
   const notice = page.getByRole('alert');
-  await expect(notice).toContainText('The local settings store reported a failure; retry the operation.');
+  await expect(notice).toContainText('Book details could not be read; the library still works.');
+  await expect(notice).not.toContainText('settings store');
   await expect(notice).not.toContainText('native detail');
   await expect(page.getByRole('button', { name: /Native Book/ })).toBeEnabled();
 });

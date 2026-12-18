@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Backfill of the catalog metadata columns from the stored EPUBs (LIB-003).
 //!
-//! Catalog schema v3 added nullable columns to `books` and v4 the
-//! `metadata_checked` marker. Books imported earlier, or projected from a sync
+//! Catalog schema v3 added nullable columns to `books`, v4 the
+//! `metadata_checked` marker and v5 `metadata_parser_version`. Books imported earlier, or projected from a sync
 //! journal and downloaded since, have all of them NULL. Each call of
 //! `backfill_catalog_metadata` looks at a bounded number of books whose bytes are
-//! stored locally and whose marker is NULL, parses the package document through
-//! [`crate::epub_metadata`] and records the outcome:
+//! stored locally and that still need a look (see below), parses the package
+//! document through [`crate::epub_metadata`] and records the outcome together
+//! with the parser generation ([`PARSER_VERSION`]):
 //!
 //! - parsed: the metadata columns are filled and the marker becomes `parsed`;
 //! - unreadable (not a supported archive, no package document, refused XML): the
-//!   columns stay NULL and the marker becomes `failed`, so the book is never
-//!   retried and never fails the batch.
+//!   columns stay NULL and the marker becomes `failed`; it never fails the batch.
+//!
+//! A book needs a look when its marker is NULL, or when it is `failed` and was
+//! judged by an older parser generation (a NULL generation counts as 1). A parser
+//! fix therefore reaches the books it used to refuse, once per generation: a book
+//! that still fails is re-marked `failed` with the current generation and is not
+//! retried again until the constant is raised. Raise [`PARSER_VERSION`] only when
+//! a parser change can turn a failure into a success.
 //!
 //! The archive goes through the importer's own preflight ([`validate_epub`]) and
 //! its bounded entry reader before any XML is parsed, with the inflated sizes of
@@ -37,6 +44,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::Manager;
 
+/// Generation of the metadata parser. 1 is the implicit generation of every row
+/// written before schema v5; 2 accepts a `<!DOCTYPE>` without expanding it.
+const PARSER_VERSION: u32 = 2;
 /// Books looked at per call when the caller names no limit.
 const DEFAULT_LIMIT: u32 = 8;
 /// Largest batch: each book may inflate up to 50 MiB of archive in memory.
@@ -53,23 +63,52 @@ const MAX_PACKAGE_BYTES: usize = 1024 * 1024;
 /// spec bounds only the two above, so this one is the importer-sized default.
 const MAX_NAV_BYTES: usize = 4 * 1024 * 1024;
 
-const CANDIDATES_SELECT: &str = "SELECT b.id
-     FROM books b JOIN publication_content c ON c.book_id = b.id
-     WHERE b.removed = 0 AND c.status = 'present' AND b.metadata_checked IS NULL
-     ORDER BY b.id LIMIT ?1";
-const REMAINING_SELECT: &str = "SELECT COUNT(*)
-     FROM books b JOIN publication_content c ON c.book_id = b.id
-     WHERE b.removed = 0 AND c.status = 'present' AND b.metadata_checked IS NULL";
+/// The books that need a look, as a SQL condition over `books`: never checked, or
+/// failed under an older parser generation. `$version` names the parameter that
+/// carries [`PARSER_VERSION`]; one definition serves the selection, the count and
+/// the guarded writes, so they cannot disagree.
+macro_rules! needs_check {
+    ($version:literal) => {
+        concat!(
+            "(metadata_checked IS NULL OR (metadata_checked = 'failed' ",
+            "AND COALESCE(metadata_parser_version, 1) < ",
+            $version,
+            "))"
+        )
+    };
+}
+
+const CANDIDATES_SELECT: &str = concat!(
+    "SELECT books.id
+     FROM books JOIN publication_content c ON c.book_id = books.id
+     WHERE books.removed = 0 AND c.status = 'present' AND ",
+    needs_check!("?1"),
+    " ORDER BY books.id LIMIT ?2"
+);
+const REMAINING_SELECT: &str = concat!(
+    "SELECT COUNT(*)
+     FROM books JOIN publication_content c ON c.book_id = books.id
+     WHERE books.removed = 0 AND c.status = 'present' AND ",
+    needs_check!("?1")
+);
 const CONTENT_SELECT: &str =
     "SELECT data FROM publication_content WHERE book_id = ?1 AND status = 'present'";
-const PARSED_UPDATE: &str = "UPDATE books SET
+/// Both updates are guarded by the same condition as the selection, so a call
+/// that lost a race to a concurrent one changes nothing and is not counted.
+const PARSED_UPDATE: &str = concat!(
+    "UPDATE books SET
          subtitle = ?2, title_sort = ?3, authors_json = ?4, published = ?5,
          series = ?6, series_index = ?7, publisher = ?8, language = ?9,
          isbn10 = ?10, isbn13 = ?11, subjects_json = ?12, pages = ?13,
-         metadata_checked = 'parsed'
-     WHERE id = ?1 AND metadata_checked IS NULL";
-const FAILED_UPDATE: &str =
-    "UPDATE books SET metadata_checked = 'failed' WHERE id = ?1 AND metadata_checked IS NULL";
+         metadata_checked = 'parsed', metadata_parser_version = ?14
+     WHERE id = ?1 AND ",
+    needs_check!("?14")
+);
+const FAILED_UPDATE: &str = concat!(
+    "UPDATE books SET metadata_checked = 'failed', metadata_parser_version = ?2
+     WHERE id = ?1 AND ",
+    needs_check!("?2")
+);
 
 /// Wire result: `{ "updated": n, "remaining": n, "failed": n }`.
 ///
@@ -105,7 +144,7 @@ impl CatalogBackfill {
         Ok(Self(connection))
     }
 
-    /// Check up to `limit` unchecked books (default 8, at most 32), in id order.
+    /// Check up to `limit` books that need a look (default 8, at most 32), in id order.
     ///
     /// A book owned by a reader or a mutation is left for a later call. That
     /// check is a courtesy, not a lock: the bytes behind an id never change and
@@ -158,7 +197,7 @@ impl CatalogBackfill {
             .map_err(|_| storage_error())?;
         let window = i64::try_from(SCAN_WINDOW).map_err(|_| storage_error())?;
         let rows = statement
-            .query_map([window], |row| row.get(0))
+            .query_map(params![PARSER_VERSION, window], |row| row.get(0))
             .map_err(|_| storage_error())?;
         rows.collect::<rusqlite::Result<_>>()
             .map_err(|_| storage_error())
@@ -174,17 +213,18 @@ impl CatalogBackfill {
     fn remaining(&self) -> Result<u32, SyncError> {
         let count: i64 = self
             .0
-            .query_row(REMAINING_SELECT, [], |row| row.get(0))
+            .query_row(REMAINING_SELECT, [PARSER_VERSION], |row| row.get(0))
             .map_err(|_| storage_error())?;
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
-    /// Write one book's outcome in one statement, and report whether this call
-    /// is the one that wrote it. A concurrent call that got there first wrote
-    /// the same values, so losing the race is not an error.
+    /// Write one book's outcome and the parser generation in one statement, and
+    /// report whether this call is the one that wrote it. A concurrent call that
+    /// got there first wrote the same values, so losing the race is not an error
+    /// and is not counted.
     fn record(&self, id: &str, extracted: Option<&PackageMetadata>) -> Result<bool, SyncError> {
         let changed = match extracted {
-            None => self.0.execute(FAILED_UPDATE, [id]),
+            None => self.0.execute(FAILED_UPDATE, params![id, PARSER_VERSION]),
             Some(metadata) => self.0.execute(
                 PARSED_UPDATE,
                 params![
@@ -201,6 +241,7 @@ impl CatalogBackfill {
                     metadata.isbn13,
                     subjects_json(metadata),
                     metadata.pages,
+                    PARSER_VERSION,
                 ],
             ),
         };
@@ -697,5 +738,138 @@ mod tests {
             backfill_for(&store, &f.registry, &trusted, None).unwrap(),
             report(1, 0, 0)
         );
+    }
+
+    /// Sets a row to what a pre-v5 or older-generation run would have left.
+    fn set_marker(f: &Fixture, id: &str, marker: &str, version: Option<i64>) {
+        f.sql()
+            .execute(
+                "UPDATE books SET metadata_checked=?2, metadata_parser_version=?3 WHERE id=?1",
+                params![id, marker, version],
+            )
+            .unwrap();
+    }
+
+    fn generation(f: &Fixture, id: &str) -> Option<i64> {
+        f.sql()
+            .query_row(
+                "SELECT metadata_parser_version FROM books WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_failed_row_from_generation_one_is_retried_once_and_can_succeed() {
+        let mut f = fixture();
+        let id = f.import(&epub_of(&package("Was refused")));
+        set_marker(&f, &id, "failed", None);
+
+        assert_eq!(f.run(None), report(1, 0, 0));
+
+        assert_eq!(f.marker(&id).as_deref(), Some("parsed"));
+        assert_eq!(generation(&f, &id), Some(i64::from(PARSER_VERSION)));
+        assert_eq!(columns(&f, &id).0.as_deref(), Some("Was refused"));
+        assert_eq!(f.run(None), report(0, 0, 0));
+    }
+
+    #[test]
+    fn a_retried_book_that_still_fails_is_marked_with_the_new_generation_and_not_retried() {
+        let mut f = fixture();
+        let id = f.import(&unreadable_epub("still bad"));
+        set_marker(&f, &id, "failed", Some(1));
+
+        assert_eq!(f.run(None), report(0, 0, 1));
+
+        assert_eq!(f.marker(&id).as_deref(), Some("failed"));
+        assert_eq!(generation(&f, &id), Some(i64::from(PARSER_VERSION)));
+        assert_eq!(f.run(None), report(0, 0, 0));
+    }
+
+    #[test]
+    fn rows_that_need_no_retry_are_left_alone() {
+        let mut f = fixture();
+        let parsed_old = f.import(&epub_of(&package("Parsed long ago")));
+        let failed_current = f.import(&unreadable_epub("current"));
+        let failed_newer = f.import(&unreadable_epub("newer"));
+        set_marker(&f, &parsed_old, "parsed", None);
+        set_marker(
+            &f,
+            &failed_current,
+            "failed",
+            Some(i64::from(PARSER_VERSION)),
+        );
+        set_marker(
+            &f,
+            &failed_newer,
+            "failed",
+            Some(i64::from(PARSER_VERSION) + 1),
+        );
+
+        assert_eq!(f.run(None), report(0, 0, 0));
+
+        assert_eq!(columns(&f, &parsed_old).0, None);
+        assert_eq!(
+            generation(&f, &failed_newer),
+            Some(i64::from(PARSER_VERSION) + 1)
+        );
+    }
+
+    #[test]
+    fn retry_candidates_are_counted_as_remaining() {
+        let mut f = fixture();
+        let first = f.import(&unreadable_epub("one"));
+        let second = f.import(&unreadable_epub("two"));
+        set_marker(&f, &first, "failed", None);
+        set_marker(&f, &second, "failed", Some(1));
+
+        assert_eq!(f.run(Some(1)), report(0, 1, 1));
+        assert_eq!(f.run(Some(1)), report(0, 0, 1));
+    }
+
+    #[test]
+    fn losing_the_race_for_a_row_writes_nothing_and_is_not_counted() {
+        let mut f = fixture();
+        let good = f.import(&epub_of(&package("Raced")));
+        let bad = f.import(&unreadable_epub("raced"));
+        let parsed = parse_for_test(&f, &good);
+
+        assert!(f.backfill.record(&good, Some(&parsed)).unwrap());
+        assert!(!f.backfill.record(&good, Some(&parsed)).unwrap());
+        assert!(!f.backfill.record(&good, None).unwrap());
+        assert_eq!(f.marker(&good).as_deref(), Some("parsed"));
+
+        assert!(f.backfill.record(&bad, None).unwrap());
+        assert!(!f.backfill.record(&bad, None).unwrap());
+        assert!(!f.backfill.record(&bad, Some(&parsed)).unwrap());
+        assert_eq!(f.marker(&bad).as_deref(), Some("failed"));
+        assert_eq!(columns(&f, &bad).0, None);
+    }
+
+    fn parse_for_test(f: &Fixture, id: &str) -> PackageMetadata {
+        let bytes: Vec<u8> = f
+            .sql()
+            .query_row(
+                "SELECT data FROM publication_content WHERE book_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        extract(&bytes).unwrap()
+    }
+
+    #[test]
+    fn a_package_with_a_doctype_is_read_by_the_backfill() {
+        let mut f = fixture();
+        let opf = format!(
+            "<!DOCTYPE package [<!ENTITY t \"Expanded\">]>{}",
+            package("&t;")
+        );
+        let id = f.import(&epub_of(&opf));
+
+        assert_eq!(f.run(None), report(1, 0, 0));
+
+        assert_eq!(columns(&f, &id).0.as_deref(), Some("&t;"));
     }
 }

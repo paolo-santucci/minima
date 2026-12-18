@@ -11,7 +11,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { validateTemplate, type TemplateKind, type TemplateRole } from './export-template';
 import { MAX_REMOTE_PATH_BYTES, parseVaultPath } from './safe-path';
-import { syncFailure, syncRejection } from './sync/provider-session';
 
 export const SETTING_KEYS = [
   'obsidian.notesFolder',
@@ -32,6 +31,25 @@ export type StoredSettings = Partial<Record<SettingKey, string>>;
 
 /** Same bound the native side enforces on every value. */
 export const MAX_SETTING_BYTES = 16384;
+/** Wire codes of `settings_*` rejections, as the native `SettingsErrorCode` serialises them. */
+export type SettingsErrorCode = 'invalid-request' | 'storage-error';
+
+/** Typed settings failure. Carries only a code and a fixed sentence: never native text. */
+export class SettingsStoreError extends Error {
+  constructor(readonly code: SettingsErrorCode) {
+    super(code === 'invalid-request'
+      ? 'The settings store refused this value.'
+      : 'The local settings store reported a failure; retry the operation.');
+    this.name = 'SettingsStoreError';
+  }
+}
+
+/** Reduces any rejection to a {@link SettingsStoreError}; only the code survives. */
+function settingsRejection(error: unknown): SettingsStoreError {
+  const code = isRecord(error) ? error.code : undefined;
+  return new SettingsStoreError(code === 'invalid-request' ? 'invalid-request' : 'storage-error');
+}
+
 /** Browser-preview storage key; the value is a JSON object of setting values. */
 export const BROWSER_SETTINGS_KEY = 'minima.settings.v1';
 
@@ -105,15 +123,34 @@ const TEMPLATE_RULES: Partial<Record<SettingKey, TemplateRule>> = {
   'quote.template': { kind: 'quote', role: 'body' },
 };
 
+/** C0, DEL and C1 controls: none may appear in a stored folder. */
+const FOLDER_CONTROL = /[\x00-\x1f\x7f-\x9f]/;
+
+/** True when a UTF-16 surrogate has no partner, so the text is not well-formed. */
+function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xdc00 && unit <= 0xdfff) return true;
+    if (unit < 0xd800 || unit > 0xdbff) continue;
+    const next = text.charCodeAt(i + 1);
+    if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+    i += 1; // skip the low half of the valid pair
+  }
+  return false;
+}
+
 /**
  * Checks one value against its key before it is stored.
  * @returns null when valid, otherwise a sentence for the inline error.
  */
 export function validateSetting(key: SettingKey, value: string): string | null {
-  if (new TextEncoder().encode(value).length > MAX_SETTING_BYTES) return 'This value is too long.';
+  // Serde refuses a lone surrogate, and JSON.stringify would silently escape it.
+  if (hasLoneSurrogate(value)) return 'This value contains characters that cannot be stored.';
+  // The native cap applies to the JSON text, where quotes and newlines are escaped.
+  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SETTING_BYTES) return 'This value is too long.';
   const rule = TEMPLATE_RULES[key];
   if (rule) return validateTemplate(value, rule.kind, rule.role);
-  if (new TextEncoder().encode(value).length > MAX_REMOTE_PATH_BYTES || parseVaultPath(value) === null) {
+  if (new TextEncoder().encode(value).length > MAX_REMOTE_PATH_BYTES || FOLDER_CONTROL.test(value) || parseVaultPath(value) === null) {
     return 'Enter a folder inside the vault, such as Books/Notes, or leave it empty.';
   }
   return null;
@@ -150,10 +187,19 @@ export class SettingsRepository {
     return model;
   }
 
+  /** Rejects with the store's failure; a native invalid-request becomes an invalid result. */
   async save(key: SettingKey, value: string): Promise<SaveSettingResult> {
     const message = validateSetting(key, value);
     if (message !== null) return { status: 'invalid', message };
-    await this.store.save(key, value);
+    try {
+      await this.store.save(key, value);
+    } catch (error) {
+      // The native side refused a value this validation accepted: report it as invalid.
+      if (error instanceof SettingsStoreError && error.code === 'invalid-request') {
+        return { status: 'invalid', message: 'This value cannot be saved.' };
+      }
+      throw error;
+    }
     return { status: 'saved' };
   }
 
@@ -182,9 +228,9 @@ export function nativeSettingsStore(): SettingsStore | undefined {
       try {
         rows = await invoke<unknown>('settings_load');
       } catch (error) {
-        throw syncRejection(error, 'storage-error');
+        throw settingsRejection(error);
       }
-      if (!Array.isArray(rows)) throw syncFailure('storage-error');
+      if (!Array.isArray(rows)) throw new SettingsStoreError('storage-error');
       const stored: StoredSettings = {};
       for (const row of rows) {
         if (!isRecord(row) || !isSettingKey(row.key) || typeof row.value !== 'string') continue;
@@ -202,14 +248,14 @@ export function nativeSettingsStore(): SettingsStore | undefined {
       try {
         await invoke('settings_save', { key, value: JSON.stringify(value) });
       } catch (error) {
-        throw syncRejection(error, 'storage-error');
+        throw settingsRejection(error);
       }
     },
     async reset(key) {
       try {
         await invoke('settings_reset', { key });
       } catch (error) {
-        throw syncRejection(error, 'storage-error');
+        throw settingsRejection(error);
       }
     },
   };

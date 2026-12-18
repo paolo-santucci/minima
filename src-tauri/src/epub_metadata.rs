@@ -15,6 +15,7 @@
 //! Depth, element count, field size, author count and subject count are bounded.
 //! Every extracted value is plain text.
 
+use std::collections::HashMap;
 use std::fmt;
 
 const MAX_DEPTH: usize = 64;
@@ -24,11 +25,14 @@ const MAX_AUTHORS: usize = 32;
 const MAX_SUBJECTS: usize = 32;
 const MAX_ENTITY_BYTES: usize = 32;
 const MAX_PAGES_DIGITS: usize = 7;
+/// Titles and collections examined, and refinements kept per (target, property).
+/// A package declares a handful; the bound keeps a hostile one linear.
+const MAX_CANDIDATES: usize = 8;
 
 /// Why a document was refused. None of the variants carries document text, so an
 /// error is safe to log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MetadataError {
+pub(crate) enum MetadataError {
     /// Not well-formed XML (unbalanced tags, unterminated construct, missing name).
     Malformed,
     /// A DTD, entity declaration or any other `<!` construct besides comments and CDATA.
@@ -60,37 +64,42 @@ impl std::error::Error for MetadataError {}
 
 /// One author: the display name and the name to sort by.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Author {
-    pub name: String,
-    pub sort: String,
+pub(crate) struct Author {
+    pub(crate) name: String,
+    pub(crate) sort: String,
 }
 
 /// The catalog fields of LIB-003 that a package document can provide.
 #[derive(Debug, Clone, PartialEq)]
-pub struct PackageMetadata {
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub title_sort: String,
-    pub authors: Vec<Author>,
+pub(crate) struct PackageMetadata {
+    pub(crate) subtitle: Option<String>,
+    /// The sort key of the title: the declared one, else the title itself. `None`
+    /// when the package declares no title, so the column stays NULL. The title
+    /// proper is not a field: the catalog keeps the title it was imported with.
+    pub(crate) title_sort: Option<String>,
+    pub(crate) authors: Vec<Author>,
     /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
-    pub published: Option<String>,
-    pub series: Option<String>,
-    pub series_index: Option<f64>,
-    pub publisher: Option<String>,
-    pub language: Option<String>,
-    pub isbn10: Option<String>,
-    pub isbn13: Option<String>,
-    pub subjects: Vec<String>,
+    pub(crate) published: Option<String>,
+    pub(crate) series: Option<String>,
+    pub(crate) series_index: Option<f64>,
+    pub(crate) publisher: Option<String>,
+    pub(crate) language: Option<String>,
+    pub(crate) isbn10: Option<String>,
+    pub(crate) isbn13: Option<String>,
+    pub(crate) subjects: Vec<String>,
     /// The page count the package declares (`schema:numberOfPages`). The page-list
     /// fallback needs the navigation document: see [`count_page_list`] and
     /// [`PackageMetadata::nav_path`].
-    pub pages: Option<u32>,
+    pub(crate) pages: Option<u32>,
     /// Cover image path inside the ZIP, relative to its root. `None` when the package
     /// declares none or the href would leave the ZIP root.
-    pub cover_path: Option<String>,
+    // The TypeScript twin exposes `coverPath`; the cover work reads it next, so it
+    // stays even though the backfill does not write it.
+    #[allow(dead_code)]
+    pub(crate) cover_path: Option<String>,
     /// Navigation document path inside the ZIP (EPUB 3 nav, else the EPUB 2 NCX), for
     /// the caller to inflate and pass to [`count_page_list`].
-    pub nav_path: Option<String>,
+    pub(crate) nav_path: Option<String>,
 }
 
 #[derive(Default)]
@@ -188,7 +197,6 @@ fn parse_attrs(mut rest: &str) -> Vec<(String, String)> {
 /// Builds the element tree. Positions found with `find` always follow an ASCII
 /// delimiter, so every slice below is on a character boundary.
 fn parse_xml(xml: &str) -> Result<Node, MetadataError> {
-    let bytes = xml.as_bytes();
     let mut stack = vec![Node {
         name: "#root".to_owned(),
         ..Node::default()
@@ -196,93 +204,157 @@ fn parse_xml(xml: &str) -> Result<Node, MetadataError> {
     let mut nodes = 0usize;
     let mut i = 0usize;
     while i < xml.len() {
+        let at_prolog = stack.len() == 1 && nodes == 0;
         let lt = xml[i..].find('<').map(|p| p + i);
         let text_end = lt.unwrap_or(xml.len());
-        let Some(current) = stack.last_mut() else {
-            return Err(MetadataError::Malformed);
-        };
+        let current = stack.last_mut().ok_or(MetadataError::Malformed)?;
         current.text.push_str(&decode_entities(&xml[i..text_end]));
         let Some(lt) = lt else { break };
-        let Some(current) = stack.last_mut() else {
-            return Err(MetadataError::Malformed);
-        };
         let tail = &xml[lt..];
         if tail.starts_with("<!--") {
-            i = lt + 4 + tail[4..].find("-->").ok_or(MetadataError::Malformed)? + 3;
+            i = lt + end_of(tail, 4, "-->")?;
         } else if tail.starts_with("<![CDATA[") {
-            let len = tail[9..].find("]]>").ok_or(MetadataError::Malformed)?;
-            current.text.push_str(&tail[9..9 + len]);
-            i = lt + 9 + len + 3;
+            let content_end = tail[9..].find("]]>").ok_or(MetadataError::Malformed)? + 9;
+            current.text.push_str(&tail[9..content_end]);
+            i = lt + content_end + 3;
         } else if tail.starts_with("<?") {
-            i = lt + 2 + tail[2..].find("?>").ok_or(MetadataError::Malformed)? + 2;
+            i = lt + end_of(tail, 2, "?>")?;
+        } else if tail.starts_with("<!DOCTYPE") && at_prolog {
+            i = lt + skip_doctype(tail)?;
         } else if tail.starts_with("<!") {
             return Err(MetadataError::DeclarationNotAllowed);
         } else if tail.starts_with("</") {
             let end = tail.find('>').ok_or(MetadataError::Malformed)?;
-            let closes_current = tail[2..end].trim() == current.name;
-            if stack.len() < 2 || !closes_current {
-                return Err(MetadataError::Malformed);
-            }
-            let Some(closed) = stack.pop() else {
-                return Err(MetadataError::Malformed);
-            };
-            let Some(parent) = stack.last_mut() else {
-                return Err(MetadataError::Malformed);
-            };
-            parent.children.push(closed);
+            close_element(&mut stack, &tail[2..end])?;
             i = lt + end + 1;
         } else {
-            // Scan to the closing '>' outside quoted attribute values.
-            let mut end = lt + 1;
-            let mut quote = 0u8;
-            while end < bytes.len() {
-                let c = bytes[end];
-                if quote != 0 {
-                    if c == quote {
-                        quote = 0;
-                    }
-                } else if c == b'"' || c == b'\'' {
-                    quote = c;
-                } else if c == b'>' {
-                    break;
-                }
-                end += 1;
-            }
-            if end >= bytes.len() {
-                return Err(MetadataError::Malformed);
-            }
-            let self_closing = bytes[end - 1] == b'/';
-            let inner = &xml[lt + 1..if self_closing { end - 1 } else { end }];
-            let name_len = inner
-                .find(|c: char| c.is_whitespace() || matches!(c, '/' | '>'))
-                .unwrap_or(inner.len());
-            if name_len == 0 {
-                return Err(MetadataError::Malformed);
-            }
+            let tag = scan_start_tag(tail)?;
             nodes += 1;
             if nodes > MAX_NODES {
                 return Err(MetadataError::TooManyElements);
             }
-            let node = Node {
-                name: inner[..name_len].to_owned(),
-                attrs: parse_attrs(&inner[name_len..]),
-                ..Node::default()
-            };
-            if self_closing {
-                current.children.push(node);
+            if tag.self_closing {
+                current.children.push(tag.node);
             } else {
-                stack.push(node);
+                stack.push(tag.node);
                 if stack.len() > MAX_DEPTH {
                     return Err(MetadataError::TooDeep);
                 }
             }
-            i = end + 1;
+            i = lt + tag.len;
         }
     }
     match (stack.pop(), stack.is_empty()) {
         (Some(root), true) => Ok(root),
         _ => Err(MetadataError::Malformed),
     }
+}
+
+/// Offset in `tail` just past the first `terminator` found at or after `from`.
+fn end_of(tail: &str, from: usize, terminator: &str) -> Result<usize, MetadataError> {
+    let found = tail[from..]
+        .find(terminator)
+        .ok_or(MetadataError::Malformed)?;
+    Ok(from + found + terminator.len())
+}
+
+/// Length of the `<!DOCTYPE ...>` at the start of `tail`, so the caller can step
+/// over it. The declaration is skipped, never interpreted: no entity, element or
+/// attribute-list declaration inside its bracketed internal subset is defined, and
+/// no external identifier is followed, so `&name;` for a declared entity stays
+/// text. Quoted strings (where a `>` or `]` is data) and comments or processing
+/// instructions inside the subset are stepped over as units.
+fn skip_doctype(tail: &str) -> Result<usize, MetadataError> {
+    let bytes = tail.as_bytes();
+    let mut i = "<!DOCTYPE".len();
+    let mut quote = 0u8;
+    let mut in_subset = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if quote != 0 {
+            if c == quote {
+                quote = 0;
+            }
+        } else if in_subset && bytes[i..].starts_with(b"<!--") {
+            i += end_of(&tail[i..], 4, "-->")?;
+            continue;
+        } else if in_subset && bytes[i..].starts_with(b"<?") {
+            i += end_of(&tail[i..], 2, "?>")?;
+            continue;
+        } else {
+            match c {
+                b'"' | b'\'' => quote = c,
+                b'[' => in_subset = true,
+                b']' => in_subset = false,
+                b'>' if !in_subset => return Ok(i + 1),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    Err(MetadataError::Malformed)
+}
+
+/// Pops the open element when `name` (the text of an end tag) closes it.
+fn close_element(stack: &mut Vec<Node>, name: &str) -> Result<(), MetadataError> {
+    let closes_current = stack.last().is_some_and(|open| open.name == name.trim());
+    if stack.len() < 2 || !closes_current {
+        return Err(MetadataError::Malformed);
+    }
+    let closed = stack.pop().ok_or(MetadataError::Malformed)?;
+    let parent = stack.last_mut().ok_or(MetadataError::Malformed)?;
+    parent.children.push(closed);
+    Ok(())
+}
+
+/// A scanned start tag: the element (without children), the byte length of the tag
+/// including both angle brackets, and whether it closes itself.
+struct StartTag {
+    node: Node,
+    len: usize,
+    self_closing: bool,
+}
+
+/// Scans the start tag at the beginning of `tail` up to its closing `>`, which
+/// is the first one outside quoted attribute values.
+fn scan_start_tag(tail: &str) -> Result<StartTag, MetadataError> {
+    let bytes = tail.as_bytes();
+    let mut end = 1;
+    let mut quote = 0u8;
+    while end < bytes.len() {
+        let c = bytes[end];
+        if quote != 0 {
+            if c == quote {
+                quote = 0;
+            }
+        } else if c == b'"' || c == b'\'' {
+            quote = c;
+        } else if c == b'>' {
+            break;
+        }
+        end += 1;
+    }
+    if end >= bytes.len() {
+        return Err(MetadataError::Malformed);
+    }
+    let self_closing = bytes[end - 1] == b'/';
+    let inner = &tail[1..if self_closing { end - 1 } else { end }];
+    let name_len = inner
+        .find(|c: char| c.is_whitespace() || matches!(c, '/' | '>'))
+        .unwrap_or(inner.len());
+    if name_len == 0 {
+        return Err(MetadataError::Malformed);
+    }
+    let node = Node {
+        name: inner[..name_len].to_owned(),
+        attrs: parse_attrs(&inner[name_len..]),
+        ..Node::default()
+    };
+    Ok(StartTag {
+        node,
+        len: end + 1,
+        self_closing,
+    })
 }
 
 /// The part of a qualified name after its first colon.
@@ -321,11 +393,29 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
-/// Control characters become spaces, whitespace collapses, and the result is clipped
-/// to `MAX_FIELD_BYTES` on a character boundary.
+/// Invisible Unicode format characters (category Cf) that can reorder or hide text:
+/// zero-width and directional marks U+200B-200F, bidirectional embeddings and
+/// overrides U+202A-202E, the word joiner U+2060 and isolates U+2066-2069, and the
+/// byte order mark U+FEFF. The zero-width joiner U+200D is among them: emoji
+/// sequences in a title are out of scope, a spoofed display name is not.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
+/// Control characters become spaces, format characters are dropped, whitespace
+/// collapses, and the result is clipped to `MAX_FIELD_BYTES` on a character
+/// boundary.
 fn clean(text: &str) -> String {
     let spaced: String = text
         .chars()
+        .filter(|c| !is_format_char(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let collapsed = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -398,13 +488,29 @@ fn resolve_in_zip(opf_path: &str, href: &str) -> Option<String> {
 ///
 /// # Errors
 /// The XML is refused, or it names no rootfile with a path that stays inside the ZIP.
-pub fn parse_container(xml: &str) -> Result<String, MetadataError> {
+pub(crate) fn parse_container(xml: &str) -> Result<String, MetadataError> {
     let root = parse_xml(xml)?;
     all(&root, "rootfile")
         .into_iter()
         .find_map(|node| attr(node, "full-path").filter(|path| !path.is_empty()))
-        .and_then(|path| resolve_in_zip("x", path))
+        .and_then(normalize_zip_path)
         .ok_or(MetadataError::NoPackageDocument)
+}
+
+/// A `full-path` is a ZIP entry name, not a URL: it is neither percent-decoded
+/// nor cut at `#`, so `a%20b.opf` and `a#b.opf` name exactly those entries. It
+/// is only normalized (empty and "." segments dropped) and refused when absolute,
+/// when it contains a backslash or control character, or when any segment is "..".
+fn normalize_zip_path(path: &str) -> Option<String> {
+    if path.starts_with('/') || path.contains('\\') || path.chars().any(char::is_control) {
+        return None;
+    }
+    let segments: Vec<&str> = path
+        .split('/')
+        .filter(|segment| !matches!(*segment, "" | "."))
+        .collect();
+    let escapes = segments.contains(&"..");
+    (!segments.is_empty() && !escapes).then(|| segments.join("/"))
 }
 
 /// Normalizes a declared date to `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. Anything after
@@ -444,38 +550,40 @@ mod isbn {
         u32::from(byte - b'0')
     }
 
-    fn check10(first9: &[u8]) -> char {
+    /// Check value of the first nine digits, weighted 10 down to 2: 0 to 9, or 10
+    /// for the check character "X".
+    fn check10(first9: &[u8]) -> u32 {
         let sum: u32 = first9
             .iter()
-            .enumerate()
-            .map(|(i, b)| (10 - i as u32) * digit(*b))
+            .zip((2..=10u32).rev())
+            .map(|(b, weight)| weight * digit(*b))
             .sum();
-        match (11 - sum % 11) % 11 {
-            10 => 'X',
-            n => char::from(b'0' + n as u8),
-        }
+        (11 - sum % 11) % 11
     }
 
-    fn check13(first12: &[u8]) -> char {
+    /// Check digit of the first twelve digits, weighted 1 and 3 alternately.
+    fn check13(first12: &[u8]) -> u32 {
         let sum: u32 = first12
             .iter()
-            .enumerate()
-            .map(|(i, b)| if i % 2 == 0 { digit(*b) } else { 3 * digit(*b) })
+            .zip([1u32, 3].into_iter().cycle())
+            .map(|(b, weight)| weight * digit(*b))
             .sum();
-        char::from(b'0' + ((10 - sum % 10) % 10) as u8)
+        (10 - sum % 10) % 10
     }
 
     fn is_valid10(value: &str) -> bool {
         let b = value.as_bytes();
-        b.len() == 10
-            && b[..9].iter().all(u8::is_ascii_digit)
-            && (b[9].is_ascii_digit() || b[9] == b'X')
-            && check10(&b[..9]) == char::from(b[9])
+        let last = match b.get(9) {
+            Some(b'X') => 10,
+            Some(d) if d.is_ascii_digit() => digit(*d),
+            _ => return false,
+        };
+        b.len() == 10 && b[..9].iter().all(u8::is_ascii_digit) && check10(&b[..9]) == last
     }
 
     fn is_valid13(value: &str) -> bool {
         let b = value.as_bytes();
-        b.len() == 13 && b.iter().all(u8::is_ascii_digit) && check13(&b[..12]) == char::from(b[12])
+        b.len() == 13 && b.iter().all(u8::is_ascii_digit) && check13(&b[..12]) == digit(b[12])
     }
 
     /// Every valid ISBN-10 has a 978 ISBN-13.
@@ -488,7 +596,9 @@ mod isbn {
     /// A 979 ISBN-13 has no ISBN-10; the result is `None` for it.
     fn to10(isbn13: &str) -> Option<String> {
         let first9 = isbn13.strip_prefix("978")?.get(..9)?;
-        Some(format!("{first9}{}", check10(first9.as_bytes())))
+        // 10 is the check character "X"; from_digit refuses it.
+        let check = char::from_digit(check10(first9.as_bytes()), 10).unwrap_or('X');
+        Some(format!("{first9}{check}"))
     }
 
     /// Picks the first identifier that validates as an ISBN-13 and the first that
@@ -560,6 +670,17 @@ mod isbn {
     }
 }
 
+/// Refinements of the element with `id` for `property`, in document order; empty
+/// when the element has no id or no such refinement.
+fn refinement_values<'a>(index: &'a Refinements, id: Option<&str>, property: &str) -> &'a [String] {
+    id.and_then(|id| index.get(id))
+        .and_then(|by_property| by_property.get(property))
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Refinement texts by refined element id, then property.
+type Refinements<'n> = HashMap<&'n str, HashMap<&'n str, Vec<String>>>;
+
 /// Extracts catalog metadata from a package document (OPF), for EPUB 2, EPUB 3 and
 /// Calibre-written files.
 ///
@@ -568,25 +689,32 @@ mod isbn {
 ///
 /// # Errors
 /// The XML is refused (see [`MetadataError`]) or has no `package` element.
-pub fn parse_package(xml: &str, opf_path: &str) -> Result<PackageMetadata, MetadataError> {
+pub(crate) fn parse_package(xml: &str, opf_path: &str) -> Result<PackageMetadata, MetadataError> {
     let root = parse_xml(xml)?;
     let pkg = *all(&root, "package")
         .first()
         .ok_or(MetadataError::NotAPackage)?;
     let metas = all(pkg, "meta");
     let text = |node: &Node| clean(&node.text);
-    let refinements = |id: Option<&str>, property: &str| -> Vec<String> {
-        let Some(id) = id else { return Vec::new() };
-        let target = format!("#{id}");
-        metas
-            .iter()
-            .filter(|m| {
-                attr(m, "refines") == Some(target.as_str()) && attr(m, "property") == Some(property)
-            })
-            .map(|m| text(m))
-            .filter(|t| !t.is_empty())
-            .collect()
-    };
+    // EPUB 3 refinements, indexed once by (refined id, property) so a lookup does
+    // not rescan every meta element.
+    let mut refinements: Refinements = HashMap::new();
+    for meta in &metas {
+        let target = attr(meta, "refines").and_then(|refines| refines.strip_prefix('#'));
+        let (Some(target), Some(property)) = (target, attr(meta, "property")) else {
+            continue;
+        };
+        let value = text(meta);
+        let bucket = refinements
+            .entry(target)
+            .or_default()
+            .entry(property)
+            .or_default();
+        if !value.is_empty() && bucket.len() < MAX_CANDIDATES {
+            bucket.push(value);
+        }
+    }
+    let refined = |id: Option<&str>, property: &str| refinement_values(&refinements, id, property);
     let calibre = |name: &str| {
         clean(
             metas
@@ -603,9 +731,10 @@ pub fn parse_package(xml: &str, opf_path: &str) -> Result<PackageMetadata, Metad
             .collect()
     };
 
-    let titles = elements("title");
+    let mut titles = elements("title");
+    titles.truncate(MAX_CANDIDATES);
     let is_subtitle = |n: &Node| {
-        refinements(attr(n, "id"), "title-type")
+        refined(attr(n, "id"), "title-type")
             .iter()
             .any(|t| t == "subtitle")
     };
@@ -621,28 +750,27 @@ pub fn parse_package(xml: &str, opf_path: &str) -> Result<PackageMetadata, Metad
         .find(|n| main.is_none_or(|m| !std::ptr::eq(m, *n)) && is_subtitle(n))
         .map(text);
     let main_sort = main.map(|n| {
-        refinements(attr(n, "id"), "file-as")
-            .into_iter()
-            .next()
+        refined(attr(n, "id"), "file-as")
+            .first()
+            .cloned()
             .unwrap_or_else(|| clean(attr(n, "file-as").unwrap_or("")))
     });
     let title_sort = [
         calibre("calibre:title_sort"),
         main_sort.unwrap_or_default(),
-        title.clone(),
+        title,
     ]
     .into_iter()
-    .find(|candidate| !candidate.is_empty())
-    .unwrap_or_default();
+    .find(|candidate| !candidate.is_empty());
 
     let authors = elements("creator")
         .into_iter()
         .take(MAX_AUTHORS)
         .map(|n| {
             let name = text(n);
-            let sort = refinements(attr(n, "id"), "file-as")
-                .into_iter()
-                .next()
+            let sort = refined(attr(n, "id"), "file-as")
+                .first()
+                .cloned()
                 .unwrap_or_else(|| {
                     let declared = clean(attr(n, "file-as").unwrap_or(""));
                     if declared.is_empty() {
@@ -663,20 +791,24 @@ pub fn parse_package(xml: &str, opf_path: &str) -> Result<PackageMetadata, Metad
         .or_else(|| dates.first().copied());
     let published = date.and_then(|n| normalize_date(&text(n)));
 
-    let collection = metas.iter().copied().find(|m| {
-        attr(m, "property") == Some("belongs-to-collection")
-            && refinements(attr(m, "id"), "collection-type")
+    let collection = metas
+        .iter()
+        .copied()
+        .filter(|m| attr(m, "property") == Some("belongs-to-collection"))
+        .take(MAX_CANDIDATES)
+        .find(|c| {
+            refined(attr(c, "id"), "collection-type")
                 .iter()
                 .any(|t| t == "series")
-    });
+        });
     let series = match collection {
         Some(c) => text(c),
         None => calibre("calibre:series"),
     };
     let index_text = match collection {
-        Some(c) => refinements(attr(c, "id"), "group-position")
-            .into_iter()
-            .next()
+        Some(c) => refined(attr(c, "id"), "group-position")
+            .first()
+            .cloned()
             .unwrap_or_default(),
         None => calibre("calibre:series_index"),
     };
@@ -700,7 +832,8 @@ pub fn parse_package(xml: &str, opf_path: &str) -> Result<PackageMetadata, Metad
         .filter(|t| {
             (1..=MAX_PAGES_DIGITS).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit())
         })
-        .and_then(|t| t.parse().ok());
+        .and_then(|t| t.parse().ok())
+        .filter(|pages| *pages > 0);
 
     let manifest = all(pkg, "item");
     let has_property = |item: &Node, wanted: &str| {
@@ -740,7 +873,6 @@ pub fn parse_package(xml: &str, opf_path: &str) -> Result<PackageMetadata, Metad
     };
 
     Ok(PackageMetadata {
-        title,
         subtitle,
         title_sort,
         authors,
@@ -764,7 +896,7 @@ pub fn parse_package(xml: &str, opf_path: &str) -> Result<PackageMetadata, Metad
 ///
 /// # Errors
 /// The XML is refused (see [`MetadataError`]).
-pub fn count_page_list(nav_xml: &str) -> Result<Option<u32>, MetadataError> {
+pub(crate) fn count_page_list(nav_xml: &str) -> Result<Option<u32>, MetadataError> {
     let root = parse_xml(nav_xml)?;
     let page_list_nav = all(&root, "nav").into_iter().find(|n| {
         attr(n, "type")
@@ -793,6 +925,11 @@ mod tests {
         Some(value.to_owned())
     }
 
+    /// The cleaned title of a package that declares no other sort key.
+    fn title_of(xml: &str) -> String {
+        parse_package(xml, "a.opf").unwrap().title_sort.unwrap()
+    }
+
     #[test]
     fn container_returns_the_package_path_and_rejects_missing_or_escaping_paths() {
         let ok = r#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#;
@@ -814,9 +951,8 @@ mod tests {
     #[test]
     fn reads_a_calibre_style_epub2_package() {
         let m = parse_package(CALIBRE, "OEBPS/content.opf").unwrap();
-        assert_eq!(m.title, "Il nome della rosa");
         assert_eq!(m.subtitle, None);
-        assert_eq!(m.title_sort, "Nome della rosa, Il");
+        assert_eq!(m.title_sort, s("Nome della rosa, Il"));
         assert_eq!(m.published, s("1980-10-03"));
         assert_eq!(m.series, s("Saga"));
         assert_eq!(m.series_index, Some(1.5));
@@ -846,9 +982,8 @@ mod tests {
     #[test]
     fn reads_an_epub3_package_with_refinements_series_collection_and_declared_pages() {
         let m = parse_package(EPUB3, "content.opf").unwrap();
-        assert_eq!(m.title, "Main A");
         assert_eq!(m.subtitle, s("The subtitle"));
-        assert_eq!(m.title_sort, "Main A, The");
+        assert_eq!(m.title_sort, s("Main A, The"));
         assert_eq!(m.published, s("2001-05"));
         assert_eq!(m.series, s("Cosmicomics"));
         assert_eq!(m.series_index, Some(3.0));
@@ -877,8 +1012,7 @@ mod tests {
             "a.opf",
         )
         .unwrap();
-        assert_eq!(m.title, "Solo");
-        assert_eq!(m.title_sort, "Solo");
+        assert_eq!(m.title_sort, s("Solo"));
         assert!(m.authors.is_empty());
         assert_eq!(
             (m.published, m.series, m.isbn13, m.cover_path),
@@ -886,26 +1020,194 @@ mod tests {
         );
     }
 
+    const NCX_DOCTYPE: &str = r#"<?xml version="1.0"?><!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd"><ncx><pageList><pageTarget/><pageTarget/></pageList></ncx>"#;
+
     #[test]
-    fn refuses_dtds_and_entity_declarations() {
-        let doctype = r#"<!DOCTYPE package [<!ENTITY x "y">]><package/>"#;
+    fn a_doctype_is_skipped_in_the_ncx_the_opf_and_the_container() {
+        assert_eq!(count_page_list(NCX_DOCTYPE), Ok(Some(2)));
+        let opf = r#"<!DOCTYPE package PUBLIC "-//x//y" "z.dtd"><package><metadata><dc:title>With doctype</dc:title></metadata></package>"#;
+        assert_eq!(title_of(opf), "With doctype");
+        let container =
+            r#"<!DOCTYPE container><container><rootfile full-path="a.opf"/></container>"#;
+        assert_eq!(parse_container(container).as_deref(), Ok("a.opf"));
+    }
+
+    #[test]
+    fn a_doctype_internal_subset_is_skipped_and_its_entities_are_not_expanded() {
+        let opf = r#"<!DOCTYPE package [
+            <!-- a ] and a > in a comment -->
+            <!ENTITY t "Expanded">
+            <!ENTITY gt2 "a > b ]">
+            <!ELEMENT package ANY>
+            <!ATTLIST package x CDATA "y">
+            <?pi with a ] and a quote ' ?>
+        ]><package><metadata><dc:title>&t; and &gt2;</dc:title></metadata></package>"#;
+        assert_eq!(title_of(opf), "&t; and &gt2;");
+    }
+
+    #[test]
+    fn an_unterminated_or_misplaced_doctype_is_refused() {
+        for truncated in [
+            "<!DOCTYPE package",
+            "<!DOCTYPE package [<!ENTITY x 'y'>",
+            "<!DOCTYPE package [<!ENTITY x 'y>]>",
+            "<!DOCTYPE package [<!-- open ]>",
+            "<!DOCTYPE package \"open>",
+        ] {
+            assert_eq!(
+                parse_package(truncated, "a.opf").unwrap_err(),
+                MetadataError::Malformed,
+                "{truncated}"
+            );
+        }
+        let after_root = "<package/><!DOCTYPE package>";
+        let inside = "<package><!DOCTYPE package></package>";
+        let after_element = "<?xml version=\"1.0\"?><package/><!DOCTYPE p>";
+        for misplaced in [after_root, inside, after_element] {
+            assert_eq!(
+                parse_package(misplaced, "a.opf").unwrap_err(),
+                MetadataError::DeclarationNotAllowed,
+                "{misplaced}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_other_declaration_is_still_refused() {
+        for xml in [
+            "<!ENTITY x 'y'><package/>",
+            "<!ELEMENT a ANY><package/>",
+            "<!ATTLIST a b CDATA 'c'><package/>",
+            "<package><metadata><!ENTITY x 'y'></metadata></package>",
+            "<package><!ELEMENT a ANY></package>",
+            "<!doctype package><package/>",
+        ] {
+            assert_eq!(
+                parse_package(xml, "a.opf").unwrap_err(),
+                MetadataError::DeclarationNotAllowed,
+                "{xml}"
+            );
+        }
         assert_eq!(
-            parse_package(doctype, "a.opf").unwrap_err(),
+            parse_container("<!ENTITY x 'y'><container/>").unwrap_err(),
             MetadataError::DeclarationNotAllowed
         );
-        let nested = "<package><metadata><!ENTITY x 'y'></metadata></package>";
-        assert_eq!(
-            parse_package(nested, "a.opf").unwrap_err(),
-            MetadataError::DeclarationNotAllowed
+    }
+
+    #[test]
+    fn a_hostile_package_with_thousands_of_refinements_is_read_in_linear_time() {
+        let titles: String = (0..9_900)
+            .map(|i| format!(r##"<dc:title id="t{i}">Title {i}</dc:title><meta refines="#t{i}" property="title-type">subtitle</meta>"##))
+            .collect();
+        let same_target: String = (0..30)
+            .map(|_| r##"<meta refines="#t0" property="file-as">sort</meta>"##)
+            .collect();
+        let xml = format!("<package><metadata>{titles}{same_target}</metadata></package>");
+        let started = std::time::Instant::now();
+
+        let m = parse_package(&xml, "a.opf").unwrap();
+
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
         );
-        assert_eq!(
-            parse_container("<!DOCTYPE c><container/>").unwrap_err(),
-            MetadataError::DeclarationNotAllowed
+        // Every title is a subtitle, so the first stands in as the main one.
+        assert_eq!(m.title_sort, s("sort"));
+    }
+
+    #[test]
+    fn refinements_pick_the_same_fields_as_a_plain_scan_would() {
+        let xml = r##"<package><metadata>
+            <dc:title id="a">Plain</dc:title>
+            <dc:title id="b">Sub</dc:title>
+            <dc:title id="c">Another sub</dc:title>
+            <meta refines="#b" property="title-type">subtitle</meta>
+            <meta refines="#c" property="title-type">subtitle</meta>
+            <meta refines="#a" property="file-as">First sort</meta>
+            <meta refines="#a" property="file-as">Second sort</meta>
+            <meta refines="a" property="file-as">No hash</meta>
+            <meta id="k1" property="belongs-to-collection">Not a series</meta>
+            <meta refines="#k1" property="collection-type">set</meta>
+            <meta id="k2" property="belongs-to-collection">The series</meta>
+            <meta refines="#k2" property="collection-type">series</meta>
+            <meta refines="#k2" property="group-position">2</meta>
+        </metadata></package>"##;
+        let m = parse_package(xml, "a.opf").unwrap();
+        assert_eq!(m.subtitle, s("Sub"));
+        assert_eq!(m.title_sort, s("First sort"));
+        assert_eq!((m.series, m.series_index), (s("The series"), Some(2.0)));
+    }
+
+    #[test]
+    fn only_the_first_eight_titles_and_collections_are_considered() {
+        let subtitles: String = (0..9)
+            .map(|i| format!(r##"<dc:title id="s{i}">S{i}</dc:title><meta refines="#s{i}" property="title-type">subtitle</meta>"##))
+            .collect();
+        let main_ninth =
+            format!("<package><metadata>{subtitles}<dc:title>Main</dc:title></metadata></package>");
+        // The main title is the tenth: beyond the bound, the first title stands in.
+        assert_eq!(title_of(&main_ninth), "S0");
+        let late_series = format!(
+            r##"<package><metadata>{}<meta id="z" property="belongs-to-collection">Late</meta><meta refines="#z" property="collection-type">series</meta></metadata></package>"##,
+            r##"<meta property="belongs-to-collection">x</meta>"##.repeat(8)
         );
+        assert_eq!(parse_package(&late_series, "a.opf").unwrap().series, None);
+    }
+
+    #[test]
+    fn empty_sort_and_zero_pages_are_absent_not_empty_or_zero() {
+        let no_title = parse_package("<package><metadata/></package>", "a.opf").unwrap();
+        assert_eq!(no_title.title_sort, None);
+        let zero = |v: &str| {
+            parse_package(&format!(r#"<package><metadata><meta property="schema:numberOfPages">{v}</meta></metadata></package>"#), "a.opf").unwrap().pages
+        };
+        assert_eq!(zero("0"), None);
+        assert_eq!(zero("0000"), None);
+        assert_eq!(zero("7"), Some(7));
+    }
+
+    #[test]
+    fn invisible_format_characters_are_dropped_from_every_text_field() {
+        let xml = "<package><metadata><dc:title>A&#x202E;B&#x200B;C&#xFEFF;D&#x2066;E&#x2069;F&#x2060;G&#x200F;H</dc:title><dc:creator>Eve&#x202A;&#x202D;</dc:creator></metadata></package>";
+        let m = parse_package(xml, "a.opf").unwrap();
+        assert_eq!(m.title_sort, s("ABCDEFGH"));
+        assert_eq!(m.authors[0].name, "Eve");
+        // Whitespace around a dropped mark still separates words.
         assert_eq!(
-            count_page_list("<!DOCTYPE c><ncx/>").unwrap_err(),
-            MetadataError::DeclarationNotAllowed
+            title_of("<package><metadata><dc:title>a &#x200B; b</dc:title></metadata></package>"),
+            "a b"
         );
+    }
+
+    #[test]
+    fn a_container_path_is_normalized_but_not_decoded_or_cut() {
+        let container = |path: &str| {
+            parse_container(&format!(
+                r#"<container><rootfile full-path="{path}"/></container>"#
+            ))
+        };
+        assert_eq!(
+            container("OEBPS/a%20b.opf").as_deref(),
+            Ok("OEBPS/a%20b.opf")
+        );
+        assert_eq!(container("a#b.opf").as_deref(), Ok("a#b.opf"));
+        assert_eq!(container("./x//y.opf").as_deref(), Ok("x/y.opf"));
+        for refused in [
+            "a/../b.opf",
+            "..",
+            "/abs.opf",
+            "a\\b.opf",
+            "a&#1;b.opf",
+            ".",
+            "./",
+        ] {
+            assert_eq!(
+                container(refused),
+                Err(MetadataError::NoPackageDocument),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -970,8 +1272,9 @@ mod tests {
             "x".repeat(3000)
         );
         let m = parse_package(&xml, "a.opf").unwrap();
-        assert!(m.title.starts_with("A &foo; "));
-        assert!(m.title.len() <= 1024);
+        let title = m.title_sort.unwrap();
+        assert!(title.starts_with("A &foo; "));
+        assert!(title.len() <= 1024);
     }
 
     #[test]
@@ -981,28 +1284,32 @@ mod tests {
             "è".repeat(1000)
         );
         let m = parse_package(&xml, "a.opf").unwrap();
-        assert_eq!(m.title.len(), 1024);
-        assert!(m.title.chars().all(|c| c == 'è'));
+        let title = m.title_sort.unwrap();
+        assert_eq!(title.len(), 1024);
+        assert!(title.chars().all(|c| c == 'è'));
     }
 
     #[test]
     fn decodes_numeric_references_and_keeps_invalid_ones() {
         let xml = "<package><metadata><dc:title>&#65;&#x42;&#0;&#xD800;&#x110000;&#99999999999;&lt;&gt;&quot;&apos;&amp;&amp</dc:title></metadata></package>";
         let m = parse_package(xml, "a.opf").unwrap();
-        assert_eq!(m.title, "AB&#0;&#xD800;&#x110000;&#99999999999;<>\"'&&amp");
+        assert_eq!(
+            m.title_sort.unwrap(),
+            "AB&#0;&#xD800;&#x110000;&#99999999999;<>\"'&&amp"
+        );
     }
 
     #[test]
     fn reads_cdata_skips_comments_and_processing_instructions() {
         let xml = "<?xml version=\"1.0\"?><package><!-- c <b> --><metadata><dc:title><![CDATA[A <b> & B]]></dc:title></metadata></package>";
-        assert_eq!(parse_package(xml, "a.opf").unwrap().title, "A <b> & B");
+        assert_eq!(title_of(xml), "A <b> & B");
     }
 
     #[test]
     fn collapses_whitespace_and_control_characters() {
         let xml =
             "<package><metadata><dc:title>\n  A\u{0007}\tB   C </dc:title></metadata></package>";
-        assert_eq!(parse_package(xml, "a.opf").unwrap().title, "A B C");
+        assert_eq!(title_of(xml), "A B C");
     }
 
     #[test]

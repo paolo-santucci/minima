@@ -103,7 +103,7 @@ export function coverShelf(): CoverShelf {
 export const readBook = (id: string) => library.read(id);
 /** Native catalog metadata backfill, drained; `undefined` in the browser preview.
  * See `LibraryService.backfillMetadata`. */
-export const backfillCatalogMetadata = () => library.backfillMetadata();
+export const backfillCatalogMetadata = (isCancelled?: () => boolean) => library.backfillMetadata(isCancelled);
 /** Explicit user import; see `LibraryStore.importLocal`. */
 export const importLocalBook = (book: BookRecord) => library.importLocal(book);
 
@@ -123,9 +123,10 @@ const states = new ReadingStateService(nativeState
     });
 export const saveState = (state: ReadingState) => states.save(state);
 
+export const getState = (id: string) => states.get(id);
+
 /** Device-local export settings: the native table under Tauri, localStorage in the preview. */
 export const settings = new SettingsRepository(nativeSettingsStore() ?? browserSettingsStore());
-export const getState = (id: string) => states.get(id);
 
 /** Open one reader session with the shared gate, native reader lease and
  * v2/leased store composition. Browser preview uses its local store. */

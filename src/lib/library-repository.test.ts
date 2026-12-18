@@ -40,6 +40,13 @@ describe('library service metadata backfill', () => {
     expect(await new LibraryService(native).backfillMetadata()).toEqual({ updated: 3, remaining: 0, failed: 0 });
     expect(native.backfillMetadata).toHaveBeenCalledTimes(2);
   });
+  it('stops draining once cancelled', async () => {
+    const native = store();
+    let cancelled = false;
+    native.backfillMetadata = vi.fn(async () => { cancelled = true; return { updated: 2, remaining: 5, failed: 0 }; });
+    expect(await new LibraryService(native).backfillMetadata(() => cancelled)).toEqual({ updated: 2, remaining: 5, failed: 0 });
+    expect(native.backfillMetadata).toHaveBeenCalledTimes(1);
+  });
   it('does nothing and resolves undefined when the store has no backfill', async () => {
     expect(await new LibraryService(store()).backfillMetadata()).toBeUndefined();
     expect(await new LibraryService(browserLibraryStore(browser())).backfillMetadata()).toBeUndefined();

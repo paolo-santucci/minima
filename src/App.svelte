@@ -60,6 +60,7 @@
   } from './lib/sync/foreground-status';
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
   import { librarySyncLine, readerSyncState } from './lib/sync/sync-line';
+  import { BACKFILL_FAILED_MESSAGE } from './lib/catalog-backfill';
   import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
@@ -391,10 +392,15 @@
       if (destroyed) return;
       books = value;
       // Native only, once the shelf is showing: it never delays the shelf. A book
-      // under a reader lease is skipped natively. The catalog is read again only
-      // when something was filled, and a failure reaches the notice, not the shelf.
-      const backfilled = await backfillCatalogMetadata();
-      if (backfilled && backfilled.updated > 0 && !destroyed) await refreshCatalog();
+      // under a reader lease is skipped natively. Nothing shows the new columns yet,
+      // so the catalog is not read again. Unmounting stops the drain at the next call;
+      // a failure is logged and reaches the notice with its own sentence.
+      try {
+        await backfillCatalogMetadata(() => destroyed);
+      } catch (e) {
+        console.error('Minima: catalog metadata backfill failed', e);
+        if (!destroyed) error = BACKFILL_FAILED_MESSAGE;
+      }
     }).catch(fail);
     // The immutable publication preparation is composed by the native coordinator, so
     // its local source decides whether the foreground action can be offered at all.

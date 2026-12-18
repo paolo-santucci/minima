@@ -19,6 +19,9 @@ export interface BackfillReport {
   failed: number;
 }
 
+/** Fixed notice when a drain fails: no native text, and not the sync or settings sentence. */
+export const BACKFILL_FAILED_MESSAGE = 'Book details could not be read; the library still works.';
+
 /** Upper bound on calls per drain: with the native default batch of 8 books this
  * covers over a thousand books, and the rest continues on the next launch. */
 export const MAX_BACKFILL_CALLS = 128;
@@ -38,17 +41,24 @@ export function decodeBackfillReport(value: unknown): BackfillReport | null {
 /**
  * Calls `step` until it reports nothing remaining or makes no progress, awaiting
  * each call before the next, and returns the totals of `updated` and `failed`
- * with the last `remaining`. A rejection of `step` propagates: books handled
+ * with the last `remaining`. `isCancelled`, when given, is read before each call and again after
+ * it, so an owner that went away (an unmounted view) stops the drain at the next
+ * boundary; a call already in flight is not interrupted and its books keep their
+ * outcome natively. A rejection of `step` propagates: books handled
  * before it keep their outcome natively, and a later drain continues from there.
  */
-export async function backfillUntilDone(step: () => Promise<BackfillReport>): Promise<BackfillReport> {
+export async function backfillUntilDone(
+  step: () => Promise<BackfillReport>,
+  isCancelled: () => boolean = () => false,
+): Promise<BackfillReport> {
   const total: BackfillReport = { updated: 0, remaining: 0, failed: 0 };
   for (let call = 0; call < MAX_BACKFILL_CALLS; call += 1) {
+    if (isCancelled()) break;
     const report = await step();
     total.updated += report.updated;
     total.failed += report.failed;
     total.remaining = report.remaining;
-    if (report.remaining === 0 || report.updated + report.failed === 0) break;
+    if (isCancelled() || report.remaining === 0 || report.updated + report.failed === 0) break;
   }
   return total;
 }

@@ -7,12 +7,14 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
+import pathCases from '../../src-tauri/src/settings_path_cases.json';
 import {
   BROWSER_SETTINGS_KEY,
   DEFAULT_SETTINGS,
   MAX_SETTING_BYTES,
   SETTING_KEYS,
   SettingsRepository,
+  SettingsStoreError,
   browserSettingsStore,
   nativeSettingsStore,
   validateSetting,
@@ -54,12 +56,44 @@ describe('validateSetting', () => {
     expect(validateSetting('quote.folder', 'a'.repeat(1025))).not.toBeNull();
     expect(validateSetting('quote.template', '{{quote}}'.padEnd(MAX_SETTING_BYTES + 1, 'x'))).not.toBeNull();
   });
+  it('measures the 16 KiB cap on the JSON text, where newlines and quotes cost two bytes', () => {
+    // "x" * n encodes to n + 2 bytes; each escaped unit encodes to 2 bytes.
+    expect(validateSetting('quote.template', '{{quote}}' + 'x'.repeat(MAX_SETTING_BYTES - 2 - 9))).toBeNull();
+    expect(validateSetting('quote.template', '{{quote}}' + 'x'.repeat(MAX_SETTING_BYTES - 2 - 9 + 1))).not.toBeNull();
+    expect(validateSetting('quote.template', '{{quote}}' + '\n'.repeat(4000))).toBeNull();
+    expect(validateSetting('quote.template', '{{quote}}' + '\n'.repeat(MAX_SETTING_BYTES / 2))).not.toBeNull();
+    expect(validateSetting('quote.template', '{{quote}}' + '"'.repeat(MAX_SETTING_BYTES / 2))).not.toBeNull();
+  });
+  it('rejects a C1 control in a folder', () => {
+    expect(validateSetting('quote.folder', 'a\x85b')).not.toBeNull();
+    expect(validateSetting('quote.folder', 'a\x9fb')).not.toBeNull();
+    expect(validateSetting('quote.folder', 'a\xa0b')).toBeNull();
+  });
+  it('rejects a lone surrogate but accepts a valid pair', () => {
+    const high = String.fromCharCode(0xd800);
+    const low = String.fromCharCode(0xdc00);
+    expect(validateSetting('quote.folder', 'a' + high)).not.toBeNull();
+    expect(validateSetting('quote.folder', low + 'a')).not.toBeNull();
+    expect(validateSetting('quote.folder', high + high + low)).not.toBeNull();
+    expect(validateSetting('quote.titleTemplate', '{{title}}' + low)).not.toBeNull();
+    expect(validateSetting('quote.folder', 'Books' + high + low)).toBeNull();
+  });
   it('applies the template rules of the key', () => {
     expect(validateSetting('obsidian.noteTitleTemplate', '{{nope}}')).toContain('Unknown placeholder');
     expect(validateSetting('obsidian.noteTitleTemplate', 'a\nb')).not.toBeNull();
     expect(validateSetting('obsidian.noteTemplate', 'no highlights here')).not.toBeNull();
     expect(validateSetting('map.canvasTitleTemplate', '{{highlights}}')).not.toBeNull();
     expect(validateSetting('quote.titleTemplate', '{{created}}')).toBeNull();
+  });
+});
+
+describe('folder rule parity with the native validator', () => {
+  it('has cases of both outcomes', () => {
+    expect(pathCases.some(c => c.valid)).toBe(true);
+    expect(pathCases.some(c => !c.valid)).toBe(true);
+  });
+  it.each(pathCases)('agrees on $path', ({ path, valid }) => {
+    expect(validateSetting('obsidian.notesFolder', path) === null).toBe(valid);
   });
 });
 
@@ -100,6 +134,15 @@ describe('SettingsRepository', () => {
     expect(values['quote.folder']).toBe('Quotes');
     expect(await repository.reset('quote.folder')).toBe('');
     expect(values['quote.folder']).toBeUndefined();
+  });
+
+  it('maps a native invalid-request refusal to the typed invalid result', async () => {
+    const { store } = fakeStore();
+    vi.mocked(store.save).mockRejectedValue(new SettingsStoreError('invalid-request'));
+    expect(await new SettingsRepository(store).save('quote.folder', 'Q')).toEqual({
+      status: 'invalid',
+      message: 'This value cannot be saved.',
+    });
   });
 
   it('propagates a storage failure instead of reporting a save', async () => {
@@ -143,6 +186,16 @@ describe('native store', () => {
     const failure = await nativeSettingsStore()?.save('quote.folder', 'Q').catch((error: Error) => error);
     expect(failure).toMatchObject({ code: 'storage-error' });
     expect(String((failure as Error).message)).not.toContain('SELECT');
+  });
+
+  it('keeps the invalid-request wire code and a typed error class', async () => {
+    host.invoke.mockRejectedValueOnce({ code: 'invalid-request', message: 'native detail' });
+    const failure = await nativeSettingsStore()?.save('quote.folder', 'Q').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(SettingsStoreError);
+    expect(failure).toMatchObject({ code: 'invalid-request' });
+    expect(String((failure as Error).message)).not.toContain('native detail');
+    host.invoke.mockRejectedValueOnce({ code: 'invalid_request' });
+    expect(await nativeSettingsStore()?.reset('quote.folder').catch((error: unknown) => error)).toMatchObject({ code: 'storage-error' });
   });
 });
 

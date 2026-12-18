@@ -291,7 +291,7 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
               case 'settings_reset': {
                 const { key, value } = args as unknown as { key: string; value?: unknown };
                 const allowed = ['obsidian.notesFolder', 'obsidian.coversFolder', 'obsidian.noteTitleTemplate', 'obsidian.noteTemplate', 'map.canvasFolder', 'map.coversFolder', 'map.canvasTitleTemplate', 'quote.folder', 'quote.titleTemplate', 'quote.template'];
-                if (!allowed.includes(key) || (command === 'settings_save' && typeof value !== 'string')) throw { code: 'invalid_request' };
+                if (!allowed.includes(key) || (command === 'settings_save' && typeof value !== 'string')) throw { code: 'invalid-request' };
                 const rows = ((window as unknown as { __settingsRows?: Map<string, string> }).__settingsRows ??= new Map<string, string>());
                 if (command === 'settings_save') rows.set(key, value as string); else rows.delete(key);
                 return null;
@@ -663,8 +663,8 @@ test('native mock answers local import and note file commands with typed shapes 
   expect(outcome.expired).toEqual({ rejected: { code: 'expired' } });
   expect(outcome.settingsEmpty).toEqual({ resolved: [] });
   expect(outcome.settingsSaved).toEqual({ resolved: null });
-  expect(outcome.settingsBadKey).toEqual({ rejected: { code: 'invalid_request' } });
-  expect(outcome.settingsBadValue).toEqual({ rejected: { code: 'invalid_request' } });
+  expect(outcome.settingsBadKey).toEqual({ rejected: { code: 'invalid-request' } });
+  expect(outcome.settingsBadValue).toEqual({ rejected: { code: 'invalid-request' } });
   expect(outcome.settingsLoaded).toEqual({ resolved: [{ key: 'quote.folder', value: '"Quotes"' }] });
   expect(outcome.settingsReset).toEqual({ resolved: null });
   expect(outcome.settingsAfterReset).toEqual({ resolved: [] });

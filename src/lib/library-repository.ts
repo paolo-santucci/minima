@@ -78,9 +78,9 @@ export class LibraryService {
    * A native failure rejects: it is never swallowed and the rest stays for the
    * next drain.
    */
-  async backfillMetadata(): Promise<BackfillReport | undefined> {
+  async backfillMetadata(isCancelled?: () => boolean): Promise<BackfillReport | undefined> {
     const step = this.store.backfillMetadata?.bind(this.store);
     if (step === undefined) return undefined;
-    return backfillUntilDone(() => step());
+    return backfillUntilDone(() => step(), isCancelled);
   }
 }

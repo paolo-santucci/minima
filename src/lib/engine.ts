@@ -6,6 +6,7 @@ import '@foliate/view.js';
 import { makeBook } from '@foliate/view.js';
 import { Overlayer } from '@foliate/overlayer.js';
 import { readerCSS, type Typography, DEFAULT_TYPOGRAPHY } from './typography';
+import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
 
 export interface Publication {
   metadata?: { title?: unknown; author?: unknown };
@@ -25,8 +26,8 @@ interface View extends HTMLElement {
   goLeft(): Promise<void>;
   goRight(): Promise<void>;
   getCFI(index: number, range: Range): string;
-  addAnnotation(annotation: { value: string; color: string }): Promise<unknown>;
-  deleteAnnotation(annotation: { value: string; color: string }): Promise<unknown>;
+  addAnnotation(annotation: { value: string }): Promise<unknown>;
+  deleteAnnotation(annotation: { value: string }): Promise<unknown>;
   renderer: HTMLElement & { setStyles?: (css: string) => void };
 }
 export function metadataText(value: unknown): string {
@@ -100,6 +101,7 @@ export class ReaderEngine {
   private navigated = false;
   private navigating = false;
   private annotations: Highlight[];
+  private appearance: AppearanceName = 'paper';
   private documents = new Map<number, Document>();
   private abort = new AbortController();
   constructor(private host: HTMLElement, readonly book: Publication, highlights: Highlight[], private events: EngineEvents) {
@@ -115,7 +117,7 @@ export class ReaderEngine {
     });
     this.on('external-link', event => event.preventDefault());
     this.on('show-annotation', event => events.annotation(event.detail.value));
-    this.on('draw-annotation', event => event.detail.draw(Overlayer.highlight, { color: '#e5c76a' }));
+    this.on('draw-annotation', event => event.detail.draw((rects: unknown[]) => this.mark(rects)));
     this.on('create-overlay', event => {
       const index = event.detail.index as number;
       queueMicrotask(() => {
@@ -128,10 +130,24 @@ export class ReaderEngine {
   private on(name: string, listener: (event: CustomEvent) => void) {
     this.view.addEventListener(name, listener as EventListener, { signal: this.abort.signal });
   }
-  async start(cfi: string | null, dark = false, typography = DEFAULT_TYPOGRAPHY) {
+  /**
+   * One highlight style per appearance (bible §4.2): the tint plus an underline,
+   * or the underline alone where the appearance has no tint (E-ink).
+   */
+  private mark(rects: unknown[]) {
+    const t = PAGE_TOKENS[this.appearance];
+    const underline = Overlayer.underline(rects, { color: t.highlightMark, width: t.highlightWidth });
+    const fill = highlightFill(this.appearance);
+    if (fill === null) return underline;
+    const tint = Overlayer.highlight(rects, { color: fill });
+    tint.append(underline);
+    return tint;
+  }
+  async start(cfi: string | null, appearance: AppearanceName = 'paper', typography = DEFAULT_TYPOGRAPHY) {
     await this.view.open(this.book);
     this.view.renderer.setAttribute('flow', 'paginated');
-    this.setAppearance(dark, typography);
+    this.appearance = appearance;
+    this.setAppearance(appearance, typography);
     await this.view.init({ lastLocation: cfi ?? undefined, showTextStart: true });
   }
   private bindDocument(doc: Document, section: number) {
@@ -197,16 +213,20 @@ export class ReaderEngine {
     finally { this.navigated = false; this.navigating = false; }
   }
   private draw(h: Highlight) {
-    this.view.addAnnotation({ value: h.cfi, color: '#e5c76a' }).catch(this.events.error);
+    this.view.addAnnotation({ value: h.cfi }).catch(this.events.error);
   }
   add(h: Highlight) { this.annotations.push(h); this.draw(h); }
   remove(h: Highlight) {
     this.annotations = this.annotations.filter(x => x.id !== h.id);
-    return this.view.deleteAnnotation({ value: h.cfi, color: '#e5c76a' });
+    return this.view.deleteAnnotation({ value: h.cfi });
   }
-  setAppearance(dark: boolean, typography: Typography) {
+  setAppearance(appearance: AppearanceName, typography: Typography) {
     this.view.renderer.setAttribute('margin', typography.margin + 'px');
-    this.view.renderer.setStyles?.(readerCSS(dark, typography));
+    this.view.renderer.setStyles?.(readerCSS(appearance, typography));
+    if (appearance === this.appearance) return;
+    this.appearance = appearance;
+    // addAnnotation replaces an existing mark, so drawn highlights take the new style.
+    for (const h of this.annotations) this.draw(h);
   }
   dispose() {
     this.disposed = true;

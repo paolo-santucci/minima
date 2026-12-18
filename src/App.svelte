@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import RemoteCatalog, { lifecycleRowActions, type AnnotationFlow, type LifecycleRequest } from './RemoteCatalog.svelte';
   import ResumeReview from './ResumeReview.svelte';
@@ -71,6 +71,10 @@
   import { importSelection, type ImportPorts, type ImportRefusal } from './lib/publication-import';
   import { ReadingPace } from './lib/reading-pace';
   import { ChapterIndex } from './lib/chapter-index';
+  import {
+    APPEARANCES, chooseAppearance, cssVariables, loadAppearance, resolveAppearance, saveAppearance, setFollowSystem,
+    type AppearanceName, type AppearancePreference,
+  } from './lib/appearance';
   import { DEFAULT_TYPOGRAPHY, loadTypography, saveTypography, normalizeTypography, type Typography } from './lib/typography';
   import {
     exportOutcomeMessage,
@@ -99,7 +103,10 @@
   let toc = $state<TocItem[]>([]);
   let selection = $state<Selection|null>(null);
   let minutes = $state<number|null>(null);
-  let dark = $state(false);
+  let appearancePreference = $state<AppearancePreference>(loadAppearance());
+  let systemDark = $state(false);
+  const appearance = $derived(resolveAppearance(appearancePreference, systemDark));
+  const APPEARANCE_LABELS: Record<AppearanceName, string> = { paper: 'Paper', night: 'Night', eink: 'E-ink' };
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
   let locationVersion = 0;
   let activeAnnotation = $state<string|null>(null);
@@ -266,6 +273,24 @@
     const snapshot = $state.snapshot(reading) as ReadingState;
     // A failed save is reported through SaveStatus (notice with Retry) and by close().
     readerSession.enqueueState(snapshot, reason => console.error('Minima:', reason));
+  }
+  /** The OS colour scheme, read for Follow system; the listener lives as long as the app. */
+  $effect(() => {
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    systemDark = scheme.matches;
+    const change = (event: MediaQueryListEvent) => { systemDark = event.matches; };
+    scheme.addEventListener('change', change);
+    return () => scheme.removeEventListener('change', change);
+  });
+  /** The open book follows the resolved appearance, whether the reader or the OS changed it. */
+  $effect(() => {
+    const next = appearance;
+    untrack(() => engine?.setAppearance(next, $state.snapshot(typography)));
+  });
+  function changeAppearance(next: AppearancePreference) {
+    resetPace();
+    appearancePreference = next;
+    try { saveAppearance(next); } catch (e) { fail(e); }
   }
   onMount(() => {
     typography = loadTypography();
@@ -548,7 +573,7 @@
         error: e => { if (!destroyed && readerSession === session) fail(e); },
         annotation: cfi => { if (!destroyed && readerSession === session) { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; } },
       });
-      await engine.start(startLocator(plan), dark, $state.snapshot(typography));
+      await engine.start(startLocator(plan), appearance, $state.snapshot(typography));
     } catch (e) {
       await stopReader();
       throw e;
@@ -971,7 +996,7 @@
   function changeTypography(change: Partial<Typography>) {
     resetPace();
     typography = normalizeTypography({...typography, ...change});
-    try { saveTypography($state.snapshot(typography)); engine?.setAppearance(dark, $state.snapshot(typography)); } catch (e) { fail(e); }
+    try { saveTypography($state.snapshot(typography)); engine?.setAppearance(appearance, $state.snapshot(typography)); } catch (e) { fail(e); }
   }
   async function exportNote(mode: 'snapshot' | 'native' | 'merge', file?: File) {
     if (!current || !reading || exportBusy) return;
@@ -1036,7 +1061,7 @@
 
 <svelte:window onkeydown={key} />
 
-<main class:dark>
+<main data-appearance={appearance} style={Object.entries(cssVariables(appearance)).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
       <header><h1>minima</h1><button onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}>Import EPUB</button></header>
@@ -1117,7 +1142,6 @@
           <button onclick={() => panel = panel === 'toc' ? null : 'toc'}>Contents</button>
           <button onclick={() => panel = panel === 'highlights' ? null : 'highlights'}>Highlights</button>
           <button onclick={() => panel = panel === 'typography' ? null : 'typography'}>Typography</button>
-          <button onclick={() => { resetPace(); dark = !dark; engine?.setAppearance(dark, $state.snapshot(typography)); }}>Theme</button>
           <!-- The copy actions deliver by browser download, which the native WebView ignores. -->
           {#if nativeExport}
             <button onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>
@@ -1144,6 +1168,13 @@
               <label>Text size ({typography.size}%) <input aria-label="Text size" type="range" min="80" max="180" step="5" value={typography.size} onchange={e => changeTypography({size: e.currentTarget.valueAsNumber})} /></label>
               <label>Line spacing ({typography.lineHeight.toFixed(2)}) <input type="range" min="1.2" max="2.2" step="0.05" value={typography.lineHeight} onchange={e => changeTypography({lineHeight: e.currentTarget.valueAsNumber})} /></label>
               <label>Page margin ({typography.margin}px) <input type="range" min="12" max="48" step="4" value={typography.margin} onchange={e => changeTypography({margin: e.currentTarget.valueAsNumber})} /></label>
+              <fieldset class="appearance">
+                <legend>Appearance</legend>
+                {#each APPEARANCES as name (name)}
+                  <label><input type="radio" name="appearance" value={name} checked={appearance === name} onchange={() => changeAppearance(chooseAppearance(name))} /> {APPEARANCE_LABELS[name]}</label>
+                {/each}
+                <label><input type="checkbox" checked={appearancePreference.followSystem} onchange={e => changeAppearance(setFollowSystem(appearancePreference, e.currentTarget.checked))} /> Follow system</label>
+              </fieldset>
               <button onclick={() => changeTypography(DEFAULT_TYPOGRAPHY)}>Reset typography</button>
             </div>
           {:else if reading}

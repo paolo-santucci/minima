@@ -15,10 +15,17 @@ const fetchSpy = vi.hoisted(() =>
 );
 
 vi.mock('@foliate/view.js', () => ({ makeBook: mocks.makeBook }));
+const overlay = vi.hoisted(() => ({
+  highlight: vi.fn((_rects: unknown, _options: unknown) => ({ append: vi.fn() })),
+  underline: vi.fn((_rects: unknown, _options: unknown) => ({ underline: true })),
+}));
 vi.mock('@foliate/overlayer.js', () => ({
   Overlayer: class {
-    static highlight() {
-      return undefined;
+    static highlight(rects: unknown, options: unknown) {
+      return overlay.highlight(rects, options);
+    }
+    static underline(rects: unknown, options: unknown) {
+      return overlay.underline(rects, options);
     }
   },
 }));
@@ -480,7 +487,7 @@ describe('ReaderEngine navigated flag', () => {
   it('is false for init and appearance relocates', async () => {
     const { view, engine, seen } = setup();
     await engine.start(null);
-    engine.setAppearance(true, { margin: 10 } as never);
+    engine.setAppearance('night', { margin: 10 } as never);
     view.relocate();
     expect(seen).toEqual([false, false]);
   });
@@ -539,5 +546,62 @@ describe('locator validator source boundaries', () => {
     expect(source).toMatch(
       /^import type \{ LocatorResolution, LocatorValidator \} from '\.\/sync\/materialization-contract';$/m,
     );
+  });
+});
+
+describe('ReaderEngine highlight marks', () => {
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer = { setAttribute: vi.fn(), setStyles: vi.fn() };
+    open = vi.fn(async () => undefined);
+    init = vi.fn(async () => undefined);
+    close = vi.fn();
+    addAnnotation = vi.fn(async () => undefined);
+  }
+  const highlight = { id: 'h1', cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:4)', section: 0 } as never;
+
+  function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const host = { replaceChildren: vi.fn() } as unknown as HTMLElement;
+    const engine = new ReaderEngine(host, { sections: [] } as Publication, [highlight], {
+      relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(),
+    });
+    const drawn = () => {
+      const draw = vi.fn();
+      view.dispatchEvent(new CustomEvent('draw-annotation', { detail: { draw } }));
+      const [drawer] = draw.mock.calls[0] as [(rects: unknown[]) => unknown];
+      return drawer([]);
+    };
+    return { view, engine, drawn };
+  }
+
+  beforeEach(() => { overlay.highlight.mockClear(); overlay.underline.mockClear(); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('draws the tint plus a 1 px underline in Paper', async () => {
+    const { engine, drawn } = setup();
+    await engine.start(null, 'paper');
+    const mark = drawn() as { append: ReturnType<typeof vi.fn> };
+    expect(overlay.highlight).toHaveBeenCalledWith([], { color: '#CD994F' });
+    expect(overlay.underline).toHaveBeenCalledWith([], { color: '#8A5A1B', width: 1 });
+    expect(mark.append).toHaveBeenCalledWith({ underline: true });
+  });
+
+  it('draws a 2 px black underline alone in E-ink', async () => {
+    const { engine, drawn } = setup();
+    await engine.start(null, 'eink');
+    expect(drawn()).toEqual({ underline: true });
+    expect(overlay.highlight).not.toHaveBeenCalled();
+    expect(overlay.underline).toHaveBeenCalledWith([], { color: '#000000', width: 2 });
+  });
+
+  it('redraws the highlights when the appearance changes, and only then', async () => {
+    const { view, engine } = setup();
+    await engine.start(null, 'paper');
+    engine.setAppearance('paper', { margin: 10 } as never);
+    expect(view.addAnnotation).not.toHaveBeenCalled();
+    engine.setAppearance('night', { margin: 10 } as never);
+    expect(view.addAnnotation).toHaveBeenCalledWith({ value: (highlight as { cfi: string }).cfi });
   });
 });

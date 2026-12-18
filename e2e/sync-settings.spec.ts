@@ -954,7 +954,7 @@ test.describe('synchronization accessibility', () => {
     // The shared base rule styles the form controls in both colour schemes.
     const folder = panel(page).getByLabel('WebDAV folder', { exact: true });
     const light = await folder.evaluate(element => getComputedStyle(element).borderTopColor);
-    await page.evaluate(() => document.querySelector('main')?.classList.add('dark'));
+    await page.evaluate(() => document.querySelector('main')?.style.setProperty('--page-ink', '#DDD5C4'));
     const dark = await folder.evaluate(element => getComputedStyle(element).borderTopColor);
     expect(light).not.toBe(dark);
 

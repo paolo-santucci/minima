@@ -350,7 +350,7 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
   1. §4.3 table, "Reveal/hide controls" (owner decision, 2026-12-17): the status line cycles Time and Pages instead of opening controls. Controls open from the centre, keys and the screen reader.
   2. §4.4 table: fonts (Literata, Atkinson Hyperlegible, Original), alignment, layout, status line mode and extras, tap zone preset, volume keys, and theme = Paper, Night, E-ink with Follow system, persisted (closes O-11's theme part).
   3. UX-012: the two tap presets.
-  4. UX-016: from proposed to required, with E-ink.
+  4. UX-016: from proposed to required, with E-ink. *Done with the appearance tokens.*
   5. LIB-003: covers move from "optional future catalog extension" to required: a cover thumbnail is extracted at import and stored with the catalog row, so catalog reads still exclude book BLOBs (LIB-004).
   6. §4.3 touch table: "Turn page" loses the temporary Previous and Next buttons; screen readers use accessibility actions.
   7. UX-006 and UX-007: the table of contents and the highlights list become one full-screen book map with filters (§6.3); in E-ink its lists are paged (§8.2).

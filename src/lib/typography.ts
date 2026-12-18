@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { PAGE_TOKENS, type AppearanceName } from './appearance';
 export interface Typography {
   font: 'serif' | 'sans';
   size: number;
@@ -18,12 +19,12 @@ export function normalizeTypography(value: unknown): Typography {
     margin: within(v.margin, 12, 48, DEFAULT_TYPOGRAPHY.margin),
   };
 }
-export function readerCSS(dark: boolean, typography: Typography): string {
+export function readerCSS(appearance: AppearanceName, typography: Typography): string {
   const t = normalizeTypography(typography);
   const font = t.font === 'sans' ? 'system-ui, sans-serif' : 'Georgia, serif';
   return 'html { font-size: ' + t.size + '% !important; } body { font-family: ' + font +
     ' !important; line-height: ' + t.lineHeight + ' !important; color: ' +
-    (dark ? '#e7e4da' : '#292923') + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; }';
+    PAGE_TOKENS[appearance].ink + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; }';
 }
 const KEY = 'minima.typography.v1';
 export function loadTypography(): Typography {

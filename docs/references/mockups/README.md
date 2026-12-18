@@ -26,7 +26,7 @@ Every screen exists in the three appearances: Paper, Night and E-ink.
 | Book actions sheet | [book-actions-paper](book-actions-paper.png) | [book-actions-night](book-actions-night.png) | [book-actions-eink](book-actions-eink.png) | §6.6 |
 | Confirm clearing highlights and notes | [confirm-clear-paper](confirm-clear-paper.png) | [confirm-clear-night](confirm-clear-night.png) | [confirm-clear-eink](confirm-clear-eink.png) | §6.6 |
 
-The rows from "Library, grouped" down were added on 2026-12-18 for the remote library, export and settings specification; the owner approved the series folders and chose the View, Highlight, Add note and Export quote icons (V1, H2, Q1, E1) the same day; the screens otherwise remain proposals awaiting approval. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
+The rows from "Library, grouped" down were added on 2026-12-18 for the remote library, export and settings specification; the owner approved the series folders and chose the View, Highlight, Add note and Export quote icons (V1, H2, Q1, E1) the same day; the owner approved all of these screens later that day, with the export placement and the library book actions. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
 
 [icons.png](icons.png) shows the approved icon family D (fine line + typographic) in
 all three appearances (bible §5).

@@ -71,6 +71,7 @@ Follow-ups:
 - Export is a book-level action, so it leaves the reading bar (three items: Contents, Highlights, Appearance). One Export button in the book map header opens the export sheet; `Export…` in the library book actions opens the same sheet. Export quote stays on the selection bar (spec UX-005, §9.5.4; bible §6.2, §6.3).
 - Library book actions (LIB-013; bible §6.6): long press, right-click or menu key opens a sheet with `Export…`, `Remove downloaded copy`, `Clear highlights and notes` and `Remove from library`. The last two confirm. `Remove from library` removes the book on every device with a book tombstone and never deletes a file the user placed in the sync folder; `Removed books` in Settings restores.
 - Chosen icons: View (V1), Highlight (H2), Add note (Q1), Export quote (E1).
+- The owner approved this design and its two assumptions the same day: removal asks for confirmation rather than offering Undo, and Settings lists `Removed books` with `Restore`.
 - Documentation and mockups only; nothing implemented.
 
 ## Work remaining

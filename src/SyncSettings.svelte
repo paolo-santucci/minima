@@ -42,9 +42,13 @@
      * error, so a revoked setup is never left on the surface.
      */
     onchanged: () => void | Promise<void>;
+    /** The control that opens and closes this panel: the library header's sync icon (bible §6.6). Focus returns to it on close. */
+    trigger?: HTMLElement;
+    /** Reports the panel opening or closing, so the trigger can show its expanded state. */
+    onopenchange?: (open: boolean) => void;
   }
 
-  let { foregroundReason, onbeforechange, onchanged }: Props = $props();
+  let { foregroundReason, onbeforechange, onchanged, trigger, onopenchange }: Props = $props();
 
   /**
    * The Dropbox account root is the only destination this panel offers: the app
@@ -84,7 +88,6 @@
   let token = $state('');
 
   let panel = $state<HTMLElement>();
-  let trigger = $state<HTMLButtonElement>();
 
   /** The stored provider row, or null when no setup exists. */
   const providerRecord = $derived(snapshot?.provider ?? null);
@@ -140,9 +143,15 @@
     return kind === 'dropbox' ? 'Dropbox' : 'WebDAV';
   }
 
+  /** Opens or closes the panel; the header's sync icon calls this. */
+  export function toggle(): Promise<void> {
+    return open ? closePanel() : openPanel();
+  }
+
   async function openPanel() {
     if (open) return;
     open = true;
+    onopenchange?.(true);
     failure = '';
     progress = '';
     await tick();
@@ -157,6 +166,7 @@
   async function closePanel() {
     if (!open) return;
     open = false;
+    onopenchange?.(false);
     failure = '';
     progress = '';
     // A pending switch was never confirmed: closing discards it and writes nothing.
@@ -400,10 +410,8 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<section class="sync-settings" aria-label="Synchronization settings" tabindex="-1" bind:this={panel}>
-  {#if !open}
-    <button bind:this={trigger} onclick={openPanel}>Synchronization</button>
-  {:else}
+{#if open}
+<section id="sync-settings" class="sync-settings" aria-label="Synchronization settings" tabindex="-1" bind:this={panel}>
     <h2>Synchronization</h2>
     {#if preview}
       <p>Synchronization requires the native application.</p>
@@ -494,8 +502,8 @@
       {/if}
       <button onclick={closePanel}>Close</button>
     </div>
-  {/if}
 </section>
+{/if}
 
 <style>
   section { margin-block: 1rem; }

@@ -174,7 +174,11 @@ async function publicationFrame(page: Page, text: string): Promise<Frame> {
 async function openFixture(page: Page) {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
-  // Keyboard-only: the import action is the first control in tab order and is operable by name.
+  // Keyboard-only: the header's sync icon, then the import action, lead the tab order and are operable by name.
+  await page.keyboard.press('Tab');
+  const syncFocus = await inspectFocused(page);
+  expect(syncFocus?.name).toBe('Synchronization');
+  expect(violationsOf(syncFocus!)).toEqual([]);
   await page.keyboard.press('Tab');
   const importFocus = await inspectFocused(page);
   expect(importFocus?.name).toBe('Import EPUB');

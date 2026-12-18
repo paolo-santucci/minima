@@ -20,7 +20,8 @@ import { syncFailure, syncForeground } from './sync/provider-session';
 import type { ForegroundFinishInput, ForegroundTarget } from './sync/foreground-session';
 import { ReaderSession } from './reader-session';
 
-interface CoverRecord { id: string; image: Blob }
+/** Bytes, not a Blob: WebKit cannot store Blobs in IndexedDB in ephemeral sessions. */
+interface CoverRecord { id: string; type: string; bytes: ArrayBuffer }
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
@@ -90,8 +91,11 @@ export const listBooks = () => library.list();
 /** Thumbnails for the library grid; one shelf per app, disposed with it. */
 export function coverShelf(): CoverShelf {
   return new CoverShelf(nativeCoverStore() ?? {
-    read: async id => (await read<CoverRecord | undefined>('covers', id))?.image,
-    write: (id, image) => write('covers', { id, image }),
+    read: async id => {
+      const record = await read<CoverRecord | undefined>('covers', id);
+      return record ? new Blob([record.bytes], { type: record.type }) : undefined;
+    },
+    write: async (id, image) => write('covers', { id, type: image.type, bytes: await image.arrayBuffer() }),
   });
 }
 export const readBook = (id: string) => library.read(id);

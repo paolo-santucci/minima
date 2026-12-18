@@ -362,9 +362,12 @@ describe('browser preview storage composition', () => {
     expect(idb.stores.states.get(BOOK)).toEqual(updated);
     expect(idb.open).toHaveBeenCalledWith('minima-poc', 2);
     const image = new Blob([new Uint8Array([0xff,0xd8,0xff])],{type:'image/jpeg'});
-    idb.stores.covers.set(BOOK,{id:BOOK,image});
-    vi.stubGlobal('URL',{createObjectURL:(blob: Blob) => (blob === image ? 'blob:cover' : 'blob:other'),revokeObjectURL:() => {}});
+    idb.stores.covers.set(BOOK,{id:BOOK,type:'image/jpeg',bytes:await image.arrayBuffer()});
+    let shown: Blob | undefined;
+    vi.stubGlobal('URL',{createObjectURL:(blob: Blob) => { shown = blob; return 'blob:cover'; },revokeObjectURL:() => {}});
     expect(await storage.coverShelf().url(BOOK)).toBe('blob:cover');
+    expect(shown?.type).toBe('image/jpeg');
+    expect(new Uint8Array(await shown!.arrayBuffer())).toEqual(new Uint8Array([0xff,0xd8,0xff]));
     expect(storage.nativeCatalogAvailability()).toBeUndefined();
     expect(host.invoke).not.toHaveBeenCalled();
   });

@@ -84,4 +84,4 @@ the Flatpak CI builds: [CONTAINER.md](CONTAINER.md).
 
 ## License
 
-Minima is licensed under the [Mozilla Public License 2.0](LICENSE) (MPL-2.0). Third-party dependencies retain their respective licenses. Future DRM integrations are subject to separate compatibility and distribution reviews.
+Minima is licensed under the [Mozilla Public License 2.0](LICENSE) (MPL-2.0). Third-party dependencies retain their respective licenses. The bundled reading fonts, Literata and Atkinson Hyperlegible Next, are under the SIL Open Font License 1.1 (packaged by Fontsource). Future DRM integrations are subject to separate compatibility and distribution reviews.

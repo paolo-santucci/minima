@@ -214,7 +214,7 @@ This diagram describes target states. The current implementation keeps much of t
 
 **UX-011.** Navigation SHALL distinguish a selection gesture from a page turn. Links, selection handles and buttons SHALL NOT trigger unrelated navigation. A canceled gesture SHALL NOT advance the reading position. At the first or last page, an extra navigation action SHALL NOT throw an unhandled error.
 
-**UX-012.** Current behavior uses roughly the outer 18% of the publication viewport as tap navigation zones, with the central area toggling controls. This is a baseline implementation detail, not an irrevocable interaction contract. Proposed refinement: tune zones, gesture thresholds and touch feedback using physical-device testing. Right-to-left navigation SHALL follow the publication's reading progression.
+**UX-012.** Two tap presets (UI design bible §9.1). **Edges**, the default: the leading 18% of the visible page goes back, the trailing 18% goes forward and the centre toggles controls. **Forward anywhere**: the leading 18% goes back, a 15% band across the top toggles controls, and everything else goes forward. This is a baseline implementation detail, not an irrevocable interaction contract. Proposed refinement: tune zones, gesture thresholds and touch feedback using physical-device testing. Right-to-left navigation SHALL follow the publication's reading progression.
 
 **UX-013.** The reader SHALL respect safe-area insets, orientation changes, resizing, virtual keyboards, system back gestures and screen-reader access. Transient controls SHALL remain usable on small displays without overlapping selected text or obscuring an unrecoverable action. Native system status/navigation bars may remain as required by OS policy; the minimal UI principle concerns application chrome.
 
@@ -224,11 +224,15 @@ This diagram describes target states. The current implementation keeps much of t
 
 | Preference | Current default | Current bounds / choices | Persistence |
 | --- | --- | --- | --- |
-| Font family | Serif (Georgia with serif fallback) | Serif or system sans-serif | Device-local localStorage |
+| Font family | Serif (bundled Literata, SIL OFL 1.1) | Serif, Sans (bundled Atkinson Hyperlegible Next, SIL OFL 1.1) or Original (the publisher's fonts); system fonts stand in if the bundled faces can't load | Device-local localStorage |
+| Alignment | Justified, hyphenated in the book's language | Justified or Ragged right | Device-local |
 | Text scale | 100% | 80–180%, UI increments 5% | Device-local |
 | Line spacing | 1.65 | 1.2–2.2, UI increments 0.05 | Device-local |
 | Page margin | 24 CSS px | 12–48 px, UI increments 4 px | Device-local |
 | Appearance | Paper, following the system | Paper, Night or E-ink, plus Follow system (Paper/Night only) | Device-local localStorage (`minima.appearance.v1`) |
+| Status line | Time left in the chapter | Time or Pages; a tap on the status line switches | Device-local (`minima.status-line.v1`) |
+| Page extras | All off | Chapter title at the top, clock, battery (where the WebView reports it) | Device-local (`minima.page-extras.v1`) |
+| Tap zones | Edges | Edges or Forward anywhere (UX-012) | Device-local (`minima.page-extras.v1`) |
 
 **UX-015.** Preference values SHALL be normalized before generating CSS. User input SHALL NOT inject arbitrary stylesheet content. A change SHALL reflow reflowable publications while preserving a logical locator, not a physical page number. Publisher-fixed layouts may restrict customization and should be identified without claiming full support.
 
@@ -699,7 +703,7 @@ The registered transport command currently receives its scope and authorization 
 | `ReadingState` | `id`, `cfi`, `highlights`, `wordsPerMinute` | Local per-book snapshot; default CFI null, speed 225, empty highlights. |
 | `TocItem` | `label`, `href`, optional `subitems` | Logical publication navigation hierarchy. |
 | `Location` | `cfi`, optional section, TOC item, visible range, time and deliberate-turn indicator | Runtime renderer event data; DOM Range is not persisted. |
-| `Typography` | `font`, `size`, `lineHeight`, `margin` | Device-local preference values. |
+| `Typography` | `font`, `size`, `lineHeight`, `margin`, `align` | Device-local preference values. |
 | `Journal` | `version`, `operations` | Versioned causal sync history. |
 | `Operation` | typed change + `id`, `parents` | Immutable logical mutation. |
 | `PendingSnapshot` | `sequence`, `kind`, `bookId`, `payload`, `capturedAt` | Coalesced local change awaiting journal capture. |
@@ -818,6 +822,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 | `src/lib/engine.ts`, `src/foliate.d.ts` | Foliate adapter, navigation, CFI, selection, annotation drawing and content isolation. |
 | `src/lib/epub-validation.ts` | Bounded ZIP structure and protected-publication preflight. |
 | `src/lib/chapter-time.ts`, `chapter-index.ts` | Readable text counting, semantic chapter bounds and remaining words. |
+| `src/lib/reading-fonts.ts`, `tap-zones.ts`, `page-extras.ts` | Bundled reading fonts as blob URLs for the publication frame; tap zone presets; page extras preferences. |
 | `src/lib/book-map.ts`, `src/BookMap.svelte` | Book map rows, summary and e-ink pages; the full-screen map component. |
 | `src/lib/status-line.ts` | Status line text in time or pages mode, and its device-local mode preference. |
 | `src/lib/reading-time.ts`, `reading-pace.ts` | Time conversion and adaptive estimate. |

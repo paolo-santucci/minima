@@ -6,6 +6,7 @@ import '@foliate/view.js';
 import { makeBook } from '@foliate/view.js';
 import { Overlayer } from '@foliate/overlayer.js';
 import { readerCSS, type Typography, DEFAULT_TYPOGRAPHY } from './typography';
+import { tapAction, type TapPreset } from './tap-zones';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
 
 export interface Publication {
@@ -103,6 +104,10 @@ export class ReaderEngine {
   private navigating = false;
   private annotations: Highlight[];
   private appearance: AppearanceName = 'paper';
+  private typography: Typography = DEFAULT_TYPOGRAPHY;
+  private fontFaces = '';
+  /** Which tap zones the page uses (bible §9.1); set by the reader from its preference. */
+  tapPreset: TapPreset = 'edges';
   private documents = new Map<number, Document>();
   private abort = new AbortController();
   constructor(private host: HTMLElement, readonly book: Publication, highlights: Highlight[], private events: EngineEvents) {
@@ -193,9 +198,11 @@ export class ReaderEngine {
       // event's coordinates only become a place on the visible page once offset by the frame.
       const page = this.host.getBoundingClientRect();
       const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
-      const ratio = ((frame?.left ?? page.left) + e.clientX - page.left) / (page.width || 1);
-      if (ratio < 0.18 || ratio > 0.82) this.navigate(ratio < 0.18 ? -1 : 1).catch(this.events.error);
-      else this.events.toggle();
+      const x = ((frame?.left ?? page.left) + e.clientX - page.left) / (page.width || 1);
+      const y = ((frame?.top ?? page.top) + e.clientY - page.top) / (page.height || 1);
+      const action = tapAction(x, y, this.tapPreset, this.book.dir === 'rtl');
+      if (action === 'controls') this.events.toggle();
+      else this.navigate(action === 'left' ? -1 : 1).catch(this.events.error);
     }, options);
   }
   async navigate(direction: number) {
@@ -227,9 +234,16 @@ export class ReaderEngine {
     this.annotations = this.annotations.filter(x => x.id !== h.id);
     return this.view.deleteAnnotation({ value: h.cfi });
   }
+  /** The @font-face rules for the bundled fonts, set once they are loaded (reading-fonts.ts). */
+  setFontFaces(css: string) {
+    this.fontFaces = css;
+    // Before start() there is no renderer yet; start() applies the faces with the first styles.
+    this.view.renderer?.setStyles?.(readerCSS(this.appearance, this.typography, css));
+  }
   setAppearance(appearance: AppearanceName, typography: Typography) {
+    this.typography = typography;
     this.view.renderer.setAttribute('margin', typography.margin + 'px');
-    this.view.renderer.setStyles?.(readerCSS(appearance, typography));
+    this.view.renderer.setStyles?.(readerCSS(appearance, typography, this.fontFaces));
     if (appearance === this.appearance) return;
     this.appearance = appearance;
     // addAnnotation replaces an existing mark, so drawn highlights take the new style.

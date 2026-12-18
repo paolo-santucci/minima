@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MPL-2.0
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BUNDLED_FACES, fontFaceCSS, loadReadingFonts } from './reading-fonts';
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('bundled reading fonts', () => {
+  it('registers regular, italic and bold faces for both families', () => {
+    expect(BUNDLED_FACES.map(face => face.family + ' ' + face.weight + ' ' + face.style)).toEqual([
+      'minima Literata 400 normal', 'minima Literata 400 italic', 'minima Literata 700 normal', 'minima Literata 700 italic',
+      'minima Atkinson 400 normal', 'minima Atkinson 400 italic', 'minima Atkinson 700 normal', 'minima Atkinson 700 italic',
+    ]);
+  });
+
+  it('writes one quoted @font-face rule per face', () => {
+    expect(fontFaceCSS([{ family: 'minima Literata', weight: 700, style: 'italic', url: 'blob:x' }]))
+      .toBe("@font-face { font-family: 'minima Literata'; src: url(\"blob:x\") format('woff2'); font-weight: 700; font-style: italic; font-display: swap; }");
+  });
+
+  it('hands the frame blob URLs and revokes them on dispose', async () => {
+    let n = 0;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:face-' + n++);
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const fonts = await loadReadingFonts(async () => new Response(new Blob(['woff2'])));
+    expect(fonts.css).toContain('url("blob:face-0")');
+    expect(fonts.css).toContain('url("blob:face-7")');
+    expect(revoke).not.toHaveBeenCalled();
+    fonts.dispose();
+    expect(revoke).toHaveBeenCalledTimes(8);
+  });
+
+  it('rejects when a face is missing and revokes what it had made', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:face');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    let calls = 0;
+    const fetchFont = async () => (++calls === 3 ? new Response(null, { status: 404 }) : new Response(new Blob(['woff2'])));
+    await expect(loadReadingFonts(fetchFont)).rejects.toThrow('Reading font unavailable');
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+});

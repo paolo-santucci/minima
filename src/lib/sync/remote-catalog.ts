@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata } from '../model';
-import { heads, mergeJournals, type Journal } from './journal';
+import { bookMetadataOf, heads, mergeJournals, type Journal } from './journal';
 
 export interface CatalogVersion {
   operationId: string;
@@ -29,7 +29,7 @@ export function remoteCatalog(journal: Journal, observed: Readonly<Record<string
     const versions: CatalogVersion[] = [];
     for (const op of candidates) {
       if (op.kind !== 'book') continue;
-      versions.push({operationId:op.id,metadata:op.value === null ? null : {id:op.bookId,...op.value}});
+      versions.push({operationId:op.id,metadata:op.value === null ? null : bookMetadataOf(op.bookId,op.value)});
     }
     if (!versions.length) continue;
     const bookId = key.slice(0,-'/book'.length);

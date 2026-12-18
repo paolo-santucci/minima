@@ -187,7 +187,7 @@ function assertReviewShape(value: unknown): asserts value is AnnotationReview {
 }
 
 function assertJournalShape(journal: unknown): asserts journal is Journal {
-  if (!isRecord(journal) || journal.version !== 1 || !Array.isArray(journal.operations)) {
+  if (!isRecord(journal) || journal.version !== 2 || !Array.isArray(journal.operations)) {
     rejectRequest();
   }
 }
@@ -458,7 +458,7 @@ export function planAnnotationResolution(
     return refusal('journal-limit');
   }
   const candidate: Journal = {
-    version: 1,
+    version: 2,
     operations: [...validated.operations, operation],
   };
   if (exceedsJournalBytes(candidate)) return refusal('journal-limit');

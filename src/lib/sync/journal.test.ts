@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
-import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, type Change } from './journal';
+import { appendChange, bookMetadataOf, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, withBookDefaults, type Change } from './journal';
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const bookId = 'a'.repeat(64);
 const highlightId = id(100);
@@ -42,7 +42,81 @@ describe('causal sync journal', () => {
     const op = original.operations[0];
     expect(() => decodeJournal(JSON.stringify({version:1,operations:[{...op,parents:[id(1)]}]}))).toThrow('Cyclic');
     expect(() => decodeJournal(JSON.stringify({version:1,operations:[{...op,unexpected:true}]}))).toThrow('Unknown');
-    expect(() => decodeJournal('{"version":2,"operations":[]}')).toThrow('Unsupported');
+    expect(() => decodeJournal('{"version":3,"operations":[]}')).toThrow('Unsupported');
     expect(decodeJournal(encodeJournal(original))).toEqual(original);
+  });
+});
+
+const richBook = (over: Record<string, unknown> = {}): Change => ({ kind: 'book', bookId, value: {
+  title: 'Il nome della rosa', author: 'Umberto Eco', filename: 'rosa.epub', subtitle: null, titleSort: 'Nome della rosa, Il',
+  authors: [{ name: 'Umberto Eco', sort: 'Eco, Umberto' }], published: '1980', series: null, seriesIndex: null,
+  publisher: 'Bompiani', language: 'it', isbn10: '0306406152', isbn13: '9780306406157', subjects: ['Giallo'], pages: 512,
+  sources: [{ path: 'Calibre/Eco/rosa.epub', revision: 'rev1', size: 1234 }], ...over,
+} as never });
+const v1doc = (operations: unknown[]) => JSON.stringify({ version: 1, operations });
+const v1book = { id: id(1), parents: [], kind: 'book', bookId, value: { title: 'T', author: 'A B', filename: 'a.epub' } };
+const v1progress = { id: id(2), parents: [], kind: 'progress', bookId, deviceId: id(50), value: { cfi: null, wordsPerMinute: 225, readAt: '2026-12-08T10:00:00Z' } };
+
+describe('journal format version 2', () => {
+  it('upgrades a v1 document deterministically, keeping ids and parents', () => {
+    const upgraded = decodeJournal(v1doc([v1book, v1progress]));
+    expect(upgraded.version).toBe(2);
+    expect(upgraded.operations.map((op) => op.id)).toEqual([id(1), id(2)]);
+    expect(upgraded.operations[0].value).toEqual(withBookDefaults({ title: 'T', author: 'A B', filename: 'a.epub' }));
+    expect(upgraded.operations[1].value).toMatchObject({ cfi: null, wordsPerMinute: 225, fraction: null });
+    expect(encodeJournal(decodeJournal(v1doc([v1progress, v1book])))).toBe(encodeJournal(upgraded));
+    expect(JSON.parse(encodeJournal(upgraded)).version).toBe(2);
+  });
+  it('refuses a v1 value with extra or missing fields and any unknown version', () => {
+    expect(() => decodeJournal(v1doc([{ ...v1book, value: { ...v1book.value, series: 'x' } }]))).toThrow('Unknown sync operation fields');
+    expect(() => decodeJournal(v1doc([{ ...v1book, value: { title: 'T', author: 'A' } }]))).toThrow();
+    expect(() => decodeJournal('{"version":3,"operations":[]}')).toThrow('Unsupported');
+  });
+  it('requires every v2 field in a v2 document rather than defaulting a missing one', () => {
+    const complete = JSON.parse(encodeJournal(appendChange(emptyJournal(), richBook(), id(1), [])));
+    expect(decodeJournal(JSON.stringify(complete)).operations).toHaveLength(1);
+    delete complete.operations[0].value.pages;
+    expect(() => decodeJournal(JSON.stringify(complete))).toThrow('Invalid sync operation');
+  });
+  it('round-trips an enriched book and projects it to the four-field catalog record', () => {
+    const journal = appendChange(emptyJournal(), richBook(), id(1), []);
+    const again = decodeJournal(encodeJournal(journal));
+    expect(again).toEqual(journal);
+    const value = again.operations[0].value as never;
+    expect(bookMetadataOf(bookId, value)).toEqual({ id: bookId, title: 'Il nome della rosa', author: 'Umberto Eco', filename: 'rosa.epub' });
+  });
+  it('enforces the per-field bounds', () => {
+    const bad: Record<string, unknown>[] = [
+      { authors: Array.from({ length: 33 }, () => ({ name: 'a', sort: 'a' })) },
+      { authors: [{ name: 'a' }] },
+      { sources: Array.from({ length: 17 }, (_, n) => ({ path: 'a/' + n + '.epub', revision: 'r', size: 1 })) },
+      { sources: [{ path: '../x.epub', revision: 'r', size: 1 }] },
+      { sources: [{ path: 'a.epub', revision: '', size: 1 }] },
+      { subjects: Array.from({ length: 33 }, () => 'x') },
+      { subjects: ['x'.repeat(1025)] },
+      { publisher: 'è'.repeat(513) },
+      { published: '1980-1' },
+      { isbn10: '123' },
+      { isbn13: '978030640615X' },
+      { seriesIndex: -1 },
+      { pages: 1.5 },
+    ];
+    for (const over of bad) expect(() => appendChange(emptyJournal(), richBook(over), id(1), []), JSON.stringify(over)).toThrow();
+    expect(() => appendChange(emptyJournal(), richBook({ publisher: 'è'.repeat(512) }), id(1), [])).not.toThrow();
+  });
+  it('accepts progress fractions of at most three decimals between 0 and 1', () => {
+    const progress = (fraction: unknown) => ({ kind: 'progress', bookId, deviceId: id(50), value: { cfi: null, wordsPerMinute: 225, readAt: '2026-12-08T10:00:00Z', fraction } }) as unknown as Change;
+    for (const ok of [0, 0.425, 1, null]) expect(() => appendChange(emptyJournal(), progress(ok), id(1), [])).not.toThrow();
+    for (const bad of [-0.1, 1.001, 0.4251, '0.5']) expect(() => appendChange(emptyJournal(), progress(bad), id(1), [])).toThrow();
+  });
+  it('keeps a finished entity per book, with a tombstone for "not finished"', () => {
+    const finished = (value: { finishedAt: string } | null): Change => ({ kind: 'finished', bookId, value });
+    expect(entityKey(finished(null))).toBe(bookId + '/finished');
+    const done = appendChange(emptyJournal(), finished({ finishedAt: '2026-12-18T10:00:00Z' }), id(1), []);
+    const undone = appendChange(done, finished(null), id(2), [id(1)]);
+    expect(heads(undone).get(bookId + '/finished')?.map((op) => op.value)).toEqual([null]);
+    expect(decodeJournal(encodeJournal(undone))).toEqual(undone);
+    expect(() => appendChange(emptyJournal(), finished({ finishedAt: 'never' }), id(3), [])).toThrow();
+    expect(() => appendChange(done, highlight('x'), id(4), [id(1)])).toThrow('Unknown observed sync version');
   });
 });

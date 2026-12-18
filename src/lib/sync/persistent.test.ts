@@ -11,7 +11,7 @@ import {
   type SyncStorage,
 } from './persistent';
 import type { CycleControl } from './engine';
-import { appendChange, emptyJournal, encodeJournal, heads, type Change, type Journal } from './journal';
+import { appendChange, emptyJournal, encodeJournal, heads, withBookDefaults, type Change, type Journal } from './journal';
 import {
   sameBookMetadata,
   sameExpected,
@@ -337,7 +337,7 @@ describe('persistent local journal',()=>{
     const document=storage.document, revision=storage.revision;
     const selection={revision,bookId,headIds:[uuid(199),uuid(200)],selectedId:uuid(199)};
     expect(await repo.planBookConflictResolution(selection)).toEqual({
-      change:{kind:'book',bookId,value:metadata},parents:selection.headIds,
+      change:{kind:'book',bookId,value:withBookDefaults(metadata)},parents:selection.headIds,
     });
     expect(await repo.planBookConflictResolution({...selection,revision:revision-1})).toBeNull();
     expect(await repo.planBookConflictResolution({...selection,headIds:[uuid(199)]})).toBeNull();

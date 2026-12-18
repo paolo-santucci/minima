@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
-import { appendChange, emptyJournal, heads } from './journal';
+import { appendChange, emptyJournal, heads, withBookDefaults } from './journal';
 import { planBookConflict, type BookConflictSelection } from './book-conflict';
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const bookId = 'a'.repeat(64);
-const metadata = {title:'Title',author:'Author',filename:'a.epub'};
+const metadata = withBookDefaults({title:'Title',author:'Author',filename:'a.epub'});
 const live = appendChange(emptyJournal(),{kind:'book',bookId,value:metadata},id(1),[]);
 const conflict = appendChange(live,{kind:'book',bookId,value:null},id(2),[]);
 const selection: BookConflictSelection = {

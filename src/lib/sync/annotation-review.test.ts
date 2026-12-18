@@ -94,7 +94,7 @@ function highlightOperation(
 }
 
 function rawJournal(operations: Operation[]): Journal {
-  return { version: 1, operations };
+  return { version: 2, operations };
 }
 
 function requireReview(input: {

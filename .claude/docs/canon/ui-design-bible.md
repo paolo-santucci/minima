@@ -2,6 +2,7 @@
 
 > **Status:** Proposal, 2026-12-17. Built on `product-vision.md` and `product-narrative.md` (both approved 2026-12-17), spec §4 (`docs/Minima-Specification.md`) and the owner's answers of 2026-12-17.
 > **Order of authority:** product vision, then the specification, then this file. Where this file and the spec disagree, the spec wins until it is updated. The spec changes this file needs are listed in §12.
+> **Mockups:** the approved screens are in `docs/references/mockups/` (Paper, Night and E-ink). Where this file and a mockup disagree, the mockup wins and this file is corrected.
 > **Sources:** each rule cites the vision (NS, P1–P5, B1–B3, NG1–NG3, D1–D3), a spec ID (UX-0xx) or a page of the reference wiki in `docs/references/`.
 
 ## 1. Principles

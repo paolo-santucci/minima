@@ -45,6 +45,7 @@ const CATEGORIES = [
   'highlights-and-notes',
   'per-device-progress',
   'referenced-epub-files',
+  'remote-library-discovery',
 ];
 
 type MockOptions = {
@@ -98,7 +99,7 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
           : options.provider;
       const consent =
         options.consent === undefined
-          ? { destination, disclosureVersion: 1, categories }
+          ? { destination, disclosureVersion: 2, categories }
           : options.consent;
 
       let revision = 1;

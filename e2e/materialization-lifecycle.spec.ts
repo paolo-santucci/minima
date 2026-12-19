@@ -126,8 +126,9 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
       let syncRevision = revision;
       const settings = () => ({
         secureStorage: 'available',
-        ...(options.journalSync ? {consent: {destination, disclosureVersion: 1, categories: [
+        ...(options.journalSync ? {consent: {destination, disclosureVersion: 2, categories: [
           'library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files',
+          'remote-library-discovery',
         ]}} : {}),
         provider: options.activeProvider ? {
           kind: 'webdav', destination, verification: 'verified', active: providerActive,

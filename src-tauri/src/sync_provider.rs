@@ -237,17 +237,24 @@ pub(crate) fn content_scope_admits_evidence(
 // --- Disclosure consent and scoped journal completion ----------------------
 
 /// The only disclosure version this build can record.
-pub(crate) const DISCLOSURE_VERSION: u8 = 1;
+///
+/// Version 2 adds `remote-library-discovery`. There is no migration: a row
+/// recorded under version 1 reads as no consent, so the operator re-approves.
+pub(crate) const DISCLOSURE_VERSION: u8 = 2;
 
 /// The categories a synchronized run may send, in their only accepted order.
 ///
 /// The order is part of the contract: a reordered or resized tuple is a
 /// different disclosure, not an acceptable equivalent.
-pub(crate) const DISCLOSURE_CATEGORIES: [&str; 4] = [
+///
+/// `remote-library-discovery` discloses that minima lists the sync folder and
+/// reads EPUB files in it, storing their metadata on this device.
+pub(crate) const DISCLOSURE_CATEGORIES: [&str; 5] = [
     "library-metadata",
     "highlights-and-notes",
     "per-device-progress",
     "referenced-epub-files",
+    "remote-library-discovery",
 ];
 
 /// Canonical serialized form stored in `consent_categories`.
@@ -256,8 +263,7 @@ pub(crate) const DISCLOSURE_CATEGORIES: [&str; 4] = [
 /// this text is treated as absent, so tampered or truncated state can never
 /// enable publication. The `disclosure_categories_json_matches_the_tuple` test
 /// proves the literal and [`DISCLOSURE_CATEGORIES`] cannot drift apart.
-const DISCLOSURE_CATEGORIES_JSON: &str =
-    r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
+const DISCLOSURE_CATEGORIES_JSON: &str = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","remote-library-discovery"]"#;
 
 /// Recorded destination-bound disclosure consent. No credential is represented.
 ///
@@ -268,7 +274,7 @@ const DISCLOSURE_CATEGORIES_JSON: &str =
 pub(crate) struct DisclosureConsent {
     pub(crate) destination: String,
     pub(crate) disclosure_version: u8,
-    pub(crate) categories: [&'static str; 4],
+    pub(crate) categories: [&'static str; 5],
 }
 
 /// The public configuration identity a completion belongs to.
@@ -516,7 +522,7 @@ impl SyncProviderStore {
              WHERE kind = ?1 AND attempt_revision = ?2 AND grant_id = ?3
                AND configuration_id = ?4 AND destination = ?5
                AND active = 1 AND verification = 'verified'
-               AND consent_version = 1 AND consent_destination = ?5
+               AND consent_version = ?6 AND consent_destination = ?5
              RETURNING {PROVIDER_ROW_COLUMNS}"
         );
         self.0
@@ -528,6 +534,7 @@ impl SyncProviderStore {
                     ownership.grant_id,
                     ownership.configuration_id,
                     ownership.destination,
+                    i64::from(DISCLOSURE_VERSION),
                 ],
                 provider_row,
             )
@@ -1358,7 +1365,7 @@ const ADDED_PROVIDER_COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "consent_version",
-        "INTEGER CHECK (consent_version IS NULL OR consent_version = 1)",
+        "INTEGER CHECK (consent_version IS NULL OR consent_version >= 1)",
     ),
     (
         "consent_destination",
@@ -4521,7 +4528,7 @@ mod tests {
             .0
             .execute(
                 "UPDATE sync_provider
-                 SET consent_version = 1, consent_destination = destination,
+                 SET consent_version = 2, consent_destination = destination,
                      consent_categories = '[\"book\",\"state\"]',
                      journal_completed_at = ?1",
                 [OLD_APPROVAL],
@@ -4538,7 +4545,7 @@ mod tests {
         assert_eq!(deactivated.attempt_revision, consented.attempt_revision + 1);
         assert_eq!(deactivated.grant_id, grant);
         assert_eq!(deactivated.configuration_id, configuration);
-        assert_eq!(deactivated.consent_version, Some(1));
+        assert_eq!(deactivated.consent_version, Some(2));
         assert_eq!(deactivated.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             deactivated.journal_completed_at.as_deref(),
@@ -5838,7 +5845,7 @@ mod tests {
                 .0
                 .execute(
                     "UPDATE sync_provider
-                     SET consent_version = 1, consent_destination = destination,
+                     SET consent_version = 2, consent_destination = destination,
                          consent_categories = '[\"book\"]',
                          journal_completed_at = ?1",
                     [OLD_APPROVAL],
@@ -6001,7 +6008,7 @@ mod tests {
             "credential": { "mode": "basic", "username": "reader", "password": PROVIDER_PASSWORD },
             "consent": {
                 "destination": DAV,
-                "disclosureVersion": 1,
+                "disclosureVersion": 2,
                 "categories": DISCLOSURE_CATEGORIES,
             },
         }))
@@ -6009,7 +6016,7 @@ mod tests {
         let (webdav, consent) = webdav.into_parts();
         let consent = consent.expect("the disclosure is decoded");
         assert_eq!(consent.destination, DAV);
-        assert_eq!(consent.disclosure_version, 1);
+        assert_eq!(consent.disclosure_version, 2);
         assert_eq!(consent.categories, DISCLOSURE_CATEGORIES);
         match webdav {
             ConnectInput::Webdav { credential, .. } => {
@@ -6618,6 +6625,38 @@ mod tests {
     }
 
     #[test]
+    fn stored_consent_accepts_only_the_exact_v2_tuple() {
+        let mut provider = store();
+        let consented = consented_active(&mut provider);
+        assert_eq!(
+            stored_consent(&consented),
+            Some(expected_consent(DAV)),
+            "the v2 five-tuple is accepted"
+        );
+        assert_eq!(consented.consent_version, Some(2));
+
+        // The schema CHECK keeps a v1 row from ever being written, so the
+        // stored shapes are exercised on clones of the row as read back.
+        let v1_tuple = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
+        let reordered = r#"["highlights-and-notes","library-metadata","per-device-progress","referenced-epub-files","remote-library-discovery"]"#;
+        let extra = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","remote-library-discovery","book-files"]"#;
+        let cases = [
+            ("v1 version, v2 tuple", Some(1), DISCLOSURE_CATEGORIES_JSON),
+            ("v1 version, v1 tuple", Some(1), v1_tuple),
+            ("v2 version, 4-tuple", Some(2), v1_tuple),
+            ("v2 version, reordered", Some(2), reordered),
+            ("v2 version, extra category", Some(2), extra),
+            ("no version", None, DISCLOSURE_CATEGORIES_JSON),
+        ];
+        for (label, version, categories) in cases {
+            let mut row = consented.clone();
+            row.consent_version = version;
+            row.consent_categories = Some(categories.to_string());
+            assert_eq!(stored_consent(&row), None, "{label}");
+        }
+    }
+
+    #[test]
     fn connect_with_the_exact_disclosure_records_consent_and_exposes_it() {
         let (setup, _backend) = fake::plain(
             "connect-consent",
@@ -6635,7 +6674,7 @@ mod tests {
 
         assert_eq!(session.destination, DAV);
         let stored = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(stored.consent_version, Some(1));
+        assert_eq!(stored.consent_version, Some(2));
         assert_eq!(stored.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             stored.consent_categories.as_deref(),
@@ -6645,7 +6684,7 @@ mod tests {
 
         let value = read_state(&setup);
         assert_eq!(value["consent"]["destination"], DAV);
-        assert_eq!(value["consent"]["disclosureVersion"], 1);
+        assert_eq!(value["consent"]["disclosureVersion"], 2);
         assert_eq!(
             value["consent"]["categories"].to_string(),
             DISCLOSURE_CATEGORIES_JSON
@@ -6659,7 +6698,9 @@ mod tests {
             "library-metadata".to_string(),
             "highlights-and-notes".to_string(),
             "per-device-progress".to_string(),
+            "referenced-epub-files".to_string(),
         ];
+        let v1_tuple = missing.clone();
         let extra = DISCLOSURE_CATEGORIES
             .iter()
             .map(|category| (*category).to_string())
@@ -6670,6 +6711,15 @@ mod tests {
             "library-metadata".to_string(),
             "per-device-progress".to_string(),
             "referenced-epub-files".to_string(),
+            "remote-library-discovery".to_string(),
+        ];
+        // Five entries, so the length check alone cannot reject it.
+        let duplicated = vec![
+            "library-metadata".to_string(),
+            "library-metadata".to_string(),
+            "per-device-progress".to_string(),
+            "referenced-epub-files".to_string(),
+            "remote-library-discovery".to_string(),
         ];
         let exact = || disclosure(DAV).categories;
         let cases: Vec<(DisclosureInput, SyncErrorCode)> = vec![
@@ -6684,7 +6734,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 2,
+                    disclosure_version: 1,
                     categories: exact(),
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6693,6 +6743,30 @@ mod tests {
                 DisclosureInput {
                     destination: DAV.to_string(),
                     disclosure_version: 1,
+                    categories: v1_tuple.clone(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 2,
+                    categories: v1_tuple,
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 3,
+                    categories: exact(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 2,
                     categories: missing,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6700,7 +6774,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 1,
+                    disclosure_version: 2,
                     categories: extra,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6708,15 +6782,23 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 1,
+                    disclosure_version: 2,
                     categories: reordered,
                 },
                 SyncErrorCode::InvalidRequest,
             ),
             (
                 DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 2,
+                    categories: duplicated,
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
                     destination: format!("{DAV}/elsewhere"),
-                    disclosure_version: 1,
+                    disclosure_version: 2,
                     categories: exact(),
                 },
                 SyncErrorCode::InvalidDestination,
@@ -6800,7 +6882,7 @@ mod tests {
         .expect("disclosed replacement connect");
         let redisclosed = row(&setup.path, ProviderKind::Webdav);
         assert_ne!(redisclosed.configuration_id, replaced.configuration_id);
-        assert_eq!(redisclosed.consent_version, Some(1));
+        assert_eq!(redisclosed.consent_version, Some(2));
         assert_eq!(redisclosed.consent_destination.as_deref(), Some(DAV));
         assert_eq!(redisclosed.journal_completed_at, None);
         let value = read_state(&setup);
@@ -6898,7 +6980,7 @@ mod tests {
         let replaced = row(&setup.path, ProviderKind::Webdav);
         assert_ne!(replaced.grant_id, previous.grant_id);
         assert_ne!(replaced.configuration_id, previous.configuration_id);
-        assert_eq!(replaced.consent_version, Some(1));
+        assert_eq!(replaced.consent_version, Some(2));
         assert_eq!(replaced.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             replaced.consent_categories.as_deref(),
@@ -6954,7 +7036,7 @@ mod tests {
         )
         .expect("disclosed connect");
         let consented = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(consented.consent_version, Some(1));
+        assert_eq!(consented.consent_version, Some(2));
         assert_eq!(consented.consent_destination.as_deref(), Some(DAV));
     }
 
@@ -6977,7 +7059,7 @@ mod tests {
         let state = settings(provider, fake_secrets(FakeBackend::new()));
         let value = serialized(&state.snapshot().expect("snapshot"));
         assert_eq!(value["consent"]["destination"], DAV);
-        assert_eq!(value["consent"]["disclosureVersion"], 1);
+        assert_eq!(value["consent"]["disclosureVersion"], 2);
         assert_eq!(
             value["consent"]["categories"].to_string(),
             DISCLOSURE_CATEGORIES_JSON
@@ -7184,7 +7266,7 @@ mod tests {
         let failed_row = one(&mut failed);
         assert_eq!(failed_row.verification, Verification::Failed);
         assert!(!failed_row.active);
-        assert_eq!(failed_row.consent_version, Some(1));
+        assert_eq!(failed_row.consent_version, Some(2));
         assert!(failed
             .complete_journal(&ownership(&failed_row))
             .expect("failed")
@@ -7306,6 +7388,59 @@ mod tests {
             .expect("active verified scope")
     }
 
+    /// The categories a version-1 build recorded, before discovery existed.
+    const V1_CATEGORIES_JSON: &str = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
+
+    #[test]
+    fn a_legacy_check_rejects_v2_consent_while_a_fresh_table_accepts_later_versions() {
+        // An existing table keeps the CHECK it was created with, and SQLite
+        // cannot alter a CHECK in place. There is no rebuild step (the owner
+        // decided there are no users to migrate), so a developer database
+        // created by a version-1 build must be deleted: recording v2 consent
+        // there fails with a constraint error instead of storing it.
+        let path = temp_path("legacy-check");
+        let legacy = Connection::open(&path).expect("open legacy database");
+        legacy
+            .execute_batch(M3_PROVIDER_SCHEMA_WITHOUT_EPOCH)
+            .expect("legacy schema");
+        legacy
+            .execute(
+                "INSERT INTO sync_provider
+                 (kind,destination,approved_at,verification,active,attempt_revision,
+                  grant_id,configuration_id)
+                 VALUES ('webdav',?1,?2,'verified',1,7,?3,?4)",
+                params![DAV, OLD_APPROVAL, LEGACY_GRANT, LEGACY_CONFIGURATION],
+            )
+            .expect("legacy row without consent");
+        let rejected = legacy
+            .execute(
+                "UPDATE sync_provider SET consent_version = ?1, consent_destination = destination,
+                 consent_categories = ?2",
+                params![i64::from(DISCLOSURE_VERSION), DISCLOSURE_CATEGORIES_JSON],
+            )
+            .expect_err("the pinned legacy CHECK refuses v2 consent");
+        assert!(
+            rejected.to_string().contains("CHECK constraint failed"),
+            "{rejected}"
+        );
+
+        // A fresh table pins no version: exactness lives in stored_consent.
+        let mut provider = store();
+        let consented = consented_active(&mut provider);
+        assert!(stored_consent(&consented).is_some());
+        for future in [3_i64, 4] {
+            provider
+                .0
+                .execute("UPDATE sync_provider SET consent_version = ?1", [future])
+                .expect("a fresh table stores a later version");
+            assert_eq!(stored_consent(&one(&mut provider)), None, "v{future}");
+        }
+        assert!(provider
+            .0
+            .execute("UPDATE sync_provider SET consent_version = 0", [])
+            .is_err());
+    }
+
     #[test]
     fn migrates_a_pre_epoch_provider_schema_additively_preserving_rows() {
         let path = temp_path("pre-epoch-migration");
@@ -7327,7 +7462,7 @@ mod tests {
                         OLD_APPROVAL,
                         LEGACY_GRANT,
                         LEGACY_CONFIGURATION,
-                        DISCLOSURE_CATEGORIES_JSON,
+                        V1_CATEGORIES_JSON,
                     ],
                 )
                 .expect("legacy active row");
@@ -7384,7 +7519,12 @@ mod tests {
         assert_eq!(legacy_webdav.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             legacy_webdav.consent_categories.as_deref(),
-            Some(DISCLOSURE_CATEGORIES_JSON)
+            Some(V1_CATEGORIES_JSON)
+        );
+        assert_eq!(
+            stored_consent(&legacy_webdav),
+            None,
+            "a v1 consent survives as data but never authorizes"
         );
         assert_eq!(
             legacy_webdav.journal_completed_at.as_deref(),

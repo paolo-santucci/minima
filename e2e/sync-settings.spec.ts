@@ -25,6 +25,7 @@ const CATEGORIES = [
   'highlights-and-notes',
   'per-device-progress',
   'referenced-epub-files',
+  'remote-library-discovery',
 ];
 
 /** The canonical WebDAV destination the settings panel accepts. */
@@ -53,7 +54,7 @@ type MockProvider = {
 
 type MockConsent = {
   destination: string;
-  disclosureVersion: 1;
+  disclosureVersion: 2;
   categories: string[];
 };
 
@@ -170,7 +171,7 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                 // destination; anything else activates nothing.
                 if (input.consent !== undefined) {
                   if (
-                    input.consent.disclosureVersion !== 1 ||
+                    input.consent.disclosureVersion !== 2 ||
                     input.consent.destination !== input.destination ||
                     JSON.stringify(input.consent.categories) !== JSON.stringify(categories)
                   ) {
@@ -178,7 +179,7 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                   }
                   consent = {
                     destination: input.consent.destination,
-                    disclosureVersion: 1,
+                    disclosureVersion: 2,
                     categories: [...categories],
                   };
                   (window as unknown as { __minimaConsent: MockConsent | null }).__minimaConsent = consent;
@@ -630,7 +631,13 @@ test.describe('synchronization switch', () => {
       'highlights-and-notes',
       'per-device-progress',
       'referenced-epub-files',
+      'remote-library-discovery',
     ]);
+
+    await expect(confirmation.locator('p[data-disclosure-category="remote-library-discovery"]')).toHaveText(
+      'It also looks through your sync folder to find EPUB files and keeps their titles and covers on this device.',
+    );
+    await expect(confirmation.locator('li[data-disclosure-category]')).toHaveCount(4);
 
     // Declining sends no command and preserves the former setup.
     const before = await nativeCommands(page);
@@ -651,7 +658,7 @@ test.describe('synchronization switch', () => {
     expect(connect).toBeGreaterThan(disconnect);
     expect(await recordedConsent(page)).toEqual({
       destination: DESTINATION,
-      disclosureVersion: 1,
+      disclosureVersion: 2,
       categories: CATEGORIES,
     });
   });
@@ -726,7 +733,7 @@ test.describe('synchronization consent', () => {
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
     expect(await recordedConsent(page)).toEqual({
       destination: DESTINATION,
-      disclosureVersion: 1,
+      disclosureVersion: 2,
       categories: CATEGORIES,
     });
   });
@@ -744,7 +751,7 @@ test.describe('synchronization foreground ownership', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
       gateProvider: true,
     });
     await page.goto('/');
@@ -806,7 +813,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
       disconnectError: 'secure-storage-error',
     });
     await page.goto('/');
@@ -842,7 +849,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: null,
         credentialPresent: true,
       },
-      consent: { destination: '/', disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: '/', disclosureVersion: 2, categories: CATEGORIES },
       connectError: 'provider-request-failed',
     });
     await page.goto('/');
@@ -885,7 +892,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: null,
         credentialPresent: true,
       },
-      consent: { destination: '/', disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: '/', disclosureVersion: 2, categories: CATEGORIES },
       gateProvider: true,
     });
     await page.goto('/');
@@ -937,7 +944,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
       deferDisconnect: true,
     });
     await page.goto('/');

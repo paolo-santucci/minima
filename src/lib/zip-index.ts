@@ -19,6 +19,8 @@ const EOCD_MIN = 22;
 const CENTRAL_FIXED = 46;
 const LOCAL_FIXED = 30;
 const MAX_ENTRIES = 5000;
+/** Compressed bytes pushed to the inflater at once: bounds how much one push can expand. */
+const INFLATE_SLICE_BYTES = 1024;
 
 export interface CentralDirectoryLocation {
   offset: number;
@@ -82,14 +84,16 @@ export function parseCentralDirectory(bytes: Uint8Array, expectedEntries: number
     const commentLength = view.getUint16(at + 32, true);
     const next = at + CENTRAL_FIXED + nameLength + extraLength + commentLength;
     if (next > bytes.length) throw new Error('Malformed ZIP central directory');
-    entries.push({
+    const entry: ZipEntry = {
       filename: decoder.decode(bytes.subarray(at + CENTRAL_FIXED, at + CENTRAL_FIXED + nameLength)),
       method: view.getUint16(at + 10, true),
       encrypted: (view.getUint16(at + 8, true) & 1) === 1,
       compressedSize: view.getUint32(at + 20, true),
       uncompressedSize: view.getUint32(at + 24, true),
       localOffset: view.getUint32(at + 42, true),
-    });
+    };
+    if (entry.method === 0 && entry.compressedSize !== entry.uncompressedSize) throw new Error('Malformed ZIP stored entry');
+    entries.push(entry);
     at = next;
   }
   validateEntries(entries);
@@ -121,7 +125,11 @@ export function entryDataRange(entry: ZipEntry, header: Uint8Array): { offset: n
 export function readEntry(entry: ZipEntry, data: Uint8Array, maxBytes: number): Uint8Array {
   if (entry.uncompressedSize > maxBytes) throw new Error('ZIP entry exceeds the size bound');
   if (data.length !== entry.compressedSize) throw new Error('ZIP entry data has the wrong length');
-  if (entry.method === 0) return data;
+  if (entry.method === 0) {
+    // A stored entry is its own bytes: the two sizes can only differ in a forged header.
+    if (entry.compressedSize !== entry.uncompressedSize) throw new Error('Malformed ZIP stored entry');
+    return data;
+  }
   if (entry.method !== 8) throw new Error('Unsupported ZIP compression method');
   // Stream the inflation and stop at the first byte past the declared size, so a bomb never
   // grows beyond what the header promised (and the header is already bounded by maxBytes).
@@ -132,7 +140,14 @@ export function readEntry(entry: ZipEntry, data: Uint8Array, maxBytes: number): 
     out.set(chunk, written);
     written += chunk.length;
   });
-  inflater.push(data, true);
+  // Feed small slices: one push of a whole bomb would expand into memory before the size check
+  // above could run, so each slice's output (bounded by the deflate ratio) is checked in turn.
+  let at = 0;
+  do {
+    const end = Math.min(at + INFLATE_SLICE_BYTES, data.length);
+    inflater.push(data.subarray(at, end), end === data.length);
+    at = end;
+  } while (at < data.length);
   if (written !== out.length) throw new Error('ZIP entry size does not match its header');
   return out;
 }

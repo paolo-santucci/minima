@@ -28,7 +28,7 @@ function item(bookId: string, removed = false): ProjectionView['items'][number] 
   } as ProjectionView['items'][number];
 }
 function view(operations: Operation[], extra: Partial<ProjectionView> = {}): ProjectionView {
-  const journal: Journal = { version: 1, operations };
+  const journal: Journal = { version: 2, operations };
   return { revision: 4, journal, observed: {}, items: [item(A), item(B)], ...extra };
 }
 function applied(bookId: string): ProjectionSessionResult {

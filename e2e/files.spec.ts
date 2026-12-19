@@ -26,7 +26,7 @@ const METADATA = { title: 'Minima Fixture', author: 'Test Author', filename: 'fi
 const LEASE = '00000000-0000-4000-8000-0000000000ee';
 const HIGHLIGHT_TEXT = 'Reading is the quiet beginning.';
 const SECRET_PATH = '/home/user/secret.md';
-const STATUS_NAME = /(min left in chapter|End of chapter|Chapter time unavailable)$/;
+const STATUS_NAME = /(min left in chapter|End of chapter|Chapter time unavailable)/;
 
 const readerStatus = (page: Page) => page.getByRole('button', { name: STATUS_NAME });
 /** The keyboard way into the reading controls (bible §6.2); the status line itself switches time and pages. */
@@ -176,6 +176,21 @@ async function installNativeMock(page: Page, options: NativeOptions) {
               if (failure !== undefined) throw failure;
               return null;
             }
+            // The catalog metadata backfill has nothing to do in this fixture.
+            case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+            // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
+            case 'discover_remote_files':
+              return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
+            case 'list_remote_files':
+              return [];
+            case 'read_remote_range':
+              return { status: 'whole-body' };
+            case 'download_remote_file':
+              throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+            case 'link_remote_file':
+              return { status: 'no-catalog-book' };
+            case 'record_remote_metadata':
+              return null;
             default: throw new Error('Unexpected native command: ' + command);
           }
         },
@@ -253,6 +268,7 @@ async function openReaderWithControls(page: Page) {
   await page.getByRole('button', { name: /Minima Fixture/ }).click();
   await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
   await openControls(page);
+  await page.getByRole('button', { name: 'Contents', exact: true }).click();
   await page.getByRole('button', { name: 'Export', exact: true }).click();
 }
 const nativeExportOptions = (extra: NativeOptions): NativeOptions =>

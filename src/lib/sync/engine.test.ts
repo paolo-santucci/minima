@@ -9,6 +9,7 @@ class Remote implements JournalProvider {
   private counter = 0;
   set(j: Journal) { this.snapshot = {content:encodeJournal(j),revision:String(++this.counter)}; }
   async read() { return this.snapshot && {...this.snapshot}; }
+  async readLegacy() { return null; }
   async compareAndSwap(expected: string | null, content: string) {
     if ((this.snapshot?.revision ?? null) !== expected) return false;
     this.set(decodeJournal(content));
@@ -227,5 +228,98 @@ describe('journal contention', () => {
     const failure = new Error('provider request failed');
     vi.spyOn(remote,'compareAndSwap').mockRejectedValue(failure);
     await expect(new SyncEngine(local,remote).synchronize()).rejects.toBe(failure);
+  });
+});
+
+describe('journal v1 to v2 upgrade', () => {
+  /** A v1-shaped document: book values carry only title, author and filename. */
+  const v1Document = () => JSON.stringify({version:1,operations:[
+    {id:op(1),parents:[],kind:'book',bookId:'1'.repeat(64),value:{title:'Book 1',author:'Author',filename:'a.epub'}},
+    {id:op(2),parents:[op(1)],kind:'book',bookId:'1'.repeat(64),value:{title:'Book 1b',author:'Author',filename:'a.epub'}},
+  ]});
+  /** Separate v2 and v1 objects with a write log: v1 must never appear in it. */
+  class TwoObjectRemote implements JournalProvider {
+    v2: RemoteSnapshot | null = null;
+    v1: RemoteSnapshot | null = null;
+    writes: Array<{expected: string | null; content: string}> = [];
+    legacyReads = 0;
+    async read() { return this.v2 && {...this.v2}; }
+    async readLegacy() { this.legacyReads++; return this.v1 && {...this.v1}; }
+    async compareAndSwap(expected: string | null, content: string) {
+      this.writes.push({expected,content});
+      if ((this.v2?.revision ?? null) !== expected) return false;
+      this.v2 = {content,revision:'v2-' + this.writes.length};
+      return true;
+    }
+  }
+
+  it('starts empty and writes nothing when neither object exists', async () => {
+    const remote = new TwoObjectRemote();
+    const result = await new SyncEngine(new MemoryJournalRepository(),remote).synchronize();
+    expect(result).toEqual({attempts:1,uploaded:false,operationCount:0});
+    expect(remote.writes).toEqual([]);
+  });
+  it('reads v2 only and ignores v1 when v2 exists', async () => {
+    const remote = new TwoObjectRemote();
+    remote.v2 = {content:encodeJournal(journal(2)),revision:'r2'};
+    remote.v1 = {content:v1Document(),revision:'r1'};
+    const local = new MemoryJournalRepository();
+    await new SyncEngine(local,remote).synchronize();
+    expect(remote.legacyReads).toBe(0);
+    expect(await local.load()).toEqual(journal(2));
+    expect(remote.writes).toEqual([]);
+  });
+  it('upgrades a v1-only remote by one create-only v2 write and leaves v1 untouched', async () => {
+    const remote = new TwoObjectRemote();
+    const v1 = {content:v1Document(),revision:'r1'};
+    remote.v1 = {...v1};
+    const local = new MemoryJournalRepository();
+    const result = await new SyncEngine(local,remote).synchronize();
+    expect(result).toEqual({attempts:1,uploaded:true,operationCount:2});
+    expect(remote.writes).toHaveLength(1);
+    expect(remote.writes[0].expected).toBeNull();
+    const published = decodeJournal(remote.writes[0].content);
+    expect(published.version).toBe(2);
+    expect(published.operations.map(o => o.id).sort()).toEqual([op(1),op(2)]);
+    expect(published.operations.find(o => o.id === op(2))!.parents).toEqual([op(1)]);
+    expect(remote.v1).toEqual(v1);
+    expect((await local.load()).operations).toHaveLength(2);
+  });
+  it('does not claim success when the v2 create-only write loses the race', async () => {
+    const remote = new TwoObjectRemote();
+    remote.v1 = {content:v1Document(),revision:'r1'};
+    const losing = vi.spyOn(remote,'compareAndSwap').mockResolvedValue(false);
+    await expect(new SyncEngine(new MemoryJournalRepository(),remote,2).synchronize()).rejects.toBeInstanceOf(JournalContentionError);
+    expect(losing).toHaveBeenCalledTimes(2);
+    expect(remote.v2).toBeNull();
+  });
+  it('propagates a failed v2 write and keeps fetched v1 operations locally', async () => {
+    const remote = new TwoObjectRemote();
+    remote.v1 = {content:v1Document(),revision:'r1'};
+    vi.spyOn(remote,'compareAndSwap').mockRejectedValue(new Error('offline'));
+    const local = new MemoryJournalRepository();
+    await expect(new SyncEngine(local,remote).synchronize()).rejects.toThrow('offline');
+    expect((await local.load()).operations).toHaveLength(2);
+  });
+  it('re-reads v1 on the next cycle after a failed v2 write and publishes then', async () => {
+    const remote = new TwoObjectRemote();
+    remote.v1 = {content:v1Document(),revision:'r1'};
+    const local = new MemoryJournalRepository();
+    const write = vi.spyOn(remote,'compareAndSwap').mockRejectedValueOnce(new Error('offline'));
+    await expect(new SyncEngine(local,remote).synchronize()).rejects.toThrow('offline');
+    expect(remote.v2).toBeNull();
+    expect(remote.legacyReads).toBe(1);
+    // The locally merged operations must not be mistaken for an already published v2 object.
+    const result = await new SyncEngine(local,remote).synchronize();
+    expect(remote.legacyReads).toBe(2);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({attempts:1,uploaded:true,operationCount:2});
+    expect(decodeJournal(remote.v2!.content).operations).toHaveLength(2);
+  });
+  it('rejects a malformed v1 object without writing v2', async () => {
+    const remote = new TwoObjectRemote();
+    remote.v1 = {content:'{"version":99}',revision:'r1'};
+    await expect(new SyncEngine(new MemoryJournalRepository(),remote).synchronize()).rejects.toThrow();
+    expect(remote.writes).toEqual([]);
   });
 });

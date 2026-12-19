@@ -14,7 +14,7 @@ import type { Expected, Guard, Outcome, PublicationResult } from './materializat
 import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, type Change, type Journal, type Operation } from './journal';
+import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, normalizeChange, withBookDefaults, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -156,18 +156,28 @@ function applyPending(doc: Document, pending: PendingSnapshot, createId: () => s
   const observed = {...doc.observed};
   const previous = new Map(doc.journal.operations.map(op => [op.id,op]));
   const operations: Operation[] = [];
-  for (const change of changesFor(pending,doc)) {
-    const key = entityKey(change);
+  for (const captured of changesFor(pending,doc)) {
+    const key = entityKey(captured);
     const parent = observed[key];
     const old = previous.get(parent);
+    // The outbox stages only title, author and filename. A captured book keeps the catalog
+    // enrichment of the version it was observed against, so an unchanged book is recognized
+    // as such (no echo, no duplicate edit) and a local edit never erases remote metadata.
+    // Until the outbox carries the enrichment, an edited title keeps its previous sort key,
+    // but an edited author re-derives `authors` by the withBookDefaults rule, because a stale
+    // array would name the previous author.
+    const change: Change = captured.kind === 'book' && captured.value && old?.kind === 'book' && old.value
+      ? {...captured,value:{...old.value,...captured.value,
+          ...(captured.value.author !== old.value.author && {authors:withBookDefaults(captured.value).authors})}}
+      : captured;
     if (old && change.kind === 'progress' && old.kind === 'progress' && old.value && change.value &&
         old.value.cfi === change.value.cfi && old.value.wordsPerMinute === change.value.wordsPerMinute) continue;
     if (old && equalPayload(old.value,change.value)) continue;
     const id = createId();
-    operations.push({...change,id,parents:parent ? [parent] : []});
+    operations.push({...normalizeChange(change),id,parents:parent ? [parent] : []} as Operation);
     observed[key] = id;
   }
-  return {...doc,observed,journal:mergeJournals(doc.journal,{version:1,operations})};
+  return {...doc,observed,journal:mergeJournals(doc.journal,{version:2,operations})};
 }
 
 /** Local snapshot revisions and outbox acknowledgements commit in a single transaction.

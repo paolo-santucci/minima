@@ -88,7 +88,7 @@
   <div class="sync-actions">
     <!-- The action stays enabled while a run is admitted: the application-owned
          session coalesces a duplicate start instead of queueing a second run. -->
-    <button onclick={onstart} disabled={disabledReason !== null} aria-describedby={reasonMessage ? 'sync-status-reason' : undefined}>Synchronize now</button>
-    {#if running}<button onclick={oncancel}>Cancel synchronization</button>{/if}
+    <button class="filled-button" onclick={onstart} disabled={disabledReason !== null} aria-describedby={reasonMessage ? 'sync-status-reason' : undefined}>Synchronize now</button>
+    {#if running}<button class="text-button" onclick={oncancel}>Cancel synchronization</button>{/if}
   </div>
 </section>

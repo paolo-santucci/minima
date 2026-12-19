@@ -48,6 +48,10 @@ pub(crate) enum InsertOutcome {
     AlreadyPresent,
 }
 
+/// Longest title or author, in bytes. The one bound, shared with the metadata of a
+/// discovered file (`materialization_store::validate_remote_catalog_metadata`).
+pub(crate) const MAX_CATALOG_TEXT_BYTES: usize = 4096;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BookMetadata {
     pub(crate) id: String,
@@ -60,8 +64,8 @@ impl BookMetadata {
     /// Apply the same metadata limits to imports and remote catalog updates.
     pub(crate) fn validate(&self) -> Result<(), String> {
         validate_id(&self.id)?;
-        if self.title.len() > 4096
-            || self.author.len() > 4096
+        if self.title.len() > MAX_CATALOG_TEXT_BYTES
+            || self.author.len() > MAX_CATALOG_TEXT_BYTES
             || self.filename.len() > 1024
             || !self.filename.to_ascii_lowercase().ends_with(".epub")
         {
@@ -115,6 +119,7 @@ impl LibraryStore {
         let mut connection = connection;
         connection.busy_timeout(Duration::from_secs(5))?;
         content_store::migrate(&mut connection)?;
+        crate::catalog_schema::migrate(&mut connection)?;
         Ok(Self(connection))
     }
 

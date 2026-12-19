@@ -7,6 +7,7 @@ import { MAX_PUBLICATION_BYTES } from './sync/publications';
 import { syncFailure, syncRejection } from './sync/provider-session';
 import { decodeThumbnail, encodeThumbnail, type CoverStore } from './cover-thumbnails';
 import { NATIVE_IMPORT_CODES, PublicationImportFailure, type NativeImportCode } from './publication-import';
+import { decodeBackfillReport, type BackfillReport } from './catalog-backfill';
 
 /** Native library adapter with additive M4 v2 publication reads. */
 export interface NativeMaterializationLibrary extends LibraryStore {
@@ -14,6 +15,8 @@ export interface NativeMaterializationLibrary extends LibraryStore {
   read(id: string): Promise<ArrayBuffer>;
   /** Reads bytes through the typed `read_publication_v2` command. */
   readV2(id: string): Promise<ArrayBuffer>;
+  /** One batch of the catalog metadata backfill; see `backfillUntilDone` for the drain. */
+  backfillMetadata(limit?: number): Promise<BackfillReport>;
 }
 
 const FINGERPRINT = /^[a-f0-9]{64}$/;
@@ -110,6 +113,18 @@ async function importLocalBook(book: BookRecord): Promise<'imported' | 'duplicat
   throw syncFailure('storage-error');
 }
 
+async function backfillMetadata(limit?: number): Promise<BackfillReport> {
+  let value: unknown;
+  try {
+    value = await invoke<unknown>('backfill_catalog_metadata', limit === undefined ? {} : { limit });
+  } catch (error) {
+    throw syncRejection(error, 'storage-error');
+  }
+  const report = decodeBackfillReport(value);
+  if (report === null) throw syncFailure('storage-error');
+  return report;
+}
+
 export function nativeLibrary(): NativeMaterializationLibrary | undefined {
   if (!isTauri()) return undefined;
   const materialization = nativeMaterializationIpc();
@@ -119,6 +134,7 @@ export function nativeLibrary(): NativeMaterializationLibrary | undefined {
     read: readPublication,
     readV2: id => materialization.readPublicationV2({ bookId: id }),
     importLocal: importLocalBook,
+    backfillMetadata,
   };
 }
 

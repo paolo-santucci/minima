@@ -513,9 +513,10 @@ impl SyncStore {
             .copied()
             .filter(|op| op["id"].as_str().is_some_and(|id| !superseded.contains(id)));
         let head = heads.next().ok_or_else(invalid_request)?;
-        let next_value =
-            serde_json::json!({"title":next.title,"author":next.author,"filename":next.filename});
-        if heads.next().is_some() || head["id"] != candidate || head["value"] != next_value {
+        if heads.next().is_some()
+            || head["id"] != candidate
+            || !book_value_matches(&head["value"], next)
+        {
             return Err(invalid_request());
         }
         if let Some(expected) = expected {
@@ -523,11 +524,9 @@ impl SyncStore {
                 .as_ref()
                 .and_then(|v| v.as_str())
                 .ok_or_else(storage_error)?;
-            let expected_value = serde_json::json!({"title":expected.title,"author":expected.author,"filename":expected.filename});
-            if !book_ops
-                .iter()
-                .any(|op| op["id"].as_str() == Some(previous) && op["value"] == expected_value)
-            {
+            if !book_ops.iter().any(|op| {
+                op["id"].as_str() == Some(previous) && book_value_matches(&op["value"], expected)
+            }) {
                 return Err(invalid_request());
             }
             tx.execute(
@@ -870,6 +869,23 @@ pub(crate) fn list_materialization_catalog<R: tauri::Runtime>(
     }
     let mut guard = store.lock().map_err(|_| storage_error())?;
     catalog_command(&input, &mut guard)
+}
+
+/// Whether a journal book value carries exactly this catalog record.
+///
+/// A v1 value has the three catalog keys; a v2 value carries the sixteen keys
+/// of the enriched record, of which only title, author and filename belong to
+/// the catalog row. Any other key count is a malformed value.
+fn book_value_matches(value: &serde_json::Value, record: &BookMetadata) -> bool {
+    const V1_KEYS: usize = 3;
+    const V2_KEYS: usize = 16;
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    matches!(object.len(), V1_KEYS | V2_KEYS)
+        && object.get("title").and_then(|v| v.as_str()) == Some(record.title.as_str())
+        && object.get("author").and_then(|v| v.as_str()) == Some(record.author.as_str())
+        && object.get("filename").and_then(|v| v.as_str()) == Some(record.filename.as_str())
 }
 
 #[cfg(test)]
@@ -2717,5 +2733,85 @@ mod tests {
             store.list_catalog().err().unwrap(),
             typed(SyncErrorCode::StorageError)
         );
+    }
+
+    #[test]
+    fn remote_metadata_accepts_the_enriched_v2_book_value_and_checks_only_catalog_fields() {
+        // The v2 book value comes from the shared fixture the TypeScript encoder wrote.
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("journal_v2_fixture.json")).unwrap();
+        let enriched = |title: &str| {
+            let mut value =
+                serde_json::from_str::<serde_json::Value>(fixture["encoded"].as_str().unwrap())
+                    .unwrap()["operations"][0]["value"]
+                    .clone();
+            value["title"] = serde_json::json!(title);
+            value["author"] = serde_json::json!("Author");
+            value["filename"] = serde_json::json!("a.epub");
+            value
+        };
+        let mut store = store();
+        let initial = store.read(true).unwrap();
+        store
+            .commit(
+                initial.revision,
+                DOC,
+                Some(initial.pending.unwrap().sequence),
+            )
+            .unwrap();
+        let id = "c".repeat(64);
+        let expected = BookMetadata {
+            id: id.clone(),
+            title: "Title".into(),
+            author: "Author".into(),
+            filename: "a.epub".into(),
+        };
+        let mut next = expected.clone();
+        next.title = "Remote".into();
+        insert_present_book(&store.0, &id, "Title", "Author", "a.epub", &[1, 2]);
+        let key = format!("{}/book", id);
+        let mut base = serde_json::json!({"version":1,"deviceId":"device","journal":{"version":2,"operations":[
+            {"id":"old","kind":"book","bookId":id,"parents":[],"value":enriched("Title")},
+            {"id":"new","kind":"book","bookId":id,"parents":["old"],"value":enriched("Remote")}
+        ]},"observed":{}});
+        base["observed"][&key] = serde_json::json!("old");
+        let mut proposed = base.clone();
+        proposed["observed"][&key] = serde_json::json!("new");
+        let pending = store.read(true).unwrap();
+        assert!(store
+            .commit(
+                pending.revision,
+                &base.to_string(),
+                Some(pending.pending.unwrap().sequence)
+            )
+            .unwrap());
+        let revision = store.read(true).unwrap().revision;
+        let mut wrong = next.clone();
+        wrong.title = "Wrong".into();
+        assert!(store
+            .apply_book(
+                revision,
+                &proposed.to_string(),
+                Some(&expected),
+                &wrong,
+                None,
+                None
+            )
+            .is_err());
+        assert!(store
+            .apply_book(
+                revision,
+                &proposed.to_string(),
+                Some(&expected),
+                &next,
+                None,
+                None
+            )
+            .unwrap());
+        let title: String = store
+            .0
+            .query_row("SELECT title FROM books WHERE id=?1", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "Remote");
     }
 }

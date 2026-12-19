@@ -53,6 +53,23 @@ describe('appearance tokens', () => {
     expect(highlightFill('eink')).toBeNull();
   });
 
+  it('raises muted ink to full ink with more contrast, and Paper ink to black (bible §4.1)', () => {
+    for (const name of APPEARANCES) {
+      const more = cssVariables(name, true);
+      expect(more['--page-ink-muted']).toBe(more['--page-ink']);
+      expect(cssVariables(name)['--page-ink-muted']).toBe(PAGE_TOKENS[name].inkMuted);
+    }
+    expect(cssVariables('paper', true)['--page-ink']).toBe('#000000');
+    expect(cssVariables('night', true)['--page-ink']).toBe(PAGE_TOKENS.night.ink);
+  });
+
+  it('gives E-ink a 1.5 px black edge and a heavier icon stroke, and the others neither', () => {
+    expect(cssVariables('eink')).toMatchObject({ '--page-edge': '1.5px solid #000000', '--page-rule-width': '1.5px', '--icon-stroke': '1.9' });
+    for (const name of ['paper', 'night'] as const) {
+      expect(cssVariables(name)).toMatchObject({ '--page-edge': 'none', '--page-rule-width': '1px', '--icon-stroke': '1.5' });
+    }
+  });
+
   it('exposes the tokens as CSS custom properties', () => {
     expect(cssVariables('night')).toMatchObject({
       '--page-sheet': '#121821', '--page-ink': '#DDD5C4', '--page-ink-muted': '#A39B8B',

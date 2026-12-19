@@ -1,4 +1,4 @@
-> **Active delta, approved by the owner on 2026-12-18 (D1 to D17, assumptions A1 to A7). Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
+> **Active delta, approved by the owner on 2026-12-18 (D1 to D17, assumptions A1 to A7). Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
 
 # [SP-SPEC] Delta — Remote library, Obsidian canvas and quote export, Settings
 
@@ -8,7 +8,7 @@ project: minima
 version: 0.1.0
 context-priority: high
 parent_spec: docs/Minima-Specification.md
-amends: docs/Minima-Specification.md, .claude/docs/canon/ui-design-bible.md
+amends: docs/Minima-Specification.md, docs/canon/ui-design-bible.md
 ```
 
 **Date**: 2026-12-18
@@ -416,7 +416,7 @@ The `book` operation value grows from `{title, author, filename}` to:
 - **SYN-026 (amended).** Opening is the explicit download (LIB-012). The open `books.data NOT NULL` issue (O-07) is resolved by the separate `remote_files` table for discovered files plus the existing "known to the journal, not in the native catalog" state for journalled books.
 - **DBX-001 (amended, D3).** App-folder access; the app is registered with the lowercase name `minima`, so the folder is `Apps/minima`. Scopes: `files.metadata.read`, `files.content.read`, `files.content.write`.
 - **DBX-004 (amended).** `list_folder` (recursive) and `list_folder/continue` with a persisted cursor are required; a `reset` error restarts the listing.
-- **DAV-005 (new).** WebDAV discovery uses `PROPFIND Depth: 1` with a bounded multistatus response (≤ 4 MiB per collection), and `GET` with `Range` for LIB-009. The non-destructive probe (DAV-003) also checks that a range `GET` on the probe object answers `206`; if it does not, discovery still works but uses the transient full-download fallback, and the settings page says so.
+- **DAV-005 (new).** WebDAV discovery uses `PROPFIND Depth: 1` with a bounded multistatus response (≤ 4 MiB per collection), and `GET` with `Range` for LIB-009. The non-destructive probe (DAV-003) also checks that a range `GET` on the probe object answers `206` with the exact `Content-Range` (an optional step: any failure records "not supported" and never fails the setup; Dropbox is assumed, not probed); if it does not, discovery still works but uses the transient full-download fallback, and the settings page says so.
 - **§11.4 / native binary transport (amended).** The transport today accepts only content-addressed names. It gains two read-only operations, both bound to the approved provider and folder: `list` (paginated, bounded as LIB-008) and `read_range(path, offset, length)` (≤ 5 MiB per call, path validated per LIB-008). Full-file `download` accepts a validated discovered path as well as a content-addressed name. **Writes are unchanged**: journal and create-only content-addressed EPUBs only.
 
 ---
@@ -427,8 +427,9 @@ The `book` operation value grows from `{title, author, filename}` to:
 |---|---|
 | `BookMetadata` (amended) | adds the LIB-003 fields; `author` stays as the joined display form for compatibility |
 | `books` (amended, migration) | adds nullable columns `subtitle`, `title_sort`, `authors_json`, `published`, `series`, `series_index REAL`, `publisher`, `language`, `isbn10`, `isbn13`, `subjects_json`, `pages INTEGER`; filled from the stored EPUB on migration, in bounded batches |
-| `remote_files` (new) | `provider`, `path`, `revision`, `size`, `provider_file_id` (Dropbox `id`, nullable), `metadata_json`, `status` (`pending`, `ready`, `unsupported`, `failed`), `fingerprint` (nullable, set on linking), `seen_at`; primary key (`provider`, `path`) |
-| `discovery_state` (new) | per provider: Dropbox cursor, WebDAV collection ETags, last full listing time |
+| `remote_files` (new) | `provider`, `path`, `revision`, `size`, `provider_file_id` (Dropbox `id`, nullable), `metadata_json`, `status` (`pending`, `ready`, `unsupported`, `failed`, `no-remote-copy`), `fingerprint` (nullable, set on linking), `seen_at`; primary key (`provider`, `path`, `revision`) (schema v6: a changed revision is a new row; `no-remote-copy` keeps a linked row the provider no longer lists) |
+| `discovery_state` (new) | per provider: Dropbox cursor, WebDAV collection ETags, last full listing time, `relist_marker` (sweep marker of a listing in progress), `last_full_verification_at` (last walk that listed every collection itself), `scope` (hash of kind, destination and grant), `walk_json` (persisted WebDAV queue), `range_supported` (schema v7; whether the connection probe's ranged read of its own object answered the exact `206`, NULL if never probed; set by the probe, not cleared by a change of scope) |
+| `remote_thumbnails` (new, schema v7) | `provider`, `path`, `revision`, `mime`, `bytes` (at most 256 KiB); primary key (`provider`, `path`, `revision`); the device-local cover thumbnail of a discovered file (LIB-009 step 5); deleted with its `remote_files` row, or when that row is kept as `no-remote-copy` |
 | `settings` (new) | §5; device-local, no trigger |
 | `note_destinations` (new) | `book_id`, `kind` (`note`, `canvas`), relative path; device-local memory for OBS-015 step 1 |
 
@@ -471,7 +472,8 @@ Unit tests come first (TDD) for: path validation, ZIP-tail and central-directory
 
 | Requirement | Status at this delta |
 |---|---|
-| LIB-008 to LIB-015, UX-017 to UX-019, OBS-009 to OBS-015, DAV-005, journal v2 | N (specified, not implemented) |
+| LIB-008 to LIB-015, UX-017 to UX-019, OBS-009 to OBS-015, journal v2 | N (specified, not implemented) |
+| DAV-005 | P (native listing, ranged reads and the range probe exist and are tested; nothing in TypeScript calls them yet) |
 | LIB-001 to LIB-003, LIB-006, LIB-007, OBS-001, OBS-002, OBS-007, OBS-008, SYN-001, SYN-026, SYN-027, DBX-001, DBX-004, UX-002, UX-005, UX-009, §10.3, §11.4 | amended as above |
 
 Open decisions added or changed:

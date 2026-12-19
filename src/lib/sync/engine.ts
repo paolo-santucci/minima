@@ -4,6 +4,10 @@ import { decodeJournal, encodeJournal, emptyJournal, mergeJournals, type Journal
 export interface RemoteSnapshot { content: string; revision: string }
 export interface JournalProvider {
   read(): Promise<RemoteSnapshot | null>;
+  /** Read-only access to the superseded v1 journal object, used solely to upgrade
+   *  when `read()` finds no v2 object. It must never write, delete or overwrite v1.
+   *  Required so that no provider can silently skip the upgrade. */
+  readLegacy(): Promise<RemoteSnapshot | null>;
   /** Null revision means create-only. False means a conditional-write conflict. */
   compareAndSwap(expectedRevision: string | null, content: string): Promise<boolean>;
 }
@@ -50,7 +54,15 @@ export class SyncEngine {
       control?.checkpoint();
       const snapshot = await this.remote.read();
       control?.checkpoint();
-      const remote = snapshot ? decodeJournal(snapshot.content) : emptyJournal();
+      // v2 absent: fall back to v1 for its content only. The write below still uses the
+      // v2 snapshot (null), so the upgrade is a create-only publish and v1 stays untouched.
+      let legacy: RemoteSnapshot | null = null;
+      if (!snapshot) {
+        legacy = await this.remote.readLegacy();
+        control?.checkpoint();
+      }
+      const source = snapshot ?? legacy;
+      const remote = source ? decodeJournal(source.content) : emptyJournal();
       // Store fetched operations before publishing: interruption cannot discard a fetched edit.
       const merged = await this.local.merge(remote);
       control?.checkpoint();

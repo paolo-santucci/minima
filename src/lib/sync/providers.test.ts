@@ -40,7 +40,7 @@ describe('WebDAV journal adapter', () => {
     expect(await provider.compareAndSwap(null,'new')).toBe(true);
     expect(await provider.compareAndSwap('"r1"','updated')).toBe(true);
     expect(await provider.compareAndSwap('"r1"','stale')).toBe(false);
-    expect(http.request.mock.calls[0][0].url).toBe('https://dav.example.test/books/minima-journal-v1.json');
+    expect(http.request.mock.calls[0][0].url).toBe('https://dav.example.test/books/minima-journal-v2.json');
     expect(http.request.mock.calls[1][0].headers['If-None-Match']).toBe('*');
     expect(http.request.mock.calls[2][0].headers['If-Match']).toBe('"r1"');
     for (const [request] of http.request.mock.calls) expect(rejectsAuthorization(request.headers)).toBe(true);
@@ -57,6 +57,29 @@ describe('WebDAV journal adapter', () => {
     await expect(provider.compareAndSwap(null,'new')).rejects.toThrow('401');
   });
 });
+describe('journal v1 is read-only', () => {
+  it('WebDAV reads the v1 object with GET only', async () => {
+    const http = transport();
+    http.request.mockResolvedValueOnce(response(200,'old',{etag:'"o1"'})).mockResolvedValueOnce(response(404));
+    const provider = new WebDavJournalProvider(http,'https://dav.example.test/books');
+    expect(await provider.readLegacy()).toEqual({content:'old',revision:'"o1"'});
+    expect(await provider.readLegacy()).toBeNull();
+    for (const [request] of http.request.mock.calls) {
+      expect(request).toMatchObject({method:'GET',url:'https://dav.example.test/books/minima-journal-v1.json'});
+    }
+  });
+  it('Dropbox downloads the v1 object only', async () => {
+    const http = transport();
+    http.request.mockResolvedValueOnce(response(200,'old',{'dropbox-api-result':'{"rev":"old1"}'})).mockResolvedValueOnce(pathError('not_found'));
+    const provider = new DropboxJournalProvider(http,'/Letturé');
+    expect(await provider.readLegacy()).toEqual({content:'old',revision:'old1'});
+    expect(await provider.readLegacy()).toBeNull();
+    for (const [request] of http.request.mock.calls) {
+      expect(request.url).toMatch(/\/download$/);
+      expect(JSON.parse(request.headers['Dropbox-API-Arg']).path).toBe('/Letturé/minima-journal-v1.json');
+    }
+  });
+});
 describe('Dropbox journal adapter', () => {
   it('reads revisions and uses add/update without autorename', async () => {
     const http = transport();
@@ -67,7 +90,7 @@ describe('Dropbox journal adapter', () => {
     expect(await provider.compareAndSwap('abc2','updated')).toBe(true);
     expect(await provider.compareAndSwap('abc2','stale')).toBe(false);
     const arg = (i: number) => JSON.parse(http.request.mock.calls[i][0].headers['Dropbox-API-Arg']);
-    expect(arg(0).path).toBe('/Letturé/minima-journal-v1.json');
+    expect(arg(0).path).toBe('/Letturé/minima-journal-v2.json');
     expect(http.request.mock.calls[0][0].headers['Dropbox-API-Arg']).not.toContain('é');
     expect(arg(1)).toMatchObject({mode:'add',autorename:false,strict_conflict:true});
     expect(arg(2).mode).toEqual({'.tag':'update',update:'abc2'});
@@ -108,7 +131,7 @@ describe('journal and publication path derivation stay in lockstep', () => {
 
     expect(publicationUrl.origin).toBe(journalUrl.origin);
     expect(directoryOf(publicationUrl.pathname)).toBe(directoryOf(journalUrl.pathname));
-    expect(journalUrl.pathname).toBe('/books/minima-journal-v1.json');
+    expect(journalUrl.pathname).toBe('/books/minima-journal-v2.json');
     expect(publicationUrl.pathname).toBe('/books/' + publicationObjectName(id));
   });
 
@@ -125,7 +148,7 @@ describe('journal and publication path derivation stay in lockstep', () => {
     const publicationPath = JSON.parse(binaryTransport.request.mock.calls[0][0].headers['Dropbox-API-Arg']).path;
 
     expect(directoryOf(publicationPath)).toBe(directoryOf(journalPath));
-    expect(journalPath).toBe('/Apps/Letturé/minima-journal-v1.json');
+    expect(journalPath).toBe('/Apps/Letturé/minima-journal-v2.json');
     expect(publicationPath).toBe('/Apps/Letturé/' + publicationObjectName(id));
   });
 });

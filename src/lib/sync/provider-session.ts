@@ -27,7 +27,11 @@ export const DISCLOSURE_CATEGORIES = [
   'highlights-and-notes',
   'per-device-progress',
   'referenced-epub-files',
+  'remote-library-discovery',
 ] as const;
+
+/** The disclosure contract version native records and re-validates; v1 rows read as no consent. */
+export const DISCLOSURE_VERSION = 2 as const;
 
 /** The ordered disclosure tuple native records and re-validates on read. */
 export type DisclosureCategories = typeof DISCLOSURE_CATEGORIES;
@@ -38,7 +42,7 @@ export type DisclosureCategories = typeof DISCLOSURE_CATEGORIES;
  */
 export interface DisclosureConsent {
   readonly destination: string;
-  readonly disclosureVersion: 1;
+  readonly disclosureVersion: typeof DISCLOSURE_VERSION;
   readonly categories: DisclosureCategories;
 }
 
@@ -181,6 +185,11 @@ export const SYNC_ERROR_CODES = [
   'contention',
   'storage-error',
   'runtime-unavailable',
+  'library-too-large',
+  'range-unsupported',
+  'revision-changed',
+  'remote-file-gone',
+  'invalid-remote-path',
 ] as const;
 
 /** A code of the closed native error taxonomy. */
@@ -483,7 +492,7 @@ function decodeDisclosure(value: unknown): DisclosureConsent | null {
   const { destination, disclosureVersion, categories } = value;
   if (
     !isDestination(destination) ||
-    disclosureVersion !== 1 ||
+    disclosureVersion !== DISCLOSURE_VERSION ||
     !isDisclosureCategories(categories)
   ) {
     return null;

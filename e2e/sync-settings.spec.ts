@@ -25,6 +25,7 @@ const CATEGORIES = [
   'highlights-and-notes',
   'per-device-progress',
   'referenced-epub-files',
+  'remote-library-discovery',
 ];
 
 /** The canonical WebDAV destination the settings panel accepts. */
@@ -53,7 +54,7 @@ type MockProvider = {
 
 type MockConsent = {
   destination: string;
-  disclosureVersion: 1;
+  disclosureVersion: 2;
   categories: string[];
 };
 
@@ -170,7 +171,7 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                 // destination; anything else activates nothing.
                 if (input.consent !== undefined) {
                   if (
-                    input.consent.disclosureVersion !== 1 ||
+                    input.consent.disclosureVersion !== 2 ||
                     input.consent.destination !== input.destination ||
                     JSON.stringify(input.consent.categories) !== JSON.stringify(categories)
                   ) {
@@ -178,7 +179,7 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                   }
                   consent = {
                     destination: input.consent.destination,
-                    disclosureVersion: 1,
+                    disclosureVersion: 2,
                     categories: [...categories],
                   };
                   (window as unknown as { __minimaConsent: MockConsent | null }).__minimaConsent = consent;
@@ -295,6 +296,23 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                 seen.add(book.id);
                 return { status: 'imported' };
               }
+              // The catalog metadata backfill has nothing to do in these fixtures.
+              case 'backfill_catalog_metadata':
+                return { updated: 0, remaining: 0, failed: 0 };
+              // Device-local settings: typed rows, a closed key allowlist and string values only.
+              case 'settings_load': {
+                const rows = (window as unknown as { __settingsRows?: Map<string, string> }).__settingsRows;
+                return [...(rows ?? new Map<string, string>()).entries()].map(([key, value]) => ({ key, value }));
+              }
+              case 'settings_save':
+              case 'settings_reset': {
+                const { key, value } = args as unknown as { key: string; value?: unknown };
+                const allowed = ['obsidian.notesFolder', 'obsidian.coversFolder', 'obsidian.noteTitleTemplate', 'obsidian.noteTemplate', 'map.canvasFolder', 'map.coversFolder', 'map.canvasTitleTemplate', 'quote.folder', 'quote.titleTemplate', 'quote.template'];
+                if (!allowed.includes(key) || (command === 'settings_save' && typeof value !== 'string')) throw { code: 'invalid-request' };
+                const rows = ((window as unknown as { __settingsRows?: Map<string, string> }).__settingsRows ??= new Map<string, string>());
+                if (command === 'settings_save') rows.set(key, value as string); else rows.delete(key);
+                return null;
+              }
               // Note commands reject with a typed `{ code }`, never a legacy free-text string.
               case 'choose_obsidian_note': {
                 const { filename } = args as unknown as { filename: string };
@@ -304,6 +322,19 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
               }
               case 'write_obsidian_note':
                 if ((args as unknown as { token: string }).token === 'expired') throw { code: 'expired' };
+                return null;
+              // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
+              case 'discover_remote_files':
+                return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
+              case 'list_remote_files':
+                return [];
+              case 'read_remote_range':
+                return { status: 'whole-body' };
+              case 'download_remote_file':
+                throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              case 'link_remote_file':
+                return { status: 'no-catalog-book' };
+              case 'record_remote_metadata':
                 return null;
               default:
                 throw new Error('Unexpected native command: ' + command);
@@ -600,7 +631,13 @@ test.describe('synchronization switch', () => {
       'highlights-and-notes',
       'per-device-progress',
       'referenced-epub-files',
+      'remote-library-discovery',
     ]);
+
+    await expect(confirmation.locator('p[data-disclosure-category="remote-library-discovery"]')).toHaveText(
+      'It also looks through your sync folder to find EPUB files and keeps their titles and covers on this device.',
+    );
+    await expect(confirmation.locator('li[data-disclosure-category]')).toHaveCount(4);
 
     // Declining sends no command and preserves the former setup.
     const before = await nativeCommands(page);
@@ -621,7 +658,7 @@ test.describe('synchronization switch', () => {
     expect(connect).toBeGreaterThan(disconnect);
     expect(await recordedConsent(page)).toEqual({
       destination: DESTINATION,
-      disclosureVersion: 1,
+      disclosureVersion: 2,
       categories: CATEGORIES,
     });
   });
@@ -696,7 +733,7 @@ test.describe('synchronization consent', () => {
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
     expect(await recordedConsent(page)).toEqual({
       destination: DESTINATION,
-      disclosureVersion: 1,
+      disclosureVersion: 2,
       categories: CATEGORIES,
     });
   });
@@ -714,7 +751,7 @@ test.describe('synchronization foreground ownership', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
       gateProvider: true,
     });
     await page.goto('/');
@@ -776,7 +813,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
       disconnectError: 'secure-storage-error',
     });
     await page.goto('/');
@@ -812,7 +849,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: null,
         credentialPresent: true,
       },
-      consent: { destination: '/', disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: '/', disclosureVersion: 2, categories: CATEGORIES },
       connectError: 'provider-request-failed',
     });
     await page.goto('/');
@@ -855,7 +892,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: null,
         credentialPresent: true,
       },
-      consent: { destination: '/', disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: '/', disclosureVersion: 2, categories: CATEGORIES },
       gateProvider: true,
     });
     await page.goto('/');
@@ -907,7 +944,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 1, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
       deferDisconnect: true,
     });
     await page.goto('/');
@@ -967,7 +1004,7 @@ test.describe('synchronization accessibility', () => {
     // The shared base rule styles the form controls in both colour schemes.
     const folder = panel(page).getByLabel('WebDAV folder', { exact: true });
     const light = await folder.evaluate(element => getComputedStyle(element).borderTopColor);
-    await page.evaluate(() => document.querySelector('main')?.style.setProperty('--page-ink', '#DDD5C4'));
+    await page.evaluate(() => document.querySelector('main')?.style.setProperty('--page-ink-muted', '#A39B8B'));
     const dark = await folder.evaluate(element => getComputedStyle(element).borderTopColor);
     expect(light).not.toBe(dark);
 
@@ -1003,6 +1040,13 @@ test('native mock answers local import and note file commands with typed shapes 
       denied: await observe('choose_obsidian_note', { filename: 'denied.md' }),
       written: await observe('write_obsidian_note', { token: 'token', content: 'x' }),
       expired: await observe('write_obsidian_note', { token: 'expired', content: 'x' }),
+      settingsEmpty: await observe('settings_load', {}),
+      settingsSaved: await observe('settings_save', { key: 'quote.folder', value: '"Quotes"' }),
+      settingsBadKey: await observe('settings_save', { key: 'vault.path', value: '"x"' }),
+      settingsBadValue: await observe('settings_save', { key: 'quote.folder', value: 7 }),
+      settingsLoaded: await observe('settings_load', {}),
+      settingsReset: await observe('settings_reset', { key: 'quote.folder' }),
+      settingsAfterReset: await observe('settings_load', {}),
       unknown: await observe('no_such_native_command', {}),
     };
   });
@@ -1015,5 +1059,12 @@ test('native mock answers local import and note file commands with typed shapes 
   expect(outcome.denied).toEqual({ rejected: { code: 'denied' } });
   expect(outcome.written).toEqual({ resolved: null });
   expect(outcome.expired).toEqual({ rejected: { code: 'expired' } });
+  expect(outcome.settingsEmpty).toEqual({ resolved: [] });
+  expect(outcome.settingsSaved).toEqual({ resolved: null });
+  expect(outcome.settingsBadKey).toEqual({ rejected: { code: 'invalid-request' } });
+  expect(outcome.settingsBadValue).toEqual({ rejected: { code: 'invalid-request' } });
+  expect(outcome.settingsLoaded).toEqual({ resolved: [{ key: 'quote.folder', value: '"Quotes"' }] });
+  expect(outcome.settingsReset).toEqual({ resolved: null });
+  expect(outcome.settingsAfterReset).toEqual({ resolved: [] });
   expect(outcome.unknown).toEqual({ rejected: expect.stringContaining('no_such_native_command') });
 });

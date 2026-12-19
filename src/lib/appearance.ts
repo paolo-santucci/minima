@@ -74,13 +74,26 @@ export function highlightFill(name: AppearanceName): string | null {
   return '#' + channel(1) + channel(3) + channel(5);
 }
 
-/** The custom properties the app's stylesheet reads (`var(--page-…)`). */
-export function cssVariables(name: AppearanceName): Record<string, string> {
+/**
+ * The custom properties the app's stylesheet reads (`var(--page-…)`). With
+ * `moreContrast` (`prefers-contrast: more`, bible §4.1) muted ink becomes full
+ * ink and Paper's ink becomes pure black.
+ *
+ * `--page-edge` is the border of a card or sheet: E-ink has no second paper tone,
+ * so it draws a 1.5 px black edge (§5, §8.2); the other appearances draw none.
+ * `--page-rule-width` is the width of separators, and `--icon-stroke` the line
+ * icons' stroke (§5).
+ */
+export function cssVariables(name: AppearanceName, moreContrast = false): Record<string, string> {
   const t = PAGE_TOKENS[name];
+  const ink = moreContrast && name === 'paper' ? '#000000' : t.ink;
+  const eink = name === 'eink';
   return {
-    '--page-sheet': t.sheet, '--page-ink': t.ink, '--page-ink-muted': t.inkMuted, '--page-accent': t.accent,
+    '--page-sheet': t.sheet, '--page-ink': ink, '--page-ink-muted': moreContrast ? ink : t.inkMuted, '--page-accent': t.accent,
     '--page-highlight': t.highlight, '--page-highlight-mark': t.highlightMark, '--page-rule': t.rule,
     '--page-card': t.card, '--page-danger': t.danger,
+    '--page-edge': eink ? '1.5px solid ' + t.ink : 'none', '--page-rule-width': eink ? '1.5px' : '1px',
+    '--icon-stroke': eink ? '1.9' : '1.5',
   };
 }
 

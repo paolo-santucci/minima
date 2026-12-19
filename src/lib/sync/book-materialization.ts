@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata, ReadingState } from '../model';
-import { heads, mergeJournals, type Journal } from './journal';
+import { bookMetadataOf, heads, mergeJournals, type Journal } from './journal';
 import {
   sameBookMetadata,
   type EntityResult,
@@ -85,15 +85,15 @@ export function projectBook(journal: Journal, bookId: string, local: BookMetadat
   }
   if (local === null) {
     if (previousId !== undefined) return {kind:'deferred',reason:'previously-observed-absence'};
-    return {kind:'download',book:{id:bookId,...next.value},observedOperation:next.id};
+    return {kind:'download',book:bookMetadataOf(bookId,next.value),observedOperation:next.id};
   }
   // Existing metadata may contain a local edit not yet represented in the journal.
   if (!previous || previous.kind !== 'book' || previous.value === null ||
-      !sameBookMetadata(local,{id:bookId,...previous.value})) {
+      !sameBookMetadata(local,bookMetadataOf(bookId,previous.value))) {
     return {kind:'deferred',reason:'local-divergence'};
   }
   if (previousId === next.id) return {kind:'unchanged'};
-  return {kind:'update',book:{id:bookId,...next.value},observedOperation:next.id};
+  return {kind:'update',book:bookMetadataOf(bookId,next.value),observedOperation:next.id};
 }
 
 function publicationEntityKeys(journal: Journal, bookId: string): string[] {
@@ -213,7 +213,7 @@ export function planPublicationProjection(
         );
       }
       if (previous.value !== null) {
-        const previousMetadata = { id: bookId, ...previous.value };
+        const previousMetadata = bookMetadataOf(bookId, previous.value);
         if (expected.metadata === null || !sameBookMetadata(expected.metadata, previousMetadata)) {
           return blockedPublicationPlan(
             bookId,
@@ -294,7 +294,7 @@ export function planPublicationProjection(
         entityKeys,
       );
     }
-    const previousMetadata = { id: bookId, ...previous.value };
+    const previousMetadata = bookMetadataOf(bookId, previous.value);
     if (expected.metadata === null || !sameBookMetadata(expected.metadata, previousMetadata)) {
       return blockedPublicationPlan(
         bookId,
@@ -316,7 +316,7 @@ export function planPublicationProjection(
     bookChanged = true;
   }
 
-  const nextMetadata: BookMetadata = { id: bookId, ...head.value };
+  const nextMetadata: BookMetadata = bookMetadataOf(bookId, head.value);
   const highlightPlan = planHighlightProjection(
     validated,
     bookId,

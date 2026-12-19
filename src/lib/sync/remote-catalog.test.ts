@@ -18,7 +18,7 @@ function bookValue(title: string) {
 }
 
 function journalWith(operations: Operation[]): Journal {
-  return {version:1,operations};
+  return {version:2,operations};
 }
 
 describe('remote catalog projection', () => {

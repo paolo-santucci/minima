@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { emptyState, type Highlight } from '../model';
-import { appendChange, emptyJournal } from './journal';
+import { appendChange, emptyJournal, mergeJournals } from './journal';
 import { planPublicationProjection, projectBook } from './book-materialization';
 
 const id = 'a'.repeat(64), key = id + '/book';
@@ -13,6 +13,13 @@ const initial = () => appendChange(emptyJournal(),{kind:'book',bookId:id,value:o
 const changed = () => appendChange(initial(),{kind:'book',bookId:id,value:edited},uuid(2),[uuid(1)]);
 
 describe('remote book projection',()=>{
+  it('projects heads that differ only in sources as one update of the unchanged four fields',()=>{
+    const link = (path: string) => ({...original,sources:[{path,revision:'r',size:1}]});
+    const a = appendChange(initial(),{kind:'book',bookId:id,value:link('a.epub')},uuid(2),[uuid(1)]);
+    const b = appendChange(initial(),{kind:'book',bookId:id,value:link('b.epub')},uuid(3),[uuid(1)]);
+    const plan = projectBook(mergeJournals(a,b),id,{id,...original},{[key]:uuid(1)});
+    expect(plan).toMatchObject({kind:'update',book:{id,...original}});
+  });
   it('plans a new download without acknowledging a remote operation',()=>{
     const observed = {};
     expect(projectBook(initial(),id,null,observed)).toEqual({

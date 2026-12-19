@@ -126,8 +126,9 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
       let syncRevision = revision;
       const settings = () => ({
         secureStorage: 'available',
-        ...(options.journalSync ? {consent: {destination, disclosureVersion: 1, categories: [
+        ...(options.journalSync ? {consent: {destination, disclosureVersion: 2, categories: [
           'library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files',
+          'remote-library-discovery',
         ]}} : {}),
         provider: options.activeProvider ? {
           kind: 'webdav', destination, verification: 'verified', active: providerActive,
@@ -296,6 +297,23 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
                 seen.add(book.id);
                 return { status: 'imported' };
               }
+              // The catalog metadata backfill has nothing to do in these fixtures.
+              case 'backfill_catalog_metadata':
+                return { updated: 0, remaining: 0, failed: 0 };
+              // Device-local settings: typed rows, a closed key allowlist and string values only.
+              case 'settings_load': {
+                const rows = (window as unknown as { __settingsRows?: Map<string, string> }).__settingsRows;
+                return [...(rows ?? new Map<string, string>()).entries()].map(([key, value]) => ({ key, value }));
+              }
+              case 'settings_save':
+              case 'settings_reset': {
+                const { key, value } = args as unknown as { key: string; value?: unknown };
+                const allowed = ['obsidian.notesFolder', 'obsidian.coversFolder', 'obsidian.noteTitleTemplate', 'obsidian.noteTemplate', 'map.canvasFolder', 'map.coversFolder', 'map.canvasTitleTemplate', 'quote.folder', 'quote.titleTemplate', 'quote.template'];
+                if (!allowed.includes(key) || (command === 'settings_save' && typeof value !== 'string')) throw { code: 'invalid-request' };
+                const rows = ((window as unknown as { __settingsRows?: Map<string, string> }).__settingsRows ??= new Map<string, string>());
+                if (command === 'settings_save') rows.set(key, value as string); else rows.delete(key);
+                return null;
+              }
               // Note commands reject with a typed `{ code }`, never a legacy free-text string.
               case 'choose_obsidian_note': {
                 const { filename } = args as unknown as { filename: string };
@@ -305,6 +323,19 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
               }
               case 'write_obsidian_note':
                 if ((args as unknown as { token: string }).token === 'expired') throw { code: 'expired' };
+                return null;
+              // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
+              case 'discover_remote_files':
+                return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
+              case 'list_remote_files':
+                return [];
+              case 'read_remote_range':
+                return { status: 'whole-body' };
+              case 'download_remote_file':
+                throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              case 'link_remote_file':
+                return { status: 'no-catalog-book' };
+              case 'record_remote_metadata':
                 return null;
               default:
                 throw new Error('Unexpected native command: ' + command);
@@ -997,6 +1028,13 @@ test('native mock answers local import and note file commands with typed shapes 
       denied: await observe('choose_obsidian_note', { filename: 'denied.md' }),
       written: await observe('write_obsidian_note', { token: 'token', content: 'x' }),
       expired: await observe('write_obsidian_note', { token: 'expired', content: 'x' }),
+      settingsEmpty: await observe('settings_load', {}),
+      settingsSaved: await observe('settings_save', { key: 'quote.folder', value: '"Quotes"' }),
+      settingsBadKey: await observe('settings_save', { key: 'vault.path', value: '"x"' }),
+      settingsBadValue: await observe('settings_save', { key: 'quote.folder', value: 7 }),
+      settingsLoaded: await observe('settings_load', {}),
+      settingsReset: await observe('settings_reset', { key: 'quote.folder' }),
+      settingsAfterReset: await observe('settings_load', {}),
       unknown: await observe('no_such_native_command', {}),
     };
   });
@@ -1009,5 +1047,12 @@ test('native mock answers local import and note file commands with typed shapes 
   expect(outcome.denied).toEqual({ rejected: { code: 'denied' } });
   expect(outcome.written).toEqual({ resolved: null });
   expect(outcome.expired).toEqual({ rejected: { code: 'expired' } });
+  expect(outcome.settingsEmpty).toEqual({ resolved: [] });
+  expect(outcome.settingsSaved).toEqual({ resolved: null });
+  expect(outcome.settingsBadKey).toEqual({ rejected: { code: 'invalid-request' } });
+  expect(outcome.settingsBadValue).toEqual({ rejected: { code: 'invalid-request' } });
+  expect(outcome.settingsLoaded).toEqual({ resolved: [{ key: 'quote.folder', value: '"Quotes"' }] });
+  expect(outcome.settingsReset).toEqual({ resolved: null });
+  expect(outcome.settingsAfterReset).toEqual({ resolved: [] });
   expect(outcome.unknown).toEqual({ rejected: expect.stringContaining('no_such_native_command') });
 });

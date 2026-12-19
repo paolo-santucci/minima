@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
+import { ProtectedPublicationError } from './epub-validation';
 import { entryDataRange, locateCentralDirectory, LOCAL_HEADER_PROBE_BYTES, parseCentralDirectory, readEntry, ZIP_TAIL_BYTES } from './zip-index';
 
 const CONTAINER = '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>';
@@ -52,6 +53,31 @@ describe('zip index', () => {
     expect(() => locateCentralDirectory(zip.subarray(zip.length - 200), 50)).toThrow('out of bounds');
     const { cd } = index(zip);
     expect(() => parseCentralDirectory(zip.subarray(cd.offset, cd.offset + 20), cd.entries)).toThrow('Malformed');
+  });
+  it('refuses a stored entry whose two sizes disagree, in the directory and in readEntry', () => {
+    const zip = epub();
+    const { entries } = index(zip);
+    const mimetype = entries[0];
+    expect(mimetype.method).toBe(0);
+    expect(() => readEntry({ ...mimetype, uncompressedSize: mimetype.uncompressedSize - 1 }, zip.subarray(0, 0), 1 << 20)).toThrow();
+    expect(() => readEntry({ ...mimetype, compressedSize: 3, uncompressedSize: 20 }, new Uint8Array(3), 1 << 20)).toThrow('stored entry');
+    // The directory itself is refused before any entry is requested.
+    const forged = zip.slice();
+    const view = new DataView(forged.buffer);
+    view.setUint32(view.getUint32(forged.length - 22 + 16, true) + 24, 19, true);
+    const tail = forged.subarray(Math.max(0, forged.length - ZIP_TAIL_BYTES));
+    const cd = locateCentralDirectory(tail, forged.length);
+    expect(() => parseCentralDirectory(forged.subarray(cd.offset, cd.offset + cd.size), cd.entries)).toThrow('stored entry');
+  });
+  it('refuses names that differ only in case', () => {
+    expect(() => index(epub({ 'OEBPS/Cover.jpg': strToU8('a'), 'oebps/cover.jpg': strToU8('b') }))).toThrow('duplicate');
+  });
+  it('classifies a protection marker by a typed error, and an unsafe name listed first as the plain error', () => {
+    expect(() => index(epub({ 'META-INF/encryption.xml': strToU8('<x/>') }))).toThrow(ProtectedPublicationError);
+    // Entries are checked in archive order, so the unsafe name wins when it comes first: still refused.
+    const unsafeFirst = { '../evil.txt': strToU8('x'), 'META-INF/encryption.xml': strToU8('<x/>') };
+    expect(() => index(epub(unsafeFirst))).toThrow('Unsafe');
+    expect(() => index(epub(unsafeFirst))).not.toThrow(ProtectedPublicationError);
   });
   it('runs the EPUB preflight: unsafe paths, protection markers and non-EPUB archives', () => {
     expect(() => index(epub({ 'META-INF/encryption.xml': strToU8('<x/>') }))).toThrow('Protected');

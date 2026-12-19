@@ -525,7 +525,7 @@ describe('legacy journal repository contracts', () => {
 
     host.invoke.mockResolvedValueOnce({ revision: 4, document: null, pending: null });
     host.invoke.mockResolvedValueOnce(true);
-    await repository.merge({ version: 1, operations: [] });
+    await repository.merge({ version: 2, operations: [] });
     expect(host.invoke).toHaveBeenCalledWith('commit_sync_snapshot', {
       revision: 4,
       document: expect.stringContaining('"version":1'),

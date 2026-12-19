@@ -19,6 +19,7 @@ import { RemoteBookConflictResolver } from './sync/remote-book-conflict';
 import { syncFailure, syncForeground } from './sync/provider-session';
 import type { ForegroundFinishInput, ForegroundTarget } from './sync/foreground-session';
 import { ReaderSession } from './reader-session';
+import { SettingsRepository, browserSettingsStore, nativeSettingsStore } from './settings';
 
 /** Bytes, not a Blob: WebKit cannot store Blobs in IndexedDB in ephemeral sessions. */
 interface CoverRecord { id: string; type: string; bytes: ArrayBuffer }
@@ -81,6 +82,7 @@ const library = new LibraryService(native
       list: () => native.list(),
       read: (id: string) => native.readV2(id),
       importLocal: (book: BookRecord) => native.importLocal(book),
+      backfillMetadata: (limit?: number) => native.backfillMetadata(limit),
     }
   : browserLibraryStore({
       ids: bookIds,
@@ -99,6 +101,9 @@ export function coverShelf(): CoverShelf {
   });
 }
 export const readBook = (id: string) => library.read(id);
+/** Native catalog metadata backfill, drained; `undefined` in the browser preview.
+ * See `LibraryService.backfillMetadata`. */
+export const backfillCatalogMetadata = (isCancelled?: () => boolean) => library.backfillMetadata(isCancelled);
 /** Explicit user import; see `LibraryStore.importLocal`. */
 export const importLocalBook = (book: BookRecord) => library.importLocal(book);
 
@@ -117,7 +122,11 @@ const states = new ReadingStateService(nativeState
       save: state => write('states', state),
     });
 export const saveState = (state: ReadingState) => states.save(state);
+
 export const getState = (id: string) => states.get(id);
+
+/** Device-local export settings: the native table under Tauri, localStorage in the preview. */
+export const settings = new SettingsRepository(nativeSettingsStore() ?? browserSettingsStore());
 
 /** Open one reader session with the shared gate, native reader lease and
  * v2/leased store composition. Browser preview uses its local store. */

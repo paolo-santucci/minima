@@ -89,7 +89,7 @@ function progressOperation(
 }
 
 function journalOf(operations: Operation[]): Journal {
-  return mergeJournals({ version: 1, operations });
+  return mergeJournals({ version: 2, operations });
 }
 
 /** Journal with a sole book head, two usable heads for A, one usable plus one

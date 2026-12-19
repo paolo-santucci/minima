@@ -11,7 +11,7 @@ use crate::sync_secret::{
     SecretPresence, SecretShape, SecretStore,
 };
 use crate::sync_verify::{
-    check_folder_with, probe_with, NativeProbeSender, ProbeEntropyError, ProbeSender,
+    check_folder_with, probe_with, NativeProbeSender, ProbeEntropyError, ProbeSender, RangeReads,
 };
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -237,17 +237,24 @@ pub(crate) fn content_scope_admits_evidence(
 // --- Disclosure consent and scoped journal completion ----------------------
 
 /// The only disclosure version this build can record.
-pub(crate) const DISCLOSURE_VERSION: u8 = 1;
+///
+/// Version 2 adds `remote-library-discovery`. There is no migration: a row
+/// recorded under version 1 reads as no consent, so the operator re-approves.
+pub(crate) const DISCLOSURE_VERSION: u8 = 2;
 
 /// The categories a synchronized run may send, in their only accepted order.
 ///
 /// The order is part of the contract: a reordered or resized tuple is a
 /// different disclosure, not an acceptable equivalent.
-pub(crate) const DISCLOSURE_CATEGORIES: [&str; 4] = [
+///
+/// `remote-library-discovery` discloses that minima lists the sync folder and
+/// reads EPUB files in it, storing their metadata on this device.
+pub(crate) const DISCLOSURE_CATEGORIES: [&str; 5] = [
     "library-metadata",
     "highlights-and-notes",
     "per-device-progress",
     "referenced-epub-files",
+    "remote-library-discovery",
 ];
 
 /// Canonical serialized form stored in `consent_categories`.
@@ -256,8 +263,7 @@ pub(crate) const DISCLOSURE_CATEGORIES: [&str; 4] = [
 /// this text is treated as absent, so tampered or truncated state can never
 /// enable publication. The `disclosure_categories_json_matches_the_tuple` test
 /// proves the literal and [`DISCLOSURE_CATEGORIES`] cannot drift apart.
-const DISCLOSURE_CATEGORIES_JSON: &str =
-    r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
+const DISCLOSURE_CATEGORIES_JSON: &str = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","remote-library-discovery"]"#;
 
 /// Recorded destination-bound disclosure consent. No credential is represented.
 ///
@@ -268,7 +274,7 @@ const DISCLOSURE_CATEGORIES_JSON: &str =
 pub(crate) struct DisclosureConsent {
     pub(crate) destination: String,
     pub(crate) disclosure_version: u8,
-    pub(crate) categories: [&'static str; 4],
+    pub(crate) categories: [&'static str; 5],
 }
 
 /// The public configuration identity a completion belongs to.
@@ -516,7 +522,7 @@ impl SyncProviderStore {
              WHERE kind = ?1 AND attempt_revision = ?2 AND grant_id = ?3
                AND configuration_id = ?4 AND destination = ?5
                AND active = 1 AND verification = 'verified'
-               AND consent_version = 1 AND consent_destination = ?5
+               AND consent_version = ?6 AND consent_destination = ?5
              RETURNING {PROVIDER_ROW_COLUMNS}"
         );
         self.0
@@ -528,6 +534,7 @@ impl SyncProviderStore {
                     ownership.grant_id,
                     ownership.configuration_id,
                     ownership.destination,
+                    i64::from(DISCLOSURE_VERSION),
                 ],
                 provider_row,
             )
@@ -1358,7 +1365,7 @@ const ADDED_PROVIDER_COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "consent_version",
-        "INTEGER CHECK (consent_version IS NULL OR consent_version = 1)",
+        "INTEGER CHECK (consent_version IS NULL OR consent_version >= 1)",
     ),
     (
         "consent_destination",
@@ -1749,6 +1756,16 @@ pub(crate) enum ConnectInput {
     },
 }
 
+impl ConnectInput {
+    /// The provider this setup connects.
+    pub(crate) fn kind(&self) -> ProviderKind {
+        match self {
+            Self::Dropbox { .. } => ProviderKind::Dropbox,
+            Self::Webdav { .. } => ProviderKind::Webdav,
+        }
+    }
+}
+
 /// The disclosure a caller proposes when it connects a provider.
 ///
 /// Native validates it against the canonical destination and the only accepted
@@ -1777,7 +1794,7 @@ pub(crate) struct ConnectRequest {
 
 impl ConnectRequest {
     /// Split the invoke object into its setup body and proposed disclosure.
-    fn into_parts(self) -> (ConnectInput, Option<DisclosureInput>) {
+    pub(crate) fn into_parts(self) -> (ConnectInput, Option<DisclosureInput>) {
         (self.input, self.consent)
     }
 }
@@ -1821,6 +1838,16 @@ pub(crate) enum ReauthorizeInput {
     Webdav { credential: WebdavCredential },
 }
 
+impl ReauthorizeInput {
+    /// The provider whose credential is replaced.
+    pub(crate) fn kind(&self) -> ProviderKind {
+        match self {
+            Self::Dropbox => ProviderKind::Dropbox,
+            Self::Webdav { .. } => ProviderKind::Webdav,
+        }
+    }
+}
+
 /// The WebDAV credential a setup supplies on its single transit.
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
@@ -1840,6 +1867,11 @@ pub(crate) struct ProviderSession {
     pub(crate) kind: ProviderKind,
     pub(crate) session: u64,
     pub(crate) destination: String,
+    /// What the connection probe learned about ranged reads (DAV-005). It is not
+    /// part of the wire shape: the command layer, which owns the discovery store,
+    /// records it after the setup succeeded (this module does not know that store).
+    #[serde(skip)]
+    pub(crate) range_reads: Option<RangeReads>,
 }
 
 /// Result of `cancel_sync_connect`.
@@ -2368,11 +2400,14 @@ where
         // token layer supplies in the Dropbox credential slot and which never
         // leaves native memory.
         let access = SecretCredential::DropboxRefreshToken(response.access_token().to_owned());
-        if let Err(error) = self.probe(ProviderKind::Dropbox, &canonical, &access).await {
-            let _persisted = self.record_failure(&approved);
-            self.abandon_address(&address, &owner);
-            return Err(error);
-        }
+        let reads = match self.probe(ProviderKind::Dropbox, &canonical, &access).await {
+            Ok(reads) => reads,
+            Err(error) => {
+                let _persisted = self.record_failure(&approved);
+                self.abandon_address(&address, &owner);
+                return Err(error);
+            }
+        };
         let outcome = self
             .store_secret(
                 &address,
@@ -2405,6 +2440,7 @@ where
             kind: ProviderKind::Dropbox,
             session,
             destination: canonical,
+            range_reads: Some(reads),
         })
     }
 
@@ -2461,17 +2497,20 @@ where
             self.handle_failed_store(&address, &owner, &outcome);
             return Err(secret_error(outcome));
         }
-        if let Err(error) = self
+        let reads = match self
             .probe(ProviderKind::Webdav, &canonical, &transient)
             .await
         {
-            let _persisted = self.record_failure(&approved);
-            // The setup can never use this credential, so it is promoted and
-            // removed once its write has settled; a bounded timeout keeps the
-            // pending reservation and is not claimable by unrelated cleanup.
-            let _retired = self.promote_and_retire(&address, &owner).await;
-            return Err(error);
-        }
+            Ok(reads) => reads,
+            Err(error) => {
+                let _persisted = self.record_failure(&approved);
+                // The setup can never use this credential, so it is promoted and
+                // removed once its write has settled; a bounded timeout keeps the
+                // pending reservation and is not claimable by unrelated cleanup.
+                let _retired = self.promote_and_retire(&address, &owner).await;
+                return Err(error);
+            }
+        };
         let session = match self.activate(&approved, address.id()) {
             Ok(session) => session,
             Err(error) => {
@@ -2485,6 +2524,7 @@ where
             kind: ProviderKind::Webdav,
             session,
             destination: canonical,
+            range_reads: Some(reads),
         })
     }
 
@@ -2517,10 +2557,13 @@ where
             }
         };
         let access = SecretCredential::DropboxRefreshToken(response.access_token().to_owned());
-        if let Err(error) = self.probe(ProviderKind::Dropbox, &canonical, &access).await {
-            self.abandon_address(&address, &owner);
-            return Err(self.compensated(&previous, &current, error));
-        }
+        let reads = match self.probe(ProviderKind::Dropbox, &canonical, &access).await {
+            Ok(reads) => reads,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(self.compensated(&previous, &current, error));
+            }
+        };
         let outcome = self
             .store_secret(
                 &address,
@@ -2551,6 +2594,7 @@ where
             kind: ProviderKind::Dropbox,
             session,
             destination: canonical,
+            range_reads: Some(reads),
         })
     }
 
@@ -2577,13 +2621,16 @@ where
             self.abandon_address(&address, &owner);
             return Err(self.compensated(&previous, &current, error));
         }
-        if let Err(error) = self
+        let reads = match self
             .probe(ProviderKind::Webdav, &canonical, &transient)
             .await
         {
-            self.abandon_address(&address, &owner);
-            return Err(self.compensated(&previous, &current, error));
-        }
+            Ok(reads) => reads,
+            Err(error) => {
+                self.abandon_address(&address, &owner);
+                return Err(self.compensated(&previous, &current, error));
+            }
+        };
         let outcome = self.store_secret(&address, transient).await;
         if outcome != SecretOutcome::Stored {
             self.handle_failed_store(&address, &owner, &outcome);
@@ -2602,6 +2649,7 @@ where
             kind: ProviderKind::Webdav,
             session,
             destination: canonical,
+            range_reads: Some(reads),
         })
     }
 
@@ -2655,13 +2703,15 @@ where
         check_folder_with(destination, &sender).await
     }
 
-    /// Run the conditional-semantics probe with the credential in memory.
+    /// Run the conditional-semantics probe with the credential in memory and
+    /// return what it learned about ranged reads (DAV-005). Recording it is the
+    /// caller's job, after the setup has been activated.
     async fn probe(
         &self,
         kind: ProviderKind,
         destination: &str,
         credential: &SecretCredential,
-    ) -> Result<(), SyncError> {
+    ) -> Result<RangeReads, SyncError> {
         let sender = self.seams.probes.sender(kind, credential)?;
         probe_with(kind, destination, &sender, Instant::now, |entropy| {
             getrandom::fill(entropy).map_err(|_| ProbeEntropyError)
@@ -3173,34 +3223,6 @@ async fn current_snapshot(
 pub(crate) type NativeLifecycle =
     ProviderLifecycle<NativeProbes, LoopbackFlow<NativeTokenSender, SystemBrowser>>;
 
-/// Approve, authorize, verify and activate one provider.
-///
-/// The optional disclosure is validated before any setup work; omitting it
-/// keeps the legacy invoke shape but records no foreground publication
-/// approval. The command keeps the established `{input: …}` invoke envelope:
-/// the argument is named `input`, and the optional `consent` field travels
-/// inside that same object.
-#[tauri::command]
-pub(crate) async fn connect_sync_provider(
-    state: tauri::State<'_, Arc<NativeLifecycle>>,
-    input: ConnectRequest,
-) -> Result<ProviderSession, SyncError> {
-    let lifecycle = Arc::clone(state.inner());
-    let (input, consent) = input.into_parts();
-    lifecycle.connect_disclosed(input, consent).await
-}
-
-/// Replace the credential of the approved provider without committing anything
-/// unless authorization and verification both succeed.
-#[tauri::command]
-pub(crate) async fn reauthorize_sync_provider(
-    state: tauri::State<'_, Arc<NativeLifecycle>>,
-    input: ReauthorizeInput,
-) -> Result<ProviderSession, SyncError> {
-    let lifecycle = Arc::clone(state.inner());
-    lifecycle.reauthorize(input).await
-}
-
 /// Resolve the single pending authorization as cancelled.
 #[tauri::command]
 pub(crate) fn cancel_sync_connect(state: tauri::State<'_, Arc<NativeLifecycle>>) -> CancelOutcome {
@@ -3476,8 +3498,19 @@ pub(crate) mod fake {
             ok(read_reply(PROBE_CREATE_BODY, ETAG)),
             ok(reply(204)),
             ok(reply(412)),
+            ok(range_reply()),
             ok(reply(204)),
         ]
+    }
+
+    /// The exact `206` a range-capable folder answers the probe's ranged read with.
+    pub(crate) fn range_reply() -> ProbeReply {
+        let mut reply = reply(206);
+        reply
+            .headers
+            .insert("content-range".to_string(), "bytes 0-3/19".to_string());
+        reply.body = b"mini".to_vec();
+        reply
     }
 
     /// Successful Dropbox probe.
@@ -4495,7 +4528,7 @@ mod tests {
             .0
             .execute(
                 "UPDATE sync_provider
-                 SET consent_version = 1, consent_destination = destination,
+                 SET consent_version = 2, consent_destination = destination,
                      consent_categories = '[\"book\",\"state\"]',
                      journal_completed_at = ?1",
                 [OLD_APPROVAL],
@@ -4512,7 +4545,7 @@ mod tests {
         assert_eq!(deactivated.attempt_revision, consented.attempt_revision + 1);
         assert_eq!(deactivated.grant_id, grant);
         assert_eq!(deactivated.configuration_id, configuration);
-        assert_eq!(deactivated.consent_version, Some(1));
+        assert_eq!(deactivated.consent_version, Some(2));
         assert_eq!(deactivated.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             deactivated.journal_completed_at.as_deref(),
@@ -5066,6 +5099,52 @@ mod tests {
             SecretOutcome::Stored
         );
         address
+    }
+
+    #[test]
+    fn the_connection_probe_reports_whether_the_folder_serves_ranges() {
+        for (reply, expected) in [
+            (fake::range_reply(), RangeReads::Supported),
+            (fake::reply(200), RangeReads::Unsupported),
+            (fake::reply(416), RangeReads::Unsupported),
+            (fake::reply(403), RangeReads::Unsupported),
+        ] {
+            let mut script = fake::webdav_connect_script();
+            script[5] = fake::ok(reply);
+            let (setup, _backend) = fake::plain(
+                "range-hint",
+                fake::ScriptedProbes::new(script),
+                fake::ScriptedFlow::new(Vec::new()),
+            );
+
+            let session = fake::block(
+                setup
+                    .lifecycle
+                    .connect(dav_input(&format!("{DAV}/"), PROVIDER_PASSWORD)),
+            )
+            .expect("a folder without ranges is still usable");
+
+            // The lifecycle only reports it: the command layer records it.
+            assert_eq!(session.range_reads, Some(expected));
+            assert_eq!(session.kind, ProviderKind::Webdav);
+        }
+    }
+
+    #[test]
+    fn a_failed_probe_reports_no_range_answer() {
+        let mut script = fake::webdav_connect_script();
+        script[4] = fake::ok(fake::reply(204));
+        let (setup, _backend) = fake::plain(
+            "range-hint-failed",
+            fake::ScriptedProbes::new(script),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(
+            setup
+                .lifecycle
+                .connect(dav_input(&format!("{DAV}/"), PROVIDER_PASSWORD)),
+        )
+        .expect_err("an accepted stale write fails the verification");
     }
 
     #[test]
@@ -5766,7 +5845,7 @@ mod tests {
                 .0
                 .execute(
                     "UPDATE sync_provider
-                     SET consent_version = 1, consent_destination = destination,
+                     SET consent_version = 2, consent_destination = destination,
                          consent_categories = '[\"book\"]',
                          journal_completed_at = ?1",
                     [OLD_APPROVAL],
@@ -5929,7 +6008,7 @@ mod tests {
             "credential": { "mode": "basic", "username": "reader", "password": PROVIDER_PASSWORD },
             "consent": {
                 "destination": DAV,
-                "disclosureVersion": 1,
+                "disclosureVersion": 2,
                 "categories": DISCLOSURE_CATEGORIES,
             },
         }))
@@ -5937,7 +6016,7 @@ mod tests {
         let (webdav, consent) = webdav.into_parts();
         let consent = consent.expect("the disclosure is decoded");
         assert_eq!(consent.destination, DAV);
-        assert_eq!(consent.disclosure_version, 1);
+        assert_eq!(consent.disclosure_version, 2);
         assert_eq!(consent.categories, DISCLOSURE_CATEGORIES);
         match webdav {
             ConnectInput::Webdav { credential, .. } => {
@@ -6546,6 +6625,38 @@ mod tests {
     }
 
     #[test]
+    fn stored_consent_accepts_only_the_exact_v2_tuple() {
+        let mut provider = store();
+        let consented = consented_active(&mut provider);
+        assert_eq!(
+            stored_consent(&consented),
+            Some(expected_consent(DAV)),
+            "the v2 five-tuple is accepted"
+        );
+        assert_eq!(consented.consent_version, Some(2));
+
+        // The schema CHECK keeps a v1 row from ever being written, so the
+        // stored shapes are exercised on clones of the row as read back.
+        let v1_tuple = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
+        let reordered = r#"["highlights-and-notes","library-metadata","per-device-progress","referenced-epub-files","remote-library-discovery"]"#;
+        let extra = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","remote-library-discovery","book-files"]"#;
+        let cases = [
+            ("v1 version, v2 tuple", Some(1), DISCLOSURE_CATEGORIES_JSON),
+            ("v1 version, v1 tuple", Some(1), v1_tuple),
+            ("v2 version, 4-tuple", Some(2), v1_tuple),
+            ("v2 version, reordered", Some(2), reordered),
+            ("v2 version, extra category", Some(2), extra),
+            ("no version", None, DISCLOSURE_CATEGORIES_JSON),
+        ];
+        for (label, version, categories) in cases {
+            let mut row = consented.clone();
+            row.consent_version = version;
+            row.consent_categories = Some(categories.to_string());
+            assert_eq!(stored_consent(&row), None, "{label}");
+        }
+    }
+
+    #[test]
     fn connect_with_the_exact_disclosure_records_consent_and_exposes_it() {
         let (setup, _backend) = fake::plain(
             "connect-consent",
@@ -6563,7 +6674,7 @@ mod tests {
 
         assert_eq!(session.destination, DAV);
         let stored = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(stored.consent_version, Some(1));
+        assert_eq!(stored.consent_version, Some(2));
         assert_eq!(stored.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             stored.consent_categories.as_deref(),
@@ -6573,7 +6684,7 @@ mod tests {
 
         let value = read_state(&setup);
         assert_eq!(value["consent"]["destination"], DAV);
-        assert_eq!(value["consent"]["disclosureVersion"], 1);
+        assert_eq!(value["consent"]["disclosureVersion"], 2);
         assert_eq!(
             value["consent"]["categories"].to_string(),
             DISCLOSURE_CATEGORIES_JSON
@@ -6587,7 +6698,9 @@ mod tests {
             "library-metadata".to_string(),
             "highlights-and-notes".to_string(),
             "per-device-progress".to_string(),
+            "referenced-epub-files".to_string(),
         ];
+        let v1_tuple = missing.clone();
         let extra = DISCLOSURE_CATEGORIES
             .iter()
             .map(|category| (*category).to_string())
@@ -6598,6 +6711,15 @@ mod tests {
             "library-metadata".to_string(),
             "per-device-progress".to_string(),
             "referenced-epub-files".to_string(),
+            "remote-library-discovery".to_string(),
+        ];
+        // Five entries, so the length check alone cannot reject it.
+        let duplicated = vec![
+            "library-metadata".to_string(),
+            "library-metadata".to_string(),
+            "per-device-progress".to_string(),
+            "referenced-epub-files".to_string(),
+            "remote-library-discovery".to_string(),
         ];
         let exact = || disclosure(DAV).categories;
         let cases: Vec<(DisclosureInput, SyncErrorCode)> = vec![
@@ -6612,7 +6734,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 2,
+                    disclosure_version: 1,
                     categories: exact(),
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6621,6 +6743,30 @@ mod tests {
                 DisclosureInput {
                     destination: DAV.to_string(),
                     disclosure_version: 1,
+                    categories: v1_tuple.clone(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 2,
+                    categories: v1_tuple,
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 3,
+                    categories: exact(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 2,
                     categories: missing,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6628,7 +6774,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 1,
+                    disclosure_version: 2,
                     categories: extra,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6636,15 +6782,23 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 1,
+                    disclosure_version: 2,
                     categories: reordered,
                 },
                 SyncErrorCode::InvalidRequest,
             ),
             (
                 DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 2,
+                    categories: duplicated,
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
                     destination: format!("{DAV}/elsewhere"),
-                    disclosure_version: 1,
+                    disclosure_version: 2,
                     categories: exact(),
                 },
                 SyncErrorCode::InvalidDestination,
@@ -6728,7 +6882,7 @@ mod tests {
         .expect("disclosed replacement connect");
         let redisclosed = row(&setup.path, ProviderKind::Webdav);
         assert_ne!(redisclosed.configuration_id, replaced.configuration_id);
-        assert_eq!(redisclosed.consent_version, Some(1));
+        assert_eq!(redisclosed.consent_version, Some(2));
         assert_eq!(redisclosed.consent_destination.as_deref(), Some(DAV));
         assert_eq!(redisclosed.journal_completed_at, None);
         let value = read_state(&setup);
@@ -6826,7 +6980,7 @@ mod tests {
         let replaced = row(&setup.path, ProviderKind::Webdav);
         assert_ne!(replaced.grant_id, previous.grant_id);
         assert_ne!(replaced.configuration_id, previous.configuration_id);
-        assert_eq!(replaced.consent_version, Some(1));
+        assert_eq!(replaced.consent_version, Some(2));
         assert_eq!(replaced.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             replaced.consent_categories.as_deref(),
@@ -6882,7 +7036,7 @@ mod tests {
         )
         .expect("disclosed connect");
         let consented = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(consented.consent_version, Some(1));
+        assert_eq!(consented.consent_version, Some(2));
         assert_eq!(consented.consent_destination.as_deref(), Some(DAV));
     }
 
@@ -6905,7 +7059,7 @@ mod tests {
         let state = settings(provider, fake_secrets(FakeBackend::new()));
         let value = serialized(&state.snapshot().expect("snapshot"));
         assert_eq!(value["consent"]["destination"], DAV);
-        assert_eq!(value["consent"]["disclosureVersion"], 1);
+        assert_eq!(value["consent"]["disclosureVersion"], 2);
         assert_eq!(
             value["consent"]["categories"].to_string(),
             DISCLOSURE_CATEGORIES_JSON
@@ -7112,7 +7266,7 @@ mod tests {
         let failed_row = one(&mut failed);
         assert_eq!(failed_row.verification, Verification::Failed);
         assert!(!failed_row.active);
-        assert_eq!(failed_row.consent_version, Some(1));
+        assert_eq!(failed_row.consent_version, Some(2));
         assert!(failed
             .complete_journal(&ownership(&failed_row))
             .expect("failed")
@@ -7234,6 +7388,59 @@ mod tests {
             .expect("active verified scope")
     }
 
+    /// The categories a version-1 build recorded, before discovery existed.
+    const V1_CATEGORIES_JSON: &str = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
+
+    #[test]
+    fn a_legacy_check_rejects_v2_consent_while_a_fresh_table_accepts_later_versions() {
+        // An existing table keeps the CHECK it was created with, and SQLite
+        // cannot alter a CHECK in place. There is no rebuild step (the owner
+        // decided there are no users to migrate), so a developer database
+        // created by a version-1 build must be deleted: recording v2 consent
+        // there fails with a constraint error instead of storing it.
+        let path = temp_path("legacy-check");
+        let legacy = Connection::open(&path).expect("open legacy database");
+        legacy
+            .execute_batch(M3_PROVIDER_SCHEMA_WITHOUT_EPOCH)
+            .expect("legacy schema");
+        legacy
+            .execute(
+                "INSERT INTO sync_provider
+                 (kind,destination,approved_at,verification,active,attempt_revision,
+                  grant_id,configuration_id)
+                 VALUES ('webdav',?1,?2,'verified',1,7,?3,?4)",
+                params![DAV, OLD_APPROVAL, LEGACY_GRANT, LEGACY_CONFIGURATION],
+            )
+            .expect("legacy row without consent");
+        let rejected = legacy
+            .execute(
+                "UPDATE sync_provider SET consent_version = ?1, consent_destination = destination,
+                 consent_categories = ?2",
+                params![i64::from(DISCLOSURE_VERSION), DISCLOSURE_CATEGORIES_JSON],
+            )
+            .expect_err("the pinned legacy CHECK refuses v2 consent");
+        assert!(
+            rejected.to_string().contains("CHECK constraint failed"),
+            "{rejected}"
+        );
+
+        // A fresh table pins no version: exactness lives in stored_consent.
+        let mut provider = store();
+        let consented = consented_active(&mut provider);
+        assert!(stored_consent(&consented).is_some());
+        for future in [3_i64, 4] {
+            provider
+                .0
+                .execute("UPDATE sync_provider SET consent_version = ?1", [future])
+                .expect("a fresh table stores a later version");
+            assert_eq!(stored_consent(&one(&mut provider)), None, "v{future}");
+        }
+        assert!(provider
+            .0
+            .execute("UPDATE sync_provider SET consent_version = 0", [])
+            .is_err());
+    }
+
     #[test]
     fn migrates_a_pre_epoch_provider_schema_additively_preserving_rows() {
         let path = temp_path("pre-epoch-migration");
@@ -7255,7 +7462,7 @@ mod tests {
                         OLD_APPROVAL,
                         LEGACY_GRANT,
                         LEGACY_CONFIGURATION,
-                        DISCLOSURE_CATEGORIES_JSON,
+                        V1_CATEGORIES_JSON,
                     ],
                 )
                 .expect("legacy active row");
@@ -7312,7 +7519,12 @@ mod tests {
         assert_eq!(legacy_webdav.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             legacy_webdav.consent_categories.as_deref(),
-            Some(DISCLOSURE_CATEGORIES_JSON)
+            Some(V1_CATEGORIES_JSON)
+        );
+        assert_eq!(
+            stored_consent(&legacy_webdav),
+            None,
+            "a v1 consent survives as data but never authorizes"
         );
         assert_eq!(
             legacy_webdav.journal_completed_at.as_deref(),

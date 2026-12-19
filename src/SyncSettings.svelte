@@ -9,6 +9,7 @@
   import { onDestroy, tick } from 'svelte';
   import {
     DISCLOSURE_CATEGORIES,
+    DISCLOSURE_VERSION,
     status,
     syncSettings,
     type ConnectInput,
@@ -57,8 +58,17 @@
    */
   const DROPBOX_ROOT = '/';
 
-  /** Human label of every disclosed category; the identifier stays the contract. */
-  const CATEGORY_LABELS: Record<DisclosureCategories[number], string> = {
+  /** The category that is read and kept on this device, never sent: disclosed in its own sentence. */
+  const DISCOVERY_CATEGORY = 'remote-library-discovery';
+  const DISCOVERY_SENTENCE =
+    'It also looks through your sync folder to find EPUB files and keeps their titles and covers on this device.';
+
+  /** Human label of every category that may be sent; the identifier stays the contract. */
+  const SENT_CATEGORIES = DISCLOSURE_CATEGORIES.filter(
+    (category): category is Exclude<DisclosureCategories[number], typeof DISCOVERY_CATEGORY> =>
+      category !== DISCOVERY_CATEGORY,
+  );
+  const CATEGORY_LABELS: Record<(typeof SENT_CATEGORIES)[number], string> = {
     'library-metadata': 'Library metadata',
     'highlights-and-notes': 'Highlights and notes',
     'per-device-progress': 'Per-device reading progress',
@@ -377,7 +387,7 @@
   function consented(setup: ConnectInput): ConnectInput {
     const consent: DisclosureConsent = {
       destination: setup.destination,
-      disclosureVersion: 1,
+      disclosureVersion: DISCLOSURE_VERSION,
       categories: DISCLOSURE_CATEGORIES,
     };
     if (setup.kind === 'dropbox') {
@@ -464,10 +474,11 @@
             {/if}
           </p>
           <ul class="categories">
-            {#each DISCLOSURE_CATEGORIES as category}
+            {#each SENT_CATEGORIES as category}
               <li data-disclosure-category={category}>{CATEGORY_LABELS[category]}</li>
             {/each}
           </ul>
+          <p data-disclosure-category={DISCOVERY_CATEGORY}>{DISCOVERY_SENTENCE}</p>
         </div>
       {/if}
       {#if switching}
@@ -477,14 +488,15 @@
             The next synchronization to <span data-switch-destination>{pendingDestination}</span> may send:
           </p>
           <ul class="categories">
-            {#each DISCLOSURE_CATEGORIES as category}
+            {#each SENT_CATEGORIES as category}
               <li data-disclosure-category={category}>{CATEGORY_LABELS[category]}</li>
             {/each}
           </ul>
+          <p data-disclosure-category={DISCOVERY_CATEGORY}>{DISCOVERY_SENTENCE}</p>
           <p>The former setup is disconnected first, and nothing is sent before you confirm.</p>
           <div class="actions">
-            <button onclick={confirmSwitch} disabled={busy}>Confirm switch</button>
-            <button onclick={declineSwitch} disabled={busy}>Keep current setup</button>
+            <button class="text-button" onclick={confirmSwitch} disabled={busy}>Confirm switch</button>
+            <button class="text-button" onclick={declineSwitch} disabled={busy}>Keep current setup</button>
           </div>
         </div>
       {/if}
@@ -492,19 +504,19 @@
     <div class="actions">
       {#if !preview}
         {#if !providerRecord}
-          <button onclick={connect} disabled={busy}>Connect</button>
+          <button class="text-button" onclick={connect} disabled={busy}>Connect</button>
         {:else if providerActive}
-          <button onclick={reauthorize} disabled={busy}>Reauthorize</button>
-          <button onclick={disconnect} disabled={busy}>Disconnect</button>
-          <button onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
+          <button class="text-button" onclick={reauthorize} disabled={busy}>Reauthorize</button>
+          <button class="text-button" onclick={disconnect} disabled={busy}>Disconnect</button>
+          <button class="text-button" onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
         {:else}
-          <button onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
+          <button class="text-button" onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
         {/if}
         {#if busy}
-          <button onclick={cancel}>Cancel</button>
+          <button class="text-button" onclick={cancel}>Cancel</button>
         {/if}
       {/if}
-      <button onclick={closePanel}>Close</button>
+      <button class="text-button" onclick={closePanel}>Close</button>
     </div>
 </section>
 {/if}

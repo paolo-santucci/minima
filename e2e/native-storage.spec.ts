@@ -34,13 +34,17 @@ const JOURNAL_ONLY = {
   filename: 'journal.epub',
 };
 
+/** Scripted answers of `backfill_catalog_metadata`, one per call; once drained it reports nothing to do. */
+type BackfillScript = ('fail' | { updated: number; remaining: number; failed: number })[];
+
 /**
  * One native book, a merged journal that also knows a second book, and a spy on
  * `indexedDB.open`. Every command outside this list throws.
  */
-async function installNativeMock(page: Page): Promise<void> {
+async function installNativeMock(page: Page, backfill: BackfillScript = []): Promise<void> {
   await page.addInitScript(
-    ({ native, journalOnly, fixtureBase64 }) => {
+    ({ native, journalOnly, fixtureBase64, backfill: script }) => {
+      const backfills = [...script];
       const commands: string[] = [];
       const opened: string[] = [];
       const open = indexedDB.open.bind(indexedDB);
@@ -100,6 +104,24 @@ async function installNativeMock(page: Page): Promise<void> {
                 return bytes();
               case 'write_leased_reading_state':
                 return { saved: true };
+              case 'backfill_catalog_metadata': {
+                const next = backfills.shift();
+                if (next === 'fail') throw { code: 'storage-error', message: 'native detail that must not be shown' };
+                return next ?? { updated: 0, remaining: 0, failed: 0 };
+              }
+              // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
+              case 'discover_remote_files':
+                return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
+              case 'list_remote_files':
+                return [];
+              case 'read_remote_range':
+                return { status: 'whole-body' };
+              case 'download_remote_file':
+                throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              case 'link_remote_file':
+                return { status: 'no-catalog-book' };
+              case 'record_remote_metadata':
+                return null;
               default:
                 throw new Error('Unexpected native command: ' + command);
             }
@@ -107,7 +129,7 @@ async function installNativeMock(page: Page): Promise<void> {
         },
       });
     },
-    { native: NATIVE, journalOnly: JOURNAL_ONLY, fixtureBase64: FIXTURE.toString('base64') },
+    { native: NATIVE, journalOnly: JOURNAL_ONLY, fixtureBase64: FIXTURE.toString('base64'), backfill },
   );
 }
 
@@ -143,4 +165,37 @@ test('native run never opens IndexedDB', async ({ page }) => {
   expect(opened).toEqual([]);
   expect(commands).not.toContain('migrate_reading_state');
   expect(commands).not.toContain('import_publication');
+});
+
+test('native run drains the catalog metadata backfill after the shelf shows without reading the catalog again', async ({ page }) => {
+  await installNativeMock(page, [
+    { updated: 1, remaining: 1, failed: 0 },
+    { updated: 0, remaining: 0, failed: 1 },
+  ]);
+  await page.goto('/');
+
+  await expect(page.getByRole('button', { name: /Native Book/ })).toBeVisible();
+  const backfills = async () =>
+    (await recorded(page)).commands.filter(command => command === 'backfill_catalog_metadata').length;
+  await expect.poll(backfills).toBe(2);
+  // Nothing displays the new columns yet: the mount reads the catalog once and a fill does not repeat it.
+  const catalogReads = async () =>
+    (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length;
+  await expect.poll(catalogReads).toBe(1);
+  const { commands } = await recorded(page);
+  expect(commands.filter(command => command === 'list_materialization_catalog')).toHaveLength(1);
+  expect(commands.indexOf('backfill_catalog_metadata')).toBeGreaterThan(commands.indexOf('list_library'));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a failed catalog metadata backfill reaches the notice and leaves the shelf usable', async ({ page }) => {
+  await installNativeMock(page, ['fail']);
+  await page.goto('/');
+
+  await expect(page.getByRole('button', { name: /Native Book/ })).toBeVisible();
+  const notice = page.getByRole('alert');
+  await expect(notice).toContainText('Book details could not be read; the library still works.');
+  await expect(notice).not.toContainText('settings store');
+  await expect(notice).not.toContainText('native detail');
+  await expect(page.getByRole('button', { name: /Native Book/ })).toBeEnabled();
 });

@@ -3,11 +3,14 @@ import type { JournalProvider, RemoteSnapshot } from './engine';
 import { httpFailure, type HttpTransport } from './http';
 import { MAX_JOURNAL_BYTES } from './journal';
 
-function journalUrl(folder: string): string {
+const JOURNAL_NAME = 'minima-journal-v2.json';
+/** Read-only: the v1 object is fetched to upgrade it and is never written. */
+const LEGACY_JOURNAL_NAME = 'minima-journal-v1.json';
+function journalUrl(folder: string, name: string): string {
   const url = new URL(folder);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
     throw new Error('WebDAV requires an HTTPS folder URL without embedded credentials');
-  url.pathname = url.pathname.replace(/\/*$/, '/') + 'minima-journal-v1.json';
+  url.pathname = url.pathname.replace(/\/*$/, '/') + name;
   return url.href;
 }
 function strongETag(value: string | undefined): string {
@@ -18,11 +21,16 @@ function strongETag(value: string | undefined): string {
  * authorization header and the adapter holds no credential. */
 export class WebDavJournalProvider implements JournalProvider {
   private url: string;
+  private legacyUrl: string;
   constructor(private transport: HttpTransport, folder: string) {
-    this.url = journalUrl(folder);
+    this.url = journalUrl(folder, JOURNAL_NAME);
+    this.legacyUrl = journalUrl(folder, LEGACY_JOURNAL_NAME);
   }
-  async read(): Promise<RemoteSnapshot | null> {
-    const response = await this.transport.request({method:'GET',url:this.url,headers:{
+  read(): Promise<RemoteSnapshot | null> { return this.get(this.url); }
+  /** GET-only access to the v1 journal for the upgrade read. */
+  readLegacy(): Promise<RemoteSnapshot | null> { return this.get(this.legacyUrl); }
+  private async get(url: string): Promise<RemoteSnapshot | null> {
+    const response = await this.transport.request({method:'GET',url,headers:{
       Accept:'application/json',
     }});
     if (response.status === 404) return null;

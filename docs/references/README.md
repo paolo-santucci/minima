@@ -1,8 +1,8 @@
 # UX reference wiki
 
 Short notes on the sources behind minima's reading and interface rules
-(`.claude/docs/canon/product-vision.md`, the UI design bible in
-`.claude/docs/canon/ui-design-bible.md`, and spec §4). Read this index first,
+(`docs/canon/product-vision.md`, the UI design bible in
+`docs/canon/ui-design-bible.md`, and spec §4). Read this index first,
 then open only the pages your task needs. The approved screen mockups, in
 Paper, Night and E-ink, are in [mockups/](mockups/README.md). Each page gives the full citation,
 the key ideas in our own words, and what they mean for minima.

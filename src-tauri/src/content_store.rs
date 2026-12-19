@@ -2694,4 +2694,37 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn journal_v2_document_with_finished_marker_still_derives_removed_books() {
+        // Shared fixture written by the TypeScript encoder; a book tombstone is
+        // appended after the enriched book value and the finished marker.
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("journal_v2_fixture.json")).unwrap();
+        let id = fixture["bookId"].as_str().unwrap().to_owned();
+        let mut journal: serde_json::Value =
+            serde_json::from_str(fixture["encoded"].as_str().unwrap()).unwrap();
+        let book_op = journal["operations"][0]["id"].clone();
+        let tombstone = "00000000-0000-4000-8000-000000000009";
+        journal["operations"].as_array_mut().unwrap().push(json!({
+            "id": tombstone, "kind": "book", "bookId": id, "parents": [book_op], "value": null
+        }));
+        let document = json!({
+            "version": 1,
+            "deviceId": "device",
+            "journal": journal,
+            "observed": { format!("{id}/book"): tombstone }
+        })
+        .to_string();
+        let books = vec![LegacyBook {
+            id: id.clone(),
+            title: "Il nome della rosa".into(),
+            author: "Umberto Eco".into(),
+            filename: "rosa.epub".into(),
+        }];
+        assert_eq!(
+            derive_removed_books(Some(&document), &books),
+            HashSet::from([id])
+        );
+    }
 }

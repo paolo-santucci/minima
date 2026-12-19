@@ -117,6 +117,21 @@ async function installReaderMock(page: Page, options: MockOptions = {}) {
               stored[input.state.id] = input.state.cfi;
               return { saved: true };
             }
+            // The catalog metadata backfill has nothing to do in this fixture.
+            case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+            // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
+            case 'discover_remote_files':
+              return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
+            case 'list_remote_files':
+              return [];
+            case 'read_remote_range':
+              return { status: 'whole-body' };
+            case 'download_remote_file':
+              throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+            case 'link_remote_file':
+              return { status: 'no-catalog-book' };
+            case 'record_remote_metadata':
+              return null;
             default: throw new Error('Unexpected native command: ' + command);
           }
         },
@@ -139,7 +154,7 @@ const savedMoveFrom = (page: Page, previous: string | null) =>
   expect.poll(async () => (await saves(page)).at(-1)?.cfi ?? previous, { timeout: SECTION_RENDER_MS }).not.toBe(previous);
 const openControls = (page: Page) => page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
 const nextPage = (page: Page) => page.getByRole('button', { name: 'Next page', exact: true }).press('Enter');
-const chapterTime = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
+const chapterTime = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
 
 async function publicationFrame(page: Page, text: string): Promise<Frame> {
   let found: Frame | undefined;

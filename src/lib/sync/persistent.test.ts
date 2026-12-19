@@ -11,7 +11,7 @@ import {
   type SyncStorage,
 } from './persistent';
 import type { CycleControl } from './engine';
-import { appendChange, emptyJournal, encodeJournal, heads, type Change, type Journal } from './journal';
+import { appendChange, emptyJournal, encodeJournal, heads, withBookDefaults, withLinkedSource, type Change, type Journal } from './journal';
 import {
   sameBookMetadata,
   sameExpected,
@@ -337,7 +337,7 @@ describe('persistent local journal',()=>{
     const document=storage.document, revision=storage.revision;
     const selection={revision,bookId,headIds:[uuid(199),uuid(200)],selectedId:uuid(199)};
     expect(await repo.planBookConflictResolution(selection)).toEqual({
-      change:{kind:'book',bookId,value:metadata},parents:selection.headIds,
+      change:{kind:'book',bookId,value:withBookDefaults(metadata)},parents:selection.headIds,
     });
     expect(await repo.planBookConflictResolution({...selection,revision:revision-1})).toBeNull();
     expect(await repo.planBookConflictResolution({...selection,headIds:[uuid(199)]})).toBeNull();
@@ -571,6 +571,44 @@ describe('persistent local journal',()=>{
     storage.pending={sequence:1,kind:'book',bookId,payload:JSON.stringify({id:bookId,title:'Title',author:'Author',filename:'a.epub'}),capturedAt:'2026-12-08T10:00:00Z'};
     await repository().capture();
     expect((await repository().load()).operations[0]).toMatchObject({kind:'book',bookId,value:{title:'Title',author:'Author',filename:'a.epub'}});
+  });
+  it('re-derives authors when a captured author edit differs from the observed one',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const stage=(sequence:number,title:string,author:string)=>{
+      storage.pending={sequence,kind:'book',bookId,payload:JSON.stringify({id:bookId,title,author,filename:'a.epub'}),capturedAt:'2026-12-08T10:00:00Z'};
+    };
+    stage(1,'Title','Author'); await repo.capture();
+    stage(2,'New Title','Author'); await repo.capture();
+    const titleEdit=(await repo.load()).operations.filter(op=>op.kind==='book');
+    expect(titleEdit).toHaveLength(2);
+    // A title edit keeps the previous sort key.
+    expect(titleEdit.find(op=>(op.value as {title:string}).title==='New Title')?.value).toMatchObject({titleSort:'Title'});
+    stage(3,'New Title','New Author'); await repo.capture();
+    const books=(await repo.load()).operations.filter(op=>op.kind==='book');
+    expect(books).toHaveLength(3);
+    expect(books.find(op=>(op.value as {author:string}).author==='New Author')?.value)
+      .toMatchObject({authors:[{name:'New Author',sort:'New Author'}]});
+    stage(4,'New Title','New Author'); await repo.capture();
+    expect((await repo.load()).operations.filter(op=>op.kind==='book')).toHaveLength(3);
+  });
+  it('does not turn a remote-only sources change into a local edit, and keeps sources through a real edit',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const stage=(sequence:number,title:string)=>{
+      storage.pending={sequence,kind:'book',bookId,payload:JSON.stringify({id:bookId,title,author:'Author',filename:'a.epub'}),capturedAt:'2026-12-08T10:00:00Z'};
+    };
+    stage(1,'Title'); await repo.capture();
+    const first=(await repo.load()).operations[0];
+    const link=withLinkedSource(first.value as never,{path:'Calibre/a.epub',revision:'r1',size:5});
+    if(link.kind!=='linked') throw new Error('expected a link');
+    const linked=appendChange(await repo.load(),{kind:'book',bookId,value:link.value},uuid(500),[first.id]);
+    const deviceId=parseDocument(storage.document).deviceId;
+    storage.document=documentFor(linked,{[bookId+'/book']:uuid(500)},deviceId);
+    stage(2,'Title'); await repo.capture();
+    expect((await repo.load()).operations).toHaveLength(2);
+    expect(heads(await repo.load()).get(bookId+'/book')).toHaveLength(1);
+    stage(3,'Renamed'); await repo.capture();
+    const renamed=(await repo.load()).operations.find(op=>op.kind==='book'&&(op.value as {title:string}).title==='Renamed');
+    expect(renamed?.value).toMatchObject({sources:[{path:'Calibre/a.epub',revision:'r1',size:5}]});
   });
   it('does not consume remote-only highlights as local deletions',async()=>{
     const {storage,repository}=setup();

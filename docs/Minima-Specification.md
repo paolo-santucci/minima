@@ -1111,8 +1111,8 @@ Schema changes approved on 2026-12-18 (remote library, export and settings):
 |---|---|
 | `BookMetadata` (amended, owner decision 2026-12-18) | adds the LIB-003 fields; `author` stays as the joined display form for compatibility |
 | `books` (amended, migration) | adds nullable columns `subtitle`, `title_sort`, `authors_json`, `published`, `series`, `series_index REAL`, `publisher`, `language`, `isbn10`, `isbn13`, `subjects_json`, `pages INTEGER`; filled from the stored EPUB on migration, in bounded batches |
-| `remote_files` (new, owner decision 2026-12-18) | `provider`, `path`, `revision`, `size`, `provider_file_id` (Dropbox `id`, nullable), `metadata_json`, `status` (`pending`, `ready`, `unsupported`, `failed`), `fingerprint` (nullable, set on linking), `seen_at`; primary key (`provider`, `path`) |
-| `discovery_state` (new, owner decision 2026-12-18) | per provider: Dropbox cursor, WebDAV collection ETags, last full listing time |
+| `remote_files` (new, owner decision 2026-12-18) | `provider`, `path`, `revision`, `size`, `provider_file_id` (Dropbox `id`, nullable), `metadata_json`, `status` (`pending`, `ready`, `unsupported`, `failed`, `no-remote-copy`), `fingerprint` (nullable, set on linking), `seen_at`; primary key (`provider`, `path`, `revision`) (schema v6: a changed revision is a new row; `no-remote-copy` keeps a linked row the provider no longer lists) |
+| `discovery_state` (new, owner decision 2026-12-18) | per provider: Dropbox cursor, WebDAV collection ETags, last full listing time, `relist_marker`, `last_full_verification_at`, `scope`, `walk_json` |
 | `settings` (new, owner decision 2026-12-18) | UX-017; device-local, no trigger |
 | `note_destinations` (new, owner decision 2026-12-18) | `book_id`, `kind` (`note`, `canvas`), relative path; device-local memory for OBS-015 step 1 |
 

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 mod book_conflict;
+mod bounded_xml;
 mod catalog_backfill;
 mod catalog_schema;
 mod content_store;
@@ -13,6 +14,9 @@ mod materialization_store;
 mod obsidian_file;
 mod reader_lease;
 mod reading_store;
+mod remote_discovery;
+mod remote_discovery_commands;
+mod remote_files_store;
 mod settings_store;
 mod sync_auth;
 mod sync_foreground;
@@ -35,6 +39,7 @@ use obsidian_file::{
 };
 use reader_lease::{acquire_book_lease, release_book_lease, BookLeaseRegistry, WindowId};
 use reading_store::{read_reading_state_v2, write_leased_reading_state, ReadingStore};
+use remote_discovery_commands::{discover_remote_files, list_remote_files, RemoteDiscovery};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use sync_auth::NativeTokenSender;
@@ -165,6 +170,7 @@ where
     app.manage(Mutex::new(LibraryStore::open(db)?));
     app.manage(Mutex::new(SettingsStore::open(db)?));
     app.manage(Mutex::new(CatalogBackfill::open(db)?));
+    app.manage(RemoteDiscovery::open(db)?);
     app.manage(Mutex::new(CoverStore::open(db)?));
     app.manage(Mutex::new(SyncStore::open(db)?));
     app.manage(materialization_commands::open(db)?);
@@ -261,7 +267,9 @@ pub fn run() {
             settings_load,
             settings_save,
             settings_reset,
-            backfill_catalog_metadata
+            backfill_catalog_metadata,
+            discover_remote_files,
+            list_remote_files
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -527,8 +535,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 43);
-        assert_eq!(handlers.len(), 43);
+        assert_eq!(manifest.len(), 45);
+        assert_eq!(handlers.len(), 45);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()
@@ -1042,6 +1050,104 @@ mod tests {
             invoke(&main, "backfill_catalog_metadata", &serde_json::json!({})),
             Ok(serde_json::json!({ "updated": 0, "remaining": 0, "failed": 0 }))
         );
+    }
+
+    #[test]
+    fn remote_discovery_commands_run_through_ipc_with_their_wire_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                discover_remote_files,
+                list_remote_files
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+
+        assert_eq!(
+            invoke(
+                &main,
+                "list_remote_files",
+                &serde_json::json!({ "provider": "dropbox" })
+            ),
+            Ok(serde_json::json!([]))
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "list_remote_files",
+                &serde_json::json!({ "provider": "webdav", "status": "pending", "afterPath": "a/b.epub", "limit": 200 })
+            ),
+            Ok(serde_json::json!([]))
+        );
+        let rejected = |args: serde_json::Value| {
+            invoke(&main, "list_remote_files", &args).expect_err("rejected")["code"].clone()
+        };
+        assert_eq!(
+            rejected(serde_json::json!({ "provider": "webdav", "limit": 201 })),
+            "invalid-request"
+        );
+        assert_eq!(
+            rejected(serde_json::json!({ "provider": "webdav", "status": "x" })),
+            "invalid-request"
+        );
+        assert_eq!(
+            rejected(serde_json::json!({ "provider": "webdav", "afterPath": "../x" })),
+            "invalid-remote-path"
+        );
+        // The generation gate runs before any provider or credential access: the
+        // provider store is empty and the credential backend fails, so only a
+        // stale generation can explain this code.
+        let stale = invoke(
+            &main,
+            "discover_remote_files",
+            &serde_json::json!({ "kind": "webdav", "session": 0, "destination": DAV }),
+        )
+        .expect_err("stale generation");
+        assert_eq!(stale["code"], "stale-session");
+        // A current generation with no approved row: the row gate answers, whatever
+        // the folder named (the gate order is pinned in sync_http's own tests).
+        for (kind, destination) in [
+            ("dropbox", "/Books"),
+            ("webdav", DAV),
+            ("webdav", "http://dav.example.test/books"),
+        ] {
+            let unapproved = invoke(
+                &main,
+                "discover_remote_files",
+                &serde_json::json!({ "kind": kind, "session": 1, "destination": destination }),
+            )
+            .expect_err("no approved folder");
+            assert_eq!(unapproved["code"], "unapproved", "{kind} {destination}");
+        }
+
+        // Only the application window may run discovery or read its listing.
+        let other = tauri::WebviewWindowBuilder::new(&app, "secondary", Default::default())
+            .build()
+            .expect("webview");
+        for (command, args) in [
+            (
+                "discover_remote_files",
+                serde_json::json!({ "kind": "webdav", "session": 1, "destination": DAV }),
+            ),
+            (
+                "list_remote_files",
+                serde_json::json!({ "provider": "webdav" }),
+            ),
+        ] {
+            let rejected = invoke(&other, command, &args).expect_err("untrusted window");
+            assert_eq!(rejected["code"], "caller-authorization-rejected", "{command}");
+        }
     }
 
     /// Invoke one registered command and return its JSON reply, or the JSON

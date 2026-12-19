@@ -151,7 +151,7 @@ test('docs/sync.md documents the native provider session and trust boundary', ()
   assert.match(text, /127\.0\.0\.1:53682/, 'docs/sync.md documents the desktop loopback redirect');
   assert.match(text, /\bverification gate\b/i, 'docs/sync.md names the verification gate');
   assert.match(text, /\bSyncErrorCode\b/, 'docs/sync.md names the error-code contract');
-  assert.match(text, /\b28-code\b/, 'docs/sync.md states the closed 28-code taxonomy');
+  assert.match(text, /\b33-code\b/, 'docs/sync.md states the closed 33-code taxonomy');
   assert.doesNotMatch(text, /\b25-code\b/, 'docs/sync.md still states the retired 25-code taxonomy');
 });
 

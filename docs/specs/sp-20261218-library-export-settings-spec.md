@@ -427,8 +427,8 @@ The `book` operation value grows from `{title, author, filename}` to:
 |---|---|
 | `BookMetadata` (amended) | adds the LIB-003 fields; `author` stays as the joined display form for compatibility |
 | `books` (amended, migration) | adds nullable columns `subtitle`, `title_sort`, `authors_json`, `published`, `series`, `series_index REAL`, `publisher`, `language`, `isbn10`, `isbn13`, `subjects_json`, `pages INTEGER`; filled from the stored EPUB on migration, in bounded batches |
-| `remote_files` (new) | `provider`, `path`, `revision`, `size`, `provider_file_id` (Dropbox `id`, nullable), `metadata_json`, `status` (`pending`, `ready`, `unsupported`, `failed`), `fingerprint` (nullable, set on linking), `seen_at`; primary key (`provider`, `path`) |
-| `discovery_state` (new) | per provider: Dropbox cursor, WebDAV collection ETags, last full listing time |
+| `remote_files` (new) | `provider`, `path`, `revision`, `size`, `provider_file_id` (Dropbox `id`, nullable), `metadata_json`, `status` (`pending`, `ready`, `unsupported`, `failed`, `no-remote-copy`), `fingerprint` (nullable, set on linking), `seen_at`; primary key (`provider`, `path`, `revision`) (schema v6: a changed revision is a new row; `no-remote-copy` keeps a linked row the provider no longer lists) |
+| `discovery_state` (new) | per provider: Dropbox cursor, WebDAV collection ETags, last full listing time, `relist_marker` (sweep marker of a listing in progress), `last_full_verification_at` (last walk that listed every collection itself), `scope` (hash of kind, destination and grant), `walk_json` (persisted WebDAV queue) |
 | `settings` (new) | §5; device-local, no trigger |
 | `note_destinations` (new) | `book_id`, `kind` (`note`, `canvas`), relative path; device-local memory for OBS-015 step 1 |
 

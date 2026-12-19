@@ -45,6 +45,8 @@
     "allow-settings-load",
     "allow-settings-save",
     "allow-settings-reset",
-    "allow-backfill-catalog-metadata"
+    "allow-backfill-catalog-metadata",
+    "allow-discover-remote-files",
+    "allow-list-remote-files"
   ]
 }

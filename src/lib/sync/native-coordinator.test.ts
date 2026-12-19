@@ -11,6 +11,7 @@ const host = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
 import {
+  nativeDiscoveredDownload,
   nativeForegroundPorts,
   nativeSelectedDownload,
   nativeSyncCoordinator,
@@ -81,6 +82,40 @@ describe('native sync composition', () => {
     expect(() => nativeSyncCoordinator(dropbox)).toThrow('Native sync unavailable');
     expect(() => nativeSelectedDownload(dropbox)).toThrow('Native sync unavailable');
     expect(host.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('discovered download composition', () => {
+  const file = { path: 'Sub/book.epub', revision: '"e1"' };
+  const review = async () => ({ kind: 'unknown' as const });
+  const flow = { generation: () => 1, isCurrent: () => true };
+
+  beforeEach(() => {
+    host.invoke.mockReset();
+    host.isTauri.mockReset().mockReturnValue(true);
+  });
+
+  it('is inert on construction and fails closed in the browser preview', () => {
+    expect(nativeDiscoveredDownload(webdav, review)).toBeDefined();
+    expect(host.invoke).not.toHaveBeenCalled();
+    host.isTauri.mockReturnValue(false);
+    expect(() => nativeDiscoveredDownload(webdav, review)).toThrow('Native sync unavailable');
+    expect(host.invoke).not.toHaveBeenCalled();
+  });
+
+  it('opens through download_remote_file with the approved session and reports offline as a value', async () => {
+    host.invoke.mockRejectedValue({ code: 'offline', message: 'native text' });
+    const result = await nativeDiscoveredDownload(webdav, review).open(file, flow);
+    expect(result).toEqual({ kind: 'offline', message: "This book isn't on this device yet. Connect to download it." });
+    expect(host.invoke).toHaveBeenCalledTimes(1);
+    const [command, args] = host.invoke.mock.calls[0];
+    expect(command).toBe('download_remote_file');
+    expect(args).toMatchObject({ kind: 'webdav', session: 9, destination: webdav.destination, ...file });
+  });
+
+  it('rejects a cancellation instead of returning it', async () => {
+    host.invoke.mockRejectedValue({ code: 'cancelled', message: 'native text' });
+    await expect(nativeDiscoveredDownload(dropbox, review).open(file, flow)).rejects.toMatchObject({ code: 'cancelled' });
   });
 });
 

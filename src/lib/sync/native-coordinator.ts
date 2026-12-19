@@ -14,6 +14,13 @@ import { DropboxPublicationObjects, WebDavPublicationObjects } from './publicati
 import { PublicationTransfer } from './publications';
 import { nativeBinaryTransport, nativeHttpTransport } from './native-http';
 import { nativeJournalRepository } from './native-repository';
+import {
+  downloadDiscovered,
+  type DiscoveredBookReview,
+  type DiscoveredDownloadResult,
+} from './discovered-download';
+import { nativeRemoteLibrary, type RemoteFileKey } from './remote-library';
+import type { SelectedBookTransferConfirmation, TransferFlowControl } from './selected-book';
 
 /**
  * Composes one coordinator for a native-approved provider session. The
@@ -67,4 +74,33 @@ export function nativeSelectedDownload(session: ProviderSession) {
   const materializer = nativeSelectedBookMaterializer(id => remote.read(id));
   if (!materializer) throw new Error('Native sync unavailable');
   return materializer;
+}
+
+/**
+ * Prepare the first open of one discovered remote file with the same provider
+ * session as synchronization. The install is the guarded selected-download path
+ * (mutation lease, revision and row guards) with its read swapped to the bytes
+ * that were just verified, so a second remote read never happens. The bytes are
+ * copied once for the install and verified twice (the flow, then the install
+ * path, which re-verifies by design). `review` is the application's journal
+ * lookup for the downloaded SHA-256; `open` takes the application flow whose
+ * generation is captured before the download. Construction does not initiate
+ * traffic; `open` is the explicit action. Callers should route a row they know
+ * is already linked to the local book (opening downloads first) and run one open
+ * per book id at a time. Nothing calls this yet: no cycle, foreground session or
+ * UI, and discovery stays off until the owner decides the disclosure consent.
+ */
+export function nativeDiscoveredDownload(
+  session: ProviderSession,
+  review: (sha256: string) => Promise<DiscoveredBookReview>,
+): { open(file: RemoteFileKey, flow: TransferFlowControl): Promise<DiscoveredDownloadResult> } {
+  const remote = nativeRemoteLibrary(session);
+  if (!remote) throw new Error('Native sync unavailable');
+  const install = async (bytes: ArrayBuffer, confirmation: SelectedBookTransferConfirmation) => {
+    const materializer = nativeSelectedBookMaterializer(async id =>
+      id === confirmation.selection.bookId ? bytes : null);
+    if (!materializer) throw new Error('Native sync unavailable');
+    return materializer.transfer(confirmation);
+  };
+  return { open: (file, flow) => downloadDiscovered({ remote, flow, review, install }, file) };
 }

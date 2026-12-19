@@ -105,6 +105,16 @@ describe('remote library adapter: wire shapes', () => {
     expect(reply).toEqual({ ok: true, value: { size: 3, sha256: SHA, bytes: new Uint8Array([9, 8, 7]) } });
   });
 
+  it('links with the hash natively attested and decodes the typed status', async () => {
+    host.invoke.mockResolvedValue({ status: 'already-linked' });
+    const reply = await library().link(file, SHA);
+    expect(lastCall()).toEqual({
+      command: 'link_remote_file',
+      args: { kind: 'webdav', session: 7, destination: session.destination, path: file.path, revision: file.revision, sha256: SHA },
+    });
+    expect(reply).toEqual({ ok: true, value: 'already-linked' });
+  });
+
   it('records a ready result with the metadata object and the thumbnail as { mime, encoded }', async () => {
     host.invoke.mockResolvedValue(null);
     const reply = await library().record(file, { status: 'ready', metadata, thumbnail: { mime: 'image/png', bytes: new Uint8Array([0x89, 0x50]) } });
@@ -154,6 +164,7 @@ describe('remote library adapter: native refusals are outcomes', () => {
     expect(await port.record(file, { status: 'failed' })).toEqual({ ok: false, code });
     expect(await port.list({})).toEqual({ ok: false, code });
     expect(await port.discover()).toEqual({ ok: false, code });
+    expect(await port.link(file, SHA)).toEqual({ ok: false, code });
   });
 
   it('throws the fixed error for a rejection that is not a native error', async () => {
@@ -177,6 +188,8 @@ describe('remote library adapter: malformed replies throw', () => {
     ['a listing row with a negative size', (p) => p.list({}), [{ path: 'a', revision: 'r', size: -1, status: 'ready' }]],
     ['a report with an unknown status', (p) => p.discover(), { status: 'done', added: 0, changed: 0, removed: 0, pendingExtraction: 0 }],
     ['a report with an unknown notice', (p) => p.discover(), { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0, notice: 'nope' }],
+    ['a link reply with an unknown status', (p) => p.link(file, SHA), { status: 'merged' }],
+    ['a link reply that is a bare string', (p) => p.link(file, SHA), 'linked'],
     ['a recording reply that is not null', (p) => p.record(file, { status: 'failed' }), { stored: true }],
   ];
 

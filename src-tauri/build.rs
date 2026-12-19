@@ -46,6 +46,10 @@ const COMMANDS: &[&str] = &[
     "adopt_sync_resume",
     "read_cover_thumbnail",
     "write_cover_thumbnail",
+    "settings_load",
+    "settings_save",
+    "settings_reset",
+    "backfill_catalog_metadata",
 ];
 
 fn main() {

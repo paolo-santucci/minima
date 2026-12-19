@@ -28,6 +28,16 @@ export function statusText(mode: StatusMode, minutes: number | null, pagesLeft: 
   return minutes === 0 ? 'End of chapter' : formatMinutes(minutes) + ' left in chapter';
 }
 
+/**
+ * The accessible name of the status line: its visible text first (WCAG 2.5.3, label in
+ * name), then the action a tap does (bible §11), for example
+ * `12 min left in chapter. Show pages left`.
+ */
+export function statusLabel(mode: StatusMode, minutes: number | null, pagesLeft: number | null): string {
+  const showsPages = mode === 'pages' && pagesLeft !== null;
+  return statusText(mode, minutes, pagesLeft) + (showsPages ? '. Show time left' : '. Show pages left');
+}
+
 export function nextStatusMode(mode: StatusMode): StatusMode {
   return mode === 'time' ? 'pages' : 'time';
 }

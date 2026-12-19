@@ -103,9 +103,9 @@
   </ul>
   <div class="actions">
     {#if !consumed}
-      <button onclick={submit} disabled={!choice || pending}>Adopt selected position</button>
+      <button class="filled-button" onclick={submit} disabled={!choice || pending}>Adopt selected position</button>
     {/if}
-    <button onclick={keepLocal} disabled={pending}>Keep local position</button>
-    <button onclick={cancel}>Cancel</button>
+    <button class="text-button" onclick={keepLocal} disabled={pending}>Keep local position</button>
+    <button class="text-button" onclick={cancel}>Cancel</button>
   </div>
 </section>

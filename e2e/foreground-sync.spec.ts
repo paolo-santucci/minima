@@ -444,7 +444,7 @@ test.describe('foreground synchronization session', () => {
 
     // The stored book opens while the run is still admitted.
     await bookEntry(page).click();
-    const chapterStatus = page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
+    const chapterStatus = page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
     await expect(chapterStatus).toContainText('min left in chapter', { timeout: 20000 });
 
     const reader = page.locator('section[aria-label="Reader"]');

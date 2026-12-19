@@ -1,4 +1,4 @@
-> **Active delta, approved by the owner on 2026-12-18 (D1 to D17, assumptions A1 to A7). Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `.claude/docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
+> **Active delta, approved by the owner on 2026-12-18 (D1 to D17, assumptions A1 to A7). Not yet implemented.** Its text is already consolidated into `docs/Minima-Specification.md` and `docs/canon/ui-design-bible.md`; this file stays here as the scope for the short plan that implements it, and is archived when that work is done.
 
 # [SP-SPEC] Delta — Remote library, Obsidian canvas and quote export, Settings
 
@@ -8,7 +8,7 @@ project: minima
 version: 0.1.0
 context-priority: high
 parent_spec: docs/Minima-Specification.md
-amends: docs/Minima-Specification.md, .claude/docs/canon/ui-design-bible.md
+amends: docs/Minima-Specification.md, docs/canon/ui-design-bible.md
 ```
 
 **Date**: 2026-12-18

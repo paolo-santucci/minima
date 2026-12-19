@@ -2,7 +2,7 @@
 
 The screens the owner approved on 2026-12-17 and 2026-12-18, as images of the
 mockup canvas (390 × 844 phone frames, rendered at 2×). They are the visual
-reference for the UI design bible (`.claude/docs/canon/ui-design-bible.md`):
+reference for the UI design bible (`docs/canon/ui-design-bible.md`):
 where the bible's words and a mockup disagree, the mockup shows what was
 approved and the bible is corrected to match it. Sample text is from public
 domain books.
@@ -12,7 +12,7 @@ Every screen exists in the three appearances: Paper, Night and E-ink.
 | Screen | Paper | Night | E-ink | Bible |
 |---|---|---|---|---|
 | Clean page while reading | [reading-paper](reading-paper.png) | [reading-night](reading-night.png) | [reading-eink](reading-eink.png) | §4.5, §6.1 |
-| Page with controls | [controls-paper](controls-paper.png) | [controls-night](controls-night.png) | [controls-eink](controls-eink.png) | §6.2 |
+| Page with controls (superseded by reading-controls-three-*: five-button reading bar) | [controls-paper](controls-paper.png) | [controls-night](controls-night.png) | [controls-eink](controls-eink.png) | §6.2 |
 | Book map from § Contents | [book-map-contents-paper](book-map-contents-paper.png) | [book-map-contents-night](book-map-contents-night.png) | [book-map-contents-eink](book-map-contents-eink.png) | §6.3, §8.2 |
 | Book map from “ ” Highlights | [book-map-highlights-paper](book-map-highlights-paper.png) | [book-map-highlights-night](book-map-highlights-night.png) | [book-map-highlights-eink](book-map-highlights-eink.png) | §6.3, §8.2 |
 | Library | [library-paper](library-paper.png) | [library-night](library-night.png) | [library-eink](library-eink.png) | §6.6 |
@@ -35,8 +35,10 @@ all three appearances (bible §5).
 approved on 2026-12-18, in all three appearances: **Obsidian** (the export book with a
 line drawing of the Obsidian mark where the arrow is) and **Settings** (the six-tooth
 gear G2 with rounded corners; G1 and the sharp G2 are the rejected options). Its bar
-and header rows show the requested placement: Export and Obsidian both in the reading
-bar, Settings in the library header. The bible and screens are not updated yet.
+and header rows show a reading bar with five buttons (Export and Obsidian both in the
+reading bar), which is superseded by [reading-controls-three](reading-controls-three-paper.png):
+Export is not a reading-bar item. Only its two icons and the Settings placement in the
+library header remain valid.
 
 Notes on reading them:
 

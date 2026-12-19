@@ -38,7 +38,7 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   });
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles({ name:'fixture.epub', mimeType:'application/epub+zip', buffer:fixture() });
-  const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
+  const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
   await expect.poll(async () => {
     const alert = page.getByRole('alert');
     if (await alert.isVisible()) throw new Error('Import failed: ' + await alert.innerText());
@@ -60,8 +60,7 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Highlights',exact:true}).click();
   await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();
-  // The map covers the bar (bible §6.3): close it before opening Export.
-  await page.getByRole('button',{name:'Close',exact:true}).click();
+  // Export sits in the map's header (bible §6.3).
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button',{name:'Export',exact:true}).click();
   await page.getByRole('button',{name:'Export Markdown'}).click();
@@ -83,6 +82,9 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   await page.locator('input[accept=".md,text/markdown"]').setInputFiles({name:download.suggestedFilename(),mimeType:'text/markdown',buffer:Buffer.from(note.replace('> Reading is the quiet beginning.','> My edited quote'))});
   await expect(page.getByRole('alert')).toContainText('highlights section of this note was edited');
   await page.getByRole('button',{name:'Dismiss',exact:true}).click();
+  // Escape closes the topmost layer first: the export sheet, then the map (bible §9.3).
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Contents',exact:true}).click();
   await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
   await publicationFrame(page, 'Another quiet page.');
@@ -106,7 +108,7 @@ test('semantic chapter spans spine sections; typography survives reopening', asy
   const buffer = Buffer.from(zipSync(data));
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles({ name:'chapters.epub', mimeType:'application/epub+zip', buffer });
-  const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
+  const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
   await expect(status).toHaveText('3 min left in chapter', {timeout: 20000});
   let frame = await publicationFrame(page, 'Beginning');
   await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');

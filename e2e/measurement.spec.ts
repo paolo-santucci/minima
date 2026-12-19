@@ -65,7 +65,7 @@ async function collectMeasurement(page: Page, browserName: string): Promise<Reco
 
   const importStart = performance.now();
   await page.locator('input[type=file]').setInputFiles({ name: 'measurement.epub', mimeType: 'application/epub+zip', buffer: bytes });
-  const status = page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)$/ });
+  const status = page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
   await status.waitFor({ timeout: 15000 });
   const importMs = performance.now() - importStart;
   const openMs = await elapsedUntilInViewport(page, 'First measured page.', importStart) - importMs;

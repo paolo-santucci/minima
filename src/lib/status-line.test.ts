@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
-import { formatMinutes, nextStatusMode, normalizeStatusMode, statusText } from './status-line';
+import { formatMinutes, nextStatusMode, normalizeStatusMode, statusText, statusLabel } from './status-line';
 
 describe('status line (bible §4.5)', () => {
   it('shows hours and minutes past an hour', () => {
@@ -37,5 +37,20 @@ describe('status line (bible §4.5)', () => {
     expect(normalizeStatusMode(null)).toBe('time');
     expect(normalizeStatusMode('words')).toBe('time');
     expect(normalizeStatusMode('pages')).toBe('pages');
+  });
+});
+
+describe('statusLabel', () => {
+  it('starts with the visible text and names the action of the time mode', () => {
+    expect(statusLabel('time', 12, 8)).toBe('12 min left in chapter. Show pages left');
+    expect(statusLabel('time', 80, null)).toBe('1 h 20 min left in chapter. Show pages left');
+    expect(statusLabel('time', 0, 8)).toBe('End of chapter. Show pages left');
+    expect(statusLabel('time', null, null)).toBe('Chapter time unavailable. Show pages left');
+  });
+
+  it('names the action of the pages mode, and falls back to time without pages', () => {
+    expect(statusLabel('pages', 12, 8)).toBe('8 pages left in chapter. Show time left');
+    expect(statusLabel('pages', 12, 0)).toBe('Last page of chapter. Show time left');
+    expect(statusLabel('pages', 12, null)).toBe('12 min left in chapter. Show pages left');
   });
 });

@@ -2,7 +2,8 @@
 //! Persistence of remote discovery (LIB-008): the `remote_files` listing and the
 //! `discovery_state` cursor, collection ETags and sweep marker.
 //!
-//! All SQL for the two tables lives here, on this module's own SQLite connection
+//! All SQL for the two tables, and for `remote_thumbnails` (the device-local cover
+//! thumbnail of a listed file), lives here, on this module's own SQLite connection
 //! (like [`crate::catalog_backfill`]), so a listing never waits on the library or
 //! reading locks. Both tables are device-local caches: no outbox trigger watches
 //! them, so nothing written here is journalled, staged or synchronized.
@@ -24,6 +25,7 @@
 //! deleted; a linked one keeps its row with the status `no-remote-copy`, so the
 //! link and everything attached to it survive the provider dropping the path.
 
+use crate::sync_http::MAX_PUBLICATION_BYTES;
 use crate::sync_provider::ProviderKind;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
@@ -94,6 +96,29 @@ pub(crate) struct DiscoveryState {
     /// ETags are trusted: a walk that only ever skips measures cadence, not
     /// verification. A time in the future reads as negative, which is stale.
     pub(crate) verification_age_days: Option<f64>,
+}
+
+/// What a read of one listed file may rely on; see [`find_readable`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Readable {
+    /// A listed file of this revision that is `pending`, `ready` or `failed`, of
+    /// this size. A `failed` row is readable because reading it is the retry.
+    File { size: i64 },
+    /// The path is listed with an identity, but not this revision.
+    RevisionChanged,
+    /// No such path, a listing made under another scope, or this revision is
+    /// `unsupported` or has no remote copy.
+    Unlisted,
+}
+
+/// What recording a file's extracted metadata did; see [`record_metadata`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recorded {
+    Stored,
+    /// The path is listed, but not with this revision.
+    RevisionChanged,
+    /// No such path, a listing made under another scope, or the row has no remote copy.
+    NotRecordable,
 }
 
 /// A page of the listing: after a path, optionally of one status.
@@ -211,6 +236,14 @@ pub(crate) fn new_marker(connection: &Connection) -> rusqlite::Result<String> {
     )
 }
 
+/// Whether a listed size can ever be read: a 0-byte file is no EPUB and one over
+/// the 50 MiB publication limit is refused by the download, so neither is offered
+/// as pending work (a row that never leaves `pending` would also never stop being
+/// counted as extraction still to do).
+fn readable_size(size: i64) -> bool {
+    (1..=MAX_PUBLICATION_BYTES as i64).contains(&size)
+}
+
 /// Record one listed file, stamped with `marker`, and retire the other revisions
 /// of its path (see the module docs).
 ///
@@ -239,6 +272,7 @@ pub(crate) fn upsert_listed(
             let status = match (status.as_str(), fingerprint) {
                 ("no-remote-copy", Some(_)) => "ready".to_owned(),
                 ("no-remote-copy", None) => "pending".to_owned(),
+                ("pending", _) if !readable_size(file.size) => "unsupported".to_owned(),
                 _ => status,
             };
             connection.execute(
@@ -254,7 +288,7 @@ pub(crate) fn upsert_listed(
                 params![provider, file.path],
                 |row| row.get(0),
             )?;
-            let status = if file.revision.is_some() {
+            let status = if file.revision.is_some() && readable_size(file.size) {
                 "pending"
             } else {
                 "unsupported"
@@ -303,6 +337,212 @@ pub(crate) fn upsert_listed(
         params![provider, file.path, revision],
     )?;
     Ok(outcome)
+}
+
+/// Whether the saved listing of `kind` was made under `scope`, the hash of the
+/// folder and grant the caller is now approved for (see [`bind_scope`]). Only the
+/// listing of the approved folder is an allowlist for it: Dropbox confinement lives
+/// in the listing plus this check, not in the request policy.
+///
+/// # Errors
+///
+/// Returns the SQLite error.
+pub(crate) fn scope_is_current(
+    connection: &Connection,
+    kind: ProviderKind,
+    scope: &str,
+) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discovery_state WHERE provider = ?1 AND scope = ?2)",
+        params![key(kind), scope],
+        |row| row.get(0),
+    )
+}
+
+/// Whether the listing holds `path` at `revision` as a file a read may name, and
+/// of what size. A caller can only read what discovery listed under the approved
+/// `scope`, never an arbitrary path: the listing is the allowlist.
+///
+/// # Errors
+///
+/// Returns the SQLite error.
+pub(crate) fn find_readable(
+    connection: &Connection,
+    kind: ProviderKind,
+    scope: &str,
+    path: &str,
+    revision: &str,
+) -> rusqlite::Result<Readable> {
+    if !scope_is_current(connection, kind, scope)? {
+        return Ok(Readable::Unlisted);
+    }
+    let row: Option<(i64, String)> = connection
+        .query_row(
+            "SELECT size, status FROM remote_files
+             WHERE provider = ?1 AND path = ?2 AND revision = ?3",
+            params![key(kind), path, revision],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((size, status)) = row {
+        return Ok(match status.as_str() {
+            "pending" | "ready" | "failed" => Readable::File { size },
+            _ => Readable::Unlisted,
+        });
+    }
+    let listed: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM remote_files
+                       WHERE provider = ?1 AND path = ?2 AND revision <> ''
+                         AND status <> 'no-remote-copy')",
+        params![key(kind), path],
+        |row| row.get(0),
+    )?;
+    Ok(if listed {
+        Readable::RevisionChanged
+    } else {
+        Readable::Unlisted
+    })
+}
+
+/// Retire one revision of one path the provider reported gone, by the same rule
+/// as a file that disappears from a listing: an unlinked row is deleted, a linked
+/// one keeps its link and becomes `no-remote-copy`. Returns whether a row changed.
+///
+/// # Errors
+///
+/// Returns the SQLite error.
+pub(crate) fn retire_revision(
+    connection: &Transaction<'_>,
+    kind: ProviderKind,
+    path: &str,
+    revision: &str,
+) -> rusqlite::Result<bool> {
+    let deleted = connection.execute(
+        "DELETE FROM remote_files
+         WHERE provider = ?1 AND path = ?2 AND revision = ?3 AND fingerprint IS NULL",
+        params![key(kind), path, revision],
+    )?;
+    let kept = connection.execute(
+        "UPDATE remote_files SET status = 'no-remote-copy'
+         WHERE provider = ?1 AND path = ?2 AND revision = ?3
+           AND fingerprint IS NOT NULL AND status <> 'no-remote-copy'",
+        params![key(kind), path, revision],
+    )?;
+    Ok(deleted + kept > 0)
+}
+
+/// Store the outcome of extracting one listed file: its status, its catalog
+/// metadata (`None` clears it) and its thumbnail (`mime` and bytes; `None` removes
+/// the one held). The caller has validated every value.
+///
+/// Only a row of the listing made under `scope` is written, and a row with no
+/// remote copy is never rewritten. A `failed` or `unsupported` row may be
+/// overwritten for the same revision: only the WebView writes those statuses, and a
+/// retry (a better parser, a transient fault) must be able to replace them.
+/// Nothing here is journalled.
+///
+/// # Errors
+///
+/// Returns the SQLite error, including a CHECK failure for invalid JSON.
+pub(crate) fn record_metadata(
+    connection: &Transaction<'_>,
+    kind: ProviderKind,
+    scope: &str,
+    path: &str,
+    revision: &str,
+    status: &str,
+    metadata_json: Option<&str>,
+    thumbnail: Option<(&str, &[u8])>,
+) -> rusqlite::Result<Recorded> {
+    if !scope_is_current(connection, kind, scope)? {
+        return Ok(Recorded::NotRecordable);
+    }
+    match find_row_status(connection, kind, path, revision)? {
+        None => {
+            return Ok(
+                match find_readable(connection, kind, scope, path, revision)? {
+                    Readable::RevisionChanged => Recorded::RevisionChanged,
+                    _ => Recorded::NotRecordable,
+                },
+            )
+        }
+        Some(current) if current == "no-remote-copy" => return Ok(Recorded::NotRecordable),
+        Some(_) => {}
+    }
+    connection.execute(
+        "UPDATE remote_files SET status = ?4, metadata_json = ?5
+         WHERE provider = ?1 AND path = ?2 AND revision = ?3",
+        params![key(kind), path, revision, status, metadata_json],
+    )?;
+    connection.execute(
+        "DELETE FROM remote_thumbnails WHERE provider = ?1 AND path = ?2 AND revision = ?3",
+        params![key(kind), path, revision],
+    )?;
+    if let Some((mime, bytes)) = thumbnail {
+        connection.execute(
+            "INSERT INTO remote_thumbnails (provider, path, revision, mime, bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![key(kind), path, revision, mime, bytes],
+        )?;
+    }
+    Ok(Recorded::Stored)
+}
+
+fn find_row_status(
+    connection: &Connection,
+    kind: ProviderKind,
+    path: &str,
+    revision: &str,
+) -> rusqlite::Result<Option<String>> {
+    connection
+        .query_row(
+            "SELECT status FROM remote_files WHERE provider = ?1 AND path = ?2 AND revision = ?3",
+            params![key(kind), path, revision],
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+/// Record whether ranged reads of the provider's approved folder were proven
+/// (`Some(true)`) or refuted (`Some(false)`) by the connection probe (DAV-005), or
+/// forget the answer (`None`: unknown, the state before any probe). It replaces any
+/// earlier answer and is not part of the scope-bound progress: a changed folder or
+/// account always runs a new probe, which writes it again.
+///
+/// # Errors
+///
+/// Returns the SQLite error.
+pub(crate) fn record_range_support(
+    connection: &Connection,
+    kind: ProviderKind,
+    supported: Option<bool>,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO discovery_state (provider, range_supported) VALUES (?1, ?2)
+         ON CONFLICT(provider) DO UPDATE SET range_supported = excluded.range_supported",
+        params![key(kind), supported],
+    )?;
+    Ok(())
+}
+
+/// What the probe recorded about ranged reads; `None` if it never ran for this
+/// provider (or ran before schema version 7).
+///
+/// # Errors
+///
+/// Returns the SQLite error.
+pub(crate) fn load_range_support(
+    connection: &Connection,
+    kind: ProviderKind,
+) -> rusqlite::Result<Option<bool>> {
+    Ok(connection
+        .query_row(
+            "SELECT range_supported FROM discovery_state WHERE provider = ?1",
+            [key(kind)],
+            |row| row.get::<_, Option<bool>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 /// Stamp the rows at `prefix` and every row under it with `marker` without
@@ -536,8 +776,13 @@ pub(crate) fn load_state(
 /// last listing. The next run is then a full listing that ends in a sweep, which
 /// is how a changed folder or a changed account drops what the old one listed.
 ///
-/// Call it first in the run's own transaction. Rows of `remote_files` are not
-/// touched here; the sweep retires them.
+/// Call it first in the run's own transaction. When the scope changes, every row
+/// of the provider is retired in the same transaction by the rule of a vanished
+/// file ([`retire_all`]: unlinked rows deleted, linked rows kept as
+/// `no-remote-copy`, thumbnails removed by their triggers), because the old folder's
+/// rows must not stay readable under the new one while the relisting is still
+/// running. The relisting restores what the new folder still holds. The count of
+/// retired rows is returned so the run can report them as removed.
 ///
 /// # Errors
 ///
@@ -546,7 +791,15 @@ pub(crate) fn bind_scope(
     connection: &Transaction<'_>,
     kind: ProviderKind,
     scope: &str,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<u32> {
+    let previous: Option<Option<String>> = connection
+        .query_row(
+            "SELECT scope FROM discovery_state WHERE provider = ?1",
+            [key(kind)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let changed = previous.is_some_and(|saved| saved.as_deref() != Some(scope));
     connection.execute(
         "INSERT INTO discovery_state (provider, scope) VALUES (?1, ?2)
          ON CONFLICT(provider) DO UPDATE SET
@@ -556,7 +809,10 @@ pub(crate) fn bind_scope(
          WHERE scope IS NOT excluded.scope",
         params![key(kind), scope],
     )?;
-    Ok(())
+    if changed {
+        return retire_all(connection, kind);
+    }
+    Ok(0)
 }
 
 /// Persist the Dropbox cursor and the full-listing marker (`None` clears each).
@@ -1275,5 +1531,286 @@ mod tests {
             rows(&store, W),
             [("A/x.epub".into(), "\"1\"".into(), "pending".into())]
         );
+    }
+
+    fn put(
+        store: &mut RemoteFilesStore,
+        kind: ProviderKind,
+        path: &str,
+        revision: &str,
+        size: i64,
+    ) {
+        let transaction = store.begin().unwrap();
+        let file = ListedFile {
+            path: path.to_owned(),
+            revision: Some(revision.to_owned()),
+            size,
+            file_id: None,
+        };
+        upsert_listed(&transaction, kind, &file, "m").unwrap();
+        transaction.commit().unwrap();
+    }
+
+    #[test]
+    fn find_readable_answers_only_for_a_listed_pending_or_ready_revision() {
+        let mut store = RemoteFilesStore::memory();
+        let kind = ProviderKind::Dropbox;
+        put(&mut store, kind, "a.epub", "r1", 7);
+        put(&mut store, kind, "b.epub", "r1", 8);
+        put(&mut store, kind, "c.epub", "r1", 9);
+        for (path, status) in [("b.epub", "ready"), ("c.epub", "failed")] {
+            store
+                .connection()
+                .execute(
+                    "UPDATE remote_files SET status = ?2 WHERE path = ?1",
+                    [path, status],
+                )
+                .unwrap();
+        }
+        let transaction = store.begin().unwrap();
+        let weak = ListedFile {
+            path: "weak.epub".to_owned(),
+            revision: None,
+            size: 1,
+            file_id: None,
+        };
+        upsert_listed(&transaction, kind, &weak, "m").unwrap();
+        bind_scope(&transaction, kind, "s").unwrap();
+        bind_scope(&transaction, ProviderKind::Webdav, "s").unwrap();
+        transaction.commit().unwrap();
+        let find = |kind, path, revision| {
+            find_readable(store.connection(), kind, "s", path, revision).unwrap()
+        };
+        assert_eq!(find(kind, "a.epub", "r1"), Readable::File { size: 7 });
+        assert_eq!(find(kind, "b.epub", "r1"), Readable::File { size: 8 });
+        // A failed row is readable: reading it is the retry.
+        assert_eq!(find(kind, "c.epub", "r1"), Readable::File { size: 9 });
+        assert_eq!(find(kind, "a.epub", "r2"), Readable::RevisionChanged);
+        assert_eq!(find(kind, "zzz.epub", "r1"), Readable::Unlisted);
+        assert_eq!(
+            find(ProviderKind::Webdav, "a.epub", "r1"),
+            Readable::Unlisted
+        );
+        // A file that was listed without an identity is not "another revision" of anything.
+        assert_eq!(find(kind, "weak.epub", "r1"), Readable::Unlisted);
+        assert_eq!(find(kind, "weak.epub", ""), Readable::Unlisted);
+        // A revision the provider dropped is not offered, nor does it count as listed.
+        store
+            .connection()
+            .execute(
+                "UPDATE remote_files SET status = 'no-remote-copy' WHERE path = 'a.epub'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(find(kind, "a.epub", "r1"), Readable::Unlisted);
+        assert_eq!(find(kind, "a.epub", "r2"), Readable::Unlisted);
+    }
+
+    #[test]
+    fn a_scope_change_retires_the_old_listing_and_nothing_stays_readable_or_recordable() {
+        let mut store = RemoteFilesStore::memory();
+        let kind = ProviderKind::Dropbox;
+        let tx = store.begin().unwrap();
+        assert_eq!(
+            bind_scope(&tx, kind, "scope-a").unwrap(),
+            0,
+            "the first binding retires nothing"
+        );
+        tx.commit().unwrap();
+        put(&mut store, kind, "a.epub", "r1", 7);
+        put(&mut store, kind, "linked.epub", "r1", 8);
+        store
+            .connection()
+            .execute(
+                "UPDATE remote_files SET fingerprint = ?1 WHERE path = 'linked.epub'",
+                [&"f".repeat(64)],
+            )
+            .unwrap();
+        let tx = store.begin().unwrap();
+        for path in ["a.epub", "linked.epub"] {
+            assert_eq!(
+                record_metadata(
+                    &tx,
+                    kind,
+                    "scope-a",
+                    path,
+                    "r1",
+                    "ready",
+                    Some("{}"),
+                    Some(("image/png", &[1, 2]))
+                )
+                .unwrap(),
+                Recorded::Stored
+            );
+        }
+        tx.commit().unwrap();
+        let thumbnails = |store: &RemoteFilesStore| -> i64 {
+            store
+                .connection()
+                .query_row("SELECT COUNT(*) FROM remote_thumbnails", [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(thumbnails(&store), 2);
+        let readable = |store: &RemoteFilesStore, scope| {
+            find_readable(store.connection(), kind, scope, "a.epub", "r1").unwrap()
+        };
+        assert_eq!(readable(&store, "scope-a"), Readable::File { size: 7 });
+
+        // The same scope again changes nothing; another one retires the provider's rows.
+        let tx = store.begin().unwrap();
+        assert_eq!(bind_scope(&tx, kind, "scope-a").unwrap(), 0);
+        assert_eq!(bind_scope(&tx, kind, "scope-b").unwrap(), 2);
+        tx.commit().unwrap();
+
+        assert_eq!(
+            rows(&store, kind),
+            vec![(
+                "linked.epub".to_owned(),
+                "r1".to_owned(),
+                "no-remote-copy".to_owned()
+            )],
+            "unlinked rows are deleted, linked ones are kept without a remote copy"
+        );
+        assert_eq!(thumbnails(&store), 0, "thumbnails follow their rows");
+        for scope in ["scope-a", "scope-b"] {
+            assert_eq!(readable(&store, scope), Readable::Unlisted, "{scope}");
+        }
+        // And a stale caller of the old scope cannot record into what is listed next.
+        put(&mut store, kind, "a.epub", "r1", 7);
+        assert_eq!(readable(&store, "scope-b"), Readable::File { size: 7 });
+        assert_eq!(readable(&store, "scope-a"), Readable::Unlisted);
+        let tx = store.begin().unwrap();
+        assert_eq!(
+            record_metadata(
+                &tx,
+                kind,
+                "scope-a",
+                "a.epub",
+                "r1",
+                "ready",
+                Some("{}"),
+                None
+            )
+            .unwrap(),
+            Recorded::NotRecordable
+        );
+        assert_eq!(
+            record_metadata(
+                &tx,
+                kind,
+                "scope-b",
+                "a.epub",
+                "r1",
+                "ready",
+                Some("{}"),
+                None
+            )
+            .unwrap(),
+            Recorded::Stored
+        );
+        tx.commit().unwrap();
+        assert_eq!(outbox_len(&store), 0);
+    }
+
+    #[test]
+    fn a_zero_byte_or_oversize_epub_is_listed_as_unsupported_never_pending() {
+        let mut store = RemoteFilesStore::memory();
+        let kind = ProviderKind::Dropbox;
+        let limit = i64::try_from(MAX_PUBLICATION_BYTES).unwrap();
+        for (path, size) in [
+            ("zero.epub", 0),
+            ("one.epub", 1),
+            ("max.epub", limit),
+            ("over.epub", limit + 1),
+        ] {
+            put(&mut store, kind, path, "r1", size);
+        }
+        assert_eq!(
+            rows(&store, kind)
+                .into_iter()
+                .map(|row| (row.0, row.2))
+                .collect::<Vec<_>>(),
+            vec![
+                ("max.epub".to_owned(), "pending".to_owned()),
+                ("one.epub".to_owned(), "pending".to_owned()),
+                ("over.epub".to_owned(), "unsupported".to_owned()),
+                ("zero.epub".to_owned(), "unsupported".to_owned()),
+            ]
+        );
+        assert_eq!(count_pending(store.connection(), kind).unwrap(), 2);
+        // A size that changes under the same revision is judged again while pending.
+        put(&mut store, kind, "one.epub", "r1", 0);
+        assert_eq!(count_pending(store.connection(), kind).unwrap(), 1);
+    }
+
+    #[test]
+    fn retiring_one_revision_follows_the_rule_of_a_vanished_file_and_spares_the_rest() {
+        let mut store = RemoteFilesStore::memory();
+        let kind = ProviderKind::Webdav;
+        put(&mut store, kind, "a.epub", "\"e1\"", 1);
+        put(&mut store, kind, "b.epub", "\"e1\"", 1);
+        put(&mut store, kind, "c.epub", "\"e1\"", 1);
+        store
+            .connection()
+            .execute(
+                "UPDATE remote_files SET fingerprint = ?1 WHERE path = 'b.epub'",
+                [&"f".repeat(64)],
+            )
+            .unwrap();
+        let transaction = store.begin().unwrap();
+        assert!(retire_revision(&transaction, kind, "a.epub", "\"e1\"").unwrap());
+        assert!(retire_revision(&transaction, kind, "b.epub", "\"e1\"").unwrap());
+        assert!(!retire_revision(&transaction, kind, "a.epub", "\"e1\"").unwrap());
+        assert!(!retire_revision(&transaction, kind, "c.epub", "\"other\"").unwrap());
+        transaction.commit().unwrap();
+        assert_eq!(
+            rows(&store, kind),
+            vec![
+                (
+                    "b.epub".to_owned(),
+                    "\"e1\"".to_owned(),
+                    "no-remote-copy".to_owned()
+                ),
+                (
+                    "c.epub".to_owned(),
+                    "\"e1\"".to_owned(),
+                    "pending".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn range_support_is_per_provider_and_survives_a_change_of_scope() {
+        let mut store = RemoteFilesStore::memory();
+        let load =
+            |store: &RemoteFilesStore, kind| load_range_support(store.connection(), kind).unwrap();
+        assert_eq!(load(&store, ProviderKind::Webdav), None);
+
+        record_range_support(store.connection(), ProviderKind::Webdav, Some(true)).unwrap();
+        assert_eq!(load(&store, ProviderKind::Webdav), Some(true));
+        assert_eq!(load(&store, ProviderKind::Dropbox), None);
+        record_range_support(store.connection(), ProviderKind::Webdav, Some(false)).unwrap();
+        assert_eq!(load(&store, ProviderKind::Webdav), Some(false));
+
+        // The listing's own progress rewrites its row around the answer, and a new
+        // scope discards that progress: the answer belongs to the probe, not to it.
+        let transaction = store.begin().unwrap();
+        bind_scope(&transaction, ProviderKind::Webdav, "scope-1").unwrap();
+        save_walk(&transaction, ProviderKind::Webdav, "m", "{}").unwrap();
+        finish_walk(&transaction, ProviderKind::Webdav, "{}", true).unwrap();
+        bind_scope(&transaction, ProviderKind::Webdav, "scope-2").unwrap();
+        abandon_progress(&transaction, ProviderKind::Webdav).unwrap();
+        transaction.commit().unwrap();
+        assert_eq!(load(&store, ProviderKind::Webdav), Some(false));
+        assert_eq!(
+            load_state(store.connection(), ProviderKind::Webdav)
+                .unwrap()
+                .scope,
+            Some("scope-2".to_owned())
+        );
+        assert_eq!(outbox_len(&store), 0);
     }
 }

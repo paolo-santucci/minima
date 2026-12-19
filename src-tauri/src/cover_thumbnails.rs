@@ -118,7 +118,7 @@ fn is_book_id(id: &str) -> bool {
 }
 
 /// Size-bound, decode and check that the bytes are the format they claim.
-fn decode_image(thumbnail: &CoverThumbnail) -> Result<Vec<u8>, CoverErrorCode> {
+pub(crate) fn decode_image(thumbnail: &CoverThumbnail) -> Result<Vec<u8>, CoverErrorCode> {
     let magic = FORMATS
         .iter()
         .find(|(mime, _)| *mime == thumbnail.mime)

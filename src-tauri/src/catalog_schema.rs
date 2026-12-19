@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-//! Catalog schema versions 3 to 6: richer book metadata, device-local tables and
+//! Catalog schema versions 3 to 7: richer book metadata, device-local tables and
 //! the metadata-backfill marker and parser generation.
 //!
 //! Adds nullable metadata columns to `books` (subtitle, sort keys, authors,
@@ -32,6 +32,12 @@
 //! nullable `relist_marker`, `scope`, `last_full_verification_at` and `walk_json` (see
 //! `catalog_schema_v6.sql`).
 //! Existing rows are copied.
+//!
+//! Version 7 serves remote reads: the device-local `remote_thumbnails` table (the
+//! cover thumbnail of a discovered file, keyed like its `remote_files` row, deleted
+//! with that row by triggers) and the nullable `discovery_state.range_supported`
+//! (whether the WebDAV folder answered the probe's ranged read with a matching
+//! `206`; NULL means unknown). Neither is synchronized or staged to the outbox.
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -39,6 +45,7 @@ const SCHEMA_VERSION_3: i64 = 3;
 const SCHEMA_VERSION_4: i64 = 4;
 const SCHEMA_VERSION_5: i64 = 5;
 const SCHEMA_VERSION_6: i64 = 6;
+const SCHEMA_VERSION_7: i64 = 7;
 
 /// Catalog columns appended to `books`. All are nullable: a book imported
 /// before this version, or whose EPUB declares nothing, simply has no value.
@@ -71,7 +78,15 @@ const DISCOVERY_COLUMNS: [(&str, &str); 4] = [
     ),
 ];
 
-/// Bring the shared database to catalog schema version 6.
+/// Columns version 7 adds to `discovery_state`: whether ranged reads of the
+/// approved folder were proven by the connection probe (1), refuted (0) or never
+/// probed (NULL).
+const DISCOVERY_COLUMNS_V7: [(&str, &str); 1] = [(
+    "range_supported",
+    "INTEGER NULL CHECK(range_supported IS NULL OR range_supported IN (0,1))",
+)];
+
+/// Bring the shared database to catalog schema version 7.
 ///
 /// Requires the content schema v2 tables, so call it after
 /// [`crate::content_store::migrate`]. A database already at version 6 is not
@@ -86,7 +101,8 @@ pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     migrate_v3(connection)?;
     migrate_v4(connection)?;
     migrate_v5(connection)?;
-    migrate_v6(connection)
+    migrate_v6(connection)?;
+    migrate_v7(connection)
 }
 
 fn migrate_v3(connection: &mut Connection) -> rusqlite::Result<()> {
@@ -153,7 +169,36 @@ fn migrate_v6(connection: &mut Connection) -> rusqlite::Result<()> {
         return Ok(());
     }
     transaction.execute_batch(include_str!("catalog_schema_v6.sql"))?;
-    for (name, definition) in DISCOVERY_COLUMNS {
+    add_missing_discovery_columns(&transaction, &DISCOVERY_COLUMNS)?;
+    transaction.execute(
+        "INSERT INTO sync_migrations(version) VALUES (?1)",
+        [SCHEMA_VERSION_6],
+    )?;
+    transaction.commit()
+}
+
+fn migrate_v7(connection: &mut Connection) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if is_recorded(&transaction, SCHEMA_VERSION_7)? {
+        transaction.commit()?;
+        return Ok(());
+    }
+    transaction.execute_batch(include_str!("catalog_schema_v7.sql"))?;
+    add_missing_discovery_columns(&transaction, &DISCOVERY_COLUMNS_V7)?;
+    transaction.execute(
+        "INSERT INTO sync_migrations(version) VALUES (?1)",
+        [SCHEMA_VERSION_7],
+    )?;
+    transaction.commit()
+}
+
+/// Add each column of `columns` to `discovery_state` unless it is already there
+/// (SQLite has no `ADD COLUMN IF NOT EXISTS`), so a retry converges.
+fn add_missing_discovery_columns(
+    transaction: &Transaction<'_>,
+    columns: &[(&str, &str)],
+) -> rusqlite::Result<()> {
+    for (name, definition) in columns {
         let present: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('discovery_state') WHERE name = ?1)",
             [name],
@@ -165,11 +210,7 @@ fn migrate_v6(connection: &mut Connection) -> rusqlite::Result<()> {
             ))?;
         }
     }
-    transaction.execute(
-        "INSERT INTO sync_migrations(version) VALUES (?1)",
-        [SCHEMA_VERSION_6],
-    )?;
-    transaction.commit()
+    Ok(())
 }
 
 fn is_recorded(transaction: &Transaction<'_>, version: i64) -> rusqlite::Result<bool> {
@@ -225,9 +266,9 @@ mod tests {
     }
 
     #[test]
-    fn adds_nullable_columns_and_device_local_tables_and_records_versions_3_to_6() {
+    fn adds_nullable_columns_and_device_local_tables_and_records_versions_3_to_7() {
         let conn = migrated();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
         let columns = names(&conn, "SELECT name FROM pragma_table_info('books')");
         assert_eq!(
             columns,
@@ -258,6 +299,7 @@ mod tests {
             "discovery_state",
             "settings",
             "note_destinations",
+            "remote_thumbnails",
         ] {
             let found = names(
                 &conn,
@@ -346,7 +388,7 @@ mod tests {
         conn.execute("INSERT INTO settings(key,value) VALUES ('k','1')", [])
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
 
         let mut failing = Connection::open_in_memory().unwrap();
         content_store::migrate(&mut failing).unwrap();
@@ -369,7 +411,7 @@ mod tests {
             .execute_batch("DROP TRIGGER inject_v3_failure")
             .unwrap();
         migrate(&mut failing).unwrap();
-        assert_eq!(versions(&failing), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(versions(&failing), vec![1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]
@@ -394,7 +436,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v4_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]
@@ -462,7 +504,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v5_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]
@@ -549,7 +591,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v6_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]
@@ -675,5 +717,132 @@ mod tests {
             )
             .is_err());
         assert_eq!(outbox(&conn), before);
+    }
+
+    #[test]
+    fn a_failing_version_7_rolls_back_alone_then_retries() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER inject_v7_failure BEFORE INSERT ON sync_migrations
+             WHEN NEW.version = 7
+             BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
+        )
+        .unwrap();
+        assert!(migrate(&mut conn).is_err());
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6]);
+        let state = names(
+            &conn,
+            "SELECT name FROM pragma_table_info('discovery_state')",
+        );
+        assert!(
+            !state.contains(&"range_supported".to_owned()),
+            "column survived rollback"
+        );
+        let leftovers = names(
+            &conn,
+            "SELECT name FROM sqlite_master WHERE name LIKE 'remote_thumbnails%'",
+        );
+        assert!(leftovers.is_empty(), "{leftovers:?} survived rollback");
+
+        conn.execute_batch("DROP TRIGGER inject_v7_failure")
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn version_7_keeps_existing_rows_and_leaves_range_support_unknown() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        migrate_v3(&mut conn).unwrap();
+        migrate_v4(&mut conn).unwrap();
+        migrate_v5(&mut conn).unwrap();
+        migrate_v6(&mut conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
+             VALUES ('webdav','a.epub','\"e1\"',10,'pending','t1');
+             INSERT INTO discovery_state(provider,dropbox_cursor) VALUES ('webdav','cur');",
+        )
+        .unwrap();
+        let before = outbox(&conn);
+
+        migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap();
+
+        let row: (String, String, Option<i64>) = conn
+            .query_row(
+                "SELECT f.path, s.dropbox_cursor, s.range_supported
+                 FROM remote_files f JOIN discovery_state s ON s.provider = f.provider",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("a.epub".to_owned(), "cur".to_owned(), None));
+        for value in [0, 1] {
+            conn.execute(
+                "UPDATE discovery_state SET range_supported = ?1 WHERE provider = 'webdav'",
+                [value],
+            )
+            .unwrap();
+        }
+        assert!(conn
+            .execute(
+                "UPDATE discovery_state SET range_supported = 2 WHERE provider = 'webdav'",
+                []
+            )
+            .is_err());
+        assert_eq!(outbox(&conn), before, "nothing was staged");
+    }
+
+    #[test]
+    fn a_thumbnail_follows_its_remote_row_and_is_never_staged() {
+        let conn = migrated();
+        conn.execute_batch(
+            "INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
+             VALUES ('dropbox','A/b.epub','r1',10,'ready','t1'),
+                    ('dropbox','A/b.epub','r0',10,'ready','t0'),
+                    ('dropbox','A/c.epub','r1',10,'ready','t1');
+             INSERT INTO remote_thumbnails(provider,path,revision,mime,bytes)
+             VALUES ('dropbox','A/b.epub','r1','image/jpeg',x'FFD8FF'),
+                    ('dropbox','A/b.epub','r0','image/jpeg',x'FFD8FF'),
+                    ('dropbox','A/c.epub','r1','image/png',x'89504E470D0A1A0A');",
+        )
+        .unwrap();
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM remote_thumbnails", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(&conn), 3);
+        // A row the provider no longer lists, whether deleted or kept as
+        // no-remote-copy, takes only its own thumbnail with it.
+        conn.execute(
+            "DELETE FROM remote_files WHERE path='A/b.epub' AND revision='r0'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count(&conn), 2);
+        conn.execute(
+            "UPDATE remote_files SET status='no-remote-copy' WHERE path='A/b.epub'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count(&conn), 1);
+        // An unrelated status change keeps it.
+        conn.execute(
+            "UPDATE remote_files SET status='failed' WHERE path='A/c.epub'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count(&conn), 1);
+        for bad in [
+            "INSERT INTO remote_thumbnails VALUES ('d','p','',  'image/jpeg', x'FF')",
+            "INSERT INTO remote_thumbnails VALUES ('d','p','r', 'text/html', x'FF')",
+            "INSERT INTO remote_thumbnails VALUES ('d','p','r', 'image/png', x'')",
+        ] {
+            assert!(conn.execute(bad, []).is_err(), "accepted: {bad}");
+        }
+        assert!(outbox(&conn).is_empty());
     }
 }

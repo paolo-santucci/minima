@@ -7,6 +7,7 @@ mod content_store;
 mod cover_thumbnails;
 mod epub_metadata;
 mod epub_preflight;
+mod ipc_support;
 mod library_store;
 mod local_import;
 mod materialization_commands;
@@ -17,6 +18,10 @@ mod reading_store;
 mod remote_discovery;
 mod remote_discovery_commands;
 mod remote_files_store;
+mod remote_metadata;
+mod remote_read;
+mod provider_setup_commands;
+mod remote_read_commands;
 mod settings_store;
 mod sync_auth;
 mod sync_foreground;
@@ -27,7 +32,6 @@ mod sync_store;
 mod sync_verify;
 use catalog_backfill::{backfill_catalog_metadata, CatalogBackfill};
 use cover_thumbnails::{read_cover_thumbnail, write_cover_thumbnail, CoverStore};
-use settings_store::{settings_load, settings_reset, settings_save, SettingsStore};
 use library_store::{list_library, read_publication, read_publication_v2, LibraryStore};
 use local_import::import_local_publication;
 use materialization_commands::{
@@ -40,6 +44,8 @@ use obsidian_file::{
 use reader_lease::{acquire_book_lease, release_book_lease, BookLeaseRegistry, WindowId};
 use reading_store::{read_reading_state_v2, write_leased_reading_state, ReadingStore};
 use remote_discovery_commands::{discover_remote_files, list_remote_files, RemoteDiscovery};
+use remote_read_commands::{download_remote_file, read_remote_range, record_remote_metadata};
+use settings_store::{settings_load, settings_reset, settings_save, SettingsStore};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use sync_auth::NativeTokenSender;
@@ -50,9 +56,10 @@ use sync_http::{
     sync_provider_binary, sync_provider_request, verify_sync_recoverability, RecoverabilityState,
     SyncRequestState, SyncSessionCounter,
 };
+use provider_setup_commands::{connect_sync_provider, reauthorize_sync_provider};
 use sync_provider::{
-    cancel_sync_connect, connect_sync_provider, disconnect_sync_provider, platform_seams,
-    read_sync_settings, reauthorize_sync_provider, AuthorizationFlow, ProbeFactory,
+    cancel_sync_connect, disconnect_sync_provider, platform_seams, read_sync_settings,
+    AuthorizationFlow, ProbeFactory,
     ProviderLifecycle, SetupSeams, SyncProviderStore, SyncSettingsState,
 };
 use sync_secret::SecretStore;
@@ -269,7 +276,10 @@ pub fn run() {
             settings_reset,
             backfill_catalog_metadata,
             discover_remote_files,
-            list_remote_files
+            list_remote_files,
+            read_remote_range,
+            download_remote_file,
+            record_remote_metadata
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -299,7 +309,7 @@ mod tests {
 
     use super::*;
     use crate::sync_auth::{AccessTokenCache, SystemClock};
-    use crate::sync_http::{Request, SyncErrorCode};
+    use crate::sync_http::{ReadBody, ReadReply, Request, SyncErrorCode};
     use crate::sync_provider::fake::{self, ScriptedFlow, ScriptedProbes};
     use crate::sync_provider::{
         ConnectInput, DisclosureConsent, DisclosureInput, ProviderKind, ReauthorizeInput,
@@ -311,6 +321,7 @@ mod tests {
     };
     use std::collections::BTreeSet;
     use std::time::Duration;
+    use tauri::Manager;
 
     const DAV: &str = "https://dav.example.test/books";
     /// The exact arguments the TypeScript adapter sends, pinned on that side by
@@ -535,8 +546,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 45);
-        assert_eq!(handlers.len(), 45);
+        assert_eq!(manifest.len(), 48);
+        assert_eq!(handlers.len(), 48);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()
@@ -1043,7 +1054,11 @@ mod tests {
             .expect("webview");
 
         assert_eq!(
-            invoke(&main, "backfill_catalog_metadata", &serde_json::json!({ "limit": 4 })),
+            invoke(
+                &main,
+                "backfill_catalog_metadata",
+                &serde_json::json!({ "limit": 4 })
+            ),
             Ok(serde_json::json!({ "updated": 0, "remaining": 0, "failed": 1 }))
         );
         assert_eq!(
@@ -1144,6 +1159,202 @@ mod tests {
                 "list_remote_files",
                 serde_json::json!({ "provider": "webdav" }),
             ),
+        ] {
+            let rejected = invoke(&other, command, &args).expect_err("untrusted window");
+            assert_eq!(
+                rejected["code"], "caller-authorization-rejected",
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_read_commands_run_through_ipc_with_their_wire_names_gates_and_scope() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            Arc::new(SecretStore::with_backend(
+                FakeBackend::new() as Arc<dyn SecretBackend>,
+                Duration::from_millis(100),
+            )),
+            ScriptedProbes::new(fake::webdav_connect_script()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let lifecycle = Arc::clone(&state.lifecycle);
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                read_remote_range,
+                download_remote_file,
+                record_remote_metadata
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+        let disclosure: DisclosureInput = serde_json::from_value(serde_json::json!({
+            "destination": DAV,
+            "disclosureVersion": 1,
+            "categories": [
+                "library-metadata",
+                "highlights-and-notes",
+                "per-device-progress",
+                "referenced-epub-files"
+            ]
+        }))
+        .expect("disclosure shape");
+        let provider = tauri::async_runtime::block_on(
+            lifecycle.connect_disclosed(webdav_connect(), Some(disclosure)),
+        )
+        .expect("an approved WebDAV folder");
+        let requests = app.state::<SyncRequestState>();
+        let scope = requests
+            .approved_scope(ProviderKind::Webdav, provider.session, &provider.destination)
+            .expect("the approved scope");
+        let database = rusqlite::Connection::open(&db).expect("database");
+        database
+            .execute(
+                "INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
+                 VALUES ('webdav','a.epub','\"e1\"',10,'pending','t')",
+                [],
+            )
+            .expect("a listed file");
+        let listed_under = |scope: &str| {
+            database
+                .execute(
+                    "INSERT INTO discovery_state(provider, scope) VALUES ('webdav', ?1)
+                     ON CONFLICT(provider) DO UPDATE SET scope = excluded.scope",
+                    [scope],
+                )
+                .expect("the listing's scope");
+        };
+        listed_under(&scope);
+
+        let (session, destination) = (provider.session, provider.destination.as_str());
+        let range = |session: u64, kind: &str, destination: &str| {
+            serde_json::json!({
+                "kind": kind, "session": session, "destination": destination,
+                "path": "a.epub", "revision": "\"e1\"", "offset": 0, "length": 5
+            })
+        };
+        let download = |session: u64, kind: &str, destination: &str| {
+            serde_json::json!({
+                "kind": kind, "session": session, "destination": destination,
+                "path": "a.epub", "revision": "\"e1\"", "maxBytes": 10
+            })
+        };
+        let scripted = |status: u16, content_range: Option<&str>, body: ReadBody| {
+            requests.script_native_read(Ok(ReadReply {
+                status,
+                content_range: content_range.map(str::to_owned),
+                etag: Some("\"e1\"".to_owned()),
+                body,
+            }));
+        };
+
+        // The generation gate answers before the listing is read or a provider reached.
+        for (command, args) in [
+            ("read_remote_range", range(0, "webdav", destination)),
+            ("download_remote_file", download(0, "webdav", destination)),
+        ] {
+            let error = invoke(&main, command, &args).expect_err("stale generation");
+            assert_eq!(error["code"], "stale-session", "{command}");
+        }
+        // A provider with no approved folder: the row gate answers.
+        for (command, args) in [
+            ("read_remote_range", range(session, "dropbox", "/Books")),
+            ("download_remote_file", download(session, "dropbox", "/Books")),
+        ] {
+            let error = invoke(&main, command, &args).expect_err("no approved folder");
+            assert_eq!(error["code"], "unapproved", "{command}");
+        }
+
+        // A ranged read, end to end through the gated transport with its reply scripted.
+        scripted(206, Some("bytes 0-4/10"), ReadBody::Read(b"01234".to_vec()));
+        assert_eq!(
+            invoke(&main, "read_remote_range", &range(session, "webdav", destination)),
+            Ok(serde_json::json!({
+                "status": "partial", "bytes": STANDARD.encode(b"01234"), "totalSize": 10
+            }))
+        );
+        scripted(200, None, ReadBody::Skipped);
+        assert_eq!(
+            invoke(&main, "read_remote_range", &range(session, "webdav", destination)),
+            Ok(serde_json::json!({ "status": "whole-body" }))
+        );
+        // A whole download carries its size, its native SHA-256 and its bytes.
+        scripted(200, None, ReadBody::Read(b"0123456789".to_vec()));
+        let downloaded = invoke(&main, "download_remote_file", &download(session, "webdav", destination))
+            .expect("a download");
+        assert_eq!(downloaded["size"], 10);
+        assert_eq!(downloaded["bytes"], STANDARD.encode(b"0123456789"));
+        assert_eq!(
+            downloaded["sha256"],
+            "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882"
+        );
+
+        // Recording validates natively and only writes to a listed revision.
+        let metadata = serde_json::json!({
+            "title": "T", "author": "A", "subtitle": null, "titleSort": "T",
+            "authors": [{ "name": "A", "sort": "A" }], "published": null, "series": null,
+            "seriesIndex": null, "publisher": null, "language": "en", "isbn10": null,
+            "isbn13": null, "subjects": [], "pages": null
+        });
+        let record = |path: &str, revision: &str, status: &str, metadata: serde_json::Value| {
+            serde_json::json!({
+                "kind": "webdav", "session": session, "destination": destination,
+                "path": path, "revision": revision, "status": status, "metadata": metadata
+            })
+        };
+        let rejected = |args: serde_json::Value| {
+            invoke(&main, "record_remote_metadata", &args).expect_err("rejected")["code"].clone()
+        };
+        assert_eq!(rejected(record("a.epub", "\"e1\"", "ready", serde_json::Value::Null)), "invalid-request");
+        assert_eq!(rejected(record("a.epub", "\"e1\"", "weird", metadata.clone())), "invalid-request");
+        assert_eq!(rejected(record("a.epub", "\"e2\"", "ready", metadata.clone())), "revision-changed");
+        assert_eq!(rejected(record("x.epub", "\"e1\"", "ready", metadata.clone())), "invalid-request");
+        assert_eq!(rejected(record("../x.epub", "\"e1\"", "ready", metadata.clone())), "invalid-remote-path");
+        let mut stale = record("a.epub", "\"e1\"", "ready", metadata.clone());
+        stale["session"] = serde_json::json!(0);
+        assert_eq!(rejected(stale), "stale-session");
+        assert_eq!(
+            invoke(&main, "record_remote_metadata", &record("a.epub", "\"e1\"", "ready", metadata.clone())),
+            Ok(serde_json::Value::Null)
+        );
+        let stored: (String, Option<String>) = database
+            .query_row(
+                "SELECT status, metadata_json FROM remote_files WHERE path = 'a.epub'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("row");
+        assert_eq!(stored.0, "ready");
+        assert!(stored.1.is_some_and(|json| json.contains("\"title\":\"T\"")));
+
+        // A listing made under another scope is neither read nor recorded into.
+        listed_under("another-folder");
+        scripted(200, None, ReadBody::Read(b"0123456789".to_vec()));
+        assert_eq!(
+            invoke(&main, "read_remote_range", &range(session, "webdav", destination)).expect_err("scope")["code"],
+            "invalid-request"
+        );
+        assert_eq!(
+            invoke(&main, "download_remote_file", &download(session, "webdav", destination)).expect_err("scope")["code"],
+            "invalid-request"
+        );
+        assert_eq!(rejected(record("a.epub", "\"e1\"", "failed", serde_json::Value::Null)), "invalid-request");
+
+        // Only the application window may read a remote file or record what it holds.
+        let other = tauri::WebviewWindowBuilder::new(&app, "secondary", Default::default())
+            .build()
+            .expect("webview");
+        for (command, args) in [
+            ("read_remote_range", range(session, "webdav", destination)),
+            ("download_remote_file", download(session, "webdav", destination)),
+            ("record_remote_metadata", record("a.epub", "\"e1\"", "failed", serde_json::Value::Null)),
         ] {
             let rejected = invoke(&other, command, &args).expect_err("untrusted window");
             assert_eq!(rejected["code"], "caller-authorization-rejected", "{command}");

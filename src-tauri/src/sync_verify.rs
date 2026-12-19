@@ -34,8 +34,8 @@
 //! answer to the stale write, including a success status, fails verification.
 
 use crate::sync_http::{
-    authorization_header, native_probe, native_propfind, NativeOperation, NativeRequest,
-    Precondition, SyncError, SyncErrorCode,
+    authorization_header, content_range_matches, native_probe, native_propfind, NativeOperation,
+    NativeRequest, Precondition, SyncError, SyncErrorCode, PROBE_RANGE_LAST,
 };
 use crate::sync_provider::ProviderKind;
 use crate::sync_secret::SecretCredential;
@@ -78,6 +78,17 @@ const PROBE_STALE_BODY: &str = "minima-probe-stale";
 
 /// Largest interesting response header retained by the sender.
 const MAX_INTERESTING_HEADER: usize = 16 * 1024;
+
+/// Whether ranged reads of the folder work (DAV-005): the probe asks for the first
+/// bytes of its own object and the folder either answers the exact `206` or it
+/// does not. Discovery works either way; an `Unsupported` folder is read by the
+/// transient full download instead. Dropbox is assumed to support ranges from its
+/// documentation (`Range` on `files/download`); it is not probed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RangeReads {
+    Supported,
+    Unsupported,
+}
 
 /// Bounded reply produced by a [`ProbeSender`].
 ///
@@ -191,7 +202,7 @@ impl ProbeSender for NativeProbeSender {
         }
 
         let mut headers = BTreeMap::new();
-        for name in ["etag", "dropbox-api-result"] {
+        for name in ["etag", "dropbox-api-result", "content-range"] {
             if let Some(value) = response
                 .headers()
                 .get(name)
@@ -282,6 +293,7 @@ pub(crate) async fn verify_probe(
         getrandom::fill(entropy).map_err(|_| ProbeEntropyError)
     })
     .await
+    .map(|_| ())
 }
 
 /// Injected seam for the WebDAV folder check.
@@ -311,14 +323,17 @@ where
 ///
 /// # Errors
 ///
-/// Same mapping as [`verify_probe`].
+/// Same mapping as [`verify_probe`], for every step but the last. On success,
+/// whether the folder served the ranged read of the probe object as asked (see
+/// [`RangeReads`]); that optional step never fails the probe, whatever the folder
+/// answers or however the request fails.
 pub(crate) async fn probe_with<S, C, F>(
     kind: ProviderKind,
     destination: &str,
     sender: &S,
     clock: C,
     fill: F,
-) -> Result<(), SyncError>
+) -> Result<RangeReads, SyncError>
 where
     S: ProbeSender + Sync,
     C: Fn() -> Instant,
@@ -328,12 +343,16 @@ where
     let started = clock();
     let primary = match kind {
         ProviderKind::Webdav => probe_webdav(destination, &name, sender, &clock, started).await,
-        ProviderKind::Dropbox => probe_dropbox(destination, &name, sender, &clock, started).await,
+        ProviderKind::Dropbox => probe_dropbox(destination, &name, sender, &clock, started)
+            .await
+            .map(|()| RangeReads::Supported),
     };
     let cleanup = delete_object(kind, destination, &name, sender).await;
     match primary {
         Err(error) => Err(error),
-        Ok(()) => cleanup.map_err(|_| SyncError::new(SyncErrorCode::VerificationFailed)),
+        Ok(reads) => cleanup
+            .map(|()| reads)
+            .map_err(|_| SyncError::new(SyncErrorCode::VerificationFailed)),
     }
 }
 
@@ -432,7 +451,7 @@ async fn probe_webdav<S, C>(
     sender: &S,
     clock: &C,
     started: Instant,
-) -> Result<(), SyncError>
+) -> Result<RangeReads, SyncError>
 where
     S: ProbeSender + Sync,
     C: Fn() -> Instant,
@@ -492,7 +511,64 @@ where
     if !matches!(stale.status, 412 | 409) {
         return Err(SyncError::new(SyncErrorCode::VerificationFailed));
     }
-    Ok(())
+
+    Ok(probe_range_read(destination, name, sender, clock, started).await)
+}
+
+/// DAV-005: ask for the first bytes of the probe object, which now holds the
+/// update body. The step is optional: a folder that cannot serve a range is still
+/// usable, so any failure here (a transport error, a timeout, a refusal such as
+/// 401, 403, 405, 501 or a 5xx, an exhausted budget) is the answer
+/// `Unsupported` and never an error. The overall probe budget is a real error
+/// only before this step (see [`send_checked`]).
+async fn probe_range_read<S, C>(
+    destination: &str,
+    name: &str,
+    sender: &S,
+    clock: &C,
+    started: Instant,
+) -> RangeReads
+where
+    S: ProbeSender + Sync,
+    C: Fn() -> Instant,
+{
+    if budget_exhausted(clock, started) {
+        return RangeReads::Unsupported;
+    }
+    let Ok(request) = native_probe(
+        ProviderKind::Webdav,
+        destination,
+        NativeOperation::ProbeGetRange,
+        name,
+        None,
+        Precondition::None,
+    ) else {
+        return RangeReads::Unsupported;
+    };
+    match sender.send(request).await {
+        Ok(reply) if !budget_exhausted(clock, started) => range_verdict(&reply),
+        // A failed or late optional step proves nothing, so ranges are not relied on.
+        Ok(_) | Err(_) => RangeReads::Unsupported,
+    }
+}
+
+/// `Supported` only for a `206` whose `Content-Range` and body are exactly the
+/// first bytes of the update body.
+fn range_verdict(reply: &ProbeReply) -> RangeReads {
+    let total = PROBE_UPDATE_BODY.len();
+    let first = PROBE_RANGE_LAST + 1;
+    let expected = format!("bytes 0-{PROBE_RANGE_LAST}/{total}");
+    let exact = reply.status == 206
+        && content_range_matches(
+            reply.headers.get("content-range").map(String::as_str),
+            &expected,
+        )
+        && reply.body.as_slice() == &PROBE_UPDATE_BODY.as_bytes()[..first];
+    if exact {
+        RangeReads::Supported
+    } else {
+        RangeReads::Unsupported
+    }
 }
 
 async fn probe_dropbox<S, C>(
@@ -727,7 +803,7 @@ mod tests {
     fn run_probe(
         kind: ProviderKind,
         script: Vec<Result<ProbeReply, SyncError>>,
-    ) -> (Result<(), SyncError>, ScriptedSender) {
+    ) -> (Result<RangeReads, SyncError>, ScriptedSender) {
         let sender = ScriptedSender::new(script);
         let destination = match kind {
             ProviderKind::Webdav => DAV,
@@ -743,12 +819,24 @@ mod tests {
         (result, sender)
     }
 
+    /// The exact `206` a range-capable folder answers the probe's ranged read with.
+    fn range_reply() -> ProbeReply {
+        let mut reply = reply(206);
+        reply.headers.insert(
+            "content-range".to_string(),
+            format!("bytes 0-3/{}", PROBE_UPDATE_BODY.len()),
+        );
+        reply.body = PROBE_UPDATE_BODY.as_bytes()[..4].to_vec();
+        reply
+    }
+
     fn webdav_success_script() -> Vec<Result<ProbeReply, SyncError>> {
         vec![
             ok(reply(201)),
             ok(read_reply(PROBE_CREATE_BODY, ETAG_V1)),
             ok(reply(204)),
             ok(reply(412)),
+            ok(range_reply()),
             ok(reply(204)),
         ]
     }
@@ -828,8 +916,9 @@ mod tests {
         let (result, sender) = run_probe(ProviderKind::Webdav, webdav_success_script());
         assert!(result.is_ok(), "{result:?}");
 
+        assert_eq!(result.unwrap(), RangeReads::Supported);
         let requests = sender.requests();
-        assert_eq!(requests.len(), 5);
+        assert_eq!(requests.len(), 6);
         let url = format!("{DAV}/{}", probe_object());
         assert_eq!(requests[0].method, "PUT");
         assert_eq!(requests[0].url, url);
@@ -852,12 +941,145 @@ mod tests {
             Some(ETAG_V1)
         );
         assert_eq!(requests[3].body.as_deref(), Some(PROBE_STALE_BODY));
-        assert_eq!(requests[4].method, "DELETE");
+        assert_eq!(requests[4].method, "GET");
         assert_eq!(requests[4].url, url);
+        assert_eq!(
+            requests[4].headers,
+            BTreeMap::from([("range".to_string(), "bytes=0-3".to_string())]),
+            "the ranged read carries only its range"
+        );
+        assert_eq!(requests[5].method, "DELETE");
+        assert_eq!(requests[5].url, url);
 
         let distinct: BTreeSet<_> = requests.iter().map(|request| request.url.clone()).collect();
         assert_eq!(distinct.len(), 1);
         assert!(url.starts_with(&format!("{DAV}/")));
+    }
+
+    #[test]
+    fn the_probe_records_whether_the_folder_serves_the_exact_partial_reply() {
+        let with_range = |ranged: ProbeReply| {
+            let mut script = webdav_success_script();
+            script[4] = ok(ranged);
+            run_probe(ProviderKind::Webdav, script)
+        };
+        let mut wrong_range = range_reply();
+        wrong_range
+            .headers
+            .insert("content-range".to_string(), "bytes 0-3/20".to_string());
+        let mut other_unit = range_reply();
+        other_unit
+            .headers
+            .insert("content-range".to_string(), "items 0-3/19".to_string());
+        let mut missing_range = range_reply();
+        missing_range.headers.clear();
+        let mut wrong_body = range_reply();
+        wrong_body.body = b"nope".to_vec();
+        let mut whole = read_reply(PROBE_UPDATE_BODY, ETAG_V2);
+        whole.headers.clear();
+        let unsupported = [
+            ("a whole body", whole),
+            ("an unmatched total", wrong_range),
+            ("another unit", other_unit),
+            ("no Content-Range", missing_range),
+            ("other bytes", wrong_body),
+            ("416", reply(416)),
+            ("a 404", reply(404)),
+        ];
+        for (label, ranged) in unsupported {
+            let (result, sender) = with_range(ranged);
+            assert_eq!(result.unwrap(), RangeReads::Unsupported, "{label}");
+            assert_eq!(
+                sender.cleanup_count(),
+                1,
+                "{label}: the probe still cleans up"
+            );
+        }
+        // The ranged read is optional: no refusal and no transport failure of it
+        // fails the setup (BUG-002), whatever the status means for a required step.
+        for status in [401, 403, 405, 501, 500, 503] {
+            let (result, sender) = with_range(reply(status));
+            assert_eq!(result.unwrap(), RangeReads::Unsupported, "{status}");
+            assert_eq!(sender.cleanup_count(), 1, "{status}");
+        }
+        let mut upper_unit = range_reply();
+        upper_unit.headers.insert(
+            "content-range".to_string(),
+            format!(" BYTES 0-3/{} ", PROBE_UPDATE_BODY.len()),
+        );
+        let (result, _) = with_range(upper_unit);
+        assert_eq!(
+            result.unwrap(),
+            RangeReads::Supported,
+            "unit case and spaces"
+        );
+        for code in [
+            SyncErrorCode::Offline,
+            SyncErrorCode::TimedOut,
+            SyncErrorCode::ProviderRequestFailed,
+        ] {
+            let mut script = webdav_success_script();
+            script[4] = Err(SyncError::new(code));
+            let (result, sender) = run_probe(ProviderKind::Webdav, script);
+            assert_eq!(result.unwrap(), RangeReads::Unsupported, "{code:?}");
+            assert_eq!(sender.cleanup_count(), 1, "{code:?}");
+        }
+        // Dropbox ranges are always available and need no extra request.
+        let (result, sender) = run_probe(ProviderKind::Dropbox, dropbox_success_script());
+        assert_eq!(result.unwrap(), RangeReads::Supported);
+        assert_eq!(sender.requests().len(), 5);
+    }
+
+    #[test]
+    fn a_budget_that_runs_out_during_the_optional_step_records_unsupported() {
+        let run = |exhausted_from: usize| {
+            let calls = std::rc::Rc::new(std::cell::Cell::new(0usize));
+            let base = Instant::now();
+            let counter = std::rc::Rc::clone(&calls);
+            let clock = move || {
+                let n = counter.get();
+                counter.set(n + 1);
+                if n >= exhausted_from {
+                    base + PROBE_BUDGET + Duration::from_secs(1)
+                } else {
+                    base
+                }
+            };
+            let sender = ScriptedSender::new(webdav_success_script());
+            let result = block_on(probe_with(
+                ProviderKind::Webdav,
+                DAV,
+                &sender,
+                clock,
+                fixed_fill,
+            ));
+            (result, calls.get(), sender.requests().len())
+        };
+        let (result, total, requests) = run(usize::MAX);
+        assert_eq!(result.unwrap(), RangeReads::Supported);
+        assert_eq!(requests, 6);
+        // Wherever the budget ends: before the optional step it is a real error;
+        // during or after the ranged read it is only the answer "unsupported".
+        let mut timed_out = 0;
+        let mut unsupported = 0;
+        for exhausted_from in 1..total {
+            let (result, _, sent) = run(exhausted_from);
+            match result {
+                Err(error) => {
+                    assert_eq!(error.code, SyncErrorCode::TimedOut, "{exhausted_from}");
+                    timed_out += 1;
+                }
+                Ok(reads) => {
+                    assert_eq!(reads, RangeReads::Unsupported, "{exhausted_from}");
+                    assert!(sent >= 5, "{exhausted_from}: the cleanup still ran");
+                    unsupported += 1;
+                }
+            }
+        }
+        assert!(
+            timed_out > 0 && unsupported >= 2,
+            "{timed_out} {unsupported}"
+        );
     }
 
     #[test]
@@ -978,6 +1200,7 @@ mod tests {
             ok(read_reply(PROBE_CREATE_BODY, ETAG_V1)),
             ok(reply(204)),
             ok(reply(412)),
+            ok(range_reply()),
             ok(reply(500)),
             ok(reply(204)),
         ];
@@ -993,6 +1216,7 @@ mod tests {
             ok(read_reply(PROBE_CREATE_BODY, ETAG_V1)),
             ok(reply(204)),
             ok(reply(412)),
+            ok(range_reply()),
             ok(reply(500)),
             ok(reply(500)),
         ];
@@ -1373,12 +1597,14 @@ mod tests {
                 .map_err(|_| SyncError::new(SyncErrorCode::ProviderRequestFailed))?;
             let status = response.status().as_u16();
             let mut headers = BTreeMap::new();
-            if let Some(value) = response
-                .headers()
-                .get("etag")
-                .and_then(|value| value.to_str().ok())
-            {
-                headers.insert("etag".to_string(), value.to_string());
+            for name in ["etag", "content-range"] {
+                if let Some(value) = response
+                    .headers()
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+                {
+                    headers.insert(name.to_string(), value.to_string());
+                }
             }
             let body = response
                 .bytes()
@@ -1427,6 +1653,7 @@ mod tests {
         let depth = header(&request, "depth");
         let none_match = header(&request, "if-none-match");
         let if_match = header(&request, "if-match");
+        let range = header(&request, "range");
         let authenticated = header(&request, "authorization").is_some();
         let mut body = Vec::new();
         let _ = request.as_reader().read_to_end(&mut body);
@@ -1463,9 +1690,19 @@ mod tests {
             }
             "GET" => {
                 let state = state.lock().unwrap();
-                match &state.object {
-                    Some((stored, etag)) => fixture_response(200, stored.clone(), Some(etag)),
-                    None => fixture_response(404, Vec::new(), None),
+                match (&state.object, range.as_deref()) {
+                    (Some((stored, etag)), Some("bytes=0-3")) => {
+                        let total = stored.len();
+                        fixture_response(206, stored[..4].to_vec(), Some(etag)).with_header(
+                            tiny_http::Header::from_bytes(
+                                "Content-Range",
+                                format!("bytes 0-3/{total}"),
+                            )
+                            .expect("fixture header"),
+                        )
+                    }
+                    (Some((stored, etag)), _) => fixture_response(200, stored.clone(), Some(etag)),
+                    (None, _) => fixture_response(404, Vec::new(), None),
                 }
             }
             "DELETE" => {
@@ -1506,11 +1743,11 @@ mod tests {
 
         stop.store(true, Ordering::SeqCst);
         fixture.join().unwrap();
-        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(result.unwrap(), RangeReads::Supported);
 
         let observed = sender.observed();
         let statuses: Vec<u16> = observed.iter().map(|entry| entry.status).collect();
-        assert_eq!(statuses, vec![207, 201, 200, 204, 412, 204]);
+        assert_eq!(statuses, vec![207, 201, 200, 204, 412, 206, 204]);
 
         assert_eq!(observed[0].method, "PROPFIND");
         assert_eq!(
@@ -1538,6 +1775,10 @@ mod tests {
         assert_eq!(
             observed[4].headers.get("if-match").map(String::as_str),
             Some(ETAG_V1)
+        );
+        assert_eq!(
+            observed[5].headers.get("range").map(String::as_str),
+            Some("bytes=0-3")
         );
         let fixture = state.lock().unwrap();
         assert!(fixture.object.is_none());

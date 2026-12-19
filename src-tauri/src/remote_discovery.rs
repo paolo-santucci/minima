@@ -145,12 +145,14 @@ mod fixtures;
 mod paths;
 mod webdav;
 
-pub(crate) use paths::is_safe_remote_path;
+pub(crate) use paths::{is_safe_remote_path, validate_identity};
 
+use crate::ipc_support::storage;
 use crate::remote_files_store::{
     abandon_progress, bind_scope, count_epubs, count_pending, finish_listing, finish_walk,
-    load_state, new_marker, retire_all, retire_paths, retire_unseen, save_cursor, save_walk,
-    touch_subtree, upsert_listed, ListedFile, RemoteFilesStore, Upsert,
+    load_range_support, load_state, new_marker, record_range_support, retire_all, retire_paths,
+    retire_unseen, save_cursor, save_walk, touch_subtree, upsert_listed, ListedFile,
+    RemoteFilesStore, Upsert,
 };
 use crate::sync_http::{NativeReply, NativeRequest, SyncError, SyncErrorCode};
 use crate::sync_provider::ProviderKind;
@@ -197,10 +199,6 @@ const ETAG_MAX_AGE_DAYS: f64 = 7.0;
 /// guards a half-applied write, and refusing it would only make one panic end
 /// discovery for the rest of the process.
 pub(crate) type SharedStore = Arc<Mutex<RemoteFilesStore>>;
-
-fn storage<E>(_: E) -> SyncError {
-    SyncError::new(SyncErrorCode::StorageError)
-}
 
 fn provider_failed() -> SyncError {
     SyncError::new(SyncErrorCode::ProviderRequestFailed)
@@ -251,6 +249,22 @@ pub(crate) struct DiscoveryReport {
     pending_extraction: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     notice: Option<SyncErrorCode>,
+    /// Whether ranged reads of the folder work (DAV-005), so the extraction can
+    /// skip straight to the transient full download when they do not. Absent
+    /// while unknown. Filled by [`with_range_reads`](Self::with_range_reads), not by
+    /// the listing, which has nothing to say about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    range_reads: Option<bool>,
+}
+
+impl DiscoveryReport {
+    /// The report with what the connection probe recorded about ranged reads.
+    pub(crate) fn with_range_reads(self, range_reads: Option<bool>) -> Self {
+        Self {
+            range_reads,
+            ..self
+        }
+    }
 }
 
 /// Where a provider's listing stopped.
@@ -430,6 +444,7 @@ pub(crate) async fn discover<P: ListingPort>(
         removed: run.total.removed,
         pending_extraction,
         notice: bounded.then_some(SyncErrorCode::LibraryTooLarge),
+        range_reads: None,
     })
 }
 
@@ -444,6 +459,8 @@ struct DropboxStart {
     full: Option<String>,
     /// The marker rows are stamped with.
     stamp: String,
+    /// Rows retired because the scope changed (see [`bind_scope`]).
+    rebound: u32,
 }
 
 /// One Dropbox page to record, with what its transaction needs.
@@ -484,7 +501,12 @@ async fn discover_dropbox<P: ListingPort>(
         mut cursor,
         mut full,
         mut stamp,
+        rebound,
     } = begin_dropbox_run(store, scope).await?;
+    run.commit(Tally {
+        removed: rebound,
+        ..Tally::default()
+    });
     let mut request = match &cursor {
         Some(cursor) => dropbox::list_continue(cursor),
         None => dropbox::list_folder(destination),
@@ -586,18 +608,20 @@ async fn begin_dropbox_run(store: &SharedStore, scope: &str) -> Result<DropboxSt
         let kind = ProviderKind::Dropbox;
         let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
         let transaction = guard.begin().map_err(storage)?;
-        bind_scope(&transaction, kind, &scope).map_err(storage)?;
+        let rebound = bind_scope(&transaction, kind, &scope).map_err(storage)?;
         let saved = load_state(&transaction, kind).map_err(storage)?;
         let start = match (saved.cursor, saved.relist_marker) {
             (Some(cursor), Some(marker)) => DropboxStart {
                 cursor: Some(cursor),
                 full: Some(marker.clone()),
                 stamp: marker,
+                rebound,
             },
             (Some(cursor), None) => DropboxStart {
                 cursor: Some(cursor),
                 full: None,
                 stamp: new_marker(&transaction).map_err(storage)?,
+                rebound,
             },
             (None, _) => {
                 let marker = new_marker(&transaction).map_err(storage)?;
@@ -605,6 +629,7 @@ async fn begin_dropbox_run(store: &SharedStore, scope: &str) -> Result<DropboxSt
                     cursor: None,
                     full: Some(marker.clone()),
                     stamp: marker,
+                    rebound,
                 }
             }
         };
@@ -866,6 +891,8 @@ struct WebdavStart {
     marker: String,
     walk: Walk,
     saved_etags: BTreeMap<String, String>,
+    /// Rows retired because the scope changed (see [`bind_scope`]).
+    rebound: u32,
 }
 
 async fn discover_webdav<P: ListingPort>(
@@ -882,7 +909,12 @@ async fn discover_webdav<P: ListingPort>(
         marker,
         mut walk,
         saved_etags,
+        rebound,
     } = begin_webdav_walk(store, scope).await?;
+    run.commit(Tally {
+        removed: rebound,
+        ..Tally::default()
+    });
     let env = WalkEnv {
         destination,
         folder: &folder,
@@ -1140,7 +1172,7 @@ async fn begin_webdav_walk(store: &SharedStore, scope: &str) -> Result<WebdavSta
         let kind = ProviderKind::Webdav;
         let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
         let transaction = guard.begin().map_err(storage)?;
-        bind_scope(&transaction, kind, &scope).map_err(storage)?;
+        let rebound = bind_scope(&transaction, kind, &scope).map_err(storage)?;
         let saved = load_state(&transaction, kind).map_err(storage)?;
         let fresh = saved
             .verification_age_days
@@ -1173,6 +1205,7 @@ async fn begin_webdav_walk(store: &SharedStore, scope: &str) -> Result<WebdavSta
             marker,
             walk,
             saved_etags,
+            rebound,
         })
     })
     .await
@@ -1320,6 +1353,50 @@ async fn abandon_listing(store: &SharedStore, kind: ProviderKind) -> Result<(), 
 }
 
 /// Listed files that still wait for their metadata.
+/// Whether ranged reads of the provider's folder work: Dropbox is assumed to
+/// (from its documentation; it is not probed), WebDAV as the connection probe found
+/// (`None` if it never recorded an answer).
+///
+/// # Errors
+///
+/// `storage-error`.
+pub(crate) async fn range_reads(
+    store: &SharedStore,
+    kind: ProviderKind,
+) -> Result<Option<bool>, SyncError> {
+    if kind == ProviderKind::Dropbox {
+        return Ok(Some(true));
+    }
+    let store = Arc::clone(store);
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = store.lock().unwrap_or_else(PoisonError::into_inner);
+        load_range_support(guard.connection(), kind).map_err(storage)
+    })
+    .await
+    .map_err(storage)?
+}
+
+/// Store what the connection probe learned about ranged reads (`None` forgets
+/// it). The listing's own connection writes it, so the answer sits beside the
+/// listing it governs.
+///
+/// # Errors
+///
+/// `storage-error`.
+pub(crate) async fn set_range_reads(
+    store: &SharedStore,
+    kind: ProviderKind,
+    reads: Option<bool>,
+) -> Result<(), SyncError> {
+    let store = Arc::clone(store);
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = store.lock().unwrap_or_else(PoisonError::into_inner);
+        record_range_support(guard.connection(), kind, reads).map_err(storage)
+    })
+    .await
+    .map_err(storage)?
+}
+
 async fn pending_count(store: &SharedStore, kind: ProviderKind) -> Result<u32, SyncError> {
     let store = Arc::clone(store);
     tauri::async_runtime::spawn_blocking(move || {
@@ -1549,6 +1626,7 @@ mod tests {
             removed: counts.2,
             pending_extraction: pending,
             notice,
+            range_reads: None,
         }
     }
 
@@ -1559,6 +1637,34 @@ mod tests {
             .connection()
             .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn the_range_answer_is_dropbox_always_and_webdav_as_probed() {
+        let store = fresh();
+        assert_eq!(
+            block_on(range_reads(&store, ProviderKind::Dropbox)).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            block_on(range_reads(&store, ProviderKind::Webdav)).unwrap(),
+            None
+        );
+        crate::remote_files_store::record_range_support(
+            store.lock().unwrap().connection(),
+            ProviderKind::Webdav,
+            Some(false),
+        )
+        .unwrap();
+        assert_eq!(
+            block_on(range_reads(&store, ProviderKind::Webdav)).unwrap(),
+            Some(false)
+        );
+        let wire = serde_json::to_value(
+            report(DiscoveryStatus::Complete, (0, 0, 0), 0, None).with_range_reads(Some(false)),
+        )
+        .unwrap();
+        assert_eq!(wire["rangeReads"], false);
     }
 
     #[test]
@@ -1814,6 +1920,45 @@ mod tests {
             );
             assert_eq!(rows(&store, D), [row("z.epub", "z1", "pending")]);
             assert_eq!(state(&store, D).scope.as_deref(), Some(scope));
+        }
+    }
+
+    #[test]
+    fn a_run_that_fails_under_a_new_scope_leaves_nothing_of_the_old_one_readable() {
+        let store = fresh();
+        run(&full_listing(), &store, D, &limits()).unwrap();
+        let listed = rows(&store, D);
+        assert!(!listed.is_empty());
+        let readable = |scope: &str| {
+            let guard = store.lock().unwrap();
+            crate::remote_files_store::find_readable(
+                guard.connection(),
+                D,
+                scope,
+                &listed[0].0,
+                &listed[0].1,
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            readable(SCOPE),
+            crate::remote_files_store::Readable::File { .. }
+        ));
+
+        let offline = FakePort::queued(vec![Err(SyncError::new(SyncErrorCode::Offline))]);
+        let error = run_in(&offline, &store, D, "scope-b", "/Books", &limits()).unwrap_err();
+
+        assert_eq!(error.code, SyncErrorCode::Offline);
+        assert!(
+            rows(&store, D).is_empty(),
+            "the old folder's rows are retired at once"
+        );
+        for scope in [SCOPE, "scope-b"] {
+            assert_eq!(
+                readable(scope),
+                crate::remote_files_store::Readable::Unlisted,
+                "{scope}"
+            );
         }
     }
 

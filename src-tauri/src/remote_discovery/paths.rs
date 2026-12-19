@@ -7,6 +7,9 @@
 //! twin in `src/lib/safe-path.ts`. A path only addresses a file inside the
 //! authorized folder, never a local path.
 
+use crate::sync_http::{strong_etag, valid_revision, SyncError, SyncErrorCode};
+use crate::sync_provider::ProviderKind;
+
 /// Longest path, in UTF-8 bytes, that is recorded.
 pub(super) const MAX_PATH_BYTES: usize = 1024;
 
@@ -30,6 +33,32 @@ pub(crate) fn is_safe_remote_path(path: &str) -> bool {
         && path
             .split('/')
             .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+/// Whether `path` and `revision` can name a listed file of `kind`: a safe relative
+/// path, and a revision of the shape that provider lists (a Dropbox `rev`, a WebDAV
+/// strong ETag). A read or a recording names a file by these two and nothing else.
+///
+/// # Errors
+///
+/// `invalid-remote-path` or `invalid-request`.
+pub(crate) fn validate_identity(
+    kind: ProviderKind,
+    path: &str,
+    revision: &str,
+) -> Result<(), SyncError> {
+    if !is_safe_remote_path(path) {
+        return Err(SyncError::new(SyncErrorCode::InvalidRemotePath));
+    }
+    let shaped = match kind {
+        ProviderKind::Dropbox => valid_revision(revision),
+        ProviderKind::Webdav => strong_etag(revision),
+    };
+    if shaped {
+        Ok(())
+    } else {
+        Err(SyncError::new(SyncErrorCode::InvalidRequest))
+    }
 }
 
 /// Whether discovery considers a path: a safe path ending in `.epub` (any case),

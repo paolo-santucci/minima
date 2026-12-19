@@ -482,7 +482,13 @@ impl SyncStore {
                         ResolutionChoice::Live,
                     )
             }
-            None => original == proposed,
+            // A download changes observations only. A book the journal has never seen
+            // may also author its one root operation, in this same transaction.
+            None => {
+                original == proposed
+                    || (bytes.is_some()
+                        && authors_only_root(&original, &proposed, &next.id, &candidate))
+            }
         };
         if !valid_history
             || old != new
@@ -869,6 +875,31 @@ pub(crate) fn list_materialization_catalog<R: tauri::Runtime>(
     }
     let mut guard = store.lock().map_err(|_| storage_error())?;
     catalog_command(&input, &mut guard)
+}
+
+/// Whether `proposed` is `original` plus exactly one parentless book operation,
+/// named `candidate`, for a book with no operation yet. Every other field and
+/// operation must be unchanged; the caller checks the operation's value.
+fn authors_only_root(
+    original: &serde_json::Value,
+    proposed: &serde_json::Value,
+    book_id: &str,
+    candidate: &serde_json::Value,
+) -> bool {
+    let is_this_book = |op: &serde_json::Value| op["kind"] == "book" && op["bookId"] == book_id;
+    let mut rest = proposed.clone();
+    let Some(operations) = rest["journal"]["operations"].as_array_mut() else {
+        return false;
+    };
+    let Some(index) = operations.iter().position(|op| op["id"] == *candidate) else {
+        return false;
+    };
+    let added = operations.remove(index);
+    is_this_book(&added)
+        && added["parents"].as_array().is_some_and(Vec::is_empty)
+        && !operations.iter().any(is_this_book)
+        && !operations.iter().any(|op| op["id"] == *candidate)
+        && rest == *original
 }
 
 /// Whether a journal book value carries exactly this catalog record.
@@ -1949,6 +1980,85 @@ mod tests {
             .apply_book(after.revision, &document, None, &next, Some(bytes), None)
             .is_err());
         assert!(store.read(true).unwrap().pending.is_none());
+    }
+
+    #[test]
+    fn a_never_journalled_book_is_authored_and_inserted_in_one_transaction() {
+        let mut store = store();
+        let initial = store.read(true).unwrap();
+        let bytes = b"discovered bytes";
+        let id = sha_hex(bytes);
+        let next = BookMetadata {
+            id: id.clone(),
+            title: "Found".into(),
+            author: "Author".into(),
+            filename: "a.epub".into(),
+        };
+        let value = serde_json::json!({"title":"Found","author":"Author","filename":"a.epub"});
+        let base = serde_json::json!({"version":1,"deviceId":"device","journal":{"version":2,"operations":[
+            {"id":"other","kind":"book","bookId":"0".repeat(64),"parents":[],"value":null}
+        ]},"observed":{}});
+        assert!(store
+            .commit(
+                initial.revision,
+                &base.to_string(),
+                Some(initial.pending.unwrap().sequence)
+            )
+            .unwrap());
+        let revision = store.read(true).unwrap().revision;
+        let root = serde_json::json!(
+            {"id":"new","kind":"book","bookId":id,"parents":[],"value":value});
+        let mut proposed = base.clone();
+        proposed["journal"]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(root.clone());
+        proposed["observed"][format!("{id}/book")] = serde_json::json!("new");
+
+        // Anything beyond exactly one root operation for this book is refused.
+        let mut rewritten = proposed.clone();
+        rewritten["journal"]["operations"][0]["id"] = serde_json::json!("forged");
+        let mut dropped = proposed.clone();
+        dropped["journal"]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let mut parented = proposed.clone();
+        parented["journal"]["operations"][1]["parents"] = serde_json::json!(["other"]);
+        let mut extra = proposed.clone();
+        extra["journal"]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(
+                {"id":"more","kind":"book","bookId":"1".repeat(64),"parents":[],"value":null}));
+        let mut moved = proposed.clone();
+        moved["deviceId"] = serde_json::json!("another");
+        let mut reused = proposed.clone();
+        reused["journal"]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, root.clone());
+        reused["journal"]["operations"][1]["id"] = serde_json::json!("new");
+        for document in [rewritten, dropped, parented, extra, moved, reused] {
+            assert!(store
+                .apply_book(
+                    revision,
+                    &document.to_string(),
+                    None,
+                    &next,
+                    Some(bytes),
+                    None
+                )
+                .is_err());
+        }
+
+        let document = proposed.to_string();
+        assert!(store
+            .apply_book(revision, &document, None, &next, Some(bytes), None)
+            .unwrap());
+        let after = store.read(true).unwrap();
+        assert_eq!(after.document.as_deref(), Some(document.as_str()));
+        assert!(after.pending.is_none());
     }
 
     #[test]

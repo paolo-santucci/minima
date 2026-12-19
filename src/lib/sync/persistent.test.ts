@@ -985,6 +985,44 @@ describe('combined publication persistence', () => {
   });
 });
 
+describe('authoring a never-journalled book', () => {
+  const value = {title:'Found',author:'Author',filename:'a.epub'};
+  const bytes = new Uint8Array([1]).buffer;
+
+  it('commits one observed root operation with the book bytes', async () => {
+    const {storage,repository} = setup();
+    await expect(repository().createBook(BOOK,value,bytes)).resolves.toBe(true);
+    const journal = await repository().load();
+    expect(journal.operations).toEqual([expect.objectContaining({kind:'book',bookId:BOOK,parents:[],value:withBookDefaults(value)})]);
+    expect(JSON.parse(storage.document!).observed).toEqual({[bookKey]:journal.operations[0].id});
+    expect(storage.appliedBook).toEqual({id:BOOK,...value});
+  });
+
+  it('writes nothing while a capture is pending or the journal knows the book', async () => {
+    const {storage,repository} = setup();
+    storage.pending = {sequence:1,kind:'book',bookId:OTHER_BOOK,payload:'{}',capturedAt:'2026-12-19T00:00:00Z'};
+    await expect(repository().createBook(BOOK,value,bytes)).resolves.toBe(false);
+    storage.pending = null;
+    await repository().createBook(BOOK,value,bytes);
+    const before = storage.document;
+    await expect(repository().createBook(BOOK,value,bytes)).resolves.toBe(false);
+    expect(storage.document).toBe(before);
+  });
+});
+
+describe('authoring guards', () => {
+  const value = {title:'Found',author:'Author',filename:'a.epub'};
+  const bytes = new Uint8Array([1]).buffer;
+
+  it('writes nothing over a stored v1 journal or after the flow was dismissed', async () => {
+    const {storage,repository} = setup();
+    await expect(repository().createBook(BOOK,value,bytes,() => false)).resolves.toBe(false);
+    storage.document = JSON.stringify({version:1,deviceId:uuid(7),journal:{version:1,operations:[]},observed:{}});
+    await expect(repository().createBook(BOOK,value,bytes)).resolves.toBe(false);
+    expect(storage.appliedBook).toBeNull();
+  });
+});
+
 describe('local device identity', () => {
   it('reads the identity of the stored sync document without writing', async () => {
     const storage = new Storage();

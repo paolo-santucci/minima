@@ -2,7 +2,7 @@
 /**
  * First open of a discovered remote EPUB (LIB-002, LIB-009, spec 10.8): download the
  * listed file, check it against what native attested, install it through the guarded
- * selected-download path, link the remote row to the book and build the journal change
+ * selected-download path (or, for a book the journal has never seen, create it), link the remote row to the book and build the journal change
  * that records the source.
  *
  * One job: the order and the outcome model of that flow. Every effect is an injected
@@ -24,6 +24,8 @@
  * 3. `review` of the journal for that id, then `install`. The install port takes the
  *    mutation lease before any canonical read and releases it in its own `finally`; a
  *    busy reader or contention is a deferral, never a retry here.
+ *    A book the journal has never seen goes to `create` instead, which authors its
+ *    journal entry (source included) and installs it in one native transaction.
  * 4. `link`: native sets the row's fingerprint, and only for the hash it attested. A
  *    failure here comes after a committed install, so it is `installed-unlinked` (the
  *    book is on the device and a retry links it), not a bare rejection.
@@ -31,7 +33,7 @@
  *    decides whether one is produced: a source already recorded yields `change: null`.
  *    Appending it stays with the caller, who must use exactly the returned `parents`
  *    (the head ids `review` read the value from) under the journal CAS, or a concurrent
- *    head would be overwritten.
+ *    head would be overwritten. A created book already records the source.
  *
  * A linked book still uploads its own content-addressed copy: nothing here touches an
  * upload path.
@@ -61,13 +63,14 @@ import type {
   SelectedTransferResult,
   TransferFlowControl,
 } from './selected-book';
+import type { UnknownBook, UnknownBookResult } from './unknown-book';
 
 /** The one sentence shown when the file cannot be fetched because the device is offline. */
 export const OFFLINE_MESSAGE = "This book isn't on this device yet. Connect to download it.";
 
 /** What the journal says about the downloaded SHA-256. */
 export type DiscoveredBookReview =
-  /** No journal entry has this id: creating a book from a never-journalled file is not covered here. */
+  /** No journal entry has this id: the book is created from the downloaded bytes. */
   | { kind: 'unknown' }
   | {
       kind: 'known';
@@ -86,6 +89,8 @@ export interface DiscoveredDownloadPorts {
   review(sha256: string): Promise<DiscoveredBookReview>;
   /** The guarded install; it owns the book lease from acquisition to its `finally`. */
   install(bytes: ArrayBuffer, confirmation: SelectedBookTransferConfirmation): Promise<SelectedTransferResult>;
+  /** Journals and installs a never-seen book; it owns the book lease like `install`. */
+  create(book: UnknownBook): Promise<UnknownBookResult>;
 }
 
 /** A refusal by native of one specific link; the book is installed but the row stays unlinked. */
@@ -109,7 +114,6 @@ export type DiscoveredDownloadResult =
   | { kind: 'deferred'; reason: DeferredReason | 'download-busy' }
   | { kind: 'refused'; reason: RefusedReason }
   | { kind: 'verification-failed' }
-  | { kind: 'unknown-book'; bookId: string }
   | { kind: 'link-refused'; reason: LinkRefusal }
   /** The book is installed on this device but the link failed; opening again retries it. */
   | { kind: 'installed-unlinked'; bookId: string; reason: UnlinkedReason }
@@ -171,9 +175,17 @@ export async function downloadDiscovered(
 
   const review = await ports.review(sha256);
   if (!ports.flow.isCurrent(generation)) return CANCELLED;
-  if (review.kind === 'unknown') return { kind: 'unknown-book', bookId: sha256 };
   let leaseReleaseFailed = false;
-  if (review.install !== null) {
+  if (review.kind === 'unknown') {
+    const created = await ports.create({
+      bookId: sha256,
+      bytes: buffer,
+      source: { path: file.path, revision: file.revision, size },
+      isCurrent: () => ports.flow.isCurrent(generation),
+    });
+    if (created.kind !== 'created') return created;
+    leaseReleaseFailed = created.leaseReleaseFailed === true;
+  } else if (review.install !== null) {
     if (review.install.selection.bookId !== sha256) return { kind: 'refused', reason: 'invalid-selection' };
     const installed = await ports.install(buffer, review.install);
     if (installed.status === 'outcome') {
@@ -208,17 +220,19 @@ export async function downloadDiscovered(
     return { kind: 'link-refused', reason: link.value };
   }
 
+  const opened = {
+    kind: 'opened' as const,
+    bookId: sha256,
+    ...(leaseReleaseFailed ? { leaseReleaseFailed: true as const } : {}),
+  };
+  // A created book was journalled with its source: nothing is left to append.
+  if (review.kind === 'unknown') return { ...opened, change: null, parents: [] };
+
   const recorded = withLinkedSource(review.value, { path: file.path, revision: file.revision, size });
   if (recorded.kind !== 'linked') return { kind: 'source-refused', reason: recorded.kind };
   // The journal value decides: an already recorded source returns the very same value.
   const change: Change | null = recorded.value === review.value
     ? null
     : { kind: 'book', bookId: sha256, value: recorded.value };
-  return {
-    kind: 'opened',
-    bookId: sha256,
-    change,
-    parents: [...review.heads],
-    ...(leaseReleaseFailed ? { leaseReleaseFailed: true as const } : {}),
-  };
+  return { ...opened, change, parents: [...review.heads] };
 }

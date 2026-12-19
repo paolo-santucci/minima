@@ -61,6 +61,13 @@ describe('package metadata', () => {
     const escaping = '<package><manifest><item id="c" href="../../x.png" properties="cover-image"/></manifest></package>';
     expect(parsePackage(escaping, 'a/b.opf').coverPath).toBeNull();
   });
+  it('drops a date the calendar does not have', () => {
+    const published = (date: string) =>
+      parsePackage(`<package><metadata><dc:date>${date}</dc:date></metadata></package>`, 'a.opf').published;
+    for (const date of ['2019-00-00', '2019-13', '2019-13-01', '2019-02-29', '2019-04-00']) expect(published(date)).toBeNull();
+    expect(published('2020-02-29')).toBe('2020-02-29');
+  });
+
   it('leaves unknown entities undecoded and bounds field length', () => {
     const m = parsePackage('<package><metadata><dc:title>A &foo; ' + 'x'.repeat(3000) + '</dc:title></metadata></package>', 'a.opf');
     expect(m.title.startsWith('A &foo; ')).toBe(true);

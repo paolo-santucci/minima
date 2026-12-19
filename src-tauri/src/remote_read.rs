@@ -44,7 +44,9 @@
 
 use crate::ipc_support::storage;
 use crate::remote_discovery::{validate_identity, SharedStore};
-use crate::remote_files_store::{find_readable, retire_revision, Readable};
+use crate::remote_files_store::{
+    find_readable, record_download_hash, retire_revision, Readable,
+};
 use crate::sync_http::{
     content_range_matches, NativeRequest, ReadBody, ReadMode, ReadReply, SyncError, SyncErrorCode,
     DROPBOX_DOWNLOAD, MAX_PUBLICATION_BYTES, MAX_RANGE_READ,
@@ -127,11 +129,55 @@ pub(crate) struct DownloadedFile {
 
 /// Name the size, hash and encoding of downloaded bytes. CPU-bound for a large
 /// file: call it on the blocking pool.
-pub(crate) fn describe(bytes: &[u8]) -> DownloadedFile {
+fn describe(bytes: &[u8]) -> DownloadedFile {
     DownloadedFile {
         size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
         sha256: format!("{:x}", Sha256::digest(bytes)),
         bytes: STANDARD.encode(bytes),
+    }
+}
+
+/// Describe downloaded bytes and attest their hash: the SHA-256 native computes is
+/// stored on the row of exactly this revision, and it is the only hash
+/// `link_remote_file` will accept for it. Hashing runs on the blocking pool, and the
+/// row is written in its own transaction afterwards.
+///
+/// # Errors
+///
+/// `revision-changed` when the listing no longer holds this revision as a readable
+/// file of the scope (retired or replaced while the transfer ran), `storage-error`.
+/// Nothing is recorded on an error.
+pub(crate) async fn describe_and_attest(
+    store: &SharedStore,
+    target: &Target<'_>,
+    bytes: Vec<u8>,
+) -> Result<DownloadedFile, SyncError> {
+    let file = spawn_blocking(move || describe(&bytes))
+        .await
+        .map_err(storage)?;
+    let store = Arc::clone(store);
+    let (kind, scope, path, revision, sha256) = (
+        target.kind,
+        target.scope.to_owned(),
+        target.path.to_owned(),
+        target.revision.to_owned(),
+        file.sha256.clone(),
+    );
+    let recorded = spawn_blocking(move || {
+        // A poisoned lock guards only a connection handle.
+        let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let transaction = guard.begin()?;
+        let recorded = record_download_hash(&transaction, kind, &scope, &path, &revision, &sha256)?;
+        transaction.commit()?;
+        Ok::<_, rusqlite::Error>(recorded)
+    })
+    .await
+    .map_err(storage)?
+    .map_err(storage)?;
+    if recorded {
+        Ok(file)
+    } else {
+        Err(SyncError::new(SyncErrorCode::RevisionChanged))
     }
 }
 
@@ -1226,6 +1272,43 @@ mod tests {
             describe(b"").sha256,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+
+    #[test]
+    fn a_download_records_its_own_hash_on_the_row_and_a_retired_row_takes_none() {
+        let store = listing();
+        let target = dropbox("A/ready.epub", "r2");
+        let held = |path: &str| -> Option<String> {
+            store
+                .lock()
+                .unwrap()
+                .connection()
+                .query_row(
+                    "SELECT downloaded_sha256 FROM remote_files WHERE path = ?1",
+                    [path],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(held("A/ready.epub"), None);
+
+        let file = block_on(describe_and_attest(&store, &target, b"abc".to_vec())).unwrap();
+
+        assert_eq!(
+            held("A/ready.epub").as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        assert_eq!(held("A/ready.epub").as_deref(), Some(file.sha256.as_str()));
+        // A row the listing no longer holds readable is not written, and the caller
+        // gets no bytes to link.
+        let retired = dropbox("gone.epub", "r4");
+        assert_eq!(
+            block_on(describe_and_attest(&store, &retired, b"abc".to_vec()))
+                .unwrap_err()
+                .code,
+            SyncErrorCode::RevisionChanged
+        );
+        assert_eq!(held("gone.epub"), None);
     }
 
     #[test]

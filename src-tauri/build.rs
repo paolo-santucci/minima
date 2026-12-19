@@ -55,6 +55,7 @@ const COMMANDS: &[&str] = &[
     "read_remote_range",
     "download_remote_file",
     "record_remote_metadata",
+    "link_remote_file",
 ];
 
 fn main() {

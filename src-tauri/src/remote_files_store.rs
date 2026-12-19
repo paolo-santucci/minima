@@ -276,7 +276,8 @@ pub(crate) fn upsert_listed(
                 _ => status,
             };
             connection.execute(
-                "UPDATE remote_files SET size = ?4, provider_file_id = ?5, status = ?6, seen_at = ?7
+                "UPDATE remote_files SET size = ?4, provider_file_id = ?5, status = ?6, seen_at = ?7,
+                        downloaded_sha256 = CASE WHEN size <> ?4 THEN NULL ELSE downloaded_sha256 END
                  WHERE provider = ?1 AND path = ?2 AND revision = ?3",
                 params![provider, file.path, revision, file.size, file.file_id, status, marker],
             )?;
@@ -486,6 +487,146 @@ pub(crate) fn record_metadata(
         )?;
     }
     Ok(Recorded::Stored)
+}
+
+/// What linking a listed file to a catalog book did; see [`link_fingerprint`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Linked {
+    /// The row now carries the book's SHA-256.
+    Linked,
+    /// The row already carried exactly this SHA-256; nothing was written.
+    AlreadyLinked,
+    /// No live catalog book has this SHA-256 (none, or it was removed).
+    NoCatalogBook,
+    /// Native never downloaded this revision, so there is no hash to attest.
+    NotDownloaded,
+    /// The SHA-256 offered is not the one native computed over the download.
+    HashMismatch,
+    /// The path is listed, but not with this revision.
+    RevisionChanged,
+    /// No such row, or the row has no remote copy any more.
+    Gone,
+    /// The row may not be linked as asked: a listing made under another scope, an
+    /// `unsupported` row, a row linked to a different SHA-256, or a stored book
+    /// whose byte length is not the listed size.
+    NotLinkable,
+}
+
+/// Link the listed file `(kind, path, revision)` to the catalog book whose id is
+/// `sha256`: the row's `fingerprint` is set so that the file keeps its identity
+/// (and `no-remote-copy`, not deletion, if the provider drops it later).
+///
+/// The hash is attested, not trusted: it must equal `downloaded_sha256`, the hash
+/// native computed over the bytes it downloaded for exactly this revision (see
+/// [`record_download_hash`]). A revision never downloaded is
+/// [`Linked::NotDownloaded`], and a changed revision is a different row with no
+/// recorded hash, so it cannot inherit an older download's attestation.
+///
+/// This writes one device-local column and nothing else: no `books` row is created
+/// or changed, no outbox entry is staged and no bytes move; publishing the book's
+/// `sources` is the journal layer's job. The caller owns the transaction, so the
+/// row check, the book check and the write are one unit.
+///
+/// Only a book that is not removed counts, and when its bytes are stored their
+/// length must equal the listed size (a file of another size cannot have this
+/// hash). A book whose bytes were evicted is linked all the same: the catalog row
+/// is the identity, not the cache. The same SHA-256 may be linked from several
+/// paths. Linking again with the same SHA-256 is a no-op ([`Linked::AlreadyLinked`]),
+/// checked before the book, so a retry after a lost reply is stable.
+///
+/// # Errors
+///
+/// Returns the SQLite error.
+pub(crate) fn link_fingerprint(
+    connection: &Transaction<'_>,
+    kind: ProviderKind,
+    scope: &str,
+    path: &str,
+    revision: &str,
+    sha256: &str,
+) -> rusqlite::Result<Linked> {
+    if !scope_is_current(connection, kind, scope)? {
+        return Ok(Linked::NotLinkable);
+    }
+    let row: Option<(i64, String, Option<String>, Option<String>)> = connection
+        .query_row(
+            "SELECT size, status, fingerprint, downloaded_sha256 FROM remote_files
+             WHERE provider = ?1 AND path = ?2 AND revision = ?3",
+            params![key(kind), path, revision],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((size, status, fingerprint, downloaded)) = row else {
+        return Ok(match find_readable(connection, kind, scope, path, revision)? {
+            Readable::RevisionChanged => Linked::RevisionChanged,
+            _ => Linked::Gone,
+        });
+    };
+    match (status.as_str(), fingerprint.as_deref()) {
+        ("no-remote-copy", _) => return Ok(Linked::Gone),
+        ("unsupported", _) => return Ok(Linked::NotLinkable),
+        (_, Some(linked)) if linked == sha256 => return Ok(Linked::AlreadyLinked),
+        (_, Some(_)) => return Ok(Linked::NotLinkable),
+        (_, None) => {}
+    }
+    match downloaded.as_deref() {
+        None => return Ok(Linked::NotDownloaded),
+        Some(attested) if attested != sha256 => return Ok(Linked::HashMismatch),
+        Some(_) => {}
+    }
+    // `removed` is a logical deletion; absent bytes are only an evicted cache.
+    let book: Option<(i64, Option<i64>)> = connection
+        .query_row(
+            "SELECT books.removed,
+                    (SELECT byte_length FROM publication_content c
+                     WHERE c.book_id = books.id AND c.status = 'present')
+             FROM books WHERE books.id = ?1",
+            params![sha256],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match book {
+        None | Some((1, _)) => return Ok(Linked::NoCatalogBook),
+        Some((_, Some(stored))) if stored != size => return Ok(Linked::NotLinkable),
+        Some(_) => {}
+    }
+    connection.execute(
+        "UPDATE remote_files SET fingerprint = ?4
+         WHERE provider = ?1 AND path = ?2 AND revision = ?3",
+        params![key(kind), path, revision, sha256],
+    )?;
+    Ok(Linked::Linked)
+}
+
+/// Record the SHA-256 that native computed over the bytes it just downloaded for the
+/// listed file `(kind, path, revision)`, replacing any earlier one. This is the only
+/// writer of `downloaded_sha256`: [`link_fingerprint`] accepts no other hash. Returns
+/// whether a row took it; `false` means the listing no longer holds that revision
+/// as a readable file of `scope` (it was retired or replaced during the transfer).
+///
+/// # Errors
+///
+/// Returns the SQLite error.
+pub(crate) fn record_download_hash(
+    connection: &Transaction<'_>,
+    kind: ProviderKind,
+    scope: &str,
+    path: &str,
+    revision: &str,
+    sha256: &str,
+) -> rusqlite::Result<bool> {
+    if !matches!(
+        find_readable(connection, kind, scope, path, revision)?,
+        Readable::File { .. }
+    ) {
+        return Ok(false);
+    }
+    let updated = connection.execute(
+        "UPDATE remote_files SET downloaded_sha256 = ?4
+         WHERE provider = ?1 AND path = ?2 AND revision = ?3",
+        params![key(kind), path, revision, sha256],
+    )?;
+    Ok(updated > 0)
 }
 
 fn find_row_status(

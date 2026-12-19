@@ -90,6 +90,8 @@ async function installNativeCatalogMock(page: Page, reject: boolean, remote = fa
             return { status: 'whole-body' };
           case 'download_remote_file':
             throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+          case 'link_remote_file':
+            return { status: 'no-catalog-book' };
           case 'record_remote_metadata':
             return null;
           default: throw new Error('Unexpected native command: ' + command);

@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS sync_provider (
     attempt_revision INTEGER NOT NULL DEFAULT 0 CHECK (attempt_revision >= 0),
     grant_id TEXT CHECK (grant_id IS NULL OR length(grant_id) = 32),
     configuration_id TEXT CHECK (configuration_id IS NULL OR length(configuration_id) = 32),
-    consent_version INTEGER CHECK (consent_version IS NULL OR consent_version = 1),
+    consent_version INTEGER CHECK (consent_version IS NULL OR consent_version >= 1),
     consent_destination TEXT CHECK (consent_destination IS NULL OR length(consent_destination) BETWEEN 1 AND 4096),
     consent_categories TEXT,
     journal_completed_at TEXT CHECK (journal_completed_at IS NULL OR length(journal_completed_at) BETWEEN 1 AND 64),

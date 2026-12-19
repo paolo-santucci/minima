@@ -108,8 +108,8 @@ async function installNativeMock(page: Page, options: MockOptions) {
                 appKey: null, webdavAuthMode: 'basic', credentialPresent: true,
               },
               consent: {
-                destination, disclosureVersion: 1,
-                categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files'],
+                destination, disclosureVersion: 2,
+                categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'remote-library-discovery'],
               },
               lastSuccess: null,
               admissionWatermark: '0',

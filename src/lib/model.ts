@@ -5,6 +5,22 @@ export interface BookMetadata {
   author: string;
   filename: string;
 }
+export interface CatalogAuthor {
+  name: string;
+  sort: string;
+}
+/** A listed book as the library reads it. Never passed where BookMetadata is
+ * written or compared: pass `metadataOf(entry)` there. */
+export interface LibraryEntry extends BookMetadata {
+  titleSort: string | null;
+  authors: CatalogAuthor[] | null;
+  /** As stored; the 0101 no-date rule is applied by the consumer, not here. */
+  published: string | null;
+  series: string | null;
+  seriesIndex: number | null;
+  /** BCP 47 tag for the lang attribute of title and author. */
+  language: string | null;
+}
 export interface BookRecord extends BookMetadata {
   data: ArrayBuffer | Blob; // Blob accepted for compatibility with the first PoC.
 }

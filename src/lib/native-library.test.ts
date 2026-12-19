@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BookMetadata, BookRecord } from './model';
+import type { BookMetadata, BookRecord, LibraryEntry } from './model';
 import { MAX_PUBLICATION_BYTES } from './sync/publications';
 import { messageFor } from './sync/settings';
 
@@ -18,6 +18,25 @@ const BOOK: BookMetadata = {
   title: 'Sample Book',
   author: 'Sample Author',
   filename: 'sample.epub',
+};
+
+const UNENRICHED = {
+  titleSort: null,
+  authors: null,
+  published: null,
+  series: null,
+  seriesIndex: null,
+  language: null,
+};
+
+const ENTRY: LibraryEntry = {
+  ...BOOK,
+  titleSort: 'Sample Book, The',
+  authors: [{ name: 'Sample Author', sort: 'Author, Sample' }],
+  published: '1813-01-28',
+  series: 'Sample Series',
+  seriesIndex: 1.5,
+  language: 'en-GB',
 };
 
 const SENTINEL = 'SENTINEL SELECT * FROM books /home/private/file.epub private note';
@@ -70,7 +89,7 @@ describe('native library adapter', () => {
   it('validates the metadata list and never reads a publication body', async () => {
     const open = idbSpy();
     host.invoke.mockResolvedValueOnce([BOOK]);
-    expect(await library().list()).toEqual([BOOK]);
+    expect(await library().list()).toEqual([{ ...BOOK, ...UNENRICHED }]);
     expect(host.invoke).toHaveBeenLastCalledWith('list_library');
     expect(host.invoke.mock.calls.some(([command]) => command === 'read_publication')).toBe(false);
     expect(host.invoke.mock.calls.some(([command]) => command === 'read_publication_v2')).toBe(false);
@@ -85,6 +104,65 @@ describe('native library adapter', () => {
     assertSanitized(await rejection(library().list()), 'storage-error');
     expect(open).not.toHaveBeenCalled();
   });
+
+  it('round-trips an enriched row and reads a four-key row as unenriched', async () => {
+    host.invoke.mockResolvedValueOnce([ENTRY, BOOK, { ...ENTRY, x: SENTINEL }]);
+    const [full, bare, extra] = await library().list();
+    expect(full).toStrictEqual(ENTRY);
+    expect(bare).toStrictEqual({ ...BOOK, ...UNENRICHED });
+    expect(extra).toStrictEqual(ENTRY);
+  });
+
+  it('copies only name and sort of an author', async () => {
+    host.invoke.mockResolvedValueOnce([{ ...ENTRY, authors: [{ ...ENTRY.authors![0], x: SENTINEL }] }]);
+    expect(await library().list()).toStrictEqual([ENTRY]);
+  });
+
+  it.each([
+    ['titleSort', 'x'.repeat(4097)],
+    ['titleSort', '   '],
+    ['titleSort', 7],
+    ['authors', Array.from({ length: 33 }, () => ({ name: 'A', sort: 'A' }))],
+    ['authors', [{ name: 'A', sort: 'A' }, { name: 'B', sort: ' ' }]],
+    ['authors', [{ name: 'x'.repeat(1025), sort: 'A' }]],
+    ['authors', [null]],
+    ['authors', []],
+    ['authors', 'A'],
+    ['published', '1813-13-99x'],
+    ['published', 1813],
+    ['series', 'x'.repeat(1025)],
+    ['series', ''],
+    ['seriesIndex', Number.NaN],
+    ['seriesIndex', Number.POSITIVE_INFINITY],
+    ['seriesIndex', '1'],
+    ['language', 'en us'],
+    ['language', 'x'.repeat(36)],
+  ])('nulls an invalid %s (%j) alone', async (field, value) => {
+    host.invoke.mockResolvedValueOnce([{ ...ENTRY, [field]: value }, ENTRY]);
+    expect(await library().list()).toStrictEqual([{ ...ENTRY, [field]: null }, ENTRY]);
+  });
+
+  it('accepts enriched values at their bounds', async () => {
+    const edge: LibraryEntry = {
+      ...ENTRY,
+      titleSort: 'x'.repeat(4096),
+      authors: Array.from({ length: 32 }, () => ({ name: 'x'.repeat(1024), sort: 'x'.repeat(1024) })),
+      published: '0101',
+      series: 'x'.repeat(1024),
+      seriesIndex: 0,
+      language: 'x'.repeat(35),
+    };
+    host.invoke.mockResolvedValueOnce([edge]);
+    expect(await library().list()).toStrictEqual([edge]);
+  });
+
+  it.each([{ id: 'bad' }, { filename: 'sample.txt' }])(
+    'rejects the whole list for a row with a bad identity %j',
+    async broken => {
+      host.invoke.mockResolvedValueOnce([ENTRY, { ...ENTRY, title: SENTINEL, ...broken }]);
+      assertSanitized(await rejection(library().list()), 'storage-error');
+    },
+  );
 
   it('preserves the publication read command while validating the raw bounded bytes', async () => {
     const bytes = new Uint8Array([0, 1, 255]).buffer;

@@ -145,12 +145,75 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
    publication side by side, never nested in each other. */
 .library-row { display: grid; gap: .4rem; position: relative; min-width: 0; }
 /* Bible §6.6: three covers across on a phone, more on wider screens. */
-.shelf-heading { margin: 1.5rem 0 .75rem; font: italic 400 .95rem/1.2 var(--page-serif); color: var(--page-ink-muted); }
-.shelf { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1rem; row-gap: 1.25rem; }
-@media (min-width: 600px) { .shelf { grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); } }
+.shelf-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin: 1rem 0 .25rem; }
+.view-button { display: inline-flex; align-items: center; gap: .5rem; flex: none; }
+.shelf-heading { margin: 0; font: italic 400 .95rem/1.2 var(--page-serif); color: var(--page-ink-muted); }
+/* The shelf stacks the groups; each group lays its covers in the grid (bible §6.6). */
+.shelf { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 1.5rem; }
+.library-group h2 { margin: 0 0 .75rem; font: italic 400 .95rem/1.2 var(--page-serif); color: var(--page-ink-muted); overflow-wrap: anywhere; }
+.library-group ul, .series-folder ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1rem; row-gap: 1.25rem; }
+@media (min-width: 600px) { .library-group ul, .series-folder ul { grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); } }
+/* Series folder card (bible §6.6): the first cover over two offset frames, inside one cover's box.
+   The stack is phrasing content, as a button requires; the offsets are 4 px per frame. */
+.folder-stack { display: block; position: relative; width: 100%; aspect-ratio: 2 / 3; font-style: normal; }
+.folder-frame, .book .folder-stack > .cover { position: absolute; }
+.folder-frame { border: var(--page-rule-width) solid var(--page-rule); border-radius: 8px; }
+.folder-frame:first-child { inset: 0 0 .5rem .5rem; }
+.folder-frame:nth-child(2) { inset: .25rem .25rem .25rem .25rem; }
+.book .folder-stack > .cover { inset: .5rem .5rem 0 0; width: auto; height: auto; aspect-ratio: auto; background: var(--page-sheet); }
+/* Series folder screen (bible §6.6): full screen on the page appearance; its scroll stays its own,
+   so the library keeps its position. E-ink adds the black page edge. */
+.series-folder { position: fixed; inset: 0; margin: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); background: var(--page-sheet); color: var(--page-ink); border: var(--page-edge); }
+.series-folder::backdrop { background: transparent; }
+.folder-page { max-width: 44rem; margin-inline: auto; }
+/* A question or result raised from the folder stays in view over its list, on page.card (bible §6.7). */
+.folder-flows { position: sticky; bottom: 0; z-index: 1; max-height: 70dvh; overflow-y: auto; background: var(--page-sheet); }
+/* It reaches the screen edge, so no list shows under it past the folder's own bottom padding. */
+.folder-flows:has(> *) { bottom: calc(-1 * max(2rem, env(safe-area-inset-bottom))); padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+.folder-flows .lifecycle-confirmation, .folder-flows .review-panel { padding: 1rem; background: var(--page-card); border: var(--page-edge); border-radius: var(--radius-control); }
+.folder-flows > p { margin: 0; padding: .75rem 0; }
+/* The glyph, not its 48 px target, lines up with the covers. */
+.folder-back { margin-inline-start: -.75rem; }
+.series-folder h2 { margin: .5rem 0 .25rem; font: 600 1.5rem/1.2 var(--page-serif); overflow-wrap: anywhere; }
+.folder-subtitle { margin: 0 0 1.5rem; font-size: .875rem; color: var(--page-ink-muted); overflow-wrap: anywhere; }
+/* Sheet (bible §6.3.1): page.card, 24 px top corners, grab handle, a 1 px page.rule edge, no
+   shadow or scrim. A bottom sheet on a phone, a side sheet of panel.width from 600 px. */
+.sheet { position: fixed; inset: auto 0 0 0; margin: 0; width: 100%; max-width: 100%; max-height: calc(100dvh - 4rem); overflow-y: auto; overscroll-behavior: contain; padding: .5rem 1rem max(1rem, env(safe-area-inset-bottom)); background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-bottom: 0; border-radius: 1.5rem 1.5rem 0 0; }
+/* E-ink: white with a 1.5 px black edge. */
+main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0; }
+.sheet::backdrop { background: transparent; }
+/* WebKit stops Tab on a sheet or folder itself: the ring is the app's (§5), inside the edge. */
+.sheet:focus-visible, .series-folder:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
+@media (min-width: 600px) {
+  .sheet { inset-block: 0; inset-inline: auto 0; width: min(100%, 24rem); height: 100%; max-height: 100%; }
+}
+.grab-handle { display: block; width: 2.25rem; height: .25rem; margin-inline: auto; border-radius: .125rem; background: var(--page-ink-muted); }
+.sheet h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.sheet fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.choices legend { padding: .5rem 0 0; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); }
+/* The whole label row is the radio's target; the radio keeps its native size. */
+.choices label { display: flex; align-items: center; gap: 1rem; min-height: var(--minima-touch-target); border-radius: var(--radius-control); }
+/* The mockups' radio: an ink ring, and a dot inside it when chosen, with no native white fill. */
+.choices input { appearance: none; flex: none; width: 1.25rem; height: 1.25rem; margin: 0; padding: .1875rem; border: 1.5px solid var(--page-ink); border-radius: 50%; background: transparent; }
+.choices input:checked { background: var(--page-ink); background-clip: content-box; }
+.choices label:has(:checked), .direction label:has(:checked) { font-weight: 600; }
+/* The direction pair: pills as the book map filters, the chosen one filled. The radio covers its
+   pill, so it takes the click and draws the focus ring; its 1 px edge is the form field's (§5). */
+.sheet .direction { display: flex; flex-wrap: wrap; gap: .5rem; padding-top: .5rem; }
+.direction label { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0 1.5rem; border-radius: 1.5rem; }
+.direction input { appearance: none; position: absolute; inset: 0; margin: 0; padding: 0; background: transparent; border-radius: inherit; }
+.direction label:has(:checked) { background: var(--page-ink); color: var(--page-sheet); }
+.direction label:has(:checked) input { border-color: var(--page-ink); }
+/* Pressed (§5): page.rule fill; E-ink inverts at once. */
+.choices label:active, .direction label:not(:has(:checked)):active { background: var(--page-rule); }
+main[data-appearance="eink"] .choices label:active, main[data-appearance="eink"] .direction label:not(:has(:checked)):active { background: var(--page-ink); color: var(--page-sheet); }
+main[data-appearance="eink"] .choices label:active input { border-color: var(--page-sheet); }
+main[data-appearance="eink"] .choices label:active input:checked { background-color: var(--page-sheet); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .library-row .book-actions:focus-visible { top: 40%; }
 .library-row .book-menu .lifecycle-actions { flex-direction: column; }
-.library-row .book-menu { display: flex; position: absolute; z-index: 5; top: 1rem; left: 0; min-width: 14rem; flex-direction: column; background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-radius: 1rem; padding: .5rem; gap: .4rem; }
+/* Placed by BookCard inside the viewport, space.4 from every edge. */
+.library-row .book-menu { display: flex; position: fixed; z-index: 5; top: 0; left: 0; width: min(14rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; flex-direction: column; background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-radius: 1rem; padding: .5rem; gap: .4rem; }
 main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge); }
 .library-row .book-menu button { text-align: left; }
 .continue { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 1rem; align-items: center; width: 100%; margin-top: 1rem; padding: 14px; text-align: left; border: var(--page-edge); border-radius: 20px; background: var(--page-card); color: var(--page-ink); }

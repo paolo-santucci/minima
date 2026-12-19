@@ -1,0 +1,107 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import BookCover from './BookCover.svelte';
+  import Icon from './Icon.svelte';
+  import type { GroupBy, LibraryBook, LibraryGroup } from './lib/library-view';
+  import type { LibraryEntry } from './lib/model';
+  import type { LibraryStrings } from './lib/strings';
+
+  /** The library grid: the counted heading and one headed list of covers per group (bible §6.6). */
+  let {
+    groups,
+    groupBy,
+    count,
+    entries,
+    strings,
+    book,
+    onview,
+    viewDisabled,
+    viewButton = $bindable(),
+    coverUrls,
+    onfolder,
+    folderDisabled,
+    folderCards,
+  }: {
+    groups: LibraryGroup[];
+    /** Names the unlabelled group and tells whether a heading is an author's name. */
+    groupBy: GroupBy;
+    /** Books, not cards. */
+    count: number;
+    /** The listed row of every arranged book, by id. */
+    entries: ReadonlyMap<string, LibraryEntry>;
+    strings: LibraryStrings;
+    /** Renders one card as a list item. */
+    book: Snippet<[entry: LibraryEntry, caption: string | null]>;
+    /** Asks for the View sheet, which the application owns. */
+    onview: () => void;
+    /** True while a decision is pending under the shelf, so the sheet never hides it. */
+    viewDisabled: boolean;
+    /** So the application can return the focus here when the sheet closes. */
+    viewButton?: HTMLButtonElement;
+    /** Cover images by book id; a folder shows its first book's. */
+    coverUrls: Readonly<Record<string, string | null | undefined>>;
+    /** Asks for the folder of this series key, which the application owns. */
+    onfolder: (key: string) => void;
+    /** True while a folder's books could not be opened either. */
+    folderDisabled: boolean;
+    /** Filled with the folder cards by series key, so the application can return the focus to one. */
+    folderCards: Map<string, HTMLButtonElement>;
+  } = $props();
+
+  const sections = $derived.by(() => {
+    const seen = new Map<string, number>();
+    return groups.map(group => {
+      const lead: LibraryBook = group.cards[0].kind === 'series' ? group.cards[0].books[0] : group.cards[0].book;
+      const unknown = groupBy === 'year' ? strings.unknownYear : strings.unknownAuthor;
+      // Two sort names can share one displayed name, so a repeated label is numbered in the key.
+      const name = group.label ?? '';
+      const repeat = seen.get(name) ?? 0;
+      seen.set(name, repeat + 1);
+      return {
+        key: repeat + ':' + name,
+        heading: group.label ?? unknown,
+        // An author's name is shown in the book's language (bible §10).
+        language: groupBy === 'author' && group.label !== null ? entries.get(lead.id)?.language ?? undefined : undefined,
+        cards: group.cards,
+      };
+    });
+  });
+</script>
+
+<!-- The list is named "Library"; the count is for sighted readers. -->
+<div class="shelf-header">
+  <p class="shelf-heading" aria-hidden="true">{strings.libraryHeading(count)}</p>
+  <button class="view-button" bind:this={viewButton} onclick={onview} disabled={viewDisabled}><Icon name="view" />{strings.view}</button>
+</div>
+<ul class="shelf" aria-label="Library">
+  {#each sections as section, index (section.key)}
+    <li class="library-group">
+      <h2 id={'library-group-' + index} lang={section.language}>{section.heading}</h2>
+      <ul aria-labelledby={'library-group-' + index}>
+        {#each section.cards as card (card.kind === 'series' ? 'series:' + card.key : card.book.id)}
+          {#if card.kind === 'series'}
+            {@const first = entries.get(card.books[0].id)}
+            {@const language = first?.language ?? undefined}
+            <!-- CANON GAP: bible §6.6 gives no offset for the two frames; 4 px each, from the
+                 library-grouped mockups. No long press and no actions on a folder. -->
+            <li class="library-row">
+              <button class="book series-card" aria-label={card.name + ', ' + strings.books(card.books.length)}
+                bind:this={() => folderCards.get(card.key), element => { if (element) folderCards.set(card.key, element); }}
+                onclick={() => onfolder(card.key)} oncontextmenu={event => event.preventDefault()} disabled={folderDisabled}>
+                <i class="folder-stack" aria-hidden="true">
+                  <i class="folder-frame"></i><i class="folder-frame"></i>
+                  <BookCover title={first?.title ?? card.name} author={first?.author ?? ''} src={coverUrls[card.books[0].id]} />
+                </i>
+                <strong lang={language}>{card.name}</strong><span>{strings.books(card.books.length)}</span>
+              </button>
+            </li>
+          {:else}
+            {@const entry = entries.get(card.book.id)}
+            {#if entry}{@render book(entry, null)}{/if}
+          {/if}
+        {/each}
+      </ul>
+    </li>
+  {/each}
+</ul>

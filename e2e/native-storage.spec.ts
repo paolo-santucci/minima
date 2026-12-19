@@ -167,7 +167,7 @@ test('native run never opens IndexedDB', async ({ page }) => {
   expect(commands).not.toContain('import_publication');
 });
 
-test('native run drains the catalog metadata backfill after the shelf shows without reading the catalog again', async ({ page }) => {
+test('native run drains the catalog metadata backfill after the shelf shows and lists the library again', async ({ page }) => {
   await installNativeMock(page, [
     { updated: 1, remaining: 1, failed: 0 },
     { updated: 0, remaining: 0, failed: 1 },
@@ -178,13 +178,17 @@ test('native run drains the catalog metadata backfill after the shelf shows with
   const backfills = async () =>
     (await recorded(page)).commands.filter(command => command === 'backfill_catalog_metadata').length;
   await expect.poll(backfills).toBe(2);
-  // Nothing displays the new columns yet: the mount reads the catalog once and a fill does not repeat it.
+  // A fill that updated books lists the shelf again; it does not read the materialization catalog again.
+  const lists = async () =>
+    (await recorded(page)).commands.filter(command => command === 'list_library').length;
+  await expect.poll(lists).toBe(2);
   const catalogReads = async () =>
     (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length;
   await expect.poll(catalogReads).toBe(1);
   const { commands } = await recorded(page);
   expect(commands.filter(command => command === 'list_materialization_catalog')).toHaveLength(1);
   expect(commands.indexOf('backfill_catalog_metadata')).toBeGreaterThan(commands.indexOf('list_library'));
+  expect(commands.lastIndexOf('list_library')).toBeGreaterThan(commands.lastIndexOf('backfill_catalog_metadata'));
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 

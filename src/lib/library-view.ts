@@ -28,7 +28,7 @@ export interface LibraryView {
 
 export type LibraryCard =
   | { kind: 'book'; book: LibraryBook }
-  | { kind: 'series'; name: string; books: LibraryBook[] };
+  | { kind: 'series'; key: string; name: string; books: LibraryBook[] };
 
 /** `label` is null for the "unknown" group (author or year), which the UI names and localizes. */
 export interface LibraryGroup {
@@ -98,7 +98,7 @@ export function arrangeLibrary(books: LibraryBook[], view: LibraryView, locale?:
     }
     const ordered = [...members].sort(folderOrder);
     if (ordered[0] !== b) continue; // the folder is emitted once, at its lead book
-    entries.push({ card: { kind: 'series', name: b.series ?? '', books: ordered }, lead: b });
+    entries.push({ card: { kind: 'series', key: fold(b.series ?? ''), name: b.series ?? '', books: ordered }, lead: b });
   }
   entries.sort((x, y) => compareBooks(x.lead, y.lead));
 

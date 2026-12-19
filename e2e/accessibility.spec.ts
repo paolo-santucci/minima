@@ -286,6 +286,36 @@ test.describe('keyboard walkthrough and accessible names', () => {
     expect((await download).suggestedFilename()).toMatch(/\.md$/);
   });
 
+  test('the library View button and every View sheet control are named and show focus', async ({ page }) => {
+    await openFixture(page);
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    const view = page.getByRole('button', { name: 'View', exact: true });
+    await expect(view).toBeVisible();
+    await tabTo(page, 'View', e => e.startsWith('button.view-button'));
+    expect(violationsOf((await inspectFocused(page))!)).toEqual([]);
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', { name: 'View' });
+    await expect(sheet).toBeVisible();
+    // Tab stops once per radio group, on the chosen radio; the arrows reach the others.
+    // Not walkTabOrder: it tells controls apart by their own text, which radios do not have.
+    const reached: string[] = [];
+    for (let step = 0; step < 8; step += 1) {
+      await page.keyboard.press('Tab');
+      const info = await inspectFocused(page);
+      if (!info) continue;
+      expect(violationsOf(info)).toEqual([]);
+      // The app's focus ring, not the WebView's own (bible §5).
+      expect(info.outlineStyle, info.element).toBe('solid');
+      // WebKit also stops on the sheet itself, which is named by its heading.
+      if (info.tag !== 'dialog') reached.push(info.name);
+    }
+    expect([...new Set(reached)].sort()).toEqual(['Ascending', 'Author', 'Close', 'Publication date']);
+    for (const [group, names] of [['Group by', ['Author', 'Publication year', 'Title']], ['Sort by', ['Publication date', 'Author', 'Title']], ['Order', ['Ascending', 'Descending']]] as const) {
+      for (const name of names) await expect(sheet.getByRole('group', { name: group }).getByRole('radio', { name, exact: true })).toHaveCount(1);
+    }
+  });
+
   test('a control without a focus indicator makes the enumeration fail and names the element', async ({ page }) => {
     await page.goto('/');
     await page.evaluate(() => {

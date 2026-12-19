@@ -80,6 +80,16 @@ Follow-ups:
 - Placeholders (OBS-010): `authors` and `genres` are lists that render as YAML lists in frontmatter; `|link` makes wikilinks; `pages`, `isbn`, `isbn13` and `number` are new; `number` replaces `series_index`. The catalog stores `isbn10`, `isbn13`, `subjects[]` and `pages` (LIB-003).
 - Approved by the owner, with assumptions A6 (no estimated page count) and A7 (links chosen in the template with `|link`). Documentation and mockups only.
 
+## Increment: library UI slice 1, local library grid (2026-12-19)
+
+Built on branch `feature/library-grid` from `da419e4`; see the [specification](docs/specs/archive/sp-20261219-library-grid-grouping-spec.md) and the [module map](docs/architecture.md#library-shelf-local-grid).
+
+- `list_library` also returns the stored sort title, authors, publication date, series, series position and language, each decoded on its own. No new command (still 49), schema version or network path.
+- Grouping by author, publication year or title and sorting with a direction from the View sheet, kept on the device under `minima.library-view.v1`; series folders; the existing book actions with three menu defects fixed; an English and Italian catalog for the new strings only (the app shows English).
+- Not built: reading progress and finished marks, remote discovery in the UI, the Settings page, export from the library, the book actions sheet, the Italian UI.
+- Not verified: no physical device, installed-runtime smoke or live provider run, and the real native `list_library` reply has not been exercised end to end. The `ui-designer` audit and the final quality gates are still to be run; no WebKit result is claimed here.
+- Rubric v1 values are unchanged.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

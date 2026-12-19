@@ -901,8 +901,10 @@ test('a confirmed eviction keeps the record, ignores the legacy copy and can be 
   await page.getByRole('button', { name: 'Confirm eviction', exact: true }).click();
   const status = page.locator('[data-lifecycle-status]');
   await expect(status).toHaveText('Cached bytes removed from this device.');
-  // Neither the library row nor the raising control survived: the result takes focus.
-  await expect(status).toBeFocused();
+  // Neither the library row nor the raising control survived and the shelf is empty, so the
+  // restore chain ends at Import EPUB; the status only announces the result (spec §5.1.10).
+  await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeFocused();
+  await expect(status).toHaveAttribute('role', 'status');
   await expect(libraryRow(page)).toHaveCount(0);
   expect(await commandCount(page, 'evict_sync_content')).toBe(1);
   expect(await commandCount(page, 'import_publication')).toBe(0);

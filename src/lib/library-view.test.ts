@@ -78,3 +78,70 @@ describe('series folders', () => {
     expect(ids(groups[0].cards)).toEqual(['[Saga:n1,dup,n2,a,z]']);
   });
 });
+
+describe('library view edge cases', () => {
+  const groupIds = (books: LibraryBook[], v: Partial<LibraryView>) =>
+    arrangeLibrary(books, view(v), 'en').map((g) => ({ label: g.label, cards: ids(g.cards) }));
+  const everyView = (['author', 'year', 'title'] as const).flatMap((groupBy) =>
+    (['published', 'author', 'title'] as const).flatMap((sortBy) =>
+      [false, true].map((descending) => ({ groupBy, sortBy, descending }))));
+
+  it('keys a series card by the folded name and names it after its lead book', () => {
+    const cards = arrangeLibrary([
+      book('b', { series: 'little women ', seriesIndex: 2 }),
+      book('a', { series: 'Little Women', seriesIndex: 1 }),
+      book('c', { series: 'Líttle Women', seriesIndex: 3 }),
+    ], view(), 'en').flatMap((g) => g.cards);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ kind: 'series', key: 'little women', name: 'Little Women' });
+  });
+
+  it('treats a whitespace-only series as no series', () => {
+    const groups = groupIds([book('a', { series: '   ' }), book('b', { series: '   ' })], {});
+    expect(groups).toEqual([{ label: null, cards: ['a', 'b'] }]);
+  });
+
+  it.each(['author', 'title'] as const)('reverses cards within a group only when sorting descending by %s', (sortBy) => {
+    const books = [
+      book('a', { authors: [calvino] }),
+      book('b', { authors: [calvino] }),
+      book('s1', { authors: [eco], series: 'Saga', seriesIndex: 1 }),
+      book('s2', { authors: [eco], series: 'Saga', seriesIndex: 2 }),
+      book('z', { authors: [eco] }),
+    ];
+    expect(groupIds(books, { sortBy })).toEqual([
+      { label: 'Italo Calvino', cards: ['a', 'b'] },
+      { label: 'Umberto Eco', cards: ['[Saga:s1,s2]', 'z'] },
+    ]);
+    expect(groupIds(books, { sortBy, descending: true })).toEqual([
+      { label: 'Italo Calvino', cards: ['b', 'a'] },
+      { label: 'Umberto Eco', cards: ['z', '[Saga:s1,s2]'] },
+    ]);
+  });
+
+  it('keeps folder members in series order for every view', () => {
+    const indexes: [string, number | null][] = [
+      ['none', null], ['huge', 100000], ['three-b', 3], ['two', 2], ['neg', -1], ['three-a', 3], ['half', 1.5], ['zero', 0],
+    ];
+    const books = indexes.map(([id, seriesIndex]) => book(id, { series: 'Saga', seriesIndex }));
+    for (const v of everyView) {
+      const cards = arrangeLibrary(books, v, 'en').flatMap((g) => g.cards);
+      expect(ids(cards), JSON.stringify(v)).toEqual(['[Saga:neg,zero,half,two,three-a,three-b,huge,none]']);
+    }
+  });
+
+  it('places a folder under its lead book year and first author', () => {
+    const books = [
+      book('second', { authors: [calvino], published: '2000', series: 'Saga', seriesIndex: 2 }),
+      book('lead', { authors: [eco, calvino], published: '1980', series: 'Saga', seriesIndex: 1 }),
+    ];
+    expect(groupIds(books, { groupBy: 'year' })).toEqual([{ label: '1980', cards: ['[Saga:lead,second]'] }]);
+    expect(groupIds(books, { groupBy: 'author' })).toEqual([{ label: 'Umberto Eco', cards: ['[Saga:lead,second]'] }]);
+  });
+
+  it('arranges an empty, a single-book and an undated library', () => {
+    expect(groupIds([], {})).toEqual([]);
+    expect(groupIds([book('a')], {})).toEqual([{ label: null, cards: ['a'] }]);
+    expect(groupIds([book('b'), book('a')], { groupBy: 'year' })).toEqual([{ label: null, cards: ['a', 'b'] }]);
+  });
+});

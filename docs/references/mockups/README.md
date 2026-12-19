@@ -9,6 +9,9 @@ domain books.
 
 Every screen exists in the three appearances: Paper, Night and E-ink.
 
+The series folder images end with a footnote about series order, cloud marks and
+finished checks. It is not part of the screen (bible §6.6, 2026-12-19).
+
 | Screen | Paper | Night | E-ink | Bible |
 |---|---|---|---|---|
 | Clean page while reading | [reading-paper](reading-paper.png) | [reading-night](reading-night.png) | [reading-eink](reading-eink.png) | §4.5, §6.1 |

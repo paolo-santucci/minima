@@ -65,6 +65,24 @@ SQLite stays authoritative for catalog, content, reading state, journal and obse
 
 Authority: the caller never supplies a provider URL, scope or credential. The native transport resolves them from the provider store, and provider work for a body read or a verification runs under a foreground ticket admitted by `sync_foreground.rs`. The lease, v2 read, leased write and materialization mutation commands accept only the trusted main window.
 
+## Library shelf (local grid)
+
+The library screen groups and sorts the books present on the device, and folds two or more books of a series into a folder. It adds no IPC command, schema version or network path.
+
+Read path. `list_library` keeps its name and request. Each row of the reply is a `LibraryEntry`: the four `BookMetadata` fields plus `titleSort`, `authors` (name and sort name), `published`, `series`, `seriesIndex` and `language`, cached from the EPUB in the catalog columns. Both `library_store.rs` and `native-library.ts` bound each enriched field on its own and read a bad value as `null`, so it never hides a book; identity fields stay strict. `BookMetadata` is unchanged and remains the import payload, journal value and compare-and-swap row. The browser preview returns every enriched field as `null`, so it has no series folder and no publication year.
+
+Pure modules in `src/lib/`:
+
+- `library-entry.ts` — the one mapping from a listed row to the arrangement input of `library-view.ts`: plain title and author fallbacks, and the year 0101 read as no date.
+- `library-view.ts` — grouping, sorting and series folders; a folder card carries a `key` so an open folder survives a new list.
+- `library-refresh.ts` — ordering of shelf reloads (the newest started reload wins) and a single-flight metadata fill with at most one queued follow-up. The shelf shows without waiting for the fill.
+- `library-view-preference.ts` — the grouping, sort and direction choices, in WebView `localStorage` under `minima.library-view.v1`: device-local, never synchronized and not part of the native settings.
+- `strings.ts` — English and Italian entries for the strings this screen adds. The app displays English.
+
+Components: `LibraryGrid.svelte` (counted heading, View button, headed groups and folder cards), `BookCard.svelte` (one book and its actions menu), `SeriesFolder.svelte` (full-screen folder), `ViewSheet.svelte` and `Sheet.svelte` (the View choices in the modal sheet pattern). `App.svelte` keeps the shelf state, the lifecycle, resume and reader flows and focus restoration.
+
+Not built: reading progress and finished marks, remote books and their availability marks (discovery stays unwired), the Settings page, export from the library, the book actions sheet and the Italian translation of the app. Playwright covers this screen against mocked IPC only; installed-runtime and physical-device behavior are not verified.
+
 ## Reader files and frame isolation
 
 Publication frames are same-origin blob documents: the engine builds each section as a blob and renders it in a frame that shares the application origin. Script stripping and the per-document CSP are defence in depth, not an isolation boundary, and native isolation evidence remains open. The app declares a Tauri AppManifest with a per-command allowlist: each of the 43 registered commands (`COMMANDS` in `src-tauri/build.rs`) is granted to window `main` alongside `core:default`, with no `deny-*` entries and no platform filter, and `scripts/native-config.test.mjs` keeps the handler list, the manifest and the grants equal. The trusted-window checks and typed contracts listed above still apply. The allowlist separates windows, not documents, so it is not an isolation boundary for publication frames. Nothing here is installed-device evidence; the installed-runtime isolation test (NFR-02) is deferred to M6.

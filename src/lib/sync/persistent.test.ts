@@ -11,7 +11,7 @@ import {
   type SyncStorage,
 } from './persistent';
 import type { CycleControl } from './engine';
-import { appendChange, emptyJournal, encodeJournal, heads, withBookDefaults, type Change, type Journal } from './journal';
+import { appendChange, emptyJournal, encodeJournal, heads, withBookDefaults, withLinkedSource, type Change, type Journal } from './journal';
 import {
   sameBookMetadata,
   sameExpected,
@@ -590,6 +590,25 @@ describe('persistent local journal',()=>{
       .toMatchObject({authors:[{name:'New Author',sort:'New Author'}]});
     stage(4,'New Title','New Author'); await repo.capture();
     expect((await repo.load()).operations.filter(op=>op.kind==='book')).toHaveLength(3);
+  });
+  it('does not turn a remote-only sources change into a local edit, and keeps sources through a real edit',async()=>{
+    const {storage,repository}=setup(); const repo=repository();
+    const stage=(sequence:number,title:string)=>{
+      storage.pending={sequence,kind:'book',bookId,payload:JSON.stringify({id:bookId,title,author:'Author',filename:'a.epub'}),capturedAt:'2026-12-08T10:00:00Z'};
+    };
+    stage(1,'Title'); await repo.capture();
+    const first=(await repo.load()).operations[0];
+    const link=withLinkedSource(first.value as never,{path:'Calibre/a.epub',revision:'r1',size:5});
+    if(link.kind!=='linked') throw new Error('expected a link');
+    const linked=appendChange(await repo.load(),{kind:'book',bookId,value:link.value},uuid(500),[first.id]);
+    const deviceId=parseDocument(storage.document).deviceId;
+    storage.document=documentFor(linked,{[bookId+'/book']:uuid(500)},deviceId);
+    stage(2,'Title'); await repo.capture();
+    expect((await repo.load()).operations).toHaveLength(2);
+    expect(heads(await repo.load()).get(bookId+'/book')).toHaveLength(1);
+    stage(3,'Renamed'); await repo.capture();
+    const renamed=(await repo.load()).operations.find(op=>op.kind==='book'&&(op.value as {title:string}).title==='Renamed');
+    expect(renamed?.value).toMatchObject({sources:[{path:'Calibre/a.epub',revision:'r1',size:5}]});
   });
   it('does not consume remote-only highlights as local deletions',async()=>{
     const {storage,repository}=setup();

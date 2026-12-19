@@ -18,6 +18,7 @@ mod reading_store;
 mod remote_discovery;
 mod remote_discovery_commands;
 mod remote_files_store;
+mod remote_link;
 mod remote_metadata;
 mod remote_read;
 mod provider_setup_commands;
@@ -44,6 +45,7 @@ use obsidian_file::{
 use reader_lease::{acquire_book_lease, release_book_lease, BookLeaseRegistry, WindowId};
 use reading_store::{read_reading_state_v2, write_leased_reading_state, ReadingStore};
 use remote_discovery_commands::{discover_remote_files, list_remote_files, RemoteDiscovery};
+use remote_link::link_remote_file;
 use remote_read_commands::{download_remote_file, read_remote_range, record_remote_metadata};
 use settings_store::{settings_load, settings_reset, settings_save, SettingsStore};
 use std::path::Path;
@@ -279,7 +281,8 @@ pub fn run() {
             list_remote_files,
             read_remote_range,
             download_remote_file,
-            record_remote_metadata
+            record_remote_metadata,
+            link_remote_file
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -546,8 +549,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 48);
-        assert_eq!(handlers.len(), 48);
+        assert_eq!(manifest.len(), 49);
+        assert_eq!(handlers.len(), 49);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()
@@ -1187,7 +1190,8 @@ mod tests {
             .invoke_handler(tauri::generate_handler![
                 read_remote_range,
                 download_remote_file,
-                record_remote_metadata
+                record_remote_metadata,
+                link_remote_file
             ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .expect("mock app");
@@ -1334,6 +1338,73 @@ mod tests {
         assert_eq!(stored.0, "ready");
         assert!(stored.1.is_some_and(|json| json.contains("\"title\":\"T\"")));
 
+        // Linking names the downloaded hash: it needs a live catalog book of that id.
+        const HASH: &str = "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882";
+        let link = |revision: &str, sha256: &str| {
+            serde_json::json!({
+                "kind": "webdav", "session": session, "destination": destination,
+                "path": "a.epub", "revision": revision, "sha256": sha256
+            })
+        };
+        assert_eq!(
+            invoke(&main, "link_remote_file", &link("\"e1\"", HASH)),
+            Ok(serde_json::json!({ "status": "no-catalog-book" }))
+        );
+        database
+            .execute(
+                "INSERT INTO books (id, title, author, filename) VALUES (?1, 't', 'a', 'a.epub')",
+                [HASH],
+            )
+            .expect("a catalog book");
+        let linked_hash = || -> Option<String> {
+            database
+                .query_row("SELECT fingerprint FROM remote_files WHERE path = 'a.epub'", [], |row| row.get(0))
+                .expect("row")
+        };
+        assert_eq!(
+            invoke(&main, "link_remote_file", &link("\"e2\"", HASH)).expect_err("changed")["code"],
+            "revision-changed"
+        );
+        assert_eq!(
+            invoke(&main, "link_remote_file", &link("\"e1\"", "not-a-hash")).expect_err("hash")["code"],
+            "invalid-request"
+        );
+        assert_eq!(linked_hash(), None);
+        // The hash must be the one native computed over the download above.
+        assert_eq!(
+            invoke(&main, "link_remote_file", &link("\"e1\"", &"0".repeat(64))),
+            Ok(serde_json::json!({ "status": "hash-mismatch" }))
+        );
+        database
+            .execute(
+                "INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
+                 VALUES ('webdav','never.epub','\"e1\"',10,'pending','t')",
+                [],
+            )
+            .expect("a file never downloaded");
+        let mut never = link("\"e1\"", HASH);
+        never["path"] = serde_json::json!("never.epub");
+        assert_eq!(
+            invoke(&main, "link_remote_file", &never),
+            Ok(serde_json::json!({ "status": "not-downloaded" }))
+        );
+        assert_eq!(linked_hash(), None);
+        assert_eq!(
+            invoke(&main, "link_remote_file", &link("\"e1\"", HASH)),
+            Ok(serde_json::json!({ "status": "linked" }))
+        );
+        assert_eq!(
+            invoke(&main, "link_remote_file", &link("\"e1\"", HASH)),
+            Ok(serde_json::json!({ "status": "already-linked" }))
+        );
+        assert_eq!(linked_hash().as_deref(), Some(HASH));
+        let mut stale_link = link("\"e1\"", HASH);
+        stale_link["session"] = serde_json::json!(0);
+        assert_eq!(
+            invoke(&main, "link_remote_file", &stale_link).expect_err("stale")["code"],
+            "stale-session"
+        );
+
         // A listing made under another scope is neither read nor recorded into.
         listed_under("another-folder");
         scripted(200, None, ReadBody::Read(b"0123456789".to_vec()));
@@ -1346,6 +1417,10 @@ mod tests {
             "invalid-request"
         );
         assert_eq!(rejected(record("a.epub", "\"e1\"", "failed", serde_json::Value::Null)), "invalid-request");
+        assert_eq!(
+            invoke(&main, "link_remote_file", &link("\"e1\"", HASH)).expect_err("scope")["code"],
+            "invalid-request"
+        );
 
         // Only the application window may read a remote file or record what it holds.
         let other = tauri::WebviewWindowBuilder::new(&app, "secondary", Default::default())
@@ -1355,6 +1430,7 @@ mod tests {
             ("read_remote_range", range(session, "webdav", destination)),
             ("download_remote_file", download(session, "webdav", destination)),
             ("record_remote_metadata", record("a.epub", "\"e1\"", "failed", serde_json::Value::Null)),
+            ("link_remote_file", link("\"e1\"", HASH)),
         ] {
             let rejected = invoke(&other, command, &args).expect_err("untrusted window");
             assert_eq!(rejected["code"], "caller-authorization-rejected", "{command}");

@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * Known behaviour (BUG-003, accepted): concurrent book heads that differ only in `sources` are
+ * merged by an operation whose id derives from the heads it merges. Two devices that merge in
+ * different orders (incrementally versus all at once) write different merge operations; both
+ * converge to the same sources once journals are exchanged, but extra merge operations can
+ * accumulate until a compaction exists. Heads that differ in anything else are never merged.
+ */
 import type { BookMetadata, Highlight } from '../model';
 import { isSafeRemotePath } from '../safe-path';
 
@@ -199,7 +206,7 @@ export function mergeJournals(...journals: Journal[]): Journal {
   }
   const operations = [...byId.values()].sort((a,b) => a.id.localeCompare(b.id));
   checkGraph(operations);
-  return { version: 2, operations };
+  return { version: 2, operations: withSourceMerges(operations) };
 }
 export function encodeJournal(journal: Journal): string {
   const result = canonical(mergeJournals(journal));
@@ -277,6 +284,144 @@ export function heads(journal: Journal): Map<string,Operation[]> {
     result.set(key,list);
   }
   return result;
+}
+
+export type SourceLink = BookEnrichment['sources'][number];
+const MAX_SOURCES = 16;
+const sourceKey = (s: SourceLink) => s.path + '\0' + s.revision;
+
+/**
+ * Deterministic form of a source list: one entry per path and revision (the largest recorded
+ * size wins a tie, independent of input order), ordered by path then revision, truncated to
+ * the 16 the format allows. Only a union merge of concurrent heads can reach the truncation;
+ * a link never does (see {@link withLinkedSource}).
+ */
+function boundedSources(sources: SourceLink[]): SourceLink[] {
+  const byKey = new Map<string, SourceLink>();
+  for (const s of sources) {
+    const known = byKey.get(sourceKey(s));
+    if (!known || s.size > known.size) byKey.set(sourceKey(s), s);
+  }
+  const ordered = [...byKey.values()].sort((a, b) =>
+    a.path < b.path ? -1 : a.path > b.path ? 1 : a.revision < b.revision ? -1 : a.revision > b.revision ? 1 : 0);
+  return ordered.slice(0, MAX_SOURCES);
+}
+
+/** Outcome of recording a remote copy on a book value; the caller reports the two refusals. */
+export type LinkedSourceResult =
+  | { kind: 'linked'; value: BookValue }
+  | { kind: 'invalid-link' }
+  | { kind: 'sources-full' };
+
+/**
+ * Records one remote copy in `sources` (LIB-002 linking) after the same checks an operation
+ * must pass (safe path, non-empty revision, 1024-byte bounds, non-negative integer size).
+ * Pure. A path and revision that is already recorded leaves the value unchanged. A link that
+ * would exceed the 16-source cap is refused as `sources-full` instead of evicting an entry, so
+ * a truncation is never mistaken for a deliberate removal by the union merge. The caller owns
+ * appending the change (parents, journal CAS).
+ */
+export function withLinkedSource(value: BookValue, link: SourceLink): LinkedSourceResult {
+  const valid = isSafeRemotePath(link.path) && bytes(link.path, 1024) && bytes(link.revision, 1024) &&
+    link.revision !== '' && integer(link.size);
+  if (!valid) return { kind: 'invalid-link' };
+  const current = value.sources ?? [];
+  if (current.some(s => sourceKey(s) === sourceKey(link))) return { kind: 'linked', value };
+  if (current.length >= MAX_SOURCES) return { kind: 'sources-full' };
+  return { kind: 'linked', value: { ...value, sources: boundedSources([...current, { path: link.path, revision: link.revision, size: link.size }]) } };
+}
+
+/** A synchronous 128-bit mix (cyrb128 family) of a string; not cryptographic, only a stable name. */
+function hash128(input: string): string {
+  let [h1, h2, h3, h4] = [1779033703, 3144134277, 1013904242, 2773480762];
+  for (let i = 0; i < input.length; i++) {
+    const k = input.charCodeAt(i);
+    h1 = h2 ^ Math.imul(h1 ^ k, 597399067); h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+    h3 = h4 ^ Math.imul(h3 ^ k, 951274213); h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+  }
+  h1 = Math.imul(h3 ^ (h1 >>> 18), 597399067); h2 = Math.imul(h4 ^ (h2 >>> 22), 2869860233);
+  h3 = Math.imul(h1 ^ (h3 >>> 17), 951274213); h4 = Math.imul(h2 ^ (h4 >>> 19), 2716044179);
+  return [h1 ^ h2 ^ h3 ^ h4, h2 ^ h1, h3 ^ h1, h4 ^ h1].map(n => (n >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+/** UUID-shaped (version nibble 8, "custom") id derived from the merged heads, so every device that merges the same heads writes the same operation. */
+function mergeOperationId(parents: string[]): string {
+  const h = hash128(parents.join(','));
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+type LiveBook = Operation & { kind: 'book'; value: BookValue & Required<Pick<BookValue, 'sources'>> };
+const liveBook = (op: Operation | undefined): op is LiveBook => op?.kind === 'book' && op.value !== null;
+
+/**
+ * Union merge of `sources` across concurrent book heads (spec 6.1). A source survives when some
+ * head introduced it (no parent of that head carried it) or when no head observed it in an
+ * ancestor and then dropped it; so a removal wins only against heads that merely inherited the
+ * source it saw. Pure in the head set and the graph, hence order-independent.
+ */
+function mergeHeadSources(heads: LiveBook[], byId: Map<string, Operation>): SourceLink[] {
+  const has = (op: Operation | undefined, key: string) =>
+    liveBook(op) && op.value.sources.some(s => sourceKey(s) === key);
+  const observedAncestor = (op: Operation, key: string): boolean => {
+    const seen = new Set<string>();
+    const pending = [...op.parents];
+    for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const ancestor = byId.get(id)!;
+      if (has(ancestor, key)) return true;
+      pending.push(...ancestor.parents);
+    }
+    return false;
+  };
+  const all = new Map<string, SourceLink>();
+  // The same path and revision with different sizes: the maximum wins, independent of head order.
+  for (const head of heads) for (const s of head.value.sources) {
+    const known = all.get(sourceKey(s));
+    if (!known || s.size > known.size) all.set(sourceKey(s), s);
+  }
+  const kept: SourceLink[] = [];
+  for (const [key, source] of all) {
+    const introduced = heads.some(h => has(h, key) && !h.parents.some(p => has(byId.get(p), key)));
+    const dropped = heads.some(h => !has(h, key) && observedAncestor(h, key));
+    if (introduced || !dropped) kept.push(source);
+  }
+  return boundedSources(kept);
+}
+
+/**
+ * Appends one merge operation for every book entity whose concurrent heads differ only in
+ * `sources` (or are earlier merge results), so they never surface as a book conflict.
+ * The operation id is derived from the sorted head ids and the value from the graph alone, hence
+ * two devices that merge the same heads write byte-identical operations; a merge over a union that
+ * already merged is a no-op (a single head remains). Heads that differ in anything else stay
+ * for the user to resolve.
+ */
+function withSourceMerges(operations: Operation[]): Operation[] {
+  const byId = new Map(operations.map(op => [op.id, op]));
+  const merges: Operation[] = [];
+  for (const group of heads({ version: 2, operations }).values()) {
+    // Heads that agree on every field but sources form a partition; the others stay for the user.
+    const partitions = new Map<string, LiveBook[]>();
+    for (const op of group.filter(liveBook)) {
+      const rest = canonical({ ...op.value, sources: null });
+      partitions.set(rest, [...(partitions.get(rest) ?? []), op]);
+    }
+    for (const partition of partitions.values()) {
+      if (partition.length < 2) continue;
+      // Identical heads are a conflict unless they are merge results themselves (two devices that
+      // merged different head sets and then exchanged journals); the id proves the derivation.
+      const sourcesDiffer = new Set(partition.map(op => canonical(op.value.sources))).size > 1;
+      if (!sourcesDiffer && !partition.every(op => op.id === mergeOperationId(op.parents))) continue;
+      const parents = partition.map(op => op.id).sort();
+      merges.push({ kind: 'book', bookId: partition[0].bookId, id: mergeOperationId(parents), parents,
+        value: { ...partition[0].value, sources: mergeHeadSources(partition, byId) } });
+    }
+  }
+  if (merges.length === 0) return operations;
+  // At the operation limit the heads stay a conflict rather than making every merge throw.
+  if (operations.length + merges.length > MAX_OPERATIONS) return operations;
+  return [...operations, ...merges].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 /** A local edit replaces only the version(s) the user has explicitly seen.

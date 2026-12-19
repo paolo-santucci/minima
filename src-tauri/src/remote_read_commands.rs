@@ -23,16 +23,15 @@
 //! these commands to TypeScript; the wire is unchanged here.
 
 use crate::cover_thumbnails::CoverThumbnail;
-use crate::ipc_support::{require_trusted, storage};
+use crate::ipc_support::require_trusted;
 use crate::remote_discovery_commands::RemoteDiscovery;
 use crate::remote_metadata::{record, Recording};
 use crate::remote_read::{
-    describe, download, read_range, DownloadedFile, RangeRead, ReadPort, Target,
+    describe_and_attest, download, read_range, DownloadedFile, RangeRead, ReadPort, Target,
 };
 use crate::sync_http::{NativeRequest, ReadMode, ReadReply, SyncError, SyncRequestState};
 use crate::sync_provider::ProviderKind;
 use serde_json::Value;
-use tauri::async_runtime::spawn_blocking;
 use tauri::Manager;
 
 /// The production port: the approved provider, through the gated transport.
@@ -119,8 +118,9 @@ pub(crate) async fn read_remote_range<R: tauri::Runtime>(
 
 /// Download one listed file whole, at most `max_bytes` (at most 50 MiB), and return
 /// its size, its SHA-256 (hex, computed natively over exactly the returned bytes)
-/// and the bytes (base64). It serves both the transient extraction fallback and the
-/// first open of a remote-only book. Nothing calls this command yet.
+/// and the bytes (base64). The hash is also recorded on the listed row, and
+/// `link_remote_file` accepts no other. It serves both the transient extraction
+/// fallback and the first open of a remote-only book. Nothing calls this command yet.
 ///
 /// # Errors
 ///
@@ -157,11 +157,11 @@ pub(crate) async fn download_remote_file<R: tauri::Runtime>(
         path: &path,
         revision: &revision,
     };
-    let bytes = download(&port, &discovery.store(), &target, max_bytes).await?;
-    // Hashing and encoding up to 50 MiB must not run on an async worker.
-    spawn_blocking(move || describe(&bytes))
-        .await
-        .map_err(storage)
+    let store = discovery.store();
+    let bytes = download(&port, &store, &target, max_bytes).await?;
+    // Hashing and encoding up to 50 MiB run on the blocking pool; the hash is then
+    // recorded on the row, which is what lets `link_remote_file` attest it.
+    describe_and_attest(&store, &target, bytes).await
 }
 
 /// Store what the WebView extracted from a listed file: its status (`ready`,

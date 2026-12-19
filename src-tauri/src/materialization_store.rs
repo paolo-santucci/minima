@@ -324,7 +324,9 @@ fn invalid_request() -> SyncError {
     SyncError::new(SyncErrorCode::InvalidRequest)
 }
 
-fn is_fingerprint(raw: &str) -> bool {
+/// Whether `raw` is a publication fingerprint: 64 lowercase hexadecimal digits, the
+/// book id and the form of every SHA-256 this crate stores or accepts.
+pub(crate) fn is_fingerprint(raw: &str) -> bool {
     raw.len() == 64
         && raw
             .bytes()

@@ -50,6 +50,7 @@
     "allow-list-remote-files",
     "allow-read-remote-range",
     "allow-download-remote-file",
-    "allow-record-remote-metadata"
+    "allow-record-remote-metadata",
+    "allow-link-remote-file"
   ]
 }

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
 import sharedFixture from '../../../src-tauri/src/journal_v2_fixture.json';
-import { appendChange, bookMetadataOf, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, withBookDefaults, type Change } from './journal';
+import { appendChange, bookMetadataOf, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, withBookDefaults, withLinkedSource, type Change, type Journal, type SourceLink } from './journal';
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const bookId = 'a'.repeat(64);
 const highlightId = id(100);
@@ -145,6 +145,164 @@ describe('journal format version 2', () => {
     expect(decodeJournal(encodeJournal(undone))).toEqual(undone);
     expect(() => appendChange(emptyJournal(), finished({ finishedAt: 'never' }), id(3), [])).toThrow();
     expect(() => appendChange(done, highlight('x'), id(4), [id(1)])).toThrow('Unknown observed sync version');
+  });
+});
+
+describe('journal v2 sources union merge', () => {
+  const src = (path: string, revision = 'r1', size = 10): SourceLink => ({ path, revision, size });
+  const withSources = (sources: SourceLink[], over: Record<string, unknown> = {}) => richBook({ sources, ...over });
+  const base = (sources: SourceLink[]) => appendChange(emptyJournal(), withSources(sources), id(1), []);
+  const edit = (journal: Journal, opId: number, parent: number, sources: SourceLink[], over: Record<string, unknown> = {}) =>
+    appendChange(journal, withSources(sources, over), id(opId), [id(parent)]);
+  const merged = (journal: Journal) => {
+    const book = heads(mergeJournals(journal)).get(bookId + '/book')!;
+    expect(book).toHaveLength(1);
+    return book[0];
+  };
+  const sourcesOf = (journal: Journal) => (merged(journal).value as { sources: SourceLink[] }).sources;
+
+  it('auto-merges two heads that differ only in sources into one head with both parents', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub')]);
+    const b = edit(root, 3, 1, [src('b.epub')]);
+    const head = merged(mergeJournals(a, b));
+    expect(head.parents).toEqual([id(2), id(3)]);
+    expect(sourcesOf(mergeJournals(a, b))).toEqual([src('a.epub'), src('b.epub')]);
+  });
+  it('is order-independent, idempotent and byte-stable', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub')]);
+    const b = edit(root, 3, 1, [src('b.epub')]);
+    const once = mergeJournals(a, b);
+    expect(encodeJournal(mergeJournals(b, a))).toBe(encodeJournal(once));
+    expect(encodeJournal(mergeJournals(once, once, a, b))).toBe(encodeJournal(once));
+    expect(decodeJournal(encodeJournal(once))).toEqual(once);
+  });
+  it('converges three ways however the heads are first merged', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub')]);
+    const b = edit(root, 3, 1, [src('b.epub')]);
+    const c = edit(root, 4, 1, [src('c.epub')]);
+    const wanted = [src('a.epub'), src('b.epub'), src('c.epub')];
+    const allAtOnce = mergeJournals(a, b, c);
+    const stepwise = mergeJournals(mergeJournals(a, b), c);
+    const other = mergeJournals(mergeJournals(c, b), mergeJournals(a));
+    for (const journal of [allAtOnce, stepwise, other]) expect(sourcesOf(journal)).toEqual(wanted);
+    // Devices that merged differently exchange journals and still settle on one head.
+    const exchanged = mergeJournals(allAtOnce, stepwise);
+    expect(sourcesOf(exchanged)).toEqual(wanted);
+    expect(encodeJournal(mergeJournals(exchanged, other))).toBe(encodeJournal(mergeJournals(other, exchanged)));
+  });
+  it('drops a source only when a head that observed it dropped it', () => {
+    const root = base([src('a.epub'), src('b.epub')]);
+    const dropped = edit(root, 2, 1, [src('b.epub')]);
+    const untouched = edit(root, 3, 1, [src('a.epub'), src('b.epub'), src('c.epub')]);
+    // a.epub was observed in the ancestry of the dropping head and only inherited by the other: removed.
+    expect(sourcesOf(mergeJournals(dropped, untouched))).toEqual([src('b.epub'), src('c.epub')]);
+  });
+  it('keeps what a concurrent head introduced, even beside a drop of an inherited source', () => {
+    const root = base([src('a.epub')]);
+    const dropped = edit(root, 2, 1, []);
+    const added = edit(root, 3, 1, [src('a.epub'), src('b.epub')]);
+    expect(sourcesOf(mergeJournals(dropped, added))).toEqual([src('b.epub')]);
+    const readded = edit(root, 3, 1, [src('a.epub', 'r2')]);
+    expect(sourcesOf(mergeJournals(dropped, readded))).toEqual([src('a.epub', 'r2')]);
+  });
+  it('keeps a removal when a device that never saw the drop merges the other heads on its own', () => {
+    const root = base([src('a.epub')]);
+    const dropped = edit(root, 2, 1, []);
+    const addB = edit(root, 3, 1, [src('a.epub'), src('b.epub')]);
+    const addC = edit(root, 4, 1, [src('a.epub'), src('c.epub')]);
+    const sawDrop = mergeJournals(dropped, addB, addC);
+    const neverSawDrop = mergeJournals(addB, addC);
+    expect(sourcesOf(sawDrop)).toEqual([src('b.epub'), src('c.epub')]);
+    expect(sourcesOf(neverSawDrop)).toEqual([src('a.epub'), src('b.epub'), src('c.epub')]);
+    // Exchanging the two devices' merges settles on the removal, whichever journal comes first.
+    const exchanged = mergeJournals(sawDrop, neverSawDrop);
+    expect(sourcesOf(exchanged)).toEqual([src('b.epub'), src('c.epub')]);
+    expect(encodeJournal(mergeJournals(neverSawDrop, sawDrop))).toBe(encodeJournal(exchanged));
+  });
+  it('breaks a size tie for the same path and revision by the largest size, whatever the head order', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub', 'r1', 10)]);
+    const b = edit(root, 3, 1, [src('a.epub', 'r1', 20)]);
+    expect(sourcesOf(mergeJournals(a, b))).toEqual([src('a.epub', 'r1', 20)]);
+    expect(sourcesOf(mergeJournals(b, a))).toEqual([src('a.epub', 'r1', 20)]);
+  });
+  it('merges only the heads that differ in sources alone and leaves the others as a conflict', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub')]);
+    const b = edit(root, 3, 1, [src('b.epub')]);
+    const c = edit(root, 4, 1, [src('c.epub')], { title: 'Renamed' });
+    const result = heads(mergeJournals(a, b, c)).get(bookId + '/book')!;
+    expect(result).toHaveLength(2);
+    const mergedHead = result.find(op => op.parents.length === 2)!;
+    expect(mergedHead.parents).toEqual([id(2), id(3)]);
+    expect((mergedHead.value as { sources: SourceLink[] }).sources).toEqual([src('a.epub'), src('b.epub')]);
+    expect(result.find(op => op.id === id(4))).toBeDefined();
+  });
+  it('leaves the heads as a conflict instead of throwing when a merge would pass the operation limit', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub')]);
+    const b = edit(root, 3, 1, [src('b.epub')]);
+    const filler: Journal = { version: 2, operations: Array.from({ length: 20000 - 3 }, (_, n) => ({
+      kind: 'highlight' as const, bookId, highlightId: id(1000 + n), id: id(1000 + n), parents: [], value: null,
+    })) };
+    const full = mergeJournals(a, b, filler);
+    expect(full.operations).toHaveLength(20000);
+    expect(heads(full).get(bookId + '/book')).toHaveLength(2);
+  });
+  it('truncates beyond 16 sources deterministically by path then revision', () => {
+    const many = (prefix: string) => Array.from({ length: 10 }, (_, n) => src(prefix + String(n).padStart(2, '0') + '.epub'));
+    const root = base([]);
+    const a = edit(root, 2, 1, many('a'));
+    const b = edit(root, 3, 1, [...many('b'), src('a00.epub', 'r0')]);
+    const forward = sourcesOf(mergeJournals(a, b));
+    expect(forward).toHaveLength(16);
+    expect(sourcesOf(mergeJournals(b, a))).toEqual(forward);
+    expect(forward.map(s => s.path + '@' + s.revision).slice(0, 3)).toEqual(['a00.epub@r0', 'a00.epub@r1', 'a01.epub@r1']);
+    expect(forward.at(-1)?.path).toBe('b04.epub');
+  });
+  it('still reports a conflict when any other field differs', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub')], { title: 'Renamed' });
+    const b = edit(root, 3, 1, [src('b.epub')]);
+    expect(heads(mergeJournals(a, b)).get(bookId + '/book')).toHaveLength(2);
+    const gone = appendChange(root, { kind: 'book', bookId, value: null }, id(4), [id(1)]);
+    expect(heads(mergeJournals(gone, b)).get(bookId + '/book')).toHaveLength(2);
+  });
+  it('leaves an upgraded v1 journal untouched', () => {
+    const upgraded = decodeJournal(v1doc([v1book, v1progress]));
+    expect(upgraded.operations).toHaveLength(2);
+    expect(encodeJournal(upgraded)).toBe(GOLDEN_UPGRADE);
+  });
+  it('records a linked source once, ordered, without touching other fields', () => {
+    const value = (richBook() as Extract<Change, { kind: 'book' }>).value!;
+    const linked = withLinkedSource(value, src('Library/b.epub'));
+    if (linked.kind !== 'linked') throw new Error('expected a link');
+    expect(linked.value.sources).toEqual([src('Calibre/Eco/rosa.epub', 'rev1', 1234), src('Library/b.epub')]);
+    expect({ ...linked.value, sources: undefined }).toEqual({ ...value, sources: undefined });
+    const again = withLinkedSource(linked.value, src('Library/b.epub', 'r1', 99));
+    expect(again).toEqual({ kind: 'linked', value: linked.value });
+    expect(withLinkedSource({ title: 'T', author: 'A', filename: 'a.epub' }, src('x.epub')))
+      .toEqual({ kind: 'linked', value: { title: 'T', author: 'A', filename: 'a.epub', sources: [src('x.epub')] } });
+  });
+  it('refuses a link beyond 16 sources instead of evicting, whatever its sort position', () => {
+    const full = Array.from({ length: 16 }, (_, n) => src('p' + String(n).padStart(2, '0') + '.epub'));
+    const value = { title: 'T', author: 'A', filename: 'a.epub', sources: full };
+    expect(withLinkedSource(value, src('a.epub'))).toEqual({ kind: 'sources-full' });
+    expect(withLinkedSource(value, src('zz.epub'))).toEqual({ kind: 'sources-full' });
+    expect(withLinkedSource(value, full[3])).toEqual({ kind: 'linked', value });
+  });
+  it('refuses an invalid link before it can reach an operation', () => {
+    const value = { title: 'T', author: 'A', filename: 'a.epub' };
+    const bad: SourceLink[] = [
+      src('../x.epub'), src('/abs.epub'), src(''), src('a\\b.epub'), src('x'.repeat(1025) + '.epub'),
+      src('a.epub', ''), src('a.epub', 'r'.repeat(1025)), src('a.epub', 'r', -1), src('a.epub', 'r', 1.5),
+      src('a.epub', 'r', Number.NaN),
+    ];
+    for (const link of bad) expect(withLinkedSource(value, link), JSON.stringify(link)).toEqual({ kind: 'invalid-link' });
+    expect(withLinkedSource(value, src('a.epub', 'r', 0)).kind).toBe('linked');
   });
 });
 

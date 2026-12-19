@@ -38,6 +38,10 @@
 //! with that row by triggers) and the nullable `discovery_state.range_supported`
 //! (whether the WebDAV folder answered the probe's ranged read with a matching
 //! `206`; NULL means unknown). Neither is synchronized or staged to the outbox.
+//!
+//! Version 8 adds the nullable `remote_files.downloaded_sha256`: the hash native
+//! computed over a downloaded revision, the only one a link may name (see
+//! `catalog_schema_v8.sql`). Device-local, like the rest of the table.
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -46,6 +50,7 @@ const SCHEMA_VERSION_4: i64 = 4;
 const SCHEMA_VERSION_5: i64 = 5;
 const SCHEMA_VERSION_6: i64 = 6;
 const SCHEMA_VERSION_7: i64 = 7;
+const SCHEMA_VERSION_8: i64 = 8;
 
 /// Catalog columns appended to `books`. All are nullable: a book imported
 /// before this version, or whose EPUB declares nothing, simply has no value.
@@ -86,7 +91,7 @@ const DISCOVERY_COLUMNS_V7: [(&str, &str); 1] = [(
     "INTEGER NULL CHECK(range_supported IS NULL OR range_supported IN (0,1))",
 )];
 
-/// Bring the shared database to catalog schema version 7.
+/// Bring the shared database to catalog schema version 8.
 ///
 /// Requires the content schema v2 tables, so call it after
 /// [`crate::content_store::migrate`]. A database already at version 6 is not
@@ -102,7 +107,8 @@ pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     migrate_v4(connection)?;
     migrate_v5(connection)?;
     migrate_v6(connection)?;
-    migrate_v7(connection)
+    migrate_v7(connection)?;
+    migrate_v8(connection)
 }
 
 fn migrate_v3(connection: &mut Connection) -> rusqlite::Result<()> {
@@ -192,6 +198,32 @@ fn migrate_v7(connection: &mut Connection) -> rusqlite::Result<()> {
     transaction.commit()
 }
 
+/// Version 8: `remote_files.downloaded_sha256`, the hash native computed over the
+/// bytes it downloaded for that revision. Only it can attest a link (see
+/// `remote_files_store::link_fingerprint`); NULL means never downloaded. Device-local
+/// like the rest of the table. Added only if absent, so a retry converges.
+fn migrate_v8(connection: &mut Connection) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if is_recorded(&transaction, SCHEMA_VERSION_8)? {
+        transaction.commit()?;
+        return Ok(());
+    }
+    let present: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('remote_files')
+                       WHERE name = 'downloaded_sha256')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        transaction.execute_batch(include_str!("catalog_schema_v8.sql"))?;
+    }
+    transaction.execute(
+        "INSERT INTO sync_migrations(version) VALUES (?1)",
+        [SCHEMA_VERSION_8],
+    )?;
+    transaction.commit()
+}
+
 /// Add each column of `columns` to `discovery_state` unless it is already there
 /// (SQLite has no `ADD COLUMN IF NOT EXISTS`), so a retry converges.
 fn add_missing_discovery_columns(
@@ -268,7 +300,7 @@ mod tests {
     #[test]
     fn adds_nullable_columns_and_device_local_tables_and_records_versions_3_to_7() {
         let conn = migrated();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
         let columns = names(&conn, "SELECT name FROM pragma_table_info('books')");
         assert_eq!(
             columns,
@@ -388,7 +420,7 @@ mod tests {
         conn.execute("INSERT INTO settings(key,value) VALUES ('k','1')", [])
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
 
         let mut failing = Connection::open_in_memory().unwrap();
         content_store::migrate(&mut failing).unwrap();
@@ -411,7 +443,7 @@ mod tests {
             .execute_batch("DROP TRIGGER inject_v3_failure")
             .unwrap();
         migrate(&mut failing).unwrap();
-        assert_eq!(versions(&failing), vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(versions(&failing), vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
@@ -436,7 +468,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v4_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
@@ -504,7 +536,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v5_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
@@ -591,7 +623,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v6_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
@@ -749,7 +781,39 @@ mod tests {
             .unwrap();
         migrate(&mut conn).unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn version_8_adds_the_nullable_download_hash_and_converges_on_retry() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        for step in [migrate_v3, migrate_v4, migrate_v5, migrate_v6, migrate_v7] {
+            step(&mut conn).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
+             VALUES ('webdav','a.epub','\"e1\"',10,'pending','t1');",
+        )
+        .unwrap();
+        migrate_v8(&mut conn).unwrap();
+        let held: Option<String> = conn
+            .query_row("SELECT downloaded_sha256 FROM remote_files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(held, None, "existing rows have never been downloaded");
+        assert!(conn
+            .execute("UPDATE remote_files SET downloaded_sha256 = 'short'", [])
+            .is_err());
+        conn.execute(
+            "UPDATE remote_files SET downloaded_sha256 = ?1",
+            ["a".repeat(64)],
+        )
+        .unwrap();
+        // A column left by an interrupted earlier attempt does not fail a retry.
+        conn.execute("DELETE FROM sync_migrations WHERE version = 8", [])
+            .unwrap();
+        migrate_v8(&mut conn).unwrap();
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]

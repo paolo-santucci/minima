@@ -4,16 +4,33 @@ const MAX_FILE = 50 * 1024 * 1024;
 const MAX_EXPANDED = 200 * 1024 * 1024;
 const MAX_ENTRY = 32 * 1024 * 1024;
 
+/**
+ * A protection marker (an encrypted entry, `encryption.xml`, `rights.xml` or
+ * `license.lcpl`) was found. A typed signal so a caller can tell a protected
+ * book from a malformed one without reading the message. Entries are checked in
+ * archive order: an unsafe or duplicate name listed before the marker is reported
+ * as that plain error instead. Both refuse the book.
+ */
+export class ProtectedPublicationError extends Error {
+  constructor() {
+    super('Protected or obfuscated EPUB: not supported by this PoC');
+    this.name = 'ProtectedPublicationError';
+  }
+}
+
 export function validateEntries(entries: { filename: string; uncompressedSize: number; encrypted?: boolean }[]) {
   if (entries.length > 5000) throw new Error('Too many ZIP entries');
   let total = 0;
   const seen = new Set<string>();
+  // Names that differ only in case collide on case-insensitive file systems and in some readers.
+  const seenFolded = new Set<string>();
   for (const e of entries) {
-    if (e.filename.startsWith('/') || e.filename.includes('\\') || e.filename.split('/').includes('..') || seen.has(e.filename))
+    if (e.filename.startsWith('/') || e.filename.includes('\\') || e.filename.split('/').includes('..') || seen.has(e.filename) || seenFolded.has(e.filename.toLowerCase()))
       throw new Error('Unsafe or duplicate ZIP path');
     seen.add(e.filename);
+    seenFolded.add(e.filename.toLowerCase());
     if (e.encrypted || /(^|\/)(encryption\.xml|rights\.xml|license\.lcpl)$/i.test(e.filename))
-      throw new Error('Protected or obfuscated EPUB: not supported by this PoC');
+      throw new ProtectedPublicationError();
     if (!Number.isSafeInteger(e.uncompressedSize) || e.uncompressedSize < 0 || e.uncompressedSize > MAX_ENTRY)
       throw new Error('ZIP entry exceeds safety limits');
     total += e.uncompressedSize;

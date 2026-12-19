@@ -38,7 +38,7 @@ Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md
 
 ## Owner decisions (2026-12-17) — M5
 
-- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
+- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
 - Reader and library controls have a 48 CSS px minimum touch target on every platform.
 - The native app never reads, imports or deletes IndexedDB data. Books, highlights or notes that exist only there are no longer shown by the native app; the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded" instead of "Possible legacy copy". Browser preview is unchanged.
 - No installed-runtime, physical-device or live-provider evidence is claimed for these changes. Rubric v1 values are unchanged.

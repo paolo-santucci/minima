@@ -2,7 +2,7 @@
 /**
  * Typed native adapter for the remote library commands (LIB-008, LIB-009):
  * `discover_remote_files`, `list_remote_files`, `read_remote_range`,
- * `download_remote_file` and `record_remote_metadata`.
+ * `download_remote_file`, `record_remote_metadata` and `link_remote_file`.
  *
  * The adapter is the IPC boundary: it sends the arguments exactly as the native
  * commands declare them (camelCase), decodes and validates every reply, and turns
@@ -74,6 +74,10 @@ export interface DownloadedFile {
   bytes: Uint8Array;
 }
 
+/** The native answer of a link: `linked` and `already-linked` bind the row; the others wrote nothing. */
+export const LINK_STATUSES = ['linked', 'already-linked', 'no-catalog-book', 'not-downloaded', 'hash-mismatch'] as const;
+export type LinkStatus = (typeof LINK_STATUSES)[number];
+
 /** What an extraction reports for a file. Metadata and thumbnail exist only for `ready`. */
 export type Recording =
   | { status: 'ready'; metadata: RemoteBookMetadata; thumbnail?: CoverImage }
@@ -86,6 +90,12 @@ export interface RemoteLibraryPort {
   /** One whole download at a time natively: a second concurrent call is `contention`. */
   download(file: RemoteFileKey, maxBytes: number): Promise<RemoteReply<DownloadedFile>>;
   record(file: RemoteFileKey, recording: Recording): Promise<RemoteReply<null>>;
+  /**
+   * Binds a downloaded file's row to the catalog book with this SHA-256. Native accepts only
+   * the hash it computed itself for that revision's download (`not-downloaded` and
+   * `hash-mismatch` otherwise), and it is idempotent (`already-linked`).
+   */
+  link(file: RemoteFileKey, sha256: string): Promise<RemoteReply<LinkStatus>>;
 }
 
 /** Native cap of one ranged read (remote_read.rs MAX_RANGE_READ). */
@@ -180,6 +190,11 @@ function decodeDownload(value: unknown): DownloadedFile | undefined {
   return { size, sha256, bytes };
 }
 
+function decodeLink(value: unknown): LinkStatus | undefined {
+  if (!isRecord(value)) return undefined;
+  return LINK_STATUSES.find((status) => status === value.status);
+}
+
 const decodeUnit: Decoder<null> = (value) => (value === null ? null : undefined);
 
 /**
@@ -252,5 +267,7 @@ export function nativeRemoteLibrary(session: ProviderSession): RemoteLibraryPort
         },
         decodeUnit,
       ),
+    link: (file, sha256) =>
+      call('link_remote_file', { ...approved, path: file.path, revision: file.revision, sha256 }, decodeLink),
   };
 }

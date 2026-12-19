@@ -109,6 +109,17 @@ async function installNativeMock(page: Page, backfill: BackfillScript = []): Pro
                 if (next === 'fail') throw { code: 'storage-error', message: 'native detail that must not be shown' };
                 return next ?? { updated: 0, remaining: 0, failed: 0 };
               }
+              // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
+              case 'discover_remote_files':
+                return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
+              case 'list_remote_files':
+                return [];
+              case 'read_remote_range':
+                return { status: 'whole-body' };
+              case 'download_remote_file':
+                throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              case 'record_remote_metadata':
+                return null;
               default:
                 throw new Error('Unexpected native command: ' + command);
             }

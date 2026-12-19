@@ -76,3 +76,42 @@ describe('page list', () => {
     expect(countPageList('<ncx><navMap/></ncx>')).toBeNull();
   });
 });
+
+describe('hostile package XML', () => {
+  const PKG = (body: string) => '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">' + body + '</package>';
+
+  it('refuses a start tag longer than 8 KiB quickly instead of scanning it quadratically', () => {
+    const started = performance.now();
+    expect(() => parsePackage(PKG('<metadata ' + 'x'.repeat(64 * 1024) + '>'), 'a.opf')).toThrow('Malformed XML');
+    expect(() => parsePackage(PKG('<metadata a="1" ' + 'x'.repeat(64 * 1024) + '="'), 'a.opf')).toThrow('Malformed XML');
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('reads attributes of a tag just under the cap in linear time', () => {
+    const attrs = Array.from({ length: 400 }, (_, i) => 'a' + i + '="v' + i + '"').join(' ');
+    const started = performance.now();
+    const m = parsePackage(PKG('<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title ' + attrs + '>T</dc:title></metadata>'), 'a.opf');
+    expect(m.title).toBe('T');
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('keeps the attribute forms of the old reader: single quotes, spaces around =, entities, junk skipped', () => {
+    const m = parsePackage(
+      PKG("<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title id = 't1' junk lone= bare=x>Main</dc:title>" +
+        '<meta refines = "#t1" property="file-as">Sort &amp; Key</meta></metadata>'),
+      'a.opf',
+    );
+    expect(m).toMatchObject({ title: 'Main', titleSort: 'Sort & Key' });
+  });
+
+  it('resolves thousands of creators and refinements in bounded time and caps the authors', () => {
+    const count = 8000;
+    const creators = Array.from({ length: count }, (_, i) => '<dc:creator id="c' + i + '">Name ' + i + '</dc:creator>').join('');
+    const refines = Array.from({ length: count }, (_, i) => '<meta refines="#c' + i + '" property="file-as">Sort ' + i + '</meta>').join('');
+    const started = performance.now();
+    const m = parsePackage(PKG('<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title>' + creators + refines + '</metadata>'), 'a.opf');
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(m.authors).toHaveLength(32);
+    expect(m.authors[3]).toEqual({ name: 'Name 3', sort: 'Sort 3' });
+  });
+});

@@ -322,6 +322,17 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
               case 'write_obsidian_note':
                 if ((args as unknown as { token: string }).token === 'expired') throw { code: 'expired' };
                 return null;
+              // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
+              case 'discover_remote_files':
+                return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
+              case 'list_remote_files':
+                return [];
+              case 'read_remote_range':
+                return { status: 'whole-body' };
+              case 'download_remote_file':
+                throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              case 'record_remote_metadata':
+                return null;
               default:
                 throw new Error('Unexpected native command: ' + command);
             }

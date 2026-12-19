@@ -15,6 +15,10 @@ const MAX_DEPTH = 64;
 const MAX_NODES = 20000;
 const MAX_FIELD_BYTES = 1024;
 const MAX_SUBJECTS = 32;
+/** The native catalog holds at most this many authors (materialization_store.rs MAX_V2_AUTHORS). */
+const MAX_AUTHORS = 32;
+/** A start tag longer than this is refused: no real package element needs it. */
+const MAX_TAG_LENGTH = 8 * 1024;
 
 interface XmlNode {
   name: string;
@@ -33,6 +37,34 @@ function decodeEntities(text: string): string {
     const code = body[1] === 'x' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
     return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : whole;
   });
+}
+
+/**
+ * The `name="value"` / `name='value'` pairs of a start tag's attribute text, in one
+ * left-to-right pass. A name is a run of characters other than whitespace, "=",
+ * "/" and ">"; it counts only when "=" and a quoted value follow, and anything
+ * else is skipped, so the scan never backtracks.
+ */
+function parseAttributes(source: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const isSeparator = (c: string) => c === '=' || c === '/' || c === '>' || /\s/.test(c);
+  let i = 0;
+  while (i < source.length) {
+    if (isSeparator(source[i])) { i++; continue; }
+    let end = i;
+    while (end < source.length && !isSeparator(source[end])) end++;
+    let at = end;
+    while (at < source.length && /\s/.test(source[at])) at++;
+    if (source[at] !== '=') { i = end; continue; }
+    at++;
+    while (at < source.length && /\s/.test(source[at])) at++;
+    const quote = source[at];
+    const close = quote === '"' || quote === "'" ? source.indexOf(quote, at + 1) : -1;
+    if (close < 0) { i = end; continue; }
+    attrs[source.slice(i, end)] = decodeEntities(source.slice(at + 1, close));
+    i = close + 1;
+  }
+  return attrs;
 }
 
 function parseXml(xml: string): XmlNode {
@@ -69,6 +101,7 @@ function parseXml(xml: string): XmlNode {
       let end = lt + 1;
       let quote = '';
       for (; end < xml.length; end++) {
+        if (end - lt > MAX_TAG_LENGTH) throw new Error('Malformed XML');
         const c = xml[end];
         if (quote) { if (c === quote) quote = ''; } else if (c === '"' || c === "'") quote = c; else if (c === '>') break;
       }
@@ -77,8 +110,7 @@ function parseXml(xml: string): XmlNode {
       const inner = xml.slice(lt + 1, selfClosing ? end - 1 : end);
       const name = /^[^\s/>]+/.exec(inner)?.[0];
       if (!name) throw new Error('Malformed XML');
-      const attrs: Record<string, string> = {};
-      for (const m of inner.slice(name.length).matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[m[1]] = decodeEntities(m[2] ?? m[3] ?? '');
+      const attrs = parseAttributes(inner.slice(name.length));
       const node: XmlNode = { name, attrs, children: [], text: '' };
       if (++nodes > MAX_NODES) throw new Error('XML has too many elements');
       current.children.push(node);
@@ -95,8 +127,10 @@ function parseXml(xml: string): XmlNode {
 
 const local = (name: string) => name.slice(name.indexOf(':') + 1);
 /** An attribute by its local name, so "opf:file-as" and "file-as" both match. */
-const attr = (node: XmlNode, name: string): string | undefined =>
-  Object.entries(node.attrs).find(([key]) => local(key) === name)?.[1];
+const attr = (node: XmlNode, name: string): string | undefined => {
+  for (const key in node.attrs) if (local(key) === name) return node.attrs[key];
+  return undefined;
+};
 function all(node: XmlNode, name: string): XmlNode[] {
   return node.children.flatMap((child) => [...(local(child.name) === name ? [child] : []), ...all(child, name)]);
 }
@@ -170,8 +204,19 @@ export function parsePackage(xml: string, opfPath: string): PackageMetadata {
   if (!pkg) throw new Error('Not a package document');
   const metas = all(pkg, 'meta');
   const text = (node: XmlNode) => clean(node.text);
+  // Refinements indexed once by target and property, so each lookup below is O(1) however many exist.
+  const refined = new Map<string, string[]>();
+  for (const m of metas) {
+    const target = attr(m, 'refines');
+    const property = attr(m, 'property');
+    const value = text(m);
+    if (target === undefined || property === undefined || value === '') continue;
+    const key = target + '\n' + property;
+    const list = refined.get(key);
+    if (list) list.push(value); else refined.set(key, [value]);
+  }
   const refinements = (id: string | undefined, property: string): string[] =>
-    id === undefined ? [] : metas.filter((m) => attr(m, 'refines') === '#' + id && attr(m, 'property') === property).map(text).filter(Boolean);
+    id === undefined ? [] : refined.get('#' + id + '\n' + property) ?? [];
   const calibre = (name: string) => clean(metas.find((m) => attr(m, 'name') === name)?.attrs.content ?? '');
   const elements = (name: string) => all(pkg, name).filter((n) => text(n) !== '');
 
@@ -182,7 +227,7 @@ export function parsePackage(xml: string, opfPath: string): PackageMetadata {
   const subtitleNode = titles.find((n) => n !== main && isSubtitle(n));
   const titleSort = calibre('calibre:title_sort') || (main ? refinements(attr(main, 'id'), 'file-as')[0] ?? clean(attr(main, 'file-as') ?? '') : '') || title;
 
-  const authors = elements('creator').map((n) => {
+  const authors = elements('creator').slice(0, MAX_AUTHORS).map((n) => {
     const name = text(n);
     return { name, sort: refinements(attr(n, 'id'), 'file-as')[0] ?? (clean(attr(n, 'file-as') ?? '') || deriveSortName(name)) };
   });

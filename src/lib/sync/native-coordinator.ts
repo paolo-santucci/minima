@@ -6,7 +6,8 @@ import {
   type ProviderSession,
 } from './provider-session';
 import { nativeLibrary } from '../native-library';
-import { nativeSelectedBookMaterializer } from '../storage';
+import { nativeSelectedBookMaterializer, nativeUnknownBookPorts } from '../storage';
+import { createUnknownBook, type UnknownBook } from './unknown-book';
 import { SyncCoordinator } from './coordinator';
 import { DropboxJournalProvider } from './dropbox';
 import { WebDavJournalProvider } from './webdav';
@@ -102,5 +103,10 @@ export function nativeDiscoveredDownload(
     if (!materializer) throw new Error('Native sync unavailable');
     return materializer.transfer(confirmation);
   };
-  return { open: (file, flow) => downloadDiscovered({ remote, flow, review, install }, file) };
+  const create = async (book: UnknownBook) => {
+    const ports = nativeUnknownBookPorts();
+    if (!ports) throw new Error('Native sync unavailable');
+    return createUnknownBook(ports, book);
+  };
+  return { open: (file, flow) => downloadDiscovered({ remote, flow, review, install, create }, file) };
 }

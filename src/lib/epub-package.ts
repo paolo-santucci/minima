@@ -189,7 +189,14 @@ export function parseContainer(xml: string): string {
 /** Normalizes a declared date to YYYY, YYYY-MM or YYYY-MM-DD, or null. */
 function normalizeDate(raw: string | undefined): string | null {
   const m = /^\s*(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(raw ?? '');
-  return m ? [m[1], m[2], m[3]].filter(Boolean).join('-') : null;
+  if (!m) return null;
+  const [, year, month, day] = m;
+  if (month === undefined) return year;
+  if (Number(month) < 1 || Number(month) > 12) return null;
+  if (day === undefined) return `${year}-${month}`;
+  // A date the calendar does not have would be refused by the journal.
+  const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  return Number(day) >= 1 && Number(day) <= last ? `${year}-${month}-${day}` : null;
 }
 
 /**

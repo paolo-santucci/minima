@@ -176,6 +176,13 @@ export function nativeSelectedBookMaterializer(
       },
     } : undefined);
 }
+/** Gate, lease and journal adapters for creating a book the journal has never seen. */
+export function nativeUnknownBookPorts() {
+  const journal = nativeJournalRepository();
+  const leases = nativeMaterializationIpc();
+  if (!journal || !leases) return undefined;
+  return { gate: readerSessionGate, leases, journal };
+}
 /** Local-only conflict coordination. Call only after explicit user confirmation. */
 export function nativeLocalBookConflictResolver() {
   const journal = nativeJournalRepository();

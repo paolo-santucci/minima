@@ -14,7 +14,7 @@ import type { Expected, Guard, Outcome, PublicationResult } from './materializat
 import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, normalizeChange, withBookDefaults, type Change, type Journal, type Operation } from './journal';
+import { appendChange, bookMetadataOf, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, normalizeChange, withBookDefaults, type BookValue, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -377,6 +377,28 @@ export class PersistentJournalRepository implements JournalRepository {
     await verifyPublication(bookId,bytes);
     const document = encode({...doc,observed:{...doc.observed,[bookId+'/book']:projection.observedOperation}});
     return await this.storage.insertBook(snapshot.revision,document,projection.book,bytes) ? projection : null;
+  }
+
+  /** Author the first operation of a book the journal has never seen and install
+   * its bytes in one native transaction. The caller verifies the bytes and holds
+   * the mutation lease. False means nothing was written: a capture is pending,
+   * the journal already knows the book, the stored document still holds a v1
+   * journal (native compares it with the proposed one, so it must be rewritten
+   * first), the flow was dismissed, or native rejected a concurrent change. */
+  async createBook(bookId: string, value: BookValue, bytes: ArrayBuffer,
+    isCurrent: () => boolean = () => true): Promise<boolean> {
+    if (!this.storage.insertBook) return false;
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return false;
+    if (snapshot.document !== null && (JSON.parse(snapshot.document) as Document).journal.version !== 2) return false;
+    const doc = decode(snapshot.document,this.createId);
+    const key = bookId + '/book';
+    if (doc.observed[key] !== undefined || doc.journal.operations.some(op => entityKey(op) === key)) return false;
+    const id = this.createId();
+    const journal = appendChange(doc.journal,{kind:'book',bookId,value},id,[]);
+    const document = encode({...doc,journal,observed:{...doc.observed,[key]:id}});
+    if (!isCurrent()) return false;
+    return this.storage.insertBook(snapshot.revision,document,bookMetadataOf(bookId,value),bytes);
   }
 
   /** Read-only plan: pending local snapshots must be captured first. A future

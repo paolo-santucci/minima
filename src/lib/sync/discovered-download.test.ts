@@ -29,6 +29,7 @@ import {
   type SelectedTransferResult,
   type TransferFlowControl,
 } from './selected-book';
+import type { UnknownBook, UnknownBookResult } from './unknown-book';
 
 const file: RemoteFileKey = { path: 'Sub/book.epub', revision: '"e1"' };
 const LEASE = '11111111-1111-4111-8111-111111111111';
@@ -60,6 +61,7 @@ interface Fixture {
   installed: ReturnType<typeof vi.fn>;
   leases: { acquireBookLease: ReturnType<typeof vi.fn>; releaseBookLease: ReturnType<typeof vi.fn> };
   install: ReturnType<typeof vi.fn>;
+  create: ReturnType<typeof vi.fn>;
   cancel(): void;
 }
 
@@ -67,6 +69,7 @@ interface Fixture {
 async function fixture(options: {
   downloadReply?: RemoteReply<DownloadedFile>;
   review?: (id: string) => DiscoveredBookReview;
+  createResult?: UnknownBookResult;
   linkReply?: RemoteReply<LinkStatus>;
   lease?: { kind: 'acquired'; leaseId: string } | { kind: 'deferred'; reason: 'reader-busy' | 'contention' };
   installOutcome?: Outcome | Error;
@@ -109,8 +112,11 @@ async function fixture(options: {
         retained: { getMetadata: async () => metadata(id) },
       },
     ).transfer(request));
+  const create = vi.fn(async (_book: UnknownBook): Promise<UnknownBookResult> =>
+    options.createResult ?? { kind: 'created' });
   return {
-    id, ports: { remote: { download, link }, flow, review, install }, download, link, review, installed, leases, install,
+    create,
+    id, ports: { remote: { download, link }, flow, review, install, create }, download, link, review, installed, leases, install,
     cancel: () => { current = false; },
   };
 }
@@ -195,10 +201,20 @@ describe('discovered download: modelled outcomes', () => {
     expect(await downloadDiscovered(f.ports, file)).toEqual({ kind: 'link-refused', reason: status });
   });
 
-  it('reports a journal that does not know the downloaded book without installing it', async () => {
+  it('creates a book the journal does not know, then links it with nothing left to append', async () => {
     const f = await fixture({ review: () => ({ kind: 'unknown' }) });
-    expect(await downloadDiscovered(f.ports, file)).toEqual({ kind: 'unknown-book', bookId: f.id });
+    expect(await downloadDiscovered(f.ports, file))
+      .toEqual({ kind: 'opened', bookId: f.id, change: null, parents: [] });
+    expect(f.create).toHaveBeenCalledWith(expect.objectContaining(
+      { bookId: f.id, source: { path: file.path, revision: file.revision, size: epub.length } }));
     expect(f.install).not.toHaveBeenCalled();
+    expect(f.link).toHaveBeenCalledWith(file, f.id);
+  });
+
+  it('does not link a book that could not be created', async () => {
+    const createResult = { kind: 'deferred', reason: 'contention' } as const;
+    const f = await fixture({ review: () => ({ kind: 'unknown' }), createResult });
+    expect(await downloadDiscovered(f.ports, file)).toEqual(createResult);
     expect(f.link).not.toHaveBeenCalled();
   });
 

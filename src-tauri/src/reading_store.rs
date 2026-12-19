@@ -976,7 +976,13 @@ mod tests {
 
         let library = LibraryStore::open(&db).unwrap();
         assert_eq!(library.read_publication_v2(&id).unwrap(), bytes);
-        assert_eq!(library.list().unwrap(), vec![metadata]);
+        let listed: Vec<BookMetadata> = library
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.book)
+            .collect();
+        assert_eq!(listed, vec![metadata]);
         let mut reading = ReadingStore::open(&db).unwrap();
         assert_eq!(reading.read_reading_state_v2(&id).unwrap(), Some(value));
     }

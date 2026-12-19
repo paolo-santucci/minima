@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
-import { emptyState, type BookMetadata, type BookRecord } from '../model';
+import { emptyState, type BookMetadata, type BookRecord, type LibraryEntry } from '../model';
 import { LibraryService, metadataOf } from '../library-repository';
 import type { InstallRequest, Outcome, Expected } from './materialization-contract';
 import { ReaderSessionGate } from './inactive-highlights';
@@ -16,9 +16,14 @@ const record: BookRecord = {id,title:'Book',author:'Author',filename:'book.epub'
 const canonical = {...metadataOf(record),title:'Native'};
 const downloaded: BookProjection = {kind:'download',book:canonical,observedOperation:'remote-op'};
 
+/** A catalog row as the store lists it, without enriched metadata. */
+const listed = (book: BookMetadata): LibraryEntry => ({
+  ...book,titleSort:null,authors:null,published:null,series:null,seriesIndex:null,language:null,
+});
+
 function fixture(existing = false) {
   const sqlite = {
-    list:vi.fn(async () => existing ? [canonical] : []),
+    list:vi.fn(async () => existing ? [listed(canonical)] : []),
     read:vi.fn(async () => new ArrayBuffer(1)),
     importLocal:vi.fn(async (_book:BookRecord) => 'imported' as const),
   };
@@ -147,7 +152,7 @@ async function transferFixture(
     : options.local ?? undefined;
   const sqlite = {
     // list_library omits content-absent rows, so an evicted publication is not listed.
-    list: vi.fn(async () => kind === 'download' && local ? [local] : []),
+    list: vi.fn(async () => kind === 'download' && local ? [listed(local)] : []),
     read: vi.fn(async () => bytes),
     importLocal: vi.fn(async () => 'imported' as const),
   };
@@ -297,7 +302,7 @@ describe('explicit confirmed initial download and redownload', () => {
 
   it('refuses stale or already-local selections before any body transfer', async () => {
     const already = await transferFixture('download');
-    already.sqlite.list.mockResolvedValueOnce([already.metadata]);
+    already.sqlite.list.mockResolvedValueOnce([listed(already.metadata)]);
     expect(await already.materializer.transfer({
       selection:already.selection, expected:already.expected, flow:already.flow,
     })).toEqual({status:'already-local',book:already.metadata});

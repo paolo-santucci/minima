@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import type { BookMetadata, BookRecord } from './model';
+import type { BookMetadata, BookRecord, LibraryEntry } from './model';
 import { backfillUntilDone, type BackfillReport } from './catalog-backfill';
 
 export function metadataOf({ id, title, author, filename }: BookMetadata): BookMetadata {
@@ -15,7 +15,7 @@ export interface BrowserLibrary {
 
 /** The single library store behind `LibraryService`, chosen by the composition root. */
 export interface LibraryStore {
-  list(): Promise<BookMetadata[]>;
+  list(): Promise<LibraryEntry[]>;
   read(id: string): Promise<ArrayBuffer | Blob>;
   /** Preflighted user import natively; identity check then save in preview.
    * A native refusal rejects with a typed failure. */
@@ -30,10 +30,21 @@ export interface LibraryStore {
 export function browserLibraryStore(browser: BrowserLibrary): LibraryStore {
   return {
     async list() {
-      const result: BookMetadata[] = [];
+      const result: LibraryEntry[] = [];
       for (const id of await browser.ids()) {
         const book = await browser.get(id);
-        if (book) result.push(metadataOf(book));
+        // The preview stores no catalog metadata.
+        if (book) {
+          result.push({
+            ...metadataOf(book),
+            titleSort: null,
+            authors: null,
+            published: null,
+            series: null,
+            seriesIndex: null,
+            language: null,
+          });
+        }
       }
       return result;
     },
@@ -53,14 +64,15 @@ export function browserLibraryStore(browser: BrowserLibrary): LibraryStore {
 export class LibraryService {
   constructor(private store: LibraryStore) {}
 
-  list(): Promise<BookMetadata[]> {
+  list(): Promise<LibraryEntry[]> {
     return this.store.list();
   }
 
   /** Catalog lookup only, before a selected remote download. Storage failures
    * propagate, rather than being treated as absence. */
   async getMetadata(id: string): Promise<BookMetadata | undefined> {
-    return (await this.store.list()).find(book => book.id === id);
+    const entry = (await this.store.list()).find(book => book.id === id);
+    return entry && metadataOf(entry);
   }
 
   importLocal(book: BookRecord): Promise<'imported' | 'duplicate'> {

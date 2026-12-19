@@ -61,17 +61,28 @@
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
   import { librarySyncLine, readerSyncState } from './lib/sync/sync-line';
   import { BACKFILL_FAILED_MESSAGE } from './lib/catalog-backfill';
+  import { libraryRefresh } from './lib/library-refresh';
+  import { metadataOf } from './lib/library-repository';
   import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
-  import { type BookMetadata, type ReadingState, type Highlight, type TocItem } from './lib/model';
+  import { type BookMetadata, type LibraryEntry, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
   import ReaderNotices from './ReaderNotices.svelte';
   import Icon from './Icon.svelte';
   import BookMap from './BookMap.svelte';
   import BookCover from './BookCover.svelte';
+  import BookCard from './BookCard.svelte';
+  import LibraryGrid from './LibraryGrid.svelte';
+  import { toLibraryBook } from './lib/library-entry';
+  import { arrangeLibrary } from './lib/library-view';
+  import { loadLibraryView, saveLibraryView } from './lib/library-view-preference';
+  import type { LibraryView } from './lib/library-view';
+  import ViewSheet from './ViewSheet.svelte';
+  import SeriesFolder from './SeriesFolder.svelte';
+  import { strings } from './lib/strings';
   import { loadLastRead, saveLastRead, type LastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
@@ -97,7 +108,27 @@
     type ExportOutcome,
   } from './lib/obsidian-export';
 
-  let books = $state<BookMetadata[]>([]);
+  /** The shelf rows. Written only by the refresh owner's `publish` port. */
+  let books = $state<LibraryEntry[]>([]);
+  /** The device's grouping and sort choice (FR-20). */
+  let libraryView = $state(loadLibraryView());
+  let viewOpen = $state(false);
+  let viewButton = $state<HTMLButtonElement>();
+  const arranged = $derived(arrangeLibrary(books.map(toLibraryBook), libraryView));
+  const entriesById = $derived(new Map(books.map(book => [book.id, book])));
+  /** The key of the series whose folder is open. */
+  let openSeries = $state<string | null>(null);
+  const seriesCards = $derived(arranged.flatMap(group => group.cards)
+    .flatMap(card => card.kind === 'series' ? [card] : []));
+  const openFolder = $derived(seriesCards.find(card => card.key === openSeries));
+  /** The open folder's members, kept when it dissolves so the survivor can be found. */
+  let lastFolderMembers: string[] = [];
+  $effect(() => { if (openFolder) lastFolderMembers = openFolder.books.map(book => book.id); });
+  /** The focus targets of last resort (FR-36). */
+  let continueButton = $state<HTMLButtonElement>();
+  let importButton = $state<HTMLButtonElement>();
+  /** The folder cards on the shelf by series key, to return the focus to one. */
+  const folderCards = new Map<string, HTMLButtonElement>();
   let current = $state<BookMetadata | null>(null);
   let reading = $state<ReadingState | null>(null);
   let host = $state<HTMLElement>();
@@ -165,6 +196,53 @@
   let openingReader = false;
   let closingReader = $state(false);
   let destroyed = false;
+  /** Orders every shelf listing and metadata fill of this application (FR-05 to FR-08). */
+  const shelfRefresh = libraryRefresh({
+    list: listBooks,
+    fill: backfillCatalogMetadata,
+    publish: publishShelf,
+    failed: (stage, e) => {
+      if (stage === 'list') { fail(e); return; }
+      console.error('Minima: catalog metadata backfill failed', e);
+      if (!destroyed) error = BACKFILL_FAILED_MESSAGE;
+    },
+    isCancelled: () => destroyed,
+  });
+  /**
+   * The one writer of the shelf. A new list can take away the card that had the focus: an open
+   * folder that drops below two books closes (FR-27), and a menu goes with its book (EC-14).
+   * A confirmed lifecycle action restores the focus itself, so it is left to move it once.
+   */
+  function publishShelf(entries: LibraryEntry[]): void {
+    const menuBook = bookMenu;
+    books = entries;
+    const listed = new Set(entries.map(book => book.id));
+    const menuGone = menuBook !== null && !listed.has(menuBook);
+    if (menuGone) bookMenu = null;
+    const dissolved = openSeries !== null && !openFolder;
+    if (dissolved) openSeries = null;
+    if (lifecycleBusy && lifecyclePlan) return;
+    if (dissolved) {
+      void tick().then(() => {
+        // A pending question moved out of the folder with it, and stays the layer in focus.
+        if (lifecyclePlan) lifecyclePanel?.focus();
+        else if (!resume) focusBook(lastFolderMembers.find(id => listed.has(id)) ?? '', { preventScroll: true });
+      });
+    } else if (menuGone && openSeries === null && !viewOpen) {
+      void tick().then(() => {
+        if (document.activeElement === document.body) focusBook(menuBook, { preventScroll: true });
+      });
+    }
+  }
+  /**
+   * Focuses a book where the library shows it now: its cover, else the folder card holding it,
+   * else Continue reading, else View, else Import EPUB, the only control of an empty library.
+   */
+  function focusBook(id: string, options?: FocusOptions): void {
+    const series = seriesCards.find(card => card.books.some(book => book.id === id));
+    const targets = [libraryRows[id], series && folderCards.get(series.key), continueButton, books.length ? viewButton : undefined, importButton];
+    targets.find(target => target?.isConnected)?.focus(options);
+  }
   let pace = new ReadingPace();
   const resetPace = () => pace.reset();
   const exportView = $derived(exportOutcome ? exportOutcomeMessage(exportOutcome) : null);
@@ -234,7 +312,6 @@
   let lifecycleSettled: Promise<void> | null = null;
   let lifecycleMessage = $state('');
   let lifecyclePanel = $state<HTMLElement>();
-  let lifecycleStatus = $state<HTMLElement>();
   let remoteCatalog = $state<{ refreshAfterLifecycle(): Promise<boolean> }>();
   let lifecycleReport = $state<MaterializationReport | null>(null);
   let materialization: MaterializationSession | undefined;
@@ -253,17 +330,8 @@
   const libraryRows: Record<string, HTMLElement | undefined> = {};
   /** The library book whose actions menu is open (bible §6.6). */
   let bookMenu = $state<string | null>(null);
-  let longPressTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Set when a long press opened the menu, so the release does not also open the book. */
-  let longPressed = false;
   let lastRead = $state<LastRead | null>(loadLastRead());
   const continueBook = $derived(lastRead ? books.find(book => book.id === lastRead?.id) ?? null : null);
-  function startLongPress(bookId: string, hasActions: boolean) {
-    cancelLongPress();
-    if (!hasActions) return;
-    longPressTimer = setTimeout(() => { longPressed = true; bookMenu = bookId; }, 500);
-  }
-  function cancelLongPress() { clearTimeout(longPressTimer); longPressTimer = undefined; }
 
   const foregroundRun = $derived.by<ForegroundRunView | null>(() => {
     const state = foregroundState;
@@ -388,20 +456,10 @@
       engine?.setFontFaces(fonts.css);
     }).catch(e => console.error('Minima: reading fonts unavailable, using system fonts', e));
     nativeExportAvailable().then(value => { if (!destroyed) nativeExport = value; }).catch(fail);
-    listBooks().then(async value => {
-      if (destroyed) return;
-      books = value;
-      // Native only, once the shelf is showing: it never delays the shelf. A book
-      // under a reader lease is skipped natively. Nothing shows the new columns yet,
-      // so the catalog is not read again. Unmounting stops the drain at the next call;
-      // a failure is logged and reaches the notice with its own sentence.
-      try {
-        await backfillCatalogMetadata(() => destroyed);
-      } catch (e) {
-        console.error('Minima: catalog metadata backfill failed', e);
-        if (!destroyed) error = BACKFILL_FAILED_MESSAGE;
-      }
-    }).catch(fail);
+    // The shelf shows from the first list; the metadata fill starts only after it and
+    // never delays it. A book under a reader lease is skipped natively, so closing the
+    // reader and every library refresh request another fill. A rejected list starts none.
+    shelfRefresh.reload().then(() => { void shelfRefresh.requestFill(); }).catch(fail);
     // The immutable publication preparation is composed by the native coordinator, so
     // its local source decides whether the foreground action can be offered at all.
     preparationComposed = nativeJournalRepository() !== undefined && nativeLibrary() !== undefined;
@@ -541,7 +599,9 @@
   /** Rereads the catalog, the library rows and an open catalog review. */
   async function refreshLibrary(): Promise<void> {
     catalog = await loadCatalog();
-    books = await listBooks();
+    await shelfRefresh.reload();
+    // Not awaited: a caller never waits for the metadata fill.
+    void shelfRefresh.requestFill();
     if (remoteCatalog && !(await remoteCatalog.refreshAfterLifecycle())) throw new Error('Catalog refresh failed');
   }
 
@@ -651,7 +711,7 @@
       if (outcome.kind === 'refused') { error = IMPORT_REFUSALS[outcome.reason]; return; }
       if (outcome.kind === 'unavailable') { error = IMPORT_UNAVAILABLE; return; }
       // Imported and duplicate both open the stored record: no second one exists.
-      books = await listBooks();
+      await shelfRefresh.reload();
       await showBook(books.find(book => book.id === outcome.book.id) ?? outcome.book);
     } catch (e) { fail(e); }
     finally { busy = false; }
@@ -672,10 +732,11 @@
       });
       const state = await session.readState();
       if (destroyed) return;
-      current = book;
+      // A listed row carries more than the four fields the reader and export write.
+      current = metadataOf(book);
       reading = state;
       pace = new ReadingPace(state.wordsPerMinute);
-      selection = null; controls = false; panel = null; minutes = null;
+      selection = null; controls = false; panel = null; minutes = null; bookMenu = null; viewOpen = false; openSeries = null;
       await tick();
       if (destroyed) return;
       const bytes = await session.readBook();
@@ -745,10 +806,9 @@
     try {
       const result = await resolver.resolve(selection);
       if (result.status === 'resolved' && !destroyed) {
-        const updated = result.book;
-        books = books.some(book => book.id === updated.id)
-          ? books.map(book => book.id === updated.id ? updated : book)
-          : [...books,updated];
+        // Listed again rather than spliced: the resolved record has no enriched fields.
+        // The resolution is committed, so a failed listing is reported on its own.
+        try { await shelfRefresh.reload(); } catch (e) { fail(e); }
       }
       return result;
     } finally { busy = false; }
@@ -952,9 +1012,12 @@
     let settle: () => void = () => {};
     lifecycleSettled = new Promise<void>(resolve => { settle = resolve; });
     lifecycleMessage = '';
+    // The folder the action came from, as it was before the shelf changes.
+    const origin = openSeries === null ? null : { key: openSeries, members: lastFolderMembers };
+    let message = '';
     try {
       const result = await runLifecycle(plan);
-      lifecycleMessage = result.message;
+      message = result.message;
       lifecycleReport = {
         reviewedRevision: plan.revision,
         publications: [{ bookId: plan.bookId, outcome: result.outcome, entities: [] }],
@@ -962,40 +1025,47 @@
       try {
         await refreshLibrary();
       } catch {
-        if (result.outcome.kind === 'applied' && !lifecycleMessage.includes(MATERIALIZATION_REFRESH_MESSAGE)) {
-          lifecycleMessage += ` ${MATERIALIZATION_REFRESH_MESSAGE}`;
+        if (result.outcome.kind === 'applied' && !message.includes(MATERIALIZATION_REFRESH_MESSAGE)) {
+          message += ` ${MATERIALIZATION_REFRESH_MESSAGE}`;
         }
       }
     } catch {
-      lifecycleMessage = 'The action did not complete. Review the catalog and start a fresh action.';
+      message = 'The action did not complete. Review the catalog and start a fresh action.';
     } finally {
       lifecycleBusy = false;
-      await closeLifecyclePanel();
+      await closeLifecyclePanel(origin);
+      // Set once the flows are where they will stay, so the live region announces it there.
+      lifecycleMessage = message;
       settle();
       lifecycleSettled = null;
     }
   }
 
   /**
-   * Closes the confirmation. The focus returns to the control that raised it, or to
-   * the row that survived the refresh, or to the announced result.
+   * Closes the confirmation and restores the focus once: to the control that raised it, else,
+   * inside the folder it came from, to the member after the acted-on book or the one before it
+   * (EC-25a), else to the book wherever the library shows it now.
    */
-  async function closeLifecyclePanel(): Promise<void> {
+  async function closeLifecyclePanel(origin: { key: string; members: string[] } | null = null): Promise<void> {
     const trigger = lifecycleTrigger;
     const bookId = lifecycleBookId;
     lifecyclePlan = null;
     lifecycleTrigger = null;
     await tick();
-    if (trigger && trigger.isConnected) {
+    if (trigger?.isConnected) {
       trigger.focus();
       return;
     }
-    const row = libraryRows[bookId];
-    if (row && row.isConnected) {
-      row.focus();
-      return;
+    const members = origin?.members ?? [];
+    const at = members.indexOf(bookId);
+    const neighbours = [...members.slice(at + 1), ...members.slice(0, Math.max(at, 0)).reverse()];
+    if (origin && openSeries === origin.key) {
+      const next = neighbours.find(id => libraryRows[id]?.isConnected);
+      if (next) { libraryRows[next]?.focus(); return; }
     }
-    lifecycleStatus?.focus();
+    // A dissolved folder leaves its survivor; a book that is still listed keeps the focus itself.
+    const listed = [bookId, ...neighbours].find(id => books.some(book => book.id === id));
+    focusBook(listed ?? bookId);
   }
 
   /** Dismisses an unconfirmed review: nothing was written and nothing was started. */
@@ -1006,8 +1076,16 @@
   }
 
   function onLifecycleKeydown(event: KeyboardEvent): void {
-    if (!lifecyclePlan || event.key !== 'Escape') return;
+    // An inner layer that consumed the key has already closed; one key never cancels twice.
+    if (event.defaultPrevented || !lifecyclePlan || event.key !== 'Escape') return;
     event.preventDefault();
+    void cancelLifecycle();
+  }
+  /** The confirmation is the layer that holds the focus: its Escape reaches no layer beneath (bible §9.3). */
+  function onConfirmationKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
     void cancelLifecycle();
   }
   /**
@@ -1143,8 +1221,13 @@
   async function closeBook() {
     if (busy || exportBusy || closingReader) return;
     closingReader = true;
+    const bookId = current?.id ?? '';
     try { await stopReader(); } catch (e) { fail(e); }
     finally { closingReader = false; }
+    await tick();
+    focusBook(bookId);
+    // The lease is released, so the book that was open can be filled now.
+    void shelfRefresh.requestFill();
     // The library surface is visible again: re-read the credential-free snapshot so
     // the status cannot contradict a setup change made while the reader was open.
     void refreshForegroundSettings();
@@ -1238,10 +1321,55 @@
   function cycleStatus() { changeStatusMode(nextStatusMode(statusMode)); }
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; exportOpen = false; controls = false; }).catch(fail); }
+  function openView(): void {
+    bookMenu = null;
+    viewOpen = true;
+  }
+
+  function changeView(next: LibraryView): void {
+    libraryView = next;
+    // The choice applies even when it cannot be kept; only the next launch loses it (FR-20).
+    try { saveLibraryView(next); } catch { /* no notice */ }
+  }
+
+  async function closeView(): Promise<void> {
+    viewOpen = false;
+    await tick();
+    viewButton?.focus({ preventScroll: true });
+  }
+
+  function openSeriesFolder(key: string): void {
+    bookMenu = null;
+    openSeries = key;
+  }
+
+  async function closeSeriesFolder(): Promise<void> {
+    const key = openSeries;
+    openSeries = null;
+    bookMenu = null;
+    await tick();
+    if (key !== null) folderCards.get(key)?.focus({ preventScroll: true });
+  }
+
+  /** Closes the topmost layer over the library and says whether there was one (bible §9.3). */
+  function escapeInner(): boolean {
+    if (bookMenu !== null && libraryActions(bookMenu)) {
+      const id = bookMenu;
+      bookMenu = null;
+      libraryRows[id]?.focus();
+      return true;
+    }
+    if (lifecyclePlan) { void cancelLifecycle(); return true; }
+    if (resume) { void cancelResume(); return true; }
+    return false;
+  }
   function key(event: KeyboardEvent) {
     onLifecycleKeydown(event);
     if (event.defaultPrevented) return;
-    if (!current) return;
+    if (!current) {
+      if (event.key === 'Escape' && escapeInner()) event.preventDefault();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     // Text entry keeps its own keys; Escape must still work from buttons (FR-27). The status
     // button is the reader's resting focus, so page turns stay live while it holds focus.
@@ -1257,6 +1385,46 @@
 
 <svelte:window onkeydown={key} />
 
+{#snippet bookCard(book: LibraryEntry, caption: string | null)}
+  <BookCard
+    entry={book}
+    coverUrl={coverUrls[book.id] ?? undefined}
+    {caption}
+    actions={libraryActions(book.id)}
+    disabled={busy || closingReader || resume !== null}
+    actionsDisabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}
+    menuOpen={bookMenu === book.id}
+    onmenu={open => { bookMenu = open ? book.id : null; }}
+    onopen={() => openExisting(book)}
+    onaction={(action, trigger) => requestLibraryLifecycle(action, book.id, trigger)}
+    bind:element={() => libraryRows[book.id], value => { libraryRows[book.id] = value; }}
+  />
+{/snippet}
+
+<!-- What a book asks or reports: rendered once, inside the open series folder or in the library. -->
+{#snippet libraryFlows()}
+  {#if resume}
+    <ResumeReview result={resume.result} confirm={confirmResume} keepLocal={keepLocalPosition} cancel={cancelResume} />
+  {/if}
+  {#if lifecyclePlan}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <section class="lifecycle-confirmation" aria-label={lifecyclePlan.title} tabindex="-1" bind:this={lifecyclePanel} data-lifecycle-confirmation onkeydown={onConfirmationKeydown}>
+      <h3>{lifecyclePlan.title}</h3>
+      <p>{lifecyclePlan.consequence}</p>
+      <div class="actions">
+        <button class="filled-button" onclick={confirmLifecycle} disabled={lifecycleBusy}>{lifecyclePlan.confirmLabel}</button>
+        <button class="text-button" onclick={cancelLifecycle} disabled={lifecycleBusy}>Cancel</button>
+      </div>
+    </section>
+  {/if}
+  {#if lifecycleMessage}<p role="status" data-lifecycle-status>{lifecycleMessage}</p>{/if}
+{/snippet}
+
+{#snippet appNotices()}
+  {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
+  {#if error}<div class="notice error" role="alert">{error}<button class="text-button" onclick={() => error = ''}>Dismiss</button></div>{/if}
+{/snippet}
+
 <main data-appearance={appearance} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
@@ -1264,7 +1432,7 @@
       <header>
         <h1>minima</h1>
         <button class="icon-button" aria-label="Synchronization" aria-describedby={syncLine ? 'sync-line' : undefined} aria-expanded={syncOpen} bind:this={syncTrigger} onclick={() => syncSettingsPanel?.toggle()}><Icon name="sync" /></button>
-        <button class="icon-button" aria-label="Import EPUB" onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
+        <button class="icon-button" aria-label="Import EPUB" bind:this={importButton} onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
       </header>
       {#if syncLine}<p class="sync-line" id="sync-line" aria-live="polite">{syncLine}</p>{/if}
       <!-- Opened by the header's sync icon, right under it. -->
@@ -1295,69 +1463,29 @@
       {#if continueBook}
         {@const book = continueBook}
         <!-- Named "Continue reading" and described by the book, so the title names only its cover below. -->
-        <button class="continue" aria-label="Continue reading" aria-describedby="continue-details" onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}>
+        <button class="continue" bind:this={continueButton} aria-label="Continue reading" aria-describedby="continue-details" onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}>
           <span class="continue-cover"><BookCover title={book.title} author={book.author} src={coverUrls[book.id]} /></span>
           <span class="continue-text" id="continue-details">
             <span class="eyebrow">Continue reading</span>
-            <strong>{book.title}</strong>
-            {#if book.author}<span class="muted">{book.author}</span>{/if}
+            <strong lang={book.language ?? undefined}>{book.title}</strong>
+            {#if book.author}<span class="muted" lang={book.language ?? undefined}>{book.author}</span>{/if}
             {#if lastRead?.chapter}<span class="where">{lastRead.chapter}</span>{/if}
           </span>
         </button>
       {/if}
       {#if books.length}
-        <!-- The list is named "Library"; the count is for sighted readers. -->
-        <p class="shelf-heading" aria-hidden="true">Library · {books.length === 1 ? '1 book' : books.length + ' books'}</p>
-        <ul class="shelf" aria-label="Library">
-          {#each books as book (book.id)}
-            {@const actions = libraryActions(book.id)}
-            <li class="library-row">
-              <!-- Book actions open on a long press or right-click (bible §6.6); keyboards
-                   and screen readers reach them through the focus-only Actions button. -->
-              <button class="book" bind:this={libraryRows[book.id]}
-                onclick={() => { if (longPressed) { longPressed = false; return; } openExisting(book); }}
-                oncontextmenu={event => { if (actions) { event.preventDefault(); bookMenu = book.id; } }}
-                onpointerdown={() => startLongPress(book.id, actions !== null)} onpointerup={cancelLongPress} onpointerleave={cancelLongPress} onpointercancel={cancelLongPress}
-                disabled={busy || closingReader || resume !== null}>
-                <BookCover title={book.title} author={book.author} src={coverUrls[book.id]} />
-                <strong id={'book-title-' + book.id}>{book.title}</strong><span>{book.author}</span>
-              </button>
-              {#if actions}
-                <!-- Named by its visible text and described by the book's title, so the title names only the cover. -->
-                <button class="reveal book-actions" aria-expanded={bookMenu === book.id} aria-describedby={'book-title-' + book.id} onclick={() => { bookMenu = bookMenu === book.id ? null : book.id; }}>Book actions</button>
-                {#if bookMenu === book.id}
-                  {@const lifecycleDisabled = busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}
-                  <div class="book-menu">
-                  <div class="lifecycle-actions" role="group" aria-label="Book actions" aria-describedby={'book-title-' + book.id}>
-                    {#if actions.evict}
-                      <button class="text-button" onclick={() => { bookMenu = null; requestLibraryLifecycle('evict', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Remove downloaded copy</button>
-                    {/if}
-                    {#if actions.remove}
-                      <button class="text-button danger" onclick={() => { bookMenu = null; requestLibraryLifecycle('remove', book.id, libraryRows[book.id] ?? null); }} disabled={lifecycleDisabled}>Remove from library</button>
-                    {/if}
-                  </div>
-                  <button class="text-button" onclick={() => { bookMenu = null; libraryRows[book.id]?.focus(); }}>Cancel</button>
-                  </div>
-                {/if}
-              {/if}
-            </li>
-          {/each}
-        </ul>
+        <LibraryGrid groups={arranged} groupBy={libraryView.groupBy} count={books.length} entries={entriesById} {strings} book={bookCard}
+          onview={openView} viewDisabled={resume !== null || lifecyclePlan !== null} bind:viewButton
+          {coverUrls} {folderCards} onfolder={openSeriesFolder} folderDisabled={busy || closingReader || resume !== null} />
       {/if}
-      {#if resume}
-        <ResumeReview result={resume.result} confirm={confirmResume} keepLocal={keepLocalPosition} cancel={cancelResume} />
+      {#if openFolder}
+        <SeriesFolder name={openFolder.name} books={openFolder.books} entries={entriesById} {strings} book={bookCard} onclose={closeSeriesFolder}
+          {escapeInner} flows={libraryFlows} notices={appNotices} />
       {/if}
-      {#if lifecyclePlan}
-        <section class="lifecycle-confirmation" aria-label={lifecyclePlan.title} tabindex="-1" bind:this={lifecyclePanel} data-lifecycle-confirmation>
-          <h3>{lifecyclePlan.title}</h3>
-          <p>{lifecyclePlan.consequence}</p>
-          <div class="actions">
-            <button class="filled-button" onclick={confirmLifecycle} disabled={lifecycleBusy}>{lifecyclePlan.confirmLabel}</button>
-            <button class="text-button" onclick={cancelLifecycle} disabled={lifecycleBusy}>Cancel</button>
-          </div>
-        </section>
+      {#if viewOpen}
+        <ViewSheet view={libraryView} {strings} onchange={changeView} onclose={closeView} notices={appNotices} />
       {/if}
-      {#if lifecycleMessage}<p role="status" tabindex="-1" bind:this={lifecycleStatus} data-lifecycle-status>{lifecycleMessage}</p>{/if}
+      {#if !openFolder}{@render libraryFlows()}{/if}
       {#if isTauri()}<RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} />{/if}
     </section>
   {:else}
@@ -1498,6 +1626,6 @@
       <button class="text-button" onclick={() => exportOutcome = null}>Dismiss</button>
     </div>
   {/if}
-  {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
-  {#if error}<div class="notice error" role="alert">{error}<button class="text-button" onclick={() => error = ''}>Dismiss</button></div>{/if}
+  <!-- Rendered once: inside the View sheet while it is open. -->
+  {#if !viewOpen && !openFolder}{@render appNotices()}{/if}
 </main>

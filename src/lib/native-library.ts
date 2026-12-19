@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { BookMetadata, BookRecord } from './model';
+import type { BookMetadata, BookRecord, CatalogAuthor, LibraryEntry } from './model';
 import { metadataOf, type LibraryStore } from './library-repository';
 import { nativeMaterializationIpc } from './sync/native-repository';
 import { MAX_PUBLICATION_BYTES } from './sync/publications';
@@ -21,6 +21,12 @@ export interface NativeMaterializationLibrary extends LibraryStore {
 
 const FINGERPRINT = /^[a-f0-9]{64}$/;
 const EPUB_FILENAME = /\.epub$/i;
+const PUBLISHED = /^\d{4}(-\d{2}(-\d{2})?)?$/;
+const LANGUAGE = /^[A-Za-z0-9-]{1,35}$/;
+// Mirrors the native column bounds, counted in UTF-16 code units.
+const MAX_TITLE_SORT = 4096;
+const MAX_NAME = 1024;
+const MAX_AUTHORS = 32;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -36,6 +42,49 @@ function decodeBookMetadata(value: unknown): BookMetadata | null {
     return null;
   }
   return { id, title, author, filename };
+}
+
+function boundedText(value: unknown, max: number): string | null {
+  return typeof value === 'string' && value.length <= max && value.trim() !== '' ? value : null;
+}
+
+function matching(value: unknown, pattern: RegExp): string | null {
+  return typeof value === 'string' && pattern.test(value) ? value : null;
+}
+
+function decodeAuthor(value: unknown): CatalogAuthor | null {
+  if (!isRecord(value)) return null;
+  const name = boundedText(value.name, MAX_NAME);
+  const sort = boundedText(value.sort, MAX_NAME);
+  return name === null || sort === null ? null : { name, sort };
+}
+
+/** All authors or none: a partial list would misfile the book. */
+function decodeAuthors(value: unknown): CatalogAuthor[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_AUTHORS) return null;
+  const authors: CatalogAuthor[] = [];
+  for (const item of value) {
+    const author = decodeAuthor(item);
+    if (author === null) return null;
+    authors.push(author);
+  }
+  return authors;
+}
+
+/** Identity fields are strict; each enriched field is nulled on its own. */
+function decodeLibraryEntry(value: unknown): LibraryEntry | null {
+  const metadata = decodeBookMetadata(value);
+  if (metadata === null || !isRecord(value)) return null;
+  const { titleSort, authors, published, series, seriesIndex, language } = value;
+  return {
+    ...metadata,
+    titleSort: boundedText(titleSort, MAX_TITLE_SORT),
+    authors: decodeAuthors(authors),
+    published: matching(published, PUBLISHED),
+    series: boundedText(series, MAX_NAME),
+    seriesIndex: typeof seriesIndex === 'number' && Number.isFinite(seriesIndex) ? seriesIndex : null,
+    language: matching(language, LANGUAGE),
+  };
 }
 
 function decodeBytes(value: unknown): ArrayBuffer {
@@ -63,7 +112,7 @@ async function encode(data: Blob | ArrayBuffer): Promise<string> {
   return parts.join('');
 }
 
-async function listLibrary(): Promise<BookMetadata[]> {
+async function listLibrary(): Promise<LibraryEntry[]> {
   let value: unknown;
   try {
     value = await invoke<unknown>('list_library');
@@ -71,11 +120,11 @@ async function listLibrary(): Promise<BookMetadata[]> {
     throw syncRejection(error, 'storage-error');
   }
   if (!Array.isArray(value)) throw syncFailure('storage-error');
-  const books: BookMetadata[] = [];
+  const books: LibraryEntry[] = [];
   for (const item of value) {
-    const metadata = decodeBookMetadata(item);
-    if (metadata === null) throw syncFailure('storage-error');
-    books.push(metadata);
+    const entry = decodeLibraryEntry(item);
+    if (entry === null) throw syncFailure('storage-error');
+    books.push(entry);
   }
   return books;
 }

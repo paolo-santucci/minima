@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { metadataOf } from '../library-repository';
 import type { BookMetadata } from '../model';
 import type { BookConflictSelection } from './book-conflict';
 import type { BookProjection } from './book-materialization';
@@ -30,7 +31,7 @@ export class LocalBookConflictResolver {
     try {
       const local = (await this.catalog.list()).find(book => book.id === selection.bookId);
       if (!local) return {status:'deferred',reason:'not-local'};
-      const projection = await this.journal.resolveBookConflict(selection,local);
+      const projection = await this.journal.resolveBookConflict(selection,metadataOf(local));
       if (projection?.kind !== 'update') return {status:'deferred',reason:'review-required'};
       return {status:'resolved',book:projection.book};
     } finally {

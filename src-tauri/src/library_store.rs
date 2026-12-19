@@ -3,7 +3,7 @@ use crate::content_store::{self, ContentAvailability, ContentOrigin};
 use crate::reader_lease::WindowId;
 use crate::reading_store::validate_id;
 use crate::sync_http::{SyncError, SyncErrorCode};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, types::ValueRef, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Mutex, time::Duration};
@@ -11,7 +11,8 @@ use tauri::{ipc::Response, Manager, State};
 
 pub(crate) const MAX_BOOK_BYTES: usize = 50 * 1024 * 1024;
 
-const LIBRARY_LIST_SELECT: &str = "SELECT b.id, b.title, b.author, b.filename
+const LIBRARY_LIST_SELECT: &str = "SELECT b.id, b.title, b.author, b.filename,
+            b.title_sort, b.authors_json, b.published, b.series, b.series_index, b.language
      FROM books b JOIN publication_content c ON c.book_id = b.id
      WHERE b.removed = 0 AND c.status = 'present'
      ORDER BY b.title COLLATE NOCASE, b.id";
@@ -86,6 +87,71 @@ impl BookMetadata {
     }
 }
 
+/// Longest stored series name, author name or author sort key, in bytes.
+const MAX_CATALOG_NAME_BYTES: usize = 1024;
+const MAX_CATALOG_AUTHORS: usize = 32;
+/// Longest stored language tag, in bytes.
+const MAX_LANGUAGE_BYTES: usize = 35;
+
+/// One author as stored in `books.authors_json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogAuthor {
+    pub(crate) name: String,
+    pub(crate) sort: String,
+}
+
+/// One library row as the grid reads it. Separate from [`BookMetadata`], which stays
+/// the import payload, journal value and compare-and-swap row.
+///
+/// Every enriched field is a device-local cache of the EPUB's own metadata. It is
+/// `None` when the column is NULL or does not hold a value within its bounds, so
+/// one bad cache entry never hides a book or fails the listing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryEntry {
+    #[serde(flatten)]
+    pub(crate) book: BookMetadata,
+    pub(crate) title_sort: Option<String>,
+    pub(crate) authors: Option<Vec<CatalogAuthor>>,
+    /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, as stored.
+    pub(crate) published: Option<String>,
+    pub(crate) series: Option<String>,
+    pub(crate) series_index: Option<f64>,
+    pub(crate) language: Option<String>,
+}
+
+/// A stored value as non-blank UTF-8 text of at most `max_bytes`; any other
+/// SQLite type, invalid UTF-8 or an out-of-bounds length reads as absent.
+fn catalog_text(value: ValueRef<'_>, max_bytes: usize) -> Option<&str> {
+    value
+        .as_str()
+        .ok()
+        .filter(|text| text.len() <= max_bytes && !text.trim().is_empty())
+}
+
+/// All or nothing: a partial author list would misattribute the book.
+fn catalog_authors(value: ValueRef<'_>) -> Option<Vec<CatalogAuthor>> {
+    let authors: Vec<CatalogAuthor> = serde_json::from_str(value.as_str().ok()?).ok()?;
+    let bounded = |text: &str| text.len() <= MAX_CATALOG_NAME_BYTES && !text.trim().is_empty();
+    ((1..=MAX_CATALOG_AUTHORS).contains(&authors.len())
+        && authors
+            .iter()
+            .all(|author| bounded(&author.name) && bounded(&author.sort)))
+    .then_some(authors)
+}
+
+/// The shape `YYYY(-MM(-DD)?)?` only; calendar validity is not checked.
+fn is_publication_date(text: &str) -> bool {
+    matches!(text.len(), 4 | 7 | 10)
+        && text.bytes().enumerate().all(|(position, byte)| {
+            if position == 4 || position == 7 {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        })
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReadPublicationInput {
@@ -123,18 +189,49 @@ impl LibraryStore {
         Ok(Self(connection))
     }
 
-    pub(crate) fn list(&self) -> Result<Vec<BookMetadata>, String> {
+    /// Present, non-removed books with their cached enriched metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns the SQLite message when the query or an identity column fails. A
+    /// malformed enriched column is not an error: that field reads as `None`.
+    pub(crate) fn list(&self) -> Result<Vec<LibraryEntry>, String> {
         let mut statement = self
             .0
             .prepare(LIBRARY_LIST_SELECT)
             .map_err(|e| e.to_string())?;
         let rows = statement
             .query_map([], |row| {
-                Ok(BookMetadata {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    author: row.get(2)?,
-                    filename: row.get(3)?,
+                Ok(LibraryEntry {
+                    book: BookMetadata {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        author: row.get(2)?,
+                        filename: row.get(3)?,
+                    },
+                    title_sort: catalog_text(row.get_ref(4)?, MAX_CATALOG_TEXT_BYTES)
+                        .map(str::to_owned),
+                    authors: catalog_authors(row.get_ref(5)?),
+                    published: row
+                        .get_ref(6)?
+                        .as_str()
+                        .ok()
+                        .filter(|text| is_publication_date(text))
+                        .map(str::to_owned),
+                    series: catalog_text(row.get_ref(7)?, MAX_CATALOG_NAME_BYTES)
+                        .map(str::to_owned),
+                    series_index: match row.get_ref(8)? {
+                        ValueRef::Real(index) => Some(index),
+                        ValueRef::Integer(index) => Some(index as f64),
+                        ValueRef::Null | ValueRef::Text(_) | ValueRef::Blob(_) => None,
+                    }
+                    .filter(|index| index.is_finite()),
+                    language: catalog_text(row.get_ref(9)?, MAX_LANGUAGE_BYTES)
+                        .filter(|tag| {
+                            tag.bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                        })
+                        .map(str::to_owned),
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -276,7 +373,7 @@ impl LibraryStore {
 }
 
 #[tauri::command]
-pub fn list_library(store: State<'_, ManagedLibrary>) -> Result<Vec<BookMetadata>, String> {
+pub fn list_library(store: State<'_, ManagedLibrary>) -> Result<Vec<LibraryEntry>, String> {
     store
         .lock()
         .map_err(|_| "Library lock poisoned".to_string())?
@@ -433,7 +530,7 @@ mod tests {
         let book = book(data);
         assert!(store.list().unwrap().is_empty());
         store.insert_if_missing(&book, data).unwrap();
-        assert_eq!(store.list().unwrap(), vec![book.clone()]);
+        assert_eq!(listed_books(&store), vec![book.clone()]);
         assert_eq!(store.read(&book.id).unwrap(), data);
     }
 
@@ -446,7 +543,7 @@ mod tests {
         let mut duplicate = original.clone();
         duplicate.title = "Another title".into();
         store.insert_if_missing(&duplicate, data).unwrap();
-        assert_eq!(store.list().unwrap(), vec![original]);
+        assert_eq!(listed_books(&store), vec![original]);
     }
 
     fn content_state(store: &LibraryStore, id: &str) -> ContentState {
@@ -499,7 +596,7 @@ mod tests {
         store.insert_if_missing(&renamed, data).unwrap();
 
         assert_eq!(store.read(&original.id).unwrap(), data);
-        assert_eq!(store.list().unwrap(), vec![original.clone()]);
+        assert_eq!(listed_books(&store), vec![original.clone()]);
         let restored = ContentState {
             availability: ContentAvailability::Present {
                 generation: 2,
@@ -657,7 +754,7 @@ mod tests {
             .unwrap();
         set_removed(&store, &removed.id, true);
         insert_absent_metadata(&store, &absent_id, "Absent");
-        assert_eq!(store.list().unwrap(), vec![present]);
+        assert_eq!(listed_books(&store), vec![present]);
     }
 
     #[test]
@@ -669,7 +766,7 @@ mod tests {
         let before = store.read_retained_publication(&entry.id).unwrap();
         assert_eq!(before.as_deref(), Some(&data[..]));
 
-        assert_eq!(store.list().unwrap(), vec![entry.clone()]);
+        assert_eq!(listed_books(&store), vec![entry.clone()]);
         assert_eq!(store.read_retained_publication(&entry.id).unwrap(), before);
         assert!(!LIBRARY_LIST_SELECT.contains("data"));
         assert!(!LIBRARY_LIST_SELECT.to_ascii_lowercase().contains("blob"));
@@ -698,7 +795,298 @@ mod tests {
                 [&entry.id],
             )
             .unwrap();
-        assert_eq!(store.list().unwrap(), vec![entry]);
+        assert_eq!(listed_books(&store), vec![entry]);
+    }
+
+    fn listed_books(store: &LibraryStore) -> Vec<BookMetadata> {
+        store
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.book)
+            .collect()
+    }
+
+    fn enriched_store(data: &[u8]) -> (LibraryStore, BookMetadata) {
+        let mut store = store();
+        let entry = book(data);
+        store.insert_if_missing(&entry, data).unwrap();
+        (store, entry)
+    }
+
+    /// Set one enriched column of one row from a SQL literal, so the stored type is exact.
+    fn set_column(store: &LibraryStore, id: &str, column: &str, literal: &str) {
+        let sql = format!("UPDATE books SET {column} = {literal} WHERE id = ?1");
+        assert_eq!(store.0.execute(&sql, [id]).unwrap(), 1);
+    }
+
+    fn quoted(text: &str) -> String {
+        format!("'{}'", text.replace('\'', "''"))
+    }
+
+    fn authors_literal(count: usize, name: &str, sort: &str) -> String {
+        let author = serde_json::json!({ "name": name, "sort": sort });
+        quoted(&serde_json::Value::Array(vec![author; count]).to_string())
+    }
+
+    const FILLED: [(&str, &str); 6] = [
+        ("title_sort", "'Test, The'"),
+        (
+            "authors_json",
+            r#"'[{"name":"Italo Calvino","sort":"Calvino, Italo"}]'"#,
+        ),
+        ("published", "'0101-01-01'"),
+        ("series", "'Cosmicomics'"),
+        ("series_index", "2.5"),
+        ("language", "'it-IT'"),
+    ];
+
+    fn filled_entry(book: BookMetadata) -> LibraryEntry {
+        LibraryEntry {
+            book,
+            title_sort: Some("Test, The".into()),
+            authors: Some(vec![CatalogAuthor {
+                name: "Italo Calvino".into(),
+                sort: "Calvino, Italo".into(),
+            }]),
+            published: Some("0101-01-01".into()),
+            series: Some("Cosmicomics".into()),
+            series_index: Some(2.5),
+            language: Some("it-IT".into()),
+        }
+    }
+
+    fn empty_entry(book: BookMetadata) -> LibraryEntry {
+        LibraryEntry {
+            book,
+            title_sort: None,
+            authors: None,
+            published: None,
+            series: None,
+            series_index: None,
+            language: None,
+        }
+    }
+
+    #[test]
+    fn list_library_returns_every_filled_enriched_column_unchanged() {
+        let (store, entry) = enriched_store(b"filled publication");
+        for (column, literal) in FILLED {
+            set_column(&store, &entry.id, column, literal);
+        }
+        assert_eq!(store.list().unwrap(), vec![filled_entry(entry)]);
+    }
+
+    #[test]
+    fn list_library_lists_a_row_with_null_enriched_columns() {
+        let (store, entry) = enriched_store(b"bare publication");
+        assert_eq!(store.list().unwrap(), vec![empty_entry(entry.clone())]);
+        set_column(&store, &entry.id, "metadata_checked", "'failed'");
+        assert_eq!(store.list().unwrap(), vec![empty_entry(entry)]);
+    }
+
+    #[test]
+    fn list_library_nulls_only_the_corrupt_enriched_column() {
+        let long = "x".repeat(1025);
+        let cases: Vec<(&str, String)> = vec![
+            ("title_sort", "'   '".into()),
+            ("title_sort", quoted(&"x".repeat(4097))),
+            ("title_sort", "x'00'".into()),
+            ("title_sort", "CAST(x'ff' AS TEXT)".into()),
+            ("authors_json", "'not json'".into()),
+            ("authors_json", "'[]'".into()),
+            ("authors_json", "'{}'".into()),
+            ("authors_json", r#"'[{"name":"A"}]'"#.into()),
+            (
+                "authors_json",
+                r#"'[{"name":"A","sort":"A"},{"name":" ","sort":"B"}]'"#.into(),
+            ),
+            ("authors_json", authors_literal(33, "A", "A")),
+            ("authors_json", authors_literal(1, &long, "A")),
+            ("authors_json", authors_literal(1, "A", &long)),
+            ("authors_json", "x'00'".into()),
+            ("authors_json", "CAST(x'ff' AS TEXT)".into()),
+            ("published", "'1813-13-99x'".into()),
+            ("published", "'813'".into()),
+            ("published", "'1813-1'".into()),
+            ("published", "'1813/01'".into()),
+            ("published", "'1813-01-01-01'".into()),
+            ("published", "x'00'".into()),
+            ("published", "CAST(x'ff' AS TEXT)".into()),
+            ("series", "''".into()),
+            ("series", quoted(&long)),
+            ("series", "x'00'".into()),
+            ("series", "CAST(x'ff' AS TEXT)".into()),
+            ("series_index", "9e999".into()),
+            ("series_index", "'first'".into()),
+            ("series_index", "x'00'".into()),
+            ("language", "''".into()),
+            ("language", "'en US'".into()),
+            ("language", "'en<'".into()),
+            ("language", quoted(&"a".repeat(36))),
+            ("language", "x'00'".into()),
+            ("language", "CAST(x'ff' AS TEXT)".into()),
+        ];
+        for (corrupted, literal) in cases {
+            let (mut store, entry) = enriched_store(b"corrupt publication");
+            let good_data: &[u8] = b"good publication";
+            let mut good = book(good_data);
+            good.title = "Zulu".into();
+            store.insert_if_missing(&good, good_data).unwrap();
+            for (column, value) in FILLED {
+                set_column(&store, &entry.id, column, value);
+                set_column(&store, &good.id, column, value);
+            }
+            set_column(&store, &entry.id, corrupted, &literal);
+
+            let mut expected = filled_entry(entry);
+            match corrupted {
+                "title_sort" => expected.title_sort = None,
+                "authors_json" => expected.authors = None,
+                "published" => expected.published = None,
+                "series" => expected.series = None,
+                "series_index" => expected.series_index = None,
+                "language" => expected.language = None,
+                other => panic!("unknown column {other}"),
+            }
+            assert_eq!(
+                store.list().unwrap(),
+                vec![expected, filled_entry(good)],
+                "{corrupted} = {literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn list_library_accepts_enriched_values_at_their_exact_limits() {
+        let (store, entry) = enriched_store(b"limit publication");
+        let title_sort = "t".repeat(4096);
+        let name = "n".repeat(1024);
+        let series = "s".repeat(1024);
+        let language = "a".repeat(35);
+        set_column(&store, &entry.id, "title_sort", &quoted(&title_sort));
+        set_column(
+            &store,
+            &entry.id,
+            "authors_json",
+            &authors_literal(32, &name, &name),
+        );
+        set_column(&store, &entry.id, "series", &quoted(&series));
+        set_column(&store, &entry.id, "language", &quoted(&language));
+        let author = CatalogAuthor {
+            name: name.clone(),
+            sort: name,
+        };
+        let expected = LibraryEntry {
+            title_sort: Some(title_sort),
+            authors: Some(vec![author; 32]),
+            series: Some(series),
+            language: Some(language),
+            ..empty_entry(entry.clone())
+        };
+        assert_eq!(store.list().unwrap(), vec![expected]);
+
+        for published in ["1813", "1813-01"] {
+            set_column(&store, &entry.id, "published", &quoted(published));
+            assert_eq!(
+                store.list().unwrap()[0].published.as_deref(),
+                Some(published)
+            );
+        }
+    }
+
+    #[test]
+    fn library_entry_serializes_flat_camel_case_keys_with_explicit_nulls() {
+        let entry = BookMetadata {
+            id: "id".into(),
+            title: "Title".into(),
+            author: "Author".into(),
+            filename: "book.epub".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(filled_entry(entry.clone())).unwrap(),
+            serde_json::json!({
+                "id": "id",
+                "title": "Title",
+                "author": "Author",
+                "filename": "book.epub",
+                "titleSort": "Test, The",
+                "authors": [{ "name": "Italo Calvino", "sort": "Calvino, Italo" }],
+                "published": "0101-01-01",
+                "series": "Cosmicomics",
+                "seriesIndex": 2.5,
+                "language": "it-IT",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(empty_entry(entry)).unwrap(),
+            serde_json::json!({
+                "id": "id",
+                "title": "Title",
+                "author": "Author",
+                "filename": "book.epub",
+                "titleSort": null,
+                "authors": null,
+                "published": null,
+                "series": null,
+                "seriesIndex": null,
+                "language": null,
+            })
+        );
+    }
+
+    #[test]
+    fn list_library_returns_backfilled_epub_metadata_without_staging() {
+        use crate::catalog_backfill::CatalogBackfill;
+        use crate::epub_preflight::test_support::{stored, zip};
+        use crate::reader_lease::BookLeaseRegistry;
+
+        const CONTAINER: &str = r#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>"#;
+        const PACKAGE: &str = r##"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title id="t">The Test</dc:title><meta refines="#t" property="file-as">Test, The</meta><dc:creator id="c">Italo Calvino</dc:creator><meta refines="#c" property="file-as">Calvino, Italo</meta><dc:date>2001-05</dc:date><dc:language>it</dc:language><meta id="s" property="belongs-to-collection">Cosmicomics</meta><meta refines="#s" property="collection-type">series</meta><meta refines="#s" property="group-position">3</meta></metadata><manifest/></package>"##;
+        let epub = |label: &str| {
+            zip(
+                &[
+                    stored("mimetype", b"application/epub+zip"),
+                    stored("META-INF/container.xml", CONTAINER.as_bytes()),
+                    stored("content.opf", PACKAGE.as_bytes()),
+                    stored("label.txt", label.as_bytes()),
+                ],
+                b"",
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("minima.sqlite3");
+        let mut library = LibraryStore::open(&path).unwrap();
+        let [listed, removed, absent] = ["listed", "removed", "absent"].map(|label| {
+            let data = epub(label);
+            let entry = book(&data);
+            library.insert_if_missing(&entry, &data).unwrap();
+            entry
+        });
+        CatalogBackfill::open(&path)
+            .unwrap()
+            .run(&BookLeaseRegistry::new(), None)
+            .unwrap();
+        set_removed(&library, &removed.id, true);
+        set_absent(&library, &absent.id);
+        let before = outbox_rows(&library);
+
+        assert_eq!(
+            library.list().unwrap(),
+            vec![LibraryEntry {
+                title_sort: Some("Test, The".into()),
+                authors: Some(vec![CatalogAuthor {
+                    name: "Italo Calvino".into(),
+                    sort: "Calvino, Italo".into(),
+                }]),
+                published: Some("2001-05".into()),
+                series: Some("Cosmicomics".into()),
+                series_index: Some(3.0),
+                language: Some("it".into()),
+                ..empty_entry(listed)
+            }]
+        );
+        assert_eq!(outbox_rows(&library), before);
     }
 
     #[test]
@@ -790,7 +1178,7 @@ mod tests {
             store.read_retained_publication(&entry.id).unwrap(),
             Some(data.to_vec())
         );
-        assert_eq!(store.list().unwrap(), Vec::<BookMetadata>::new());
+        assert_eq!(listed_books(&store), Vec::<BookMetadata>::new());
     }
 
     #[test]

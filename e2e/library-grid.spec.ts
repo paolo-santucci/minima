@@ -1,0 +1,1808 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { zipSync, strToU8 } from 'fflate';
+
+/**
+ * Library grid on the native surface (LIB-003, bible §6.6). The native side is a fake
+ * `__TAURI_INTERNALS__`: it proves the frontend behaviour only, never the Rust one.
+ */
+
+const ids = (index: number) => String(index).padStart(64, '0');
+
+/** Nine rows, three full rows on a phone; the last one carries a right-to-left title. */
+const BOOKS = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'مقدمة ابن خلدون'].map((title, index) => ({
+  id: ids(index + 1),
+  title,
+  author: 'Test Author',
+  filename: 'book-' + (index + 1) + '.epub',
+  titleSort: title,
+  authors: [{ name: 'Test Author', sort: 'Author, Test' }],
+  published: '2001-01-01',
+  series: null,
+  seriesIndex: null,
+  language: index === 8 ? 'ar' : 'en',
+}));
+
+type Held = 'list_library' | 'backfill_catalog_metadata' | 'acquire_book_lease' | 'remove_sync_publication';
+
+interface Mock {
+  commands: string[];
+  unknown: string[];
+  /** The highest number of backfill calls that were unresolved at the same time. */
+  maxBackfills: number;
+  hold(command: string): void;
+  unhold(command: string): void;
+  /** Calls of a held command that still wait for an answer. */
+  pending(command: string): number;
+  /** The book leaves the store, so the next list reply no longer has it. */
+  drop(id: string): void;
+  release(command: string, index?: number): void;
+  reject(command: string, index?: number): void;
+}
+
+declare global {
+  interface Window { __mock: Mock }
+}
+
+type Book = Omit<typeof BOOKS[number], 'language' | 'titleSort' | 'authors' | 'published' | 'series' | 'seriesIndex'> & {
+  language: string | null;
+  titleSort: string | null;
+  authors: { name: string; sort: string }[] | null;
+  published: string | null;
+  series: string | null;
+  seriesIndex: number | null;
+  unfilled?: boolean;
+  /** The metadata a backfill writes into an unfilled book. */
+  fill?: Partial<Book>;
+};
+
+interface MockOptions {
+  books?: Book[];
+  held?: Held[];
+  /** Scripted answers of the first backfill calls; after them a call fills every unfilled book. */
+  backfill?: ('partial' | 'fail')[];
+  /** The first book carries two competing journal values. */
+  conflict?: boolean;
+  /** A synchronization provider is set up, and this remote-only book can be fetched. */
+  remote?: boolean;
+  /** Another device read the first book further, so opening it asks where to continue. */
+  resume?: boolean;
+}
+
+const LEASE = '00000000-0000-4000-8000-0000000000ee';
+const RUN = '00000000-0000-4000-8000-0000000000ff';
+const DESTINATION = 'https://dav.example.test/books';
+
+const FIXTURE = Buffer.from(zipSync({
+  mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+  'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+  'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-grid</dc:identifier><dc:title>Imported Book</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>'),
+  'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li></ol></nav></body></html>'),
+  'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>A quiet page.</p></body></html>'),
+}));
+const FINGERPRINT = createHash('sha256').update(FIXTURE).digest('hex');
+const REMOTE: Book = { ...BOOKS[0], id: FINGERPRINT, title: 'Remote Book', titleSort: 'Remote Book', filename: 'remote.epub', unfilled: true };
+
+/**
+ * Installs the native mock. A held command keeps every call waiting until it is released or
+ * rejected one by one; a held `list_library` answers with the rows as they were when it was
+ * sent. Every command is recorded and an unknown one throws.
+ */
+async function installNativeMock(page: Page, options: MockOptions = {}) {
+  await page.addInitScript(({ options, remoteBook, fixtureBase64, lease, run, destination }) => {
+    let books: Book[] = options.books!;
+    const held = new Set<string>(options.held ?? []);
+    const waiting = new Map<string, { release(): void; reject(): void }[]>();
+    const script = [...(options.backfill ?? [])];
+    const leases = new Set<string>();
+    let backfills = 0;
+    let revision = 7;
+    const operationId = (index: number) => '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0');
+    const value = ({ title, author, filename }: Book) => ({ title, author, filename });
+    const bringRemote = () => { if (!books.some(book => book.id === remoteBook.id)) books = [...books, remoteBook]; };
+    const operations: unknown[] = books.map((book, index) => ({ kind: 'book', id: operationId(index), bookId: book.id, parents: [], value: value(book) }));
+    const observed = Object.fromEntries(books.map((book, index) => [book.id + '/book', operationId(index)]));
+    if (options.conflict) {
+      operations.push(
+        { kind: 'book', id: operationId(100), bookId: books[0].id, parents: [operationId(0)], value: { ...value(books[0]), title: 'Reviewed title' } },
+        { kind: 'book', id: operationId(101), bookId: books[0].id, parents: [operationId(0)], value: null },
+      );
+    }
+    if (options.remote) {
+      operations.push({ kind: 'book', id: operationId(200), bookId: remoteBook.id, parents: [], value: value(remoteBook) });
+    }
+    const localCfi = 'epubcfi(/6/2!/4/4/1:0)';
+    if (options.resume) {
+      for (const [at, device, cfi] of [[300, '10', localCfi], [301, '20', 'epubcfi(/6/2!/4/4/1:2)']] as const) {
+        operations.push({ kind: 'progress', id: operationId(at), bookId: books[0].id, parents: [], deviceId: '00000000-0000-4000-8000-0000000000' + device,
+          value: { cfi, wordsPerMinute: 225, readAt: '2026-02-03T04:05:06.000Z' } });
+      }
+    }
+    let journalDocument = JSON.stringify({
+      version: 1,
+      deviceId: '00000000-0000-4000-8000-000000000010',
+      observed,
+      journal: { version: 1, operations },
+    });
+    const bytes = () => Uint8Array.from(atob(fixtureBase64), char => char.charCodeAt(0)).buffer;
+    const answer = async (command: string, args: any): Promise<unknown> => {
+      switch (command) {
+        case 'list_library': return books.map(({ unfilled, fill, ...row }) => row);
+        case 'backfill_catalog_metadata': {
+          const scripted = script.shift();
+          if (scripted === 'fail') throw { code: 'storage-error' };
+          const eligible = books.filter(book => book.unfilled && !leases.has(book.id));
+          const filled = scripted === 'partial' ? eligible.slice(0, 1) : eligible;
+          books = books.map(book => filled.includes(book) ? { ...book, title: book.title + ' (filled)', ...book.fill, unfilled: false } : book);
+          return { updated: filled.length, remaining: eligible.length - filled.length, failed: 0 };
+        }
+        case 'supports_obsidian_file_export': return false;
+        case 'read_sync_settings': return options.remote
+          ? {
+              secureStorage: 'available',
+              consent: { destination, disclosureVersion: 2, categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'remote-library-discovery'] },
+              provider: { kind: 'webdav', destination, verification: 'verified', active: true, appKey: null, webdavAuthMode: 'bearer', credentialPresent: true },
+            }
+          : { secureStorage: 'available', provider: null };
+        case 'read_sync_snapshot': return { revision, pending: null, document: journalDocument };
+        case 'commit_sync_snapshot':
+          journalDocument = String(args.document);
+          revision += 1;
+          return true;
+        case 'resolve_sync_book_conflict':
+          books = books.map((book, index) => index === 0 ? { ...book, title: 'Reviewed title' } : book);
+          journalDocument = String(args.document);
+          revision += 1;
+          return true;
+        case 'list_materialization_catalog': return {
+          revision,
+          pendingCapture: false,
+          items: books.map(book => ({
+            metadata: { id: book.id, ...value(book) },
+            content: { kind: 'present', generation: 1, byteLength: 1 },
+            removed: false,
+            recoverability: { kind: 'verified', evidenceId: lease },
+          })),
+        };
+        case 'read_cover_thumbnail': return null;
+        case 'write_cover_thumbnail': return null;
+        case 'read_reading_state_v2':
+          return options.resume ? { id: args.bookId ?? args.input?.bookId ?? books[0].id, cfi: localCfi, wordsPerMinute: 225, highlights: [] } : null;
+        case 'adopt_sync_resume': return { kind: 'applied', revision: revision + 1 };
+        case 'acquire_book_lease':
+          leases.add(args.input.bookId);
+          return { kind: 'acquired', leaseId: lease };
+        case 'release_book_lease':
+          leases.clear();
+          return { released: true };
+        case 'read_publication':
+        case 'read_publication_v2': return bytes();
+        case 'write_leased_reading_state': return { saved: true };
+        case 'import_local_publication':
+          books = [...books, { ...args.book, titleSort: null, authors: null, published: null, series: null, seriesIndex: null, language: 'en', unfilled: true }];
+          return { status: 'imported' };
+        case 'evict_sync_content':
+        case 'remove_sync_publication':
+          books = books.filter(book => book.id !== args.input.bookId);
+          return { kind: 'applied', revision: revision + 1 };
+        case 'acquire_sync_session': return {
+          requestId: args.input.requestId,
+          runId: run,
+          provider: { kind: 'webdav', session: 1, destination },
+          scope: { configurationId: 'configuration-1', kind: 'webdav', destination },
+          lastSuccess: null,
+        };
+        // The remote journal already holds every operation, so a run has nothing to publish.
+        case 'sync_provider_request': return {
+          status: 200,
+          headers: { etag: '"1"' },
+          body: JSON.stringify({ version: 1, operations }),
+        };
+        case 'sync_provider_binary': return { status: 200, encoded: fixtureBase64 };
+        case 'finish_sync_run':
+          // The run brought one book to this device.
+          bringRemote();
+          return args.input.terminal === 'reconciled'
+            ? { terminal: 'reconciled', lastSuccess: { scope: { configurationId: 'configuration-1', kind: 'webdav', destination }, completedAt: '2026-01-02T03:04:05Z' } }
+            : { terminal: args.input.terminal };
+        case 'install_sync_content':
+          bringRemote();
+          return { kind: 'applied', revision: revision + 1 };
+        default:
+          mock.unknown.push(command);
+          throw new Error('Unexpected native command: ' + command);
+      }
+    };
+    const mock: Window['__mock'] = {
+      commands: [],
+      unknown: [],
+      maxBackfills: 0,
+      hold: command => { held.add(command); },
+      unhold: command => { held.delete(command); },
+      pending: command => waiting.get(command)?.length ?? 0,
+      drop: id => { books = books.filter(book => book.id !== id); },
+      release: (command, index = 0) => waiting.get(command)?.splice(index, 1)[0]?.release(),
+      reject: (command, index = 0) => waiting.get(command)?.splice(index, 1)[0]?.reject(),
+    };
+    const invoke = async (command: string, args: unknown = {}) => {
+      mock.commands.push(command);
+      const gate = held.has(command) ? new Promise<void>((release, fail) => {
+        const queue = waiting.get(command) ?? [];
+        queue.push({ release, reject: () => fail({ code: 'storage-error' }) });
+        waiting.set(command, queue);
+      }) : undefined;
+      const backfill = command === 'backfill_catalog_metadata';
+      if (backfill) mock.maxBackfills = Math.max(mock.maxBackfills, ++backfills);
+      // A list reply is what the store held when the command was sent; a backfill works while it waits.
+      const early = command === 'list_library' ? await answer(command, args) : undefined;
+      try {
+        await gate;
+        return early ?? await answer(command, args);
+      } finally {
+        if (backfill) backfills -= 1;
+      }
+    };
+    Object.assign(window, { isTauri: true, __mock: mock, __TAURI_INTERNALS__: { invoke } });
+  }, { options: { ...options, books: options.books ?? BOOKS }, remoteBook: REMOTE, fixtureBase64: FIXTURE.toString('base64'), lease: LEASE, run: RUN, destination: DESTINATION });
+}
+
+const shelf = (page: Page) => page.getByRole('list', { name: 'Library' });
+const cover = (page: Page, index: number) => shelf(page).locator('.book').nth(index);
+const menu = (page: Page) => page.locator('.book-menu');
+const actionsToggle = (page: Page, index: number) => shelf(page).locator('.book-actions').nth(index);
+/** Opening a book is observable as the first command of the open flow. */
+const opened = (page: Page) => page.evaluate(() => window.__mock.commands.filter(name => name === 'read_reading_state_v2' || name === 'acquire_book_lease').length);
+
+/** The row actions come from the remote catalog, which loads when it is opened. */
+async function openLibrary(page: Page) {
+  await page.goto('/');
+  await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
+  await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+  await expect(page.locator('[data-catalog-row]')).toHaveCount(BOOKS.length);
+  await expect(shelf(page).locator('.book-actions')).toHaveCount(BOOKS.length);
+}
+
+/** Holds the pointer past the long press, then releases over the menu that opened under it. */
+async function mouseLongPress(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded();
+  const box = (await target.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(menu(page)).toBeVisible();
+  const over = (await menu(page).getByRole('button', { name: 'Cancel' }).boundingBox())!;
+  await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
+  await page.mouse.up();
+}
+
+test.afterEach(async ({ page }) => {
+  expect(await page.evaluate(() => window.__mock.unknown)).toEqual([]);
+});
+
+test.describe('book menu', () => {
+  test('a mouse long press released over the menu does not swallow the next click', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await mouseLongPress(page, cover(page, 0));
+    await menu(page).getByRole('button', { name: 'Cancel' }).click();
+    const before = await opened(page);
+    await cover(page, 1).click();
+    await expect.poll(() => opened(page)).toBeGreaterThan(before);
+  });
+
+  test.describe('with touch', () => {
+    test.use({ hasTouch: true });
+
+    test('a touch long press with a swallowed release does not swallow the next tap', async ({ page }) => {
+      await installNativeMock(page);
+      await openLibrary(page);
+      await cover(page, 0).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0 });
+      await expect(menu(page)).toBeVisible();
+      await menu(page).getByRole('button', { name: 'Cancel' }).tap();
+      const before = await opened(page);
+      await cover(page, 1).tap();
+      await expect.poll(() => opened(page)).toBeGreaterThan(before);
+    });
+  });
+
+  test('the menu takes focus and Escape returns it to the cover', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await cover(page, 1).click({ button: 'right' });
+    await expect(menu(page).getByRole('button', { name: 'Remove downloaded copy' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toHaveCount(0);
+    await expect(cover(page, 1)).toBeFocused();
+  });
+
+  test('with every action disabled the menu focuses Cancel', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove downloaded copy' }).click();
+    await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
+    await cover(page, 1).click({ button: 'right' });
+    await expect(menu(page).getByRole('button', { name: 'Remove downloaded copy' })).toBeDisabled();
+    await expect(menu(page).getByRole('button', { name: 'Remove from library' })).toBeDisabled();
+    await expect(menu(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
+  });
+
+  test('an outside tap closes only the menu and the following click opens', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await cover(page, 0).click({ button: 'right' });
+    await expect(menu(page)).toBeVisible();
+    const before = await opened(page);
+    await cover(page, 2).click();
+    await expect(menu(page)).toHaveCount(0);
+    await expect(cover(page, 0)).toBeFocused();
+    expect(await opened(page)).toBe(before);
+    await cover(page, 2).click();
+    await expect.poll(() => opened(page)).toBeGreaterThan(before);
+  });
+
+  test('Escape after Tab left the menu closes it and focuses the cover', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await cover(page, 0).click({ button: 'right' });
+    // WebKit does not Tab to buttons, so the focus is moved outside the menu directly.
+    await cover(page, 3).focus();
+    await expect(menu(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toHaveCount(0);
+    await expect(cover(page, 0)).toBeFocused();
+  });
+
+  for (const width of [360, 390, 900]) {
+    test(`at ${width} px the menu stays inside the viewport, also after a scroll`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 640 });
+      await installNativeMock(page);
+      await openLibrary(page);
+      // First and last column of the last visible row, including the right-to-left title.
+      const tops = await shelf(page).locator('.library-row').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().top));
+      const lastRow = tops.map((top, index) => ({ top, index })).filter(row => row.top === Math.max(...tops)).map(row => row.index);
+      for (const index of [lastRow[0], lastRow[lastRow.length - 1]]) {
+        // The card's bottom edge sits at the bottom of the viewport.
+        await cover(page, index).evaluate(element => element.scrollIntoView({ block: 'end' }));
+        await cover(page, index).click({ button: 'right' });
+        await expectInside(page);
+        await page.locator('.library').evaluate(element => element.scrollBy(0, -200));
+        await expectInside(page);
+        await page.keyboard.press('Escape');
+        await expect(menu(page)).toHaveCount(0);
+      }
+      await page.setViewportSize({ width: width - 20, height: 400 });
+      await cover(page, 0).click({ button: 'right' });
+      await expectInside(page);
+    });
+  }
+
+  test('right-click and Book actions offer the same actions', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    const offered = () => menu(page).getByRole('button').evaluateAll(buttons =>
+      buttons.map(button => [button.textContent?.trim(), (button as HTMLButtonElement).disabled]));
+    const expected = [['Remove downloaded copy', false], ['Remove from library', false], ['Cancel', false]];
+    await cover(page, 0).click({ button: 'right' });
+    expect(await offered()).toEqual(expected);
+    await page.keyboard.press('Escape');
+    await actionsToggle(page, 0).press('Enter');
+    await expect(actionsToggle(page, 0)).toHaveAttribute('aria-expanded', 'true');
+    expect(await offered()).toEqual(expected);
+    await menu(page).getByRole('button', { name: 'Remove from library' }).click();
+    await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
+    await expect(menu(page)).toHaveCount(0);
+  });
+});
+
+/** The menu box stays one margin inside the viewport, adds no horizontal scroll and keeps 48 px targets. */
+async function expectInside(page: Page) {
+  await expect.poll(() => menu(page).evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const library = document.querySelector('.library')!;
+    const faults: string[] = [];
+    if (box.left < 16 || box.right > innerWidth - 16) faults.push('inline ' + box.left + ' ' + box.right);
+    if (box.top < 16 || box.bottom > innerHeight - 16) faults.push('block ' + box.top + ' ' + box.bottom);
+    if (library.scrollWidth > library.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth) faults.push('overflow');
+    for (const button of element.querySelectorAll('button')) {
+      const target = button.getBoundingClientRect();
+      if (target.width < 48 || target.height < 48) faults.push('target ' + target.width + 'x' + target.height);
+    }
+    return faults;
+  })).toEqual([]);
+}
+
+const count = (page: Page, command: string) =>
+  page.evaluate(name => window.__mock.commands.filter(entry => entry === name).length, command);
+const pending = (page: Page, command: Held) => page.evaluate(name => window.__mock.pending(name), command);
+const release = (page: Page, command: Held, index = 0) =>
+  page.evaluate(([name, at]) => window.__mock.release(name as string, at as number), [command, index] as const);
+const hold = (page: Page, command: Held) => page.evaluate(name => window.__mock.hold(name), command);
+const unhold = (page: Page, command: Held) => page.evaluate(name => window.__mock.unhold(name), command);
+const title = (page: Page, name: string) => shelf(page).locator('strong').getByText(name, { exact: true });
+const focusIsConnected = (page: Page) =>
+  page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body && document.activeElement.isConnected);
+
+/** Asks to remove the book at this position through its card menu and confirms. */
+async function removeBook(page: Page, index: number) {
+  await cover(page, index).click({ button: 'right' });
+  await menu(page).getByRole('button', { name: 'Remove from library' }).click();
+  await page.getByRole('button', { name: 'Confirm removal', exact: true }).click();
+}
+
+async function closeReader(page: Page, shelfShown = true) {
+  await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
+  await expect.poll(() => count(page, 'write_leased_reading_state')).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  if (shelfShown) await expect(shelf(page)).toBeVisible();
+}
+
+async function importBook(page: Page) {
+  await page.locator('.library > input[type="file"]').setInputFiles({ name: 'imported.epub', mimeType: 'application/epub+zip', buffer: FIXTURE });
+}
+
+/** The first book has the fixture's identity, so the reader can open it. */
+const READABLE: Book[] = [{ ...BOOKS[0], id: FINGERPRINT }, ...BOOKS.slice(1)];
+
+test.describe('library refresh', () => {
+  let pageErrors: string[] = [];
+  test.beforeEach(({ page }) => {
+    pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+  });
+  test.afterEach(() => { expect(pageErrors).toEqual([]); });
+
+  test('with the backfill held every card and Continue reading work and a book opens', async ({ page }) => {
+    await page.addInitScript(id => localStorage.setItem('minima.last-read.v1', JSON.stringify({ id, chapter: 'Chapter 1' })), FINGERPRINT);
+    await installNativeMock(page, { books: READABLE, held: ['backfill_catalog_metadata'] });
+    await page.goto('/');
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
+    for (const card of await shelf(page).locator('.book').all()) await expect(card).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Continue reading', exact: true })).toBeEnabled();
+    await cover(page, 0).click();
+    await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
+  });
+
+  test('a list rejected at mount shows the storage notice and starts no backfill', async ({ page }) => {
+    await installNativeMock(page, { held: ['list_library'] });
+    await page.goto('/');
+    await expect.poll(() => pending(page, 'list_library')).toBe(1);
+    await page.evaluate(() => window.__mock.reject('list_library'));
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByText('Nothing but the book.')).toBeVisible();
+    await expect(shelf(page)).toHaveCount(0);
+    expect(await count(page, 'backfill_catalog_metadata')).toBe(0);
+  });
+
+  test('a later rejected reload keeps the books already shown', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await hold(page, 'list_library');
+    await removeBook(page, 0);
+    await expect.poll(() => pending(page, 'list_library')).toBe(1);
+    await page.evaluate(() => window.__mock.reject('list_library'));
+    await expect(page.locator('[data-lifecycle-status]')).toContainText('the library could not refresh');
+    await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
+  });
+
+  test('a fill that updated books lists again and shows them', async ({ page }) => {
+    await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }, BOOKS[1]] });
+    await page.goto('/');
+    await expect(title(page, 'Alpha (filled)')).toBeVisible();
+    expect(await count(page, 'list_library')).toBe(2);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('a fill that fails part way shows the fixed message and the books it filled', async ({ page }) => {
+    await installNativeMock(page, {
+      books: [{ ...BOOKS[0], unfilled: true }, { ...BOOKS[1], unfilled: true }],
+      backfill: ['partial', 'fail'],
+    });
+    await page.goto('/');
+    await expect(page.getByRole('alert')).toContainText('Book details could not be read; the library still works.');
+    await expect(title(page, 'Alpha (filled)')).toBeVisible();
+    await expect(title(page, 'Bravo')).toBeVisible();
+  });
+
+  test('an imported book is filled after its reader lease is released', async ({ page }) => {
+    await installNativeMock(page);
+    await page.goto('/');
+    await expect.poll(() => count(page, 'backfill_catalog_metadata')).toBe(1);
+    await importBook(page);
+    await closeReader(page);
+    await expect(title(page, 'Imported Book (filled)')).toBeVisible();
+    const commands = await page.evaluate(() => window.__mock.commands);
+    const imported = commands.slice(commands.indexOf('import_local_publication'));
+    expect(imported.indexOf('release_book_lease')).toBeGreaterThan(-1);
+    expect(imported.indexOf('release_book_lease')).toBeLessThan(imported.indexOf('backfill_catalog_metadata'));
+  });
+
+  test('a book brought by a synchronization run is filled', async ({ page }) => {
+    // An empty device: the run has no local publication to upload first.
+    await installNativeMock(page, { books: [], remote: true });
+    await page.goto('/');
+    await expect.poll(() => count(page, 'backfill_catalog_metadata')).toBe(1);
+    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
+    await expect(title(page, 'Remote Book (filled)')).toBeVisible();
+  });
+
+  test('a downloaded book is filled', async ({ page }) => {
+    await installNativeMock(page, { books: [BOOKS[1]], remote: true });
+    await page.goto('/');
+    await expect.poll(() => count(page, 'backfill_catalog_metadata')).toBe(1);
+    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    await page.getByRole('button', { name: 'Download', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm download', exact: true }).click();
+    await expect(title(page, 'Remote Book (filled)')).toBeVisible();
+  });
+
+  test('a reader close and two refreshes during a held drain cause exactly one follow-up', async ({ page }) => {
+    await installNativeMock(page, { books: READABLE, held: ['backfill_catalog_metadata'] });
+    await openLibrary(page);
+    await cover(page, 0).click();
+    await closeReader(page);
+    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    for (const remaining of [BOOKS.length - 1, BOOKS.length - 2]) {
+      await removeBook(page, 1);
+      await expect(shelf(page).locator('.book')).toHaveCount(remaining);
+      await expect(page.locator('[data-lifecycle-confirmation]')).toHaveCount(0);
+    }
+    expect(await count(page, 'backfill_catalog_metadata')).toBe(1);
+    await release(page, 'backfill_catalog_metadata');
+    await expect.poll(() => count(page, 'backfill_catalog_metadata')).toBe(2);
+    await release(page, 'backfill_catalog_metadata');
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(0);
+    expect(await count(page, 'backfill_catalog_metadata')).toBe(2);
+    expect(await page.evaluate(() => window.__mock.maxBackfills)).toBe(1);
+  });
+
+  test('a stale list that resolves last does not bring a removed book back', async ({ page }) => {
+    await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }, BOOKS[1], BOOKS[2]], held: ['backfill_catalog_metadata'] });
+    await page.goto('/');
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    await expect(shelf(page).locator('.book-actions')).toHaveCount(3);
+    await hold(page, 'list_library');
+    await unhold(page, 'backfill_catalog_metadata');
+    await release(page, 'backfill_catalog_metadata');
+    // The list after the fill still holds the book that is removed next.
+    await expect.poll(() => pending(page, 'list_library')).toBe(1);
+    await removeBook(page, 1);
+    await expect.poll(() => pending(page, 'list_library')).toBe(2);
+    await release(page, 'list_library', 1);
+    await expect(title(page, 'Bravo')).toHaveCount(0);
+    await release(page, 'list_library', 0);
+    await expect(page.locator('[data-lifecycle-confirmation]')).toHaveCount(0);
+    await expect(title(page, 'Bravo')).toHaveCount(0);
+    await expect(shelf(page).locator('.book')).toHaveCount(2);
+  });
+
+  test('a superseded removal waits for the newer list before it moves the focus', async ({ page }) => {
+    await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }, BOOKS[1], BOOKS[2]], held: ['backfill_catalog_metadata'] });
+    await page.goto('/');
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    await expect(shelf(page).locator('.book-actions')).toHaveCount(3);
+    await hold(page, 'list_library');
+    await removeBook(page, 1);
+    await expect.poll(() => pending(page, 'list_library')).toBe(1);
+    await unhold(page, 'backfill_catalog_metadata');
+    await release(page, 'backfill_catalog_metadata');
+    await expect.poll(() => pending(page, 'list_library')).toBe(2);
+    await release(page, 'list_library', 0);
+    await expect(page.locator('[data-lifecycle-confirmation]')).toBeVisible();
+    await release(page, 'list_library', 0);
+    await expect(page.locator('[data-lifecycle-confirmation]')).toHaveCount(0);
+    await expect(title(page, 'Bravo')).toHaveCount(0);
+    await expect.poll(() => focusIsConnected(page)).toBe(true);
+  });
+
+  test('a superseded import opens the book only after the newer list', async ({ page }) => {
+    await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }], held: ['backfill_catalog_metadata'] });
+    await page.goto('/');
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await hold(page, 'list_library');
+    await importBook(page);
+    await expect.poll(() => pending(page, 'list_library')).toBe(1);
+    await unhold(page, 'backfill_catalog_metadata');
+    await release(page, 'backfill_catalog_metadata');
+    await expect.poll(() => pending(page, 'list_library')).toBe(2);
+    await release(page, 'list_library', 0);
+    await expect(page.getByRole('status').filter({ hasText: 'Opening book' })).toBeVisible();
+    expect(await count(page, 'acquire_book_lease')).toBe(0);
+    await unhold(page, 'list_library');
+    await release(page, 'list_library', 0);
+    await closeReader(page);
+    await expect(title(page, 'Imported Book (filled)')).toBeVisible();
+  });
+
+  test('a resolved conflict lists the library again and keeps the enriched row', async ({ page }) => {
+    await installNativeMock(page, { conflict: true });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
+    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    const before = await count(page, 'list_library');
+    await page.getByRole('button', { name: 'Review this version' }).click();
+    await page.getByRole('button', { name: 'Confirm selected version' }).click();
+    await expect(title(page, 'Reviewed title')).toHaveAttribute('lang', 'en');
+    // One listing by the resolver for its own comparison, one for the shelf.
+    expect(await count(page, 'list_library')).toBe(before + 2);
+  });
+
+  test('opening a book or reloading during a held drain raises no page error', async ({ page }) => {
+    await installNativeMock(page, { books: READABLE, held: ['backfill_catalog_metadata'] });
+    await page.goto('/');
+    await cover(page, 0).click();
+    await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
+    await release(page, 'backfill_catalog_metadata');
+    await page.reload();
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await page.reload();
+    await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
+  });
+});
+
+/** A filled row: the sort keys default to the displayed title and to "Last, First". */
+function row(index: number, title: string, author: string, published: string | null, extra: Partial<Book> = {}): Book {
+  const words = author.split(' ');
+  const sort = words.length > 1 ? words[words.length - 1] + ', ' + words.slice(0, -1).join(' ') : author;
+  return {
+    id: ids(index), title, author, filename: 'book-' + index + '.epub', titleSort: title,
+    authors: author ? [{ name: author, sort }] : null, published, series: null, seriesIndex: null, language: 'en', ...extra,
+  };
+}
+
+/** Nine books in an order that no grouping or sort choice produces. */
+const SHELF: Book[] = [
+  row(1, 'Emma', 'Jane Austen', '1815-12-23'),
+  row(2, 'Good Omens', 'Terry Pratchett', '1990', { authors: [{ name: 'Terry Pratchett', sort: 'Pratchett, Terry' }, { name: 'Neil Gaiman', sort: 'Gaiman, Neil' }] }),
+  row(3, 'Anonymous Tales', '', '1900'),
+  row(4, 'An Old-Fashioned Girl', 'Louisa May Alcott', '1870', { titleSort: 'Old-Fashioned Girl, An' }),
+  row(5, 'Pride and Prejudice', 'Jane Austen', '1813-01-28'),
+  row(6, 'Émile', 'Jean-Jacques Rousseau', '1762', { language: 'fr' }),
+  row(7, '1984', 'George Orwell', '1949'),
+  row(8, 'Little Women', 'Louisa May Alcott', '1868'),
+  row(9, 'Zadig', 'Voltaire', '0101-01-01'),
+];
+
+/** The group headings in order, each with the titles under it. */
+const groups = (page: Page) => shelf(page).locator('.library-group').evaluateAll(items => items.map(item =>
+  [item.querySelector('h2')!.textContent, Array.from(item.querySelectorAll('.book strong'), title => title.textContent)]));
+
+async function seedView(page: Page, view: { groupBy?: string; sortBy?: string }) {
+  await page.addInitScript(value => localStorage.setItem('minima.library-view.v1', value), JSON.stringify(view));
+}
+
+test.describe('grouped shelf', () => {
+  test('by default books are grouped by author sort name and sorted by publication date', async ({ page }) => {
+    await installNativeMock(page, { books: SHELF });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book')).toHaveCount(9);
+    expect(await groups(page)).toEqual([
+      ['Louisa May Alcott', ['Little Women', 'An Old-Fashioned Girl']],
+      ['Jane Austen', ['Pride and Prejudice', 'Emma']],
+      ['George Orwell', ['1984']],
+      ['Terry Pratchett', ['Good Omens']],
+      ['Jean-Jacques Rousseau', ['Émile']],
+      ['Voltaire', ['Zadig']],
+      ['Unknown author', ['Anonymous Tales']],
+    ]);
+    await expect(page.getByRole('list', { name: 'Library', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('list', { name: 'Jane Austen', exact: true }).getByRole('listitem')).toHaveCount(2);
+    await expect(title(page, 'Émile')).toHaveAttribute('lang', 'fr');
+  });
+
+  test('rows without enriched fields are grouped by the plain author', async ({ page }) => {
+    const plain = SHELF.slice(0, 3).map(({ id, title, author, filename }) => ({ id, title, author, filename }) as Book);
+    await installNativeMock(page, { books: plain });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book')).toHaveCount(3);
+    expect(await groups(page)).toEqual([
+      ['Jane Austen', ['Emma']],
+      ['Terry Pratchett', ['Good Omens']],
+      ['Unknown author', ['Anonymous Tales']],
+    ]);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('a stored year grouping puts the newest year first and 0101 under Unknown year', async ({ page }) => {
+    await seedView(page, { groupBy: 'year' });
+    await installNativeMock(page, { books: [SHELF[4], SHELF[8], SHELF[7]] });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book')).toHaveCount(3);
+    expect(await groups(page)).toEqual([
+      ['1868', ['Little Women']],
+      ['1813', ['Pride and Prejudice']],
+      ['Unknown year', ['Zadig']],
+    ]);
+  });
+
+  test('a stored title grouping ignores diacritics, puts # last and shows no empty range', async ({ page }) => {
+    await seedView(page, { groupBy: 'title' });
+    await installNativeMock(page, { books: [SHELF[6], SHELF[5], SHELF[0], SHELF[3]] });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book')).toHaveCount(4);
+    expect(await groups(page)).toEqual([
+      ['D–F', ['Émile', 'Emma']],
+      ['M–O', ['An Old-Fashioned Girl']],
+      ['#', ['1984']],
+    ]);
+  });
+
+  for (const [sortBy, order] of [['author', ['Cress', 'Aster', 'Briar']], ['title', ['Briar', 'Cress', 'Aster']]] as const) {
+    test(`a stored ${sortBy} sort orders the cards by the sort ${sortBy === 'author' ? 'names' : 'titles'}`, async ({ page }) => {
+      await seedView(page, { groupBy: 'year', sortBy });
+      await installNativeMock(page, { books: [
+        row(1, 'Aster', 'Ann Young', '2000', { titleSort: 'Zeta' }),
+        row(2, 'Briar', 'Zoe Zimmer', '2000', { titleSort: 'Alpha' }),
+        row(3, 'Cress', 'Bob Abbott', '2000', { titleSort: 'Mu' }),
+      ] });
+      await page.goto('/');
+      await expect(shelf(page).locator('.book')).toHaveCount(3);
+      expect(await groups(page)).toEqual([['2000', [...order]]]);
+    });
+  }
+
+  test('a backfill moves books under their new headings without a reload', async ({ page }) => {
+    const books: Book[] = [
+      row(1, 'Emma', 'austen', null, { authors: null, unfilled: true, fill: { title: 'Emma', authors: [{ name: 'Jane Austen', sort: 'Austen, Jane' }] } }),
+      row(2, 'Little Women', 'Louisa May Alcott', '1868'),
+    ];
+    await installNativeMock(page, { books, held: ['backfill_catalog_metadata'] });
+    await page.goto('/');
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    expect(await groups(page)).toEqual([['Louisa May Alcott', ['Little Women']], ['austen', ['Emma']]]);
+    await release(page, 'backfill_catalog_metadata');
+    await expect(shelf(page).getByRole('heading', { name: 'Jane Austen', exact: true })).toBeVisible();
+    expect(await groups(page)).toEqual([['Louisa May Alcott', ['Little Women']], ['Jane Austen', ['Emma']]]);
+  });
+
+  test('the heading counts books and Continue reading stays above the groups and opens its book', async ({ page }) => {
+    const books = [{ ...SHELF[0], id: FINGERPRINT }, ...SHELF.slice(1)];
+    await page.addInitScript(id => localStorage.setItem('minima.last-read.v1', JSON.stringify({ id, chapter: 'Chapter 1' })), FINGERPRINT);
+    await installNativeMock(page, { books });
+    await page.goto('/');
+    await expect(page.getByText('Library · 9 books', { exact: true })).toBeVisible();
+    const resume = page.getByRole('button', { name: 'Continue reading', exact: true });
+    const above = (await resume.boundingBox())!;
+    const first = (await shelf(page).getByRole('heading', { level: 2 }).first().boundingBox())!;
+    expect(above.y + above.height).toBeLessThanOrEqual(first.y);
+    await resume.click();
+    await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
+  });
+
+  test('an empty library has no heading and one book is counted in the singular', async ({ page }) => {
+    await installNativeMock(page, { books: [] });
+    await page.goto('/');
+    await expect(page.getByText('Nothing but the book.')).toBeVisible();
+    await expect(page.locator('.shelf-heading')).toHaveCount(0);
+    await expect(page.locator('.library').getByRole('heading', { level: 2 })).toHaveCount(0);
+    await importBook(page);
+    await closeReader(page);
+    await expect(page.getByText('Library · 1 book', { exact: true })).toBeVisible();
+  });
+
+  test('every member of a series stays reachable through its folder', async ({ page }) => {
+    const series = { series: 'Little Women', seriesIndex: 1 };
+    await installNativeMock(page, { books: [{ ...SHELF[7], ...series }, { ...SHELF[3], ...series, seriesIndex: 2 }] });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book')).toHaveCount(1);
+    await expect(page.getByText('Library · 2 books', { exact: true })).toBeVisible();
+    await shelf(page).getByRole('button', { name: 'Little Women, 2 books', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Little Women' }).locator('.book')).toHaveCount(2);
+  });
+
+  for (const width of [360, 390, 900]) {
+    test(`at ${width} px the grouped shelf does not overflow horizontally`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 640 });
+      const long = 'Wolfeschlegelsteinhausenbergerdorffvoralternwarengewissenhaftschaferswessen';
+      await installNativeMock(page, { books: [...SHELF, row(10, long, long, '2000')] });
+      await page.goto('/');
+      await expect(shelf(page).locator('.book')).toHaveCount(10);
+      const overflow = await page.locator('.library').evaluate(element => Math.max(
+        element.scrollWidth - element.clientWidth, document.documentElement.scrollWidth - window.innerWidth));
+      expect(overflow).toBe(0);
+    });
+  }
+});
+
+test('the browser preview groups an imported book by its plain author, with no publication year', async ({ page }) => {
+  const epub = Buffer.from(zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+    'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-preview</dc:identifier><dc:title>Persuasion</dc:title><dc:creator>Jane Austen</dc:creator><dc:date>1817</dc:date><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>'),
+    'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li></ol></nav></body></html>'),
+    'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>A quiet page.</p></body></html>'),
+  }));
+  await page.addInitScript(() => { Object.assign(window, { __mock: { unknown: [] } }); });
+  await page.goto('/');
+  await page.locator('.library > input[type="file"]').setInputFiles({ name: 'persuasion.epub', mimeType: 'application/epub+zip', buffer: epub });
+  await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await expect(shelf(page).locator('.book')).toHaveCount(1);
+  expect(await groups(page)).toEqual([['Jane Austen', ['Persuasion']]]);
+
+  await page.evaluate(() => localStorage.setItem('minima.library-view.v1', JSON.stringify({ groupBy: 'year' })));
+  await page.reload();
+  await expect(shelf(page).locator('.book')).toHaveCount(1);
+  expect(await groups(page)).toEqual([['Unknown year', ['Persuasion']]]);
+});
+
+const viewButton = (page: Page) => page.getByRole('button', { name: 'View', exact: true });
+const sheet = (page: Page) => page.getByRole('dialog', { name: 'View' });
+const choice = (page: Page, group: 'Group by' | 'Sort by' | 'Order', name: string) =>
+  sheet(page).getByRole('group', { name: group }).getByRole('radio', { name, exact: true });
+/** Clicks the label row, which is the radio's target. */
+const choose = (page: Page, group: 'Group by' | 'Sort by' | 'Order', name: string) =>
+  sheet(page).getByRole('group', { name: group }).locator('label', { hasText: name }).click();
+const storedView = (page: Page) => page.evaluate(() => localStorage.getItem('minima.library-view.v1'));
+
+async function expectChoices(page: Page, groupBy: string, sortBy: string, order: string) {
+  await expect(choice(page, 'Group by', groupBy)).toBeChecked();
+  await expect(choice(page, 'Sort by', sortBy)).toBeChecked();
+  await expect(choice(page, 'Order', order)).toBeChecked();
+}
+
+async function openSheet(page: Page, books: Book[] = SHELF) {
+  await page.goto('/');
+  await expect(shelf(page).locator('.book')).toHaveCount(books.length);
+  await viewButton(page).click();
+  await expect(sheet(page)).toBeVisible();
+}
+
+test.describe('view sheet', () => {
+  test('it shows the current choices and applies a new one before it closes', async ({ page }) => {
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    await expectChoices(page, 'Author', 'Publication date', 'Ascending');
+    const before = await groups(page);
+    await choose(page, 'Group by', 'Author');
+    expect(await groups(page)).toEqual(before);
+    expect(await storedView(page)).toBeNull();
+    await choose(page, 'Group by', 'Title');
+    await expect(sheet(page)).toBeVisible();
+    expect((await groups(page)).map(([heading]) => heading)).toEqual(['A–C', 'D–F', 'G–I', 'J–L', 'M–O', 'P–R', 'V–Z', '#']);
+    await expect(choice(page, 'Group by', 'Title')).toBeChecked();
+  });
+
+  test('Descending reverses the cards within each group and keeps the group order', async ({ page }) => {
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    const ascending = await groups(page);
+    await choose(page, 'Order', 'Descending');
+    expect(await groups(page)).toEqual(ascending.map(([heading, titles]) => [heading, [...titles as string[]].reverse()]));
+  });
+
+  test('Escape and the close button close it and focus View; Tab never reaches the library', async ({ page }) => {
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    for (let step = 0; step < 12; step += 1) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement?.closest('dialog'))).toBe(true);
+    }
+    await page.keyboard.press('Escape');
+    // A closed dialog leaves the accessibility tree, and the browser restores focus, before its
+    // close event arrives: wait for the element to be removed before opening it again.
+    await expect(page.locator('dialog.sheet')).toHaveCount(0);
+    await expect(viewButton(page)).toBeFocused();
+    await viewButton(page).press('Enter');
+    await sheet(page).getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(viewButton(page)).toBeFocused();
+  });
+
+  test('the three choices are restored after a reload and no view change reaches the native side', async ({ page }) => {
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    await expect.poll(() => count(page, 'backfill_catalog_metadata')).toBe(1);
+    await expect.poll(() => count(page, 'read_cover_thumbnail')).toBe(SHELF.length);
+    const sent = () => page.evaluate(() => window.__mock.commands.length);
+    const before = await sent();
+    await choose(page, 'Group by', 'Title');
+    await choose(page, 'Sort by', 'Author');
+    await choose(page, 'Order', 'Descending');
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await sent()).toBe(before);
+    await openSheet(page);
+    await expectChoices(page, 'Title', 'Author', 'Descending');
+  });
+
+  test('a corrupt stored value gives the default without a notice', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('minima.library-view.v1', 'not json'));
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    await expectChoices(page, 'Author', 'Publication date', 'Ascending');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('a choice applies without a notice when it cannot be stored', async ({ page }) => {
+    await page.addInitScript(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === 'minima.library-view.v1') throw new DOMException('full', 'QuotaExceededError');
+        write.call(this, key, value);
+      };
+    });
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    await choose(page, 'Group by', 'Publication year');
+    await expect(shelf(page).getByRole('heading', { name: '1868', exact: true })).toBeVisible();
+    await expect(choice(page, 'Group by', 'Publication year')).toBeChecked();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('an error raised while it is open is shown once, inside it', async ({ page }) => {
+    await installNativeMock(page, { books: SHELF, held: ['backfill_catalog_metadata'] });
+    await openSheet(page);
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await page.evaluate(() => window.__mock.reject('backfill_catalog_metadata'));
+    await expect(sheet(page).getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(1);
+    await sheet(page).getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveCount(1);
+  });
+
+  test('an empty library has no View button', async ({ page }) => {
+    await installNativeMock(page, { books: [] });
+    await page.goto('/');
+    await expect(page.getByText('Nothing but the book.')).toBeVisible();
+    await expect(viewButton(page)).toHaveCount(0);
+  });
+
+  test('View is disabled while a removal confirmation is pending', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await expect(viewButton(page)).toBeEnabled();
+    await cover(page, 0).click({ button: 'right' });
+    await menu(page).getByRole('button', { name: 'Remove from library' }).click();
+    await expect(page.getByRole('button', { name: 'Confirm removal', exact: true })).toBeVisible();
+    await expect(viewButton(page)).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(viewButton(page)).toBeEnabled();
+  });
+
+  for (const [width, height] of [[390, 844], [900, 700]]) {
+    test(`at ${width} px it is a ${width < 600 ? 'bottom' : 'trailing side'} sheet with 48 px targets`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await installNativeMock(page, { books: SHELF });
+      await openSheet(page);
+      const box = (await sheet(page).boundingBox())!;
+      if (width < 600) {
+        expect([box.x, box.width, box.y + box.height]).toEqual([0, width, height]);
+        expect(box.y).toBeGreaterThan(0);
+      } else {
+        // panel.width: min(100%, 24rem).
+        expect([box.x + box.width, box.width, box.y, box.height]).toEqual([width, 384, 0, height]);
+      }
+      const small = await sheet(page).locator('button, label').evaluateAll(targets => targets
+        .map(target => target.getBoundingClientRect())
+        .filter(target => target.width < 48 || target.height < 48).length);
+      expect(small).toBe(0);
+      const opener = (await viewButton(page).boundingBox())!;
+      expect(Math.min(opener.width, opener.height)).toBeGreaterThanOrEqual(48);
+    });
+  }
+
+  test.describe('in E-ink', () => {
+    test('it is white with a black edge, inverts the selection and does not animate', async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: 'eink' })));
+      await installNativeMock(page, { books: SHELF });
+      await openSheet(page);
+      const style = (locator: Locator) => locator.evaluate(element => {
+        const computed = getComputedStyle(element);
+        return {
+          background: computed.backgroundColor, color: computed.color, shadow: computed.boxShadow,
+          edge: [computed.borderTopStyle, computed.borderTopColor].join(' '),
+          // Chromium rounds a computed border width down to whole pixels, so the token is read too.
+          token: computed.getPropertyValue('--page-edge'),
+          motion: [computed.animationName, computed.transitionDuration].join(' '),
+        };
+      });
+      expect(await style(sheet(page))).toMatchObject({
+        background: 'rgb(255, 255, 255)', edge: 'solid rgb(0, 0, 0)', token: '1.5px solid #000000', shadow: 'none', motion: 'none 0s',
+      });
+      const pill = (name: string) => sheet(page).locator('label', { hasText: name });
+      expect(await style(pill('Ascending'))).toMatchObject({ background: 'rgb(0, 0, 0)', color: 'rgb(255, 255, 255)', motion: 'none 0s' });
+      expect(await style(pill('Descending'))).toMatchObject({ color: 'rgb(0, 0, 0)' });
+    });
+  });
+});
+
+const member = (index: number, name: string, published: string | null, seriesIndex: number | null, author = 'Louisa May Alcott', series = 'Little Women') =>
+  row(index, name, author, published, { series, seriesIndex });
+
+/** Listed out of series order; the two third books are ordered by sort title. */
+const SERIES: Book[] = [
+  member(1, 'Second', '1869', 2, 'Another Writer', 'little women '),
+  member(2, 'Middle', '1868', 1.5),
+  member(3, 'First', '0101-01-01', 1),
+  member(4, 'Loose', '1871', null),
+  member(5, 'Zeta Third', null, 3),
+  member(6, 'Alpha Third', '1880', 3),
+  member(7, 'Unplaced', null, null),
+  row(8, 'Emma', 'Jane Austen', '1815', { series: 'Highbury', seriesIndex: 1 }),
+];
+const SERIES_ORDER = ['First', 'Middle', 'Second', 'Alpha Third', 'Zeta Third', 'Loose', 'Unplaced'];
+
+const folderCard = (page: Page, name = 'Little Women, 7 books') => shelf(page).getByRole('button', { name, exact: true });
+const folder = (page: Page) => page.getByRole('dialog', { name: 'Little Women' });
+const folderTitles = (page: Page) => folder(page).locator('.book strong').allTextContents();
+
+async function openFolderScreen(page: Page, books: Book[] = SERIES, name = 'Little Women, 7 books') {
+  await installNativeMock(page, { books });
+  await page.goto('/');
+  await folderCard(page, name).click();
+  await expect(folder(page)).toBeVisible();
+}
+
+test.describe('series folder', () => {
+  test('a series is one folder card in its lead book group; a single volume is an ordinary card', async ({ page }) => {
+    await installNativeMock(page, { books: SERIES });
+    await page.goto('/');
+    await expect(folderCard(page)).toBeVisible();
+    await expect(folderCard(page).locator('strong')).toHaveText('Little Women');
+    await expect(folderCard(page)).toContainText('7 books');
+    expect(await groups(page)).toEqual([['Louisa May Alcott', ['Little Women']], ['Jane Austen', ['Emma']]]);
+    // The first book's cover over two 1 px offset frames.
+    await expect(folderCard(page).locator('.cover')).toContainText('First');
+    const boxes = await folderCard(page).locator('.folder-frame, .cover').evaluateAll(parts => parts.map(part => {
+      const box = part.getBoundingClientRect();
+      return { x: box.x, y: box.y, edge: getComputedStyle(part).borderTopWidth };
+    }));
+    expect(boxes.map(box => [box.x - boxes[2].x, boxes[2].y - box.y])).toEqual([[8, 8], [4, 4], [0, 0]]);
+    expect(boxes.slice(0, 2).map(box => box.edge)).toEqual(['1px', '1px']);
+  });
+
+  for (const how of ['click', 'Enter']) {
+    test(`${how} opens a modal folder headed by the series, with the library inert`, async ({ page }) => {
+      await installNativeMock(page, { books: SERIES });
+      await page.goto('/');
+      if (how === 'click') await folderCard(page).click(); else await folderCard(page).press('Enter');
+      await expect(folder(page).getByRole('heading', { level: 2, name: 'Little Women' })).toBeVisible();
+      await expect(folder(page).getByRole('button', { name: 'Back', exact: true })).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Library', exact: true })).toHaveCount(0);
+      await page.locator('[aria-label="Import EPUB"]').evaluate(element => (element as HTMLElement).focus());
+      expect(await folder(page).evaluate(element => element.contains(document.activeElement))).toBe(true);
+    });
+  }
+
+  test('activating a book in the folder opens it, and closing the reader leaves no folder', async ({ page }) => {
+    const books = [member(1, 'First', '1868', 1), member(2, 'Second', '1869', 2)];
+    await openFolderScreen(page, [{ ...books[0], id: FINGERPRINT }, books[1]], 'Little Women, 2 books');
+    await folder(page).locator('.book').first().click();
+    await closeReader(page);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('books are listed by position then sort title, whatever the View choices', async ({ page }) => {
+    await openFolderScreen(page);
+    expect(await folderTitles(page)).toEqual(SERIES_ORDER);
+    await folder(page).getByRole('button', { name: 'Back', exact: true }).click();
+    await viewButton(page).click();
+    await choose(page, 'Sort by', 'Title');
+    await choose(page, 'Order', 'Descending');
+    await sheet(page).getByRole('button', { name: 'Close', exact: true }).click();
+    await folderCard(page).click();
+    expect(await folderTitles(page)).toEqual(SERIES_ORDER);
+  });
+
+  test('the subtitle names the lead author and captions show only what is known', async ({ page }) => {
+    await openFolderScreen(page);
+    await expect(folder(page).locator('.folder-subtitle')).toHaveText('Louisa May Alcott · 7 books in your library');
+    const captions = await folder(page).locator('.book').evaluateAll(books =>
+      books.map(book => book.querySelector(':scope > strong + span')?.textContent ?? null));
+    expect(captions).toEqual(['Book 1', 'Book 1.5 · 1868', 'Book 2 · 1869', 'Book 3 · 1880', 'Book 3', '1871', null]);
+    // Bible §6.6: the caption stands in place of the author line, also when there is no caption.
+    // The typographic cover, itself a span, draws the author too.
+    await expect(folder(page).locator('.book > span:not(.cover)', { hasText: 'Louisa May Alcott' })).toHaveCount(0);
+  });
+
+  test('a book outside a folder keeps its author line', async ({ page }) => {
+    await installNativeMock(page, { books: [row(1, 'Emma', 'Jane Austen', '1815')] });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book strong + span')).toHaveText('Jane Austen');
+  });
+
+  test('a lead book without an author leaves the count alone', async ({ page }) => {
+    await openFolderScreen(page, [member(1, 'First', '1868', 1, ''), member(2, 'Second', '1869', 2)], 'Little Women, 2 books');
+    await expect(folder(page).locator('.folder-subtitle')).toHaveText('2 books in your library');
+  });
+
+  for (const how of ['Back', 'Escape']) {
+    test(`${how} returns to the same scroll position with focus on the folder card`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 640 });
+      const others = Array.from({ length: 12 }, (_, index) => row(20 + index, 'Other ' + index, 'Aaron Aardvark', '1900'));
+      await installNativeMock(page, { books: [...others, ...SERIES.slice(0, 7)] });
+      await page.goto('/');
+      await folderCard(page).scrollIntoViewIfNeeded();
+      const scroll = () => page.locator('.library').evaluate(element => element.scrollTop);
+      const before = await scroll();
+      expect(before).toBeGreaterThan(0);
+      await folderCard(page).click();
+      await folder(page).evaluate(element => element.scrollTo(0, element.scrollHeight));
+      await expect(folder(page)).toHaveCSS('overscroll-behavior-y', 'contain');
+      if (how === 'Back') await folder(page).getByRole('button', { name: 'Back', exact: true }).click();
+      else await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(folderCard(page)).toBeFocused();
+      expect(await scroll()).toBe(before);
+    });
+  }
+
+  test('a right click or long press on the folder card offers nothing and the next tap opens it', async ({ page }) => {
+    await installNativeMock(page, { books: SERIES });
+    await page.goto('/');
+    const prevented = await folderCard(page).evaluate(element =>
+      !element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    expect(prevented).toBe(true);
+    await folderCard(page).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0 });
+    // Longer than the 500 ms long press of a book card.
+    await page.waitForTimeout(600);
+    await folderCard(page).dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true, button: 0 });
+    await expect(menu(page)).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await folderCard(page).click();
+    await expect(folder(page)).toBeVisible();
+  });
+
+  test('a book in the folder offers the same actions and disabled rules as in the grid', async ({ page }) => {
+    const books = [...SERIES, row(9, 'Zadig', 'Voltaire', '1747')];
+    await installNativeMock(page, { books });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
+    const offered = () => menu(page).getByRole('button').evaluateAll(buttons =>
+      buttons.map(button => [button.textContent?.trim(), (button as HTMLButtonElement).disabled]));
+    await folderCard(page).click();
+    await folder(page).locator('.book').first().click({ button: 'right' });
+    expect(await offered()).toEqual([['Remove downloaded copy', false], ['Remove from library', false], ['Cancel', false]]);
+    // The menu takes the first Escape and the folder the second.
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toHaveCount(0);
+    await expect(folder(page).locator('.book').first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove downloaded copy' }).click();
+    await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
+    await folderCard(page).click();
+    await folder(page).locator('.book').first().click({ button: 'right' });
+    expect(await offered()).toEqual([['Remove downloaded copy', true], ['Remove from library', true], ['Cancel', false]]);
+  });
+
+  test('the folder card is disabled while an operation is pending', async ({ page }) => {
+    await installNativeMock(page, { books: SERIES });
+    await page.goto('/');
+    await expect(folderCard(page)).toBeEnabled();
+    await hold(page, 'list_library');
+    await importBook(page);
+    await expect(folderCard(page)).toBeDisabled();
+  });
+
+  test('title ids stay unique with the folder open', async ({ page }) => {
+    await openFolderScreen(page);
+    const ids = await page.locator('[id^="book-title-"]').evaluateAll(titles => titles.map(title => title.id));
+    expect(ids.length).toBe(SERIES.length);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test('in E-ink the folder is white with a black edge and black frames', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: 'eink' })));
+    await openFolderScreen(page);
+    await expect(folder(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(folder(page)).toHaveCSS('border-top-color', 'rgb(0, 0, 0)');
+    await expect(folder(page)).toHaveCSS('border-top-style', 'solid');
+    await expect(folderCard(page).locator('.folder-frame').first()).toHaveCSS('border-top-color', 'rgb(0, 0, 0)');
+  });
+});
+
+/** What a book in an open folder raises is shown, and answered, inside that folder (FR-30, FR-31, FR-33). */
+test.describe('flows over a series folder', () => {
+  const confirmation = (page: Page) => page.locator('[data-lifecycle-confirmation]');
+  const status = (page: Page) => page.locator('[data-lifecycle-status]');
+  const review = (page: Page) => page.getByRole('region', { name: 'Resume position review' });
+  const card = (page: Page, index: number) => folder(page).locator('.book').nth(index);
+  const syncButton = (page: Page) => page.locator('[aria-label="Synchronization"]');
+
+  /** The row actions come from the remote catalog; the sync panel is opened only when asked. */
+  async function enterFolder(page: Page, { books = SERIES, sync = false, name = 'Little Women, 7 books', ...options }: MockOptions & { sync?: boolean; name?: string } = {}) {
+    await installNativeMock(page, { books, ...options });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
+    if (sync) {
+      await syncButton(page).click();
+      await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
+    }
+    await folderCard(page, name).click();
+    await expect(folder(page)).toBeVisible();
+  }
+
+  async function askRemoval(page: Page, index = 0) {
+    await card(page, index).click({ button: 'right' });
+    await menu(page).getByRole('button', { name: 'Remove from library' }).click();
+    await expect(confirmation(page)).toBeFocused();
+  }
+
+  test('a removal asked in the folder is confirmed inside it, and its status shows there once', async ({ page }) => {
+    await enterFolder(page);
+    await askRemoval(page);
+    await expect(folder(page).locator('[data-lifecycle-confirmation]')).toBeInViewport();
+    await expect(confirmation(page)).toHaveCount(1);
+    await folder(page).getByRole('button', { name: 'Confirm removal', exact: true }).click();
+    await expect(folder(page).locator('.book')).toHaveCount(SERIES_ORDER.length - 1);
+    await expect(folder(page).locator('[data-lifecycle-status]')).toHaveText('Book removed from the synchronized library.');
+    await expect(folder(page).locator('[data-lifecycle-status]')).toBeInViewport();
+    await expect(status(page)).toHaveCount(1);
+    await folder(page).getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(status(page)).toHaveCount(1);
+  });
+
+  test('Escape closes the menu, then the folder, and leaves the sync panel open', async ({ page }) => {
+    await enterFolder(page, { sync: true });
+    await card(page, 0).click({ button: 'right' });
+    await expect(menu(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toHaveCount(0);
+    await expect(folder(page)).toBeVisible();
+    await expect(card(page, 0)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  test('Escape after Tab left a menu in the folder closes the menu only', async ({ page }) => {
+    await enterFolder(page);
+    await card(page, 0).click({ button: 'right' });
+    await expect(menu(page)).toBeVisible();
+    // WebKit does not Tab to buttons, so the focus is moved outside the menu directly.
+    await card(page, 3).focus();
+    await expect(menu(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toHaveCount(0);
+    await expect(folder(page)).toBeVisible();
+    await expect(card(page, 0)).toBeFocused();
+  });
+
+  for (const where of ['the confirmation', 'a book card']) {
+    test(`Escape with focus on ${where} cancels the pending removal only`, async ({ page }) => {
+      await enterFolder(page);
+      await askRemoval(page);
+      if (where === 'a book card') await card(page, 2).focus();
+      await page.keyboard.press('Escape');
+      await expect(confirmation(page)).toHaveCount(0);
+      await expect(folder(page)).toBeVisible();
+      await expect(card(page, 0)).toBeFocused();
+      await expect(folder(page).locator('[data-lifecycle-status]')).toBeVisible();
+      await expect(status(page)).toHaveCount(1);
+      expect(await count(page, 'remove_sync_publication')).toBe(0);
+    });
+  }
+
+  test('while the removal runs Escape does nothing, and a failed one is reported once in the folder', async ({ page }) => {
+    await enterFolder(page, { sync: true });
+    await askRemoval(page);
+    await hold(page, 'remove_sync_publication');
+    await folder(page).getByRole('button', { name: 'Confirm removal', exact: true }).click();
+    await expect.poll(() => pending(page, 'remove_sync_publication')).toBe(1);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(folder(page)).toBeVisible();
+    await expect(confirmation(page)).toHaveCount(1);
+    await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
+    await page.evaluate(() => window.__mock.reject('remove_sync_publication'));
+    await expect(confirmation(page)).toHaveCount(0);
+    await expect(folder(page).locator('[data-lifecycle-status]')).toBeVisible();
+    await expect(status(page)).toHaveCount(1);
+    await expect(folder(page).locator('.book')).toHaveCount(SERIES_ORDER.length);
+    expect(await count(page, 'remove_sync_publication')).toBe(1);
+    await folder(page).getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(status(page)).toHaveCount(1);
+  });
+
+  test('opening and its failure are reported once inside the folder, and Escape then spares the sync panel', async ({ page }) => {
+    await enterFolder(page, { sync: true });
+    await hold(page, 'acquire_book_lease');
+    await card(page, 0).click();
+    await expect.poll(() => pending(page, 'acquire_book_lease')).toBe(1);
+    const opening = page.getByText('Opening book…');
+    await expect(folder(page).getByText('Opening book…')).toBeVisible();
+    await expect(opening).toHaveCount(1);
+    // The position review and then the reader each ask for the lease: every request is refused.
+    await expect.poll(async () => {
+      await page.evaluate(() => window.__mock.reject('acquire_book_lease'));
+      return page.getByRole('alert').count();
+    }).toBe(1);
+    await expect(folder(page).getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(1);
+    await expect(opening).toHaveCount(0);
+    // The disabled card dropped the focus to the page body; the folder is still the top layer.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('alert')).toHaveCount(1);
+  });
+
+  const pair = [{ ...member(1, 'First', '1868', 1), id: FINGERPRINT }, member(2, 'Second', '1869', 2)];
+  const conflicted = () => ({ books: pair, resume: true, name: 'Little Women, 2 books' });
+
+  for (const how of ['Cancel', 'Escape on the review', 'Escape on the page']) {
+    test(`a resume review raised in the folder is shown in it; ${how} keeps the folder`, async ({ page }) => {
+      await enterFolder(page, conflicted());
+      await card(page, 0).click();
+      await expect(folder(page).getByRole('region', { name: 'Resume position review' })).toBeInViewport();
+      await expect(review(page)).toBeFocused();
+      await expect(review(page)).toHaveCount(1);
+      if (how === 'Cancel') await review(page).getByRole('button', { name: 'Cancel' }).click();
+      else {
+        if (how === 'Escape on the page') await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await page.keyboard.press('Escape');
+      }
+      await expect(review(page)).toHaveCount(0);
+      await expect(folder(page)).toBeVisible();
+      await expect(card(page, 0)).toBeFocused();
+      expect(await count(page, 'adopt_sync_resume')).toBe(0);
+      expect(await count(page, 'write_leased_reading_state')).toBe(0);
+    });
+  }
+
+  test('confirming the resume review from the folder opens the reader', async ({ page }) => {
+    await enterFolder(page, conflicted());
+    await card(page, 0).click();
+    await review(page).getByRole('radio').check();
+    await review(page).getByRole('button', { name: 'Adopt selected position' }).click();
+    await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+});
+
+/** Where the focus lands when the card that had it is gone (FR-27, FR-36, EC-14, EC-15, EC-25a). */
+test.describe('focus restore', () => {
+  const trio = [member(1, 'First', '1868', 1), member(2, 'Second', '1869', 2), member(3, 'Third', '1870', 3)];
+  const duo = trio.slice(0, 2);
+  const folderName = (books: Book[]) => `Little Women, ${books.length} books`;
+  const card = (page: Page, name: string) => folder(page).getByRole('button', { name: new RegExp('^' + name) });
+  const gridCard = (page: Page, name: string) => shelf(page).getByRole('button', { name: new RegExp('^' + name) });
+  const status = (page: Page) => page.locator('[data-lifecycle-status]');
+  const importButton = (page: Page) => page.getByRole('button', { name: 'Import EPUB', exact: true });
+  const continueButton = (page: Page) => page.getByRole('button', { name: 'Continue reading', exact: true });
+
+  /** The row actions come from the remote catalog, which loads when it is opened. */
+  async function start(page: Page, books: Book[], options: MockOptions = {}) {
+    await installNativeMock(page, { ...options, books });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
+  }
+
+  async function ask(page: Page, target: Locator, action: 'Remove from library' | 'Remove downloaded copy' = 'Remove from library') {
+    await target.click({ button: 'right' });
+    await menu(page).getByRole('button', { name: action }).click();
+    await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
+  }
+
+  const confirmAction = (page: Page, action = 'Confirm removal') => page.getByRole('button', { name: action, exact: true }).click();
+
+  /** Confirms a removal and counts every focus move made once its answer arrives. */
+  async function confirmCountingFocus(page: Page) {
+    await hold(page, 'remove_sync_publication');
+    await confirmAction(page);
+    await expect.poll(() => pending(page, 'remove_sync_publication')).toBe(1);
+    await page.evaluate(() => {
+      const moves = { count: 0 };
+      Object.assign(window, { __focusMoves: moves });
+      document.addEventListener('focusin', () => { moves.count += 1; });
+    });
+    await release(page, 'remove_sync_publication');
+    await expect(status(page)).toHaveText('Book removed from the synchronized library.');
+  }
+  const focusMoves = (page: Page) => page.evaluate(() => (window as unknown as { __focusMoves: { count: number } }).__focusMoves.count);
+
+  for (const [action, confirm] of [['Remove from library', 'Confirm removal'], ['Remove downloaded copy', 'Confirm eviction']] as const) {
+    test(`${action} in a two-book folder dissolves it and focuses the survivor`, async ({ page }) => {
+      await start(page, duo);
+      await folderCard(page, folderName(duo)).click();
+      await ask(page, card(page, 'First'), action);
+      await confirmAction(page, confirm);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(gridCard(page, 'Second')).toBeFocused();
+      await expect(status(page)).toHaveCount(1);
+    });
+  }
+
+  test('the dissolving removal moves the focus once', async ({ page }) => {
+    await start(page, duo);
+    await folderCard(page, folderName(duo)).click();
+    await ask(page, card(page, 'Second'));
+    await confirmCountingFocus(page);
+    await expect(gridCard(page, 'First')).toBeFocused();
+    expect(await focusMoves(page)).toBe(1);
+  });
+
+  test('a fill that renames a series dissolves the open folder and focuses the survivor', async ({ page }) => {
+    await installNativeMock(page, { books: [duo[0], { ...duo[1], unfilled: true, fill: { series: 'Elsewhere' } }], held: ['backfill_catalog_metadata'] });
+    await page.goto('/');
+    await folderCard(page, folderName(duo)).click();
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await card(page, 'Second').focus();
+    await release(page, 'backfill_catalog_metadata');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(gridCard(page, 'First')).toBeFocused();
+  });
+
+  for (const [removed, next] of [['Second', 'Third'], ['Third', 'Second']]) {
+    test(`removing ${removed} of three keeps the folder and focuses ${next}`, async ({ page }) => {
+      await start(page, trio);
+      await folderCard(page, folderName(trio)).click();
+      await ask(page, card(page, removed));
+      await confirmCountingFocus(page);
+      await expect(folder(page)).toBeVisible();
+      await expect(card(page, next)).toBeFocused();
+      await expect(status(page)).toHaveCount(1);
+      await expect(status(page)).toHaveAttribute('role', 'status');
+      expect(await focusMoves(page)).toBe(1);
+    });
+  }
+
+  test('a failed removal returns the focus to its trigger and reports the status', async ({ page }) => {
+    await start(page, duo);
+    await folderCard(page, folderName(duo)).click();
+    await ask(page, card(page, 'Second'));
+    await hold(page, 'remove_sync_publication');
+    await confirmAction(page);
+    await expect.poll(() => pending(page, 'remove_sync_publication')).toBe(1);
+    await page.evaluate(() => window.__mock.reject('remove_sync_publication'));
+    await expect(card(page, 'Second')).toBeFocused();
+    await expect(status(page)).toHaveCount(1);
+    await expect(status(page)).toHaveAttribute('role', 'status');
+  });
+
+  const loose = [row(1, 'Alpha', 'Test Author', '2001'), row(2, 'Bravo', 'Test Author', '2002')];
+
+  for (const [target, books, lastRead] of [['Continue reading', loose, 2], ['View', loose, null], ['Import EPUB', loose.slice(0, 1), null]] as const) {
+    test(`a removed grid card hands the focus to ${target}`, async ({ page }) => {
+      if (lastRead) await page.addInitScript(id => localStorage.setItem('minima.last-read.v1', JSON.stringify({ id, chapter: '' })), ids(lastRead));
+      await start(page, books);
+      await ask(page, gridCard(page, 'Alpha'));
+      await confirmAction(page);
+      await expect(gridCard(page, 'Alpha')).toHaveCount(0);
+      const expected = { 'Continue reading': continueButton, View: viewButton, 'Import EPUB': importButton }[target](page);
+      await expect(expected).toBeFocused();
+    });
+  }
+
+  const readable = { ...duo[0], id: FINGERPRINT };
+  const elsewhere = row(9, 'Zadig', 'Voltaire', '1747');
+
+  /**
+   * Opens the first book of the folder, lets another change reach the shelf while the reader is
+   * open, then closes the reader. A failed fill is what re-lists the store here.
+   */
+  async function readAndReturn(page: Page, books: Book[], dropped: string[]) {
+    await installNativeMock(page, { books, held: ['backfill_catalog_metadata'], backfill: ['fail'] });
+    await page.goto('/');
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await folderCard(page, folderName(duo)).click();
+    await card(page, 'First').click();
+    await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
+    await expect.poll(() => count(page, 'write_leased_reading_state')).toBeGreaterThan(0);
+    for (const id of dropped) await page.evaluate(value => window.__mock.drop(value), id);
+    const lists = await count(page, 'list_library');
+    await unhold(page, 'backfill_catalog_metadata');
+    await release(page, 'backfill_catalog_metadata');
+    await expect.poll(() => count(page, 'list_library')).toBeGreaterThan(lists);
+    // With nothing left to list, the shelf is not drawn.
+    await closeReader(page, dropped.length < books.length);
+  }
+
+  test('closing a book opened from a folder focuses the folder card', async ({ page }) => {
+    await readAndReturn(page, [readable, duo[1], elsewhere], []);
+    await expect(folderCard(page, folderName(duo))).toBeFocused();
+  });
+
+  test('closing the reader after its folder dissolved focuses the book card', async ({ page }) => {
+    await readAndReturn(page, [readable, duo[1], elsewhere], [duo[1].id]);
+    await expect(gridCard(page, 'First')).toBeFocused();
+  });
+
+  test('closing the reader after its book left focuses View', async ({ page }) => {
+    await readAndReturn(page, [readable, duo[1], elsewhere], [readable.id, duo[1].id]);
+    await expect(viewButton(page)).toBeFocused();
+  });
+
+  test('closing the reader on an emptied library focuses Import EPUB', async ({ page }) => {
+    await readAndReturn(page, [readable, duo[1]], [readable.id, duo[1].id]);
+    await expect(importButton(page)).toBeFocused();
+  });
+
+  /** A shelf with its metadata fill held, so a publish can be made under an open layer. */
+  async function held(page: Page, books: Book[], options: MockOptions = {}) {
+    await installNativeMock(page, { ...options, books, held: ['backfill_catalog_metadata'] });
+    await page.goto('/');
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+  }
+  const filled = (index: number, fill: Partial<Book> = {}) => trio.map((book, at) => at === index ? { ...book, unfilled: true, fill } : book);
+
+  test('a publish under the View sheet leaves the focus in the sheet', async ({ page }) => {
+    await held(page, filled(0));
+    await viewButton(page).click();
+    const close = page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true });
+    await close.focus();
+    await release(page, 'backfill_catalog_metadata');
+    await expect.poll(() => count(page, 'list_library')).toBe(2);
+    await expect(close).toBeFocused();
+  });
+
+  for (const [change, fill] of [['retitled', {}], ['moved', { seriesIndex: 9 }]] as const) {
+    test(`a publish that ${change} the focused folder card keeps its focus and the scroll`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 420 });
+      await held(page, filled(0, fill));
+      await folderCard(page, folderName(trio)).click();
+      await card(page, 'First').focus();
+      const scrolled = () => folder(page).evaluate(dialog => [dialog, ...dialog.querySelectorAll('*')].map(element => element.scrollTop));
+      const before = await scrolled();
+      await release(page, 'backfill_catalog_metadata');
+      await expect(card(page, 'First \\(filled\\)')).toBeFocused();
+      if (change === 'retitled') expect(await scrolled()).toEqual(before);
+    });
+  }
+
+  test('a publish that takes the focused card out of the folder focuses Back', async ({ page }) => {
+    await held(page, filled(0, { series: 'Elsewhere' }));
+    await folderCard(page, folderName(trio)).click();
+    await card(page, 'First').focus();
+    await release(page, 'backfill_catalog_metadata');
+    await expect(folder(page).locator('.book')).toHaveCount(2);
+    await expect(folder(page).getByRole('button', { name: 'Back', exact: true })).toBeFocused();
+  });
+
+  test('a menu is cleared when its book leaves and the focus moves to View', async ({ page }) => {
+    await start(page, loose, { held: ['backfill_catalog_metadata'], backfill: ['fail'] });
+    await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
+    await gridCard(page, 'Alpha').click({ button: 'right' });
+    await expect(menu(page)).toBeVisible();
+    await page.evaluate(id => window.__mock.drop(id), loose[0].id);
+    await release(page, 'backfill_catalog_metadata');
+    await expect(menu(page)).toHaveCount(0);
+    await expect(viewButton(page)).toBeFocused();
+  });
+});
+
+/**
+ * Faults of one surface against bible §11 and §8.2, read from the computed style: undersized
+ * targets, text under 4.5:1 and, in E-ink, any grey or colour and any transition or animation.
+ */
+async function audit(surface: Locator, eink: boolean): Promise<string[]> {
+  return surface.evaluate((root, eink) => {
+    const faults: string[] = [];
+    const channels = (value: string) => value.match(/[\d.]+/g)!.map(Number);
+    const opaque = (value: string) => (channels(value)[3] ?? 1) > 0;
+    const luminance = (value: string) => {
+      const [r, g, b] = channels(value).slice(0, 3).map(c => c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const backgroundOf = (element: Element | null): string => {
+      if (!element) return 'rgb(255, 255, 255)';
+      const color = getComputedStyle(element).backgroundColor;
+      return opaque(color) ? color : backgroundOf(element.parentElement);
+    };
+    const elements = [root, ...root.querySelectorAll('*')] as HTMLElement[];
+    let texts = 0;
+    for (const element of elements) {
+      const style = getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      // A focus-only control is drawn at no size until it has focus.
+      if (!box.width || !box.height || element.closest('.visually-hidden, .reveal, svg')) continue;
+      const name = element.tagName.toLowerCase() + '.' + element.getAttribute('class') + ' "' + element.textContent!.trim().slice(0, 30) + '"';
+      // A radio keeps its native size; its label is the target.
+      if (element.matches('button, label') && (box.width < 48 || box.height < 48)) faults.push('target ' + box.width + 'x' + box.height + ' ' + name);
+      const text = [...element.childNodes].some(node => node.nodeType === 3 && node.textContent!.trim());
+      if (text && !element.closest(':disabled')) {
+        texts += 1;
+        const [high, low] = [luminance(style.color), luminance(backgroundOf(element))].sort((a, b) => b - a);
+        const ratio = (high + 0.05) / (low + 0.05);
+        if (ratio < 4.5) faults.push('contrast ' + ratio.toFixed(2) + ' ' + name);
+      }
+      if (!eink) continue;
+      const colors = [['text', style.color], ['background', style.backgroundColor]];
+      for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
+        if (style[`border${side}Style`] !== 'none' && parseFloat(style[`border${side}Width`]) > 0) colors.push(['border', style[`border${side}Color`]]);
+      }
+      for (const [part, color] of colors) {
+        if (opaque(color) && !['0,0,0', '255,255,255'].includes(channels(color).slice(0, 3).join())) faults.push(part + ' ' + color + ' ' + name);
+      }
+      if (style.boxShadow !== 'none' || style.opacity !== '1') faults.push('shadow or opacity ' + name);
+      if (style.animationName !== 'none' || style.transitionDuration !== '0s') faults.push('motion ' + name);
+    }
+    if (!texts) faults.push('no text measured');
+    return faults;
+  }, eink);
+}
+
+/** The edge of an E-ink surface; Chromium rounds the computed 1.5 px down, so the token is read too. */
+const edgeOf = (surface: Locator) => surface.evaluate(element => {
+  const style = getComputedStyle(element);
+  return [style.backgroundColor, style.borderTopStyle, style.borderTopColor, style.getPropertyValue('--page-edge')].join(' | ');
+});
+const EINK_EDGE = 'rgb(255, 255, 255) | solid | rgb(0, 0, 0) | 1.5px solid #000000';
+
+const overflow = (page: Page) => page.evaluate(() => Array.from(
+  document.querySelectorAll('html, .library, dialog[open], .book-menu'),
+  element => element.scrollWidth > element.clientWidth ? element.tagName + '.' + element.className : null,
+).filter(Boolean));
+
+async function seedAppearance(page: Page, appearance: string) {
+  await page.addInitScript(value => localStorage.setItem('minima.appearance.v1', value), JSON.stringify({ appearance, followSystem: false }));
+}
+
+test('the surface audit names an undersized, faint, grey and animated control', async ({ page }) => {
+  await installNativeMock(page);
+  await page.goto('/');
+  await page.locator('.shelf-header').evaluate(header => header.insertAdjacentHTML('beforeend',
+    '<button style="min-width:0;min-height:0;width:20px;height:20px;color:#ccc;background:#fff;transition:opacity 1s">x</button>'));
+  const faults = await audit(page.locator('.shelf-header'), true);
+  for (const kind of ['target', 'contrast', 'text', 'motion']) expect(faults.some(fault => fault.startsWith(kind + ' ')), kind).toBe(true);
+});
+
+for (const appearance of ['paper', 'night', 'eink']) {
+  test.describe('accessibility in ' + appearance, () => {
+    const eink = appearance === 'eink';
+    test.beforeEach(({ page }) => seedAppearance(page, appearance));
+
+    test('grid and View sheet have 48 px targets and readable text', async ({ page }) => {
+      await installNativeMock(page, { books: [...SHELF, ...SERIES] });
+      await page.goto('/');
+      await expect(folderCard(page)).toBeVisible();
+      await expect(page.locator('main')).toHaveAttribute('data-appearance', appearance);
+      for (const part of ['.library > header', '.shelf-header', '.shelf']) {
+        expect(await audit(page.locator(part), eink), part).toEqual([]);
+      }
+      if (eink) {
+        for (const frame of await folderCard(page).locator('.folder-frame').all()) {
+          await expect(frame).toHaveCSS('border-top-color', 'rgb(0, 0, 0)');
+          await expect(frame).toHaveCSS('border-top-style', 'solid');
+        }
+      }
+      await viewButton(page).click();
+      expect(await audit(sheet(page), eink)).toEqual([]);
+      if (eink) {
+        expect(await edgeOf(sheet(page))).toBe(EINK_EDGE);
+        const chosen = sheet(page).locator('label', { hasText: 'Ascending' });
+        await expect(chosen).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+        await expect(chosen).toHaveCSS('color', 'rgb(255, 255, 255)');
+      }
+    });
+
+    test('series folder has 48 px targets and readable text', async ({ page }) => {
+      await openFolderScreen(page);
+      expect(await audit(folder(page), eink)).toEqual([]);
+      if (eink) expect(await edgeOf(folder(page))).toBe(EINK_EDGE);
+    });
+
+    test('book menu has 48 px targets and readable text', async ({ page }) => {
+      await installNativeMock(page);
+      await openLibrary(page);
+      await cover(page, 0).click({ button: 'right' });
+      await expect(menu(page)).toBeVisible();
+      expect(await audit(menu(page), eink)).toEqual([]);
+      if (eink) expect(await edgeOf(menu(page))).toBe(EINK_EDGE);
+    });
+  });
+}
+
+test('folder cards, Back and the folder books are reached with Tab under their names', async ({ page }) => {
+  await installNativeMock(page, { books: SERIES });
+  await page.goto('/');
+  const reach = async (target: Locator) => {
+    for (let step = 0; step < 30; step += 1) {
+      await page.keyboard.press('Tab');
+      if (await target.evaluate(element => element === document.activeElement)) return;
+    }
+    throw new Error('Tab never reached ' + target);
+  };
+  await reach(viewButton(page));
+  await reach(folderCard(page));
+  await expect(folderCard(page)).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Enter');
+  await expect(folder(page)).toBeVisible();
+  const back = folder(page).getByRole('button', { name: 'Back', exact: true });
+  // Back holds the focus on opening, so leave it first and come round to it again.
+  await reach(folder(page).locator('.book').last());
+  await reach(back);
+  await expect(back).toHaveCSS('outline-style', 'solid');
+});
+
+for (const width of [360, 390, 900]) {
+  test(`at ${width} px the grid, View sheet and folder do not overflow horizontally`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const long = 'Unbroken'.repeat(12);
+    const books = [...SERIES, row(9, long, long, '1900'), member(10, long, '1900', 8)];
+    await installNativeMock(page, { books });
+    await page.goto('/');
+    await expect(folderCard(page, 'Little Women, 8 books')).toBeVisible();
+    expect(await overflow(page)).toEqual([]);
+    await viewButton(page).click();
+    await expect(sheet(page)).toBeVisible();
+    expect(await overflow(page)).toEqual([]);
+    await page.keyboard.press('Escape');
+    await folderCard(page, 'Little Women, 8 books').click();
+    await expect(folder(page)).toBeVisible();
+    expect(await overflow(page)).toEqual([]);
+  });
+}
+
+test.describe('with an Italian device locale', () => {
+  test.use({ locale: 'it-IT' });
+
+  test('the grid, View sheet and folder stay in English', async ({ page }) => {
+    await installNativeMock(page, { books: [...SERIES, row(9, 'Nameless', '', null)] });
+    await page.goto('/');
+    expect(await page.evaluate(() => navigator.language)).toBe('it-IT');
+    await expect(page.getByText('Library · 9 books', { exact: true })).toBeVisible();
+    await expect(shelf(page).getByRole('heading', { name: 'Unknown author', exact: true })).toBeVisible();
+    await expect(folderCard(page)).toContainText('7 books');
+    await viewButton(page).click();
+    await expect(sheet(page).locator('h2, legend, label')).toHaveText(
+      ['View', 'Group by', 'Author', 'Publication year', 'Title', 'Sort by', 'Publication date', 'Author', 'Title', 'Order', 'Ascending', 'Descending']);
+    await expect(sheet(page).getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+    await choose(page, 'Group by', 'Publication year');
+    await page.keyboard.press('Escape');
+    await expect(shelf(page).getByRole('heading', { name: 'Unknown year', exact: true })).toBeVisible();
+    await folderCard(page).click();
+    await expect(folder(page).getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+    await expect(folder(page).locator('.folder-subtitle')).toHaveText('Louisa May Alcott · 7 books in your library');
+    await expect(folder(page).locator('.book', { hasText: 'Middle' })).toContainText('Book 1.5 · 1868');
+  });
+});
+
+test('markup in a title, author or series is shown as text and creates no element', async ({ page }) => {
+  const markup = (mark: string) => mark + '<img src=x onerror="window.__injected=1">';
+  const [title, author, series] = [markup('T'), markup('A'), markup('S')];
+  await installNativeMock(page, { books: [
+    row(1, title, author, '1900', { series, seriesIndex: 1 }),
+    row(2, 'Second', author, '1901', { series, seriesIndex: 2 }),
+    row(3, title, author, '1902'),
+  ] });
+  await page.goto('/');
+  await expect(shelf(page).getByRole('heading', { name: author, exact: true })).toBeVisible();
+  await expect(shelf(page).locator('.book strong').getByText(title, { exact: true })).toBeVisible();
+  const card = folderCard(page, series + ', 2 books');
+  await expect(card.locator('strong')).toHaveText(series);
+  await card.click();
+  const screen = page.getByRole('dialog', { name: series });
+  await expect(screen.getByRole('heading', { level: 2 })).toHaveText(series);
+  await expect(screen.locator('.folder-subtitle')).toHaveText(author + ' · 2 books in your library');
+  await expect(screen.locator('.book strong').first()).toHaveText(title);
+  await expect(page.locator('img[src="x"]')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as { __injected?: number }).__injected)).toBeUndefined();
+});
+
+test('grouping, sorting, folder use and the fill stay local and write nothing', async ({ page }) => {
+  const foreign: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (!['data:', 'blob:'].includes(url.protocol) && url.origin !== 'http://127.0.0.1:4173') foreign.push(url.href);
+  });
+  await installNativeMock(page, { books: [...SERIES, row(9, 'Raw', 'Ann Young', null, { unfilled: true })] });
+  await page.goto('/');
+  await expect(title(page, 'Raw (filled)')).toBeVisible();
+  for (const [group, name] of [['Group by', 'Publication year'], ['Group by', 'Title'], ['Sort by', 'Author'], ['Order', 'Descending'], ['Group by', 'Author']] as const) {
+    await viewButton(page).click();
+    await choose(page, group, name);
+    await page.keyboard.press('Escape');
+  }
+  await folderCard(page).click();
+  await folder(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(folder(page)).toHaveCount(0);
+  expect(foreign).toEqual([]);
+  const sent = await page.evaluate(() => [...new Set(window.__mock.commands)].sort());
+  // Reads and the backfill only: no mutating or provider command.
+  const local = ['backfill_catalog_metadata', 'list_library', 'list_materialization_catalog', 'read_cover_thumbnail', 'read_sync_settings', 'read_sync_snapshot', 'supports_obsidian_file_export'];
+  expect(sent).toContain('backfill_catalog_metadata');
+  expect(sent.filter(command => !local.includes(command))).toEqual([]);
+});

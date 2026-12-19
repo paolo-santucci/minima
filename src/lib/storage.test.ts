@@ -355,7 +355,8 @@ describe('browser preview storage composition', () => {
 
     await expect(storage.importLocalBook(book)).resolves.toBe('imported');
     await expect(storage.importLocalBook(book)).resolves.toBe('duplicate');
-    expect(await storage.listBooks()).toEqual([{id:BOOK,title:'T',author:'A',filename:'a.epub'}]);
+    expect(await storage.listBooks()).toStrictEqual([{id:BOOK,title:'T',author:'A',filename:'a.epub',
+      titleSort:null,authors:null,published:null,series:null,seriesIndex:null,language:null}]);
     expect(await storage.readBook(BOOK)).toEqual(bytes);
     await storage.saveState(updated);
     expect(await storage.getState(BOOK)).toEqual(updated);

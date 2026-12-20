@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it, vi } from 'vitest';
 import { SyncEngine, MemoryJournalRepository, JournalContentionError, type CycleControl, type JournalProvider, type PreparationOutcome, type RemoteSnapshot } from './engine';
-import { appendChange, emptyJournal, encodeJournal, decodeJournal, type Journal } from './journal';
+import { appendChange, emptyJournal, encodeJournal, decodeJournal, heads, type Journal } from './journal';
+import { PersistentJournalRepository, type HighlightClearRequest, type PendingSnapshot, type SyncStorage } from './persistent';
+import { finishedOf } from '../reading-marks';
+import { emptyState, type Highlight, type ReadingState } from '../model';
 const op = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const journal = (n: number) => appendChange(emptyJournal(),{kind:'book',bookId:String(n).repeat(64),value:{title:'Book '+n,author:'Author',filename:'a.epub'}},op(n),[]);
 class Remote implements JournalProvider {
@@ -322,4 +325,212 @@ describe('journal v1 to v2 upgrade', () => {
     await expect(new SyncEngine(new MemoryJournalRepository(),remote).synchronize()).rejects.toThrow();
     expect(remote.writes).toEqual([]);
   });
+});
+
+describe('two devices: fraction, finished marks and highlight clears', () => {
+  const book = 'a'.repeat(64), at = '2026-12-19T12:00:00Z';
+  const reading = (cfi: string, fraction: number): ReadingState => ({id:book,cfi,highlights:[],wordsPerMinute:240,fraction});
+  class Device implements SyncStorage {
+    private revision = 0;
+    private sequence = 0;
+    private document: string | null = null;
+    private pending: PendingSnapshot | null = null;
+    private nextId: number;
+    readonly repo: PersistentJournalRepository;
+    /** The canonical reading-state row, as the native store holds it. */
+    row: ReadingState | null = null;
+    constructor(seed: number) {
+      this.nextId = seed;
+      this.repo = new PersistentJournalRepository(this, () => op(this.nextId++));
+    }
+    async read(includePending: boolean) {
+      return {revision:this.revision,document:this.document,pending:includePending ? this.pending : null};
+    }
+    async commit(revision: number, document: string, acknowledge?: number) {
+      if (revision !== this.revision) return false;
+      this.revision++;
+      this.document = document;
+      if (acknowledge !== undefined) this.pending = null;
+      return true;
+    }
+    async applyHighlights(revision: number, document: string, _expected: ReadingState | null, next: ReadingState) {
+      if (this.pending || revision !== this.revision) return false;
+      this.revision++; this.document = document; this.row = next;
+      return true;
+    }
+    async clearHighlights(request: HighlightClearRequest) {
+      if (request.revision !== this.revision) return {outcome:'deferred' as const,reason:'stale-revision' as const};
+      this.revision++; this.document = request.document;
+      // As the state trigger does, stage a capture only when the payload changes.
+      if (request.expected?.highlights.length) {
+        this.row = {...request.expected,highlights:[]};
+        this.pending = {sequence:++this.sequence,kind:'state',bookId:request.bookId,payload:JSON.stringify(this.row),capturedAt:at};
+      }
+      return {outcome:'applied' as const,revision:this.revision};
+    }
+    async saveBook() {
+      this.pending = {sequence:++this.sequence,kind:'book',bookId:book,payload:JSON.stringify({id:book,title:'T',author:'A',filename:'a.epub'}),capturedAt:at};
+      await this.repo.capture();
+    }
+    /** Materialize the merged highlights into the row. */
+    async receive() {
+      return (await this.repo.applyHighlights(this.row ?? emptyState(book)))!;
+    }
+    ids() { return (this.row?.highlights ?? []).map(h => h.id).sort(); }
+    async clear() {
+      const plan = await this.repo.planHighlightClear(book, this.row);
+      expect(await this.repo.clearHighlights(plan!, op(9999))).toBe(true);
+    }
+    async operations() { return (await this.repo.load()).operations; }
+    async save(state: ReadingState) {
+      this.row = state;
+      this.pending = {sequence:++this.sequence,kind:'state',bookId:state.id,payload:JSON.stringify(state),capturedAt:at};
+      await this.repo.capture();
+    }
+    async finished() { return finishedOf(await this.repo.load(), book); }
+    async unfinish() { return this.repo.setFinished(book, false, (await this.finished()).heads, at); }
+    sync(remote: Remote) { return new SyncEngine(this.repo, remote).synchronize(); }
+  }
+  const pair = () => ({a:new Device(100), b:new Device(500), remote:new Remote()});
+  const cycle = async (first: Device, second: Device, remote: Remote) => {
+    await first.sync(remote); await second.sync(remote); await first.sync(remote);
+  };
+
+  it.each(['finisher first', 'unfinisher first'])('keeps a concurrent finish over an unfinish: %s', async order => {
+    const {a,b,remote} = pair();
+    await a.repo.setFinished(book, true, null, at);
+    await b.repo.setFinished(book, true, null, at);
+    await b.unfinish();
+    if (order === 'finisher first') await cycle(a, b, remote); else await cycle(b, a, remote);
+    expect((await a.finished()).finished).toBe(true);
+    expect((await b.finished()).finished).toBe(true);
+  });
+
+  it('keeps finish, finish, unfinish unfinished after two cycles', async () => {
+    const {a,b,remote} = pair();
+    await a.repo.setFinished(book, true, null, at);
+    await b.repo.setFinished(book, true, null, at);
+    await cycle(a, b, remote);
+    expect((await a.finished()).heads).toHaveLength(2);
+    expect(await a.unfinish()).toBe('applied');
+    await cycle(a, b, remote);
+    await cycle(b, a, remote);
+    expect((await a.finished()).finished).toBe(false);
+    expect((await b.finished()).finished).toBe(false);
+  });
+
+  it('carries fraction and finished without changing the other position or echoing', async () => {
+    const {a,b,remote} = pair();
+    await a.save(reading('epubcfi(/6/2)', 0.4));
+    await a.repo.setFinished(book, true, null, at);
+    await b.save(reading('epubcfi(/6/8)', 0.7));
+    await cycle(a, b, remote);
+    const received = await b.repo.load();
+    await b.save(reading('epubcfi(/6/8)', 0.7));
+    expect(await b.repo.load()).toEqual(received);
+    expect((await b.sync(remote)).uploaded).toBe(false);
+    const progress = received.operations.filter(o => o.kind === 'progress').map(o => o.value);
+    expect(progress).toHaveLength(2);
+    expect(progress).toEqual(expect.arrayContaining([
+      expect.objectContaining({cfi:'epubcfi(/6/2)',fraction:0.4,wordsPerMinute:240}),
+      expect.objectContaining({cfi:'epubcfi(/6/8)',fraction:0.7,wordsPerMinute:240}),
+    ]));
+    expect((await b.finished()).finished).toBe(true);
+  });
+
+  it('keeps local operations through a provider failure and publishes each once', async () => {
+    const {a,remote} = pair();
+    await a.save(reading('epubcfi(/6/2)', 0.4));
+    await a.repo.setFinished(book, true, null, at);
+    vi.spyOn(remote, 'compareAndSwap').mockRejectedValueOnce(new Error('offline'));
+    await expect(a.sync(remote)).rejects.toThrow('offline');
+    expect((await a.repo.load()).operations).toHaveLength(2);
+    expect(await a.sync(remote)).toMatchObject({uploaded:true,operationCount:2});
+    expect(decodeJournal(remote.snapshot!.content)).toEqual(await a.repo.load());
+  });
+
+  const mark = (n: number, note = ''): Highlight =>
+    ({id:op(n),cfi:'epubcfi(/6/2)',section:0,chapter:'One',offset:n,text:'Quote',note,createdAt:'2026-12-08'});
+  const annotated = (highlights: Highlight[]): ReadingState => ({...reading('epubcfi(/6/2)', 0.4),highlights});
+  /** A and B both hold the book and A's highlight 1. */
+  async function shared() {
+    const devices = pair(), {a,b,remote} = devices;
+    await a.saveBook();
+    await a.save(annotated([mark(1,'note')]));
+    await cycle(a, b, remote);
+    await b.receive();
+    expect(b.ids()).toEqual([op(1)]);
+    return devices;
+  }
+
+  it('removes cleared highlights on the other device for good, appending nothing on capture', async () => {
+    const {a,b,remote} = await shared();
+    await a.clear();
+    const planned = await a.operations();
+    await a.repo.capture();
+    expect(await a.operations()).toEqual(planned);
+    await cycle(a, b, remote);
+    await b.receive();
+    expect(b.ids()).toEqual([]);
+    await b.save(b.row!);
+    await cycle(b, a, remote);
+    await a.receive();
+    expect(a.ids()).toEqual([]);
+    expect(b.ids()).toEqual([]);
+  });
+
+  it('keeps a highlight the clearing device never received', async () => {
+    const {a,b,remote} = await shared();
+    await b.save({...b.row!,highlights:[...b.row!.highlights,mark(2)]});
+    await a.clear();
+    await a.repo.capture();
+    await cycle(a, b, remote);
+    await a.receive();
+    await b.receive();
+    expect(a.ids()).toEqual([op(2)]);
+    expect(b.ids()).toEqual([op(2)]);
+  });
+
+  it('sends a concurrent edit of a cleared highlight to annotation review', async () => {
+    const {a,b,remote} = await shared();
+    await b.save({...b.row!,highlights:[mark(1,'edited')]});
+    await a.clear();
+    await a.repo.capture();
+    await cycle(a, b, remote);
+    const key = book + '/highlight/' + op(1);
+    for (const device of [a, b]) {
+      expect((heads(await device.repo.load()).get(key) ?? []).map(head => head.value === null).sort()).toEqual([false,true]);
+      expect((await device.receive()).deferred).toContain(key);
+    }
+    expect(a.ids()).toEqual([]);
+    expect(b.row!.highlights[0].note).toBe('edited');
+  });
+
+  it('publishes journal-only tombstones without any local row or capture', async () => {
+    const {a,b,remote} = pair();
+    await a.saveBook();
+    await a.save(annotated([mark(1)]));
+    await cycle(a, b, remote);
+    await b.clear();
+    const planned = await b.operations();
+    expect(await b.repo.capture()).toEqual({captured:0,pending:false});
+    expect(b.row).toBeNull();
+    await cycle(b, a, remote);
+    expect(await a.operations()).toEqual(planned);
+    await a.receive();
+    expect(a.ids()).toEqual([]);
+  });
+
+  // OQ-18: heads that are all tombstones get none, so the live observed version of a local
+  // highlight still differs from the cleared payload and capture appends one redundant tombstone.
+  it('appends one redundant tombstone for a highlight already deleted elsewhere', async () => {
+    const {a,b,remote} = await shared();
+    await b.save({...b.row!,highlights:[]});
+    await cycle(b, a, remote);
+    await a.clear();
+    const planned = await a.operations();
+    await a.repo.capture();
+    expect(await a.operations()).toHaveLength(planned.length + 1);
+  });
+
 });

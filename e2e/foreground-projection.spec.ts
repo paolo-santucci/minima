@@ -96,6 +96,7 @@ async function installNativeMock(page: Page, options: MockOptions) {
         commands.push(command);
         const input = args.input as Record<string, any>;
         switch (command) {
+          case 'list_reading_marks': return { items: [] };
           case 'list_library':
             return options.books;
           case 'supports_obsidian_file_export':

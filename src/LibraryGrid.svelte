@@ -89,9 +89,12 @@
               <button class="book series-card" aria-label={card.name + ', ' + strings.books(card.books.length)}
                 bind:this={() => folderCards.get(card.key), element => { if (element) folderCards.set(card.key, element); }}
                 onclick={() => onfolder(card.key)} oncontextmenu={event => event.preventDefault()} disabled={folderDisabled}>
-                <i class="folder-stack" aria-hidden="true">
-                  <i class="folder-frame"></i><i class="folder-frame"></i>
-                  <BookCover title={first?.title ?? card.name} author={first?.author ?? ''} src={coverUrls[card.books[0].id]} />
+                <!-- A folder shows no progress (bible §6.6); the slot only keeps its title level. -->
+                <i class="cover-slot">
+                  <i class="folder-stack" aria-hidden="true">
+                    <i class="folder-frame"></i><i class="folder-frame"></i>
+                    <BookCover title={first?.title ?? card.name} author={first?.author ?? ''} src={coverUrls[card.books[0].id]} />
+                  </i>
                 </i>
                 <strong lang={language}>{card.name}</strong><span>{strings.books(card.books.length)}</span>
               </button>

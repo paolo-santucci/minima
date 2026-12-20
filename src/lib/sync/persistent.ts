@@ -12,9 +12,10 @@ import {
 } from './book-materialization';
 import type { Expected, Guard, Outcome, PublicationResult } from './materialization-contract';
 import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
+import { finishedOf, storedFraction } from '../reading-marks';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { appendChange, bookMetadataOf, decodeJournal, emptyJournal, encodeJournal, entityKey, mergeJournals, normalizeChange, withBookDefaults, type BookValue, type Change, type Journal, type Operation } from './journal';
+import { appendChange, bookMetadataOf, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, normalizeChange, withBookDefaults, type BookValue, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -46,6 +47,28 @@ export type PublicationDeferredReason =
 export type PublicationCommitResult =
   | { kind: 'applied'; revision: number }
   | { kind: 'deferred'; reason: PublicationDeferredReason };
+/** What a confirmation states, plus what {@link PersistentJournalRepository.clearHighlights}
+ * submits. Valid only for the revision and state it was planned against. */
+export interface HighlightClearPlan {
+  readonly bookId: string;
+  readonly highlights: number;
+  readonly notes: number;
+  readonly revision: number;
+  /** Local state the counts were taken from; null when this device has none for the book. */
+  readonly expected: ReadingState | null;
+  /** Stored local document plus exactly the listed tombstones, observed by this device. */
+  readonly document: string;
+  readonly tombstones: readonly string[];
+}
+/** `clear_book_highlights` request: empty the highlights of `expected` and store
+ * `document` in one transaction, under the mutation lease `leaseId`. */
+export type HighlightClearRequest = Pick<HighlightClearPlan, 'bookId' | 'revision' | 'expected' | 'document' | 'tombstones'> & {
+  readonly leaseId: string;
+};
+/** Closed reply; a deferred clear wrote nothing. */
+export type HighlightClearReply =
+  | { outcome: 'applied'; revision: number }
+  | { outcome: 'deferred'; reason: 'stale-revision' | 'local-divergence' | 'contention' };
 export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
@@ -56,6 +79,7 @@ export interface SyncStorage {
   applyHighlights?(revision: number, document: string, expected: ReadingState | null, next: ReadingState): Promise<boolean>;
   /** Atomically compare and commit metadata, reading state and observations. */
   applyPublication?(request: PublicationStorageRequest): Promise<PublicationCommitResult>;
+  clearHighlights?(request: HighlightClearRequest): Promise<HighlightClearReply>;
 }
 interface Document {
   version: 1;
@@ -148,6 +172,8 @@ function changesFor(pending: PendingSnapshot, doc: Document): Change[] {
   if (state.cfi !== null || doc.observed[bookId+'/progress/'+doc.deviceId]) {
     changes.push({kind:'progress',bookId,deviceId:doc.deviceId,value:{
       cfi:state.cfi,wordsPerMinute:state.wordsPerMinute,readAt:pending.capturedAt,
+      // A malformed stored fraction is published as unknown rather than stalling capture.
+      fraction:storedFraction(state.fraction) ?? null,
     }});
   }
   return changes;
@@ -171,7 +197,9 @@ function applyPending(doc: Document, pending: PendingSnapshot, createId: () => s
           ...(captured.value.author !== old.value.author && {authors:withBookDefaults(captured.value).authors})}}
       : captured;
     if (old && change.kind === 'progress' && old.kind === 'progress' && old.value && change.value &&
-        old.value.cfi === change.value.cfi && old.value.wordsPerMinute === change.value.wordsPerMinute) continue;
+        old.value.cfi === change.value.cfi && old.value.wordsPerMinute === change.value.wordsPerMinute &&
+        // Fraction alone (layout jitter) adds no operation, except the first time it becomes known.
+        (old.value.fraction != null || change.value.fraction == null)) continue;
     if (old && equalPayload(old.value,change.value)) continue;
     const id = createId();
     operations.push({...normalizeChange(change),id,parents:parent ? [parent] : []} as Operation);
@@ -216,6 +244,75 @@ export class PersistentJournalRepository implements JournalRepository {
       if (content === snapshot.document || await this.storage.commit(snapshot.revision,content)) return next.journal;
     }
     throw new Error('Local sync contention; changes retained');
+  }
+
+  /** Author the book's `finished` entity; capture never does. Finishing supersedes every
+   * current head. Unfinishing needs `basis`, the head ids the caller displayed, and
+   * returns `stale` without writing when they changed, so an unseen concurrent finish
+   * survives. `unchanged` writes nothing. Each revision conflict rechecks a fresh
+   * document; after eight the call throws with nothing written. */
+  async setFinished(bookId: string, finished: boolean, basis: readonly string[] | null, at: string):
+    Promise<'applied' | 'unchanged' | 'stale'> {
+    for (let attempt=0;attempt<8;attempt++) {
+      const snapshot = await this.storage.read(false);
+      const doc = decode(snapshot.document,this.createId);
+      const current = finishedOf(doc.journal,bookId);
+      if (!finished && (basis === null || [...basis].sort().join() !== current.heads.join())) return 'stale';
+      if (finished === current.finished) return 'unchanged';
+      const change: Change = {kind:'finished',bookId,value:finished ? {finishedAt:at} : null};
+      const journal = appendChange(doc.journal,change,this.createId(),[...current.heads]);
+      if (await this.storage.commit(snapshot.revision,encode({...doc,journal}))) return 'applied';
+    }
+    throw new Error('Local sync contention; finished mark not changed');
+  }
+
+  /** Count and tombstone every highlight of the book this device knows of: the union by
+   * id of the local ones and the live journal heads. Each key with a live head gets one
+   * tombstone parented on all its heads; highlights never captured have none and vanish
+   * with the payload, and highlights not yet received survive. Null when nothing is
+   * known. Writes nothing, except to first store an absent or v1 journal as v2, which
+   * the native clear requires. */
+  async planHighlightClear(bookId: string, state: ReadingState | null): Promise<HighlightClearPlan | null> {
+    if (!fingerprint.test(bookId)) throw new Error('Invalid publication fingerprint');
+    if (state && state.id !== bookId) throw new Error('Reading state identity mismatch');
+    let snapshot = await this.storage.read(false);
+    if (snapshot.document === null || (JSON.parse(snapshot.document) as Document).journal.version !== 2) {
+      await this.merge(emptyJournal());
+      snapshot = await this.storage.read(false);
+    }
+    const doc = decode(snapshot.document,this.createId);
+    const local = new Map(state?.highlights.map(h => [h.id,h]));
+    const known = new Set(local.keys());
+    const noted = new Set([...local.values()].filter(h => h.note).map(h => h.id));
+    const observed = {...doc.observed};
+    const tombstones: Operation[] = [];
+    for (const [key,candidates] of heads(doc.journal)) {
+      const [first] = candidates;
+      if (first.kind !== 'highlight' || first.bookId !== bookId) continue;
+      const live = candidates.flatMap(op => op.kind === 'highlight' && op.value ? [op.value] : []);
+      if (!live.length) continue;
+      known.add(first.highlightId);
+      if (live.some(h => h.note)) noted.add(first.highlightId);
+      const id = this.createId();
+      tombstones.push({kind:'highlight',bookId,highlightId:first.highlightId,value:null,id,
+        parents:candidates.map(op => op.id).sort()});
+      observed[key] = id;
+    }
+    if (!known.size) return null;
+    const journal = mergeJournals(doc.journal,{version:2,operations:tombstones});
+    return {bookId,highlights:known.size,notes:noted.size,revision:snapshot.revision,expected:state,
+      document:encode({...doc,journal,observed}),tombstones:tombstones.map(op => op.id)};
+  }
+
+  /** Submit a plan to the guarded native clear. False means nothing was written (the
+   * revision or state moved, contention, or no such storage): plan and confirm again. */
+  async clearHighlights(plan: HighlightClearPlan, leaseId: string): Promise<boolean> {
+    if (!this.storage.clearHighlights) return false;
+    const {bookId,revision,expected,document,tombstones} = plan;
+    const reply = await this.storage.clearHighlights({leaseId,bookId,revision,expected,document,tombstones});
+    if (reply.outcome === 'deferred') return false;
+    if (reply.revision !== revision + 1) throw new Error('Invalid highlight clear revision');
+    return true;
   }
 
   /** Read a single merged journal revision for catalog presentation. Pending

@@ -470,6 +470,7 @@ struct StateView {
     id: String,
     cfi: Option<String>,
     words_per_minute: u32,
+    fraction: Option<f64>,
     highlights: BTreeMap<String, Value>,
 }
 
@@ -510,6 +511,8 @@ fn parse_state_value(
         id: id.to_owned(),
         cfi,
         words_per_minute,
+        // Range and precision are `encode`'s rule; absent means unknown.
+        fraction: object.get("fraction").and_then(Value::as_f64),
         highlights,
     })
 }
@@ -555,6 +558,7 @@ fn reading_states_match(
             Ok(actual.id == expected.id
                 && actual.cfi == expected.cfi
                 && actual.words_per_minute == expected.words_per_minute
+                && actual.fraction == expected.fraction
                 && actual.highlights == expected.highlights)
         }
         _ => Ok(false),
@@ -719,7 +723,7 @@ fn pick_highlight_block(blocks: &[Outcome]) -> Option<Outcome> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StoredKind {
+pub(crate) enum StoredKind {
     Book,
     Highlight,
     Progress,
@@ -728,25 +732,26 @@ enum StoredKind {
     Finished,
 }
 
-struct StoredOperation {
-    id: String,
-    kind: StoredKind,
-    book_id: String,
+pub(crate) struct StoredOperation {
+    pub(crate) id: String,
+    pub(crate) kind: StoredKind,
+    pub(crate) book_id: String,
     highlight_id: Option<String>,
-    parents: Vec<String>,
-    value: Option<Value>,
-    entity_key: String,
+    pub(crate) parents: Vec<String>,
+    pub(crate) value: Option<Value>,
+    pub(crate) entity_key: String,
 }
 
-struct ParsedDocument {
-    value: Value,
-    operations: Vec<StoredOperation>,
-    by_id: HashMap<String, usize>,
-    observed: BTreeMap<String, String>,
-    heads: BTreeMap<String, Vec<usize>>,
+pub(crate) struct ParsedDocument {
+    /// The document as decoded; `journal.operations` is in `operations` order.
+    pub(crate) value: Value,
+    pub(crate) operations: Vec<StoredOperation>,
+    pub(crate) by_id: HashMap<String, usize>,
+    pub(crate) observed: BTreeMap<String, String>,
+    pub(crate) heads: BTreeMap<String, Vec<usize>>,
 }
 
-enum DocumentParseError {
+pub(crate) enum DocumentParseError {
     Missing,
     Limit,
     Corrupt,
@@ -1035,7 +1040,10 @@ fn validate_finished_payload(value: &Value) -> Result<(), ()> {
     Ok(())
 }
 
-fn parse_document(raw_document: Option<&str>) -> Result<ParsedDocument, DocumentParseError> {
+/// The crate's one bounded decoder of a stored or proposed sync document.
+pub(crate) fn parse_document(
+    raw_document: Option<&str>,
+) -> Result<ParsedDocument, DocumentParseError> {
     let Some(raw_document) = raw_document else {
         return Err(DocumentParseError::Missing);
     };
@@ -1339,7 +1347,7 @@ fn read_local_state(
         .map_err(ProjectionFailure::Sqlite)?;
     match payload {
         None => Ok(None),
-        Some(payload) => serde_json::from_str::<ReadingState>(&payload)
+        Some(payload) => ReadingState::from_stored(&payload)
             .map(Some)
             .map_err(|_| ProjectionFailure::Corrupt),
     }
@@ -1546,6 +1554,7 @@ fn plan_live(
         .as_ref()
         .map(|view| view.words_per_minute)
         .unwrap_or(225);
+    let base_fraction = local_view.as_ref().and_then(|view| view.fraction);
     let selection: HashMap<&str, &str> = request
         .highlight_heads
         .as_ref()
@@ -1668,7 +1677,10 @@ fn plan_live(
         None => None,
     };
     if let Some(next_view) = next_view.as_ref() {
-        if next_view.cfi != base_cfi || next_view.words_per_minute != base_wpm {
+        if next_view.cfi != base_cfi
+            || next_view.words_per_minute != base_wpm
+            || next_view.fraction != base_fraction
+        {
             return Ok(ProjectionDecision::Stop(blocked_result(
                 &request.book_id,
                 entity_keys.clone(),
@@ -3887,11 +3899,12 @@ fn run_adoption(
         }));
     }
     // Only a current head of the reviewed device may supply the locator.
-    let stored_cfi = device_heads
+    let selected = device_heads
         .iter()
         .filter_map(|&index| document.operations.get(index))
         .find(|operation| operation.id == request.progress_id)
-        .and_then(|operation| operation.value.as_ref())
+        .and_then(|operation| operation.value.as_ref());
+    let stored_cfi = selected
         .and_then(|value| value.get("cfi"))
         .and_then(Value::as_str);
     if stored_cfi != Some(request.cfi.as_str()) {
@@ -3926,6 +3939,10 @@ fn run_adoption(
         }));
     };
     next_state.cfi = Some(request.cfi.clone());
+    // The fraction describes a position, so it follows the adopted one.
+    next_state.fraction = selected
+        .and_then(|value| value.get("fraction"))
+        .and_then(Value::as_f64);
     let payload = encode(&next_state).map_err(|_| ProjectionFailure::Invalid)?;
     // The state trigger's snapshot is deliberately kept for the next capture.
     let changed = transaction
@@ -9820,6 +9837,101 @@ mod tests {
 
     fn adopt_case() -> AdoptCase {
         adopt_case_on(open_db())
+    }
+
+    /// The adopt fixture as a v2 journal whose selected head carries `remote`.
+    fn adopt_case_with_fraction(
+        local: Option<f64>,
+        remote: Option<f64>,
+    ) -> (AdoptCase, AdoptRequest) {
+        let mut case = adopt_case();
+        case.local_state.fraction = local;
+        insert_state_payload(&case.connection, &case.local_state);
+        clear_outbox(&case.connection);
+        let mut operations = adopt_operations(&case.id, &case.meta, REMOTE_CFI);
+        for operation in &mut operations {
+            if operation["kind"] == "progress" {
+                operation["value"]["fraction"] = match remote {
+                    Some(fraction) if operation["id"] == uuid(11).as_str() => json!(fraction),
+                    _ => Value::Null,
+                };
+            } else {
+                operation["value"] = json!({
+                    "title": case.meta.title, "author": case.meta.author,
+                    "filename": case.meta.filename, "subtitle": null, "titleSort": "",
+                    "authors": [], "published": null, "series": null, "seriesIndex": null,
+                    "publisher": null, "language": null, "isbn10": null, "isbn13": null,
+                    "subjects": [], "pages": null, "sources": []
+                });
+            }
+        }
+        let mut document = adopt_document(&case.id, operations);
+        document["journal"]["version"] = json!(2);
+        set_document(&case.connection, REVISION, &document);
+        let request = case.request();
+        (case, request)
+    }
+
+    fn insert_state_payload(connection: &Connection, state: &ReadingState) {
+        connection
+            .execute(
+                "UPDATE reading_states SET payload=?1 WHERE book_id=?2",
+                params![encode(state).unwrap(), &state.id],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn adoption_takes_the_fraction_of_the_adopted_progress_or_removes_it() {
+        for (local, remote) in [(Some(0.2), Some(0.7)), (Some(0.2), None), (None, Some(0.7))] {
+            let (mut case, request) = adopt_case_with_fraction(local, remote);
+            assert_eq!(
+                case.adopt(request).unwrap(),
+                Outcome::Applied {
+                    revision: REVISION + 1
+                }
+            );
+            assert_eq!(stored_state(&case.connection, &case.id).fraction, remote);
+        }
+    }
+
+    #[test]
+    fn states_differing_only_in_fraction_do_not_match() {
+        let base = reading_state(&book_id(b"fraction"), Some(LOCAL_CFI), WPM, vec![]);
+        let mut read = base.clone();
+        read.fraction = Some(0.5);
+        let mut further = base.clone();
+        further.fraction = Some(0.6);
+        for (actual, expected) in [(&base, &read), (&read, &base), (&read, &further)] {
+            assert!(matches!(
+                reading_states_match(Some(actual), Some(expected)),
+                Ok(false)
+            ));
+        }
+        assert!(matches!(
+            reading_states_match(Some(&read), Some(&read)),
+            Ok(true)
+        ));
+    }
+
+    #[test]
+    fn live_projection_defers_a_next_state_that_changes_the_fraction() {
+        let mut case = live_case();
+        let mut request = case.request();
+        let mut next = case.next_state.clone();
+        next.fraction = Some(0.5);
+        request.next_state = Some(Some(next));
+        let before = snapshot(&case.connection);
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Deferred {
+                reason: DeferredReason::LocalDivergence
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
     }
 
     fn assert_adopted_only_cfi(case: &AdoptCase, before: &Snapshot) {

@@ -269,7 +269,7 @@ function reviewDeviceHeads(
 }
 
 /** Plan a locator-only resume adoption from one reviewed selection.
- *  Only the CFI changes; later ordinary capture parents this device's observed
+ *  Only the CFI and its fraction change; later ordinary capture parents this device's observed
  *  progress head rather than the selected remote operation.
  */
 export function planResumeAdoption(input: ResumeAdoptionInput): ResumeAdoptionResult {
@@ -342,9 +342,14 @@ export function planResumeAdoption(input: ResumeAdoptionInput): ResumeAdoptionRe
   }
   if (snapshot.revision >= MAX_SAFE_REVISION) return refused('journal-limit');
 
-  const nextState: ReadingState = currentState === null
-    ? { ...emptyState(snapshot.bookId), cfi: selection.cfi }
-    : { ...currentState, cfi: selection.cfi };
+  const nextState: ReadingState = {
+    ...(currentState ?? emptyState(snapshot.bookId)),
+    cfi: selection.cfi,
+  };
+  // The fraction belongs to the position: it follows the adopted head, as in native adoption.
+  const headFraction = operation.value.fraction;
+  if (typeof headFraction === 'number') nextState.fraction = headFraction;
+  else delete nextState.fraction;
   const observedKey = snapshot.bookId + '/progress/' + review.localDeviceId;
   const laterCaptureParent = snapshot.observed[observedKey] ?? null;
   const request: AdoptRequest = {

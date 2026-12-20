@@ -7,14 +7,23 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     view: 'View', close: 'Close', back: 'Back', order: 'Order', groupBy: 'Group by', sortBy: 'Sort by',
     author: 'Author', publicationYear: 'Publication year', title: 'Title', publicationDate: 'Publication date',
     ascending: 'Ascending', descending: 'Descending', unknownAuthor: 'Unknown author', unknownYear: 'Unknown year',
+    markFinished: 'finished', bookMenuFinish: 'Mark as finished', bookMenuUnfinish: 'Mark as unfinished',
+    bookMenuClear: 'Clear highlights and notes', clearConfirm: 'Clear',
+    actionFailed: 'That didn’t work. Nothing was changed.',
   },
   it: {
     view: 'Vista', close: 'Chiudi', back: 'Indietro', order: 'Ordine', groupBy: 'Raggruppa per', sortBy: 'Ordina per',
     author: 'Autore', publicationYear: 'Anno di pubblicazione', title: 'Titolo', publicationDate: 'Data di pubblicazione',
     ascending: 'Crescente', descending: 'Decrescente', unknownAuthor: 'Autore sconosciuto', unknownYear: 'Anno sconosciuto',
+    markFinished: 'letto', bookMenuFinish: 'Segna come letto', bookMenuUnfinish: 'Segna come da leggere',
+    bookMenuClear: 'Cancella evidenziazioni e note', clearConfirm: 'Cancella',
+    actionFailed: 'Non è riuscito. Non è stato modificato nulla.',
   },
 };
-const formatters = ['libraryHeading', 'books', 'booksInLibrary', 'bookNumber'] as const;
+const formatters = [
+  'libraryHeading', 'books', 'booksInLibrary', 'bookNumber',
+  'markRead', 'clearTitle', 'clearBody', 'clearBodyLocal', 'actionBusy', 'actionChanged',
+] as const;
 const counts = (format: (count: number) => string) => [0, 1, 2].map(format);
 
 afterEach(() => {
@@ -27,7 +36,8 @@ describe('string catalog', () => {
     expect(Object.keys(CATALOG.it).sort()).toEqual(Object.keys(CATALOG.en).sort());
     for (const catalog of [CATALOG.en, CATALOG.it]) {
       for (const value of Object.values(catalog) as LibraryStrings[keyof LibraryStrings][]) {
-        expect(typeof value === 'function' ? value(1) : value).not.toBe('');
+        // Formatters differ in arity; each one has its own wording test below.
+        if (typeof value !== 'function') expect(value).not.toBe('');
       }
     }
   });
@@ -58,6 +68,51 @@ describe('string catalog', () => {
   it('formats a series position with the language decimal separator', () => {
     expect(CATALOG.en.bookNumber(1.5)).toBe('Book 1.5');
     expect(CATALOG.it.bookNumber(1.5)).toBe('Libro 1,5');
+  });
+
+  it('formats the progress accessible name', () => {
+    expect(CATALOG.en.markRead(42)).toBe('42% read');
+    expect(CATALOG.it.markRead(42)).toBe('Letto al 42%');
+  });
+
+  it.each([
+    [1, 0, 'Clear 1 highlight?', 'Cancellare 1 evidenziazione?'],
+    [1, 1, 'Clear 1 highlight and 1 note?', 'Cancellare 1 evidenziazione e 1 nota?'],
+    [2, 0, 'Clear 2 highlights?', 'Cancellare 2 evidenziazioni?'],
+    [2, 1, 'Clear 2 highlights and 1 note?', 'Cancellare 2 evidenziazioni e 1 nota?'],
+    [42, 7, 'Clear 42 highlights and 7 notes?', 'Cancellare 42 evidenziazioni e 7 note?'],
+  ])('pluralizes the clear title for %i highlights and %i notes', (highlights, notes, en, italian) => {
+    expect(CATALOG.en.clearTitle(highlights, notes)).toBe(en);
+    expect(CATALOG.it.clearTitle(highlights, notes)).toBe(italian);
+  });
+
+  it('names the book and the reach of a synced clear, singular and plural', () => {
+    expect(CATALOG.en.clearBody('Emma', 1)).toBe(
+      'It is removed from “Emma” on all your devices. This can’t be undone. Your reading position stays.');
+    expect(CATALOG.en.clearBody('Emma', 2)).toBe(
+      'They are removed from “Emma” on all your devices. This can’t be undone. Your reading position stays.');
+    expect(CATALOG.it.clearBody('Emma', 1)).toBe(
+      'Viene rimossa da “Emma” su tutti i tuoi dispositivi. Non si può annullare. La posizione di lettura resta.');
+    expect(CATALOG.it.clearBody('Emma', 2)).toBe(
+      'Vengono rimosse da “Emma” su tutti i tuoi dispositivi. Non si può annullare. La posizione di lettura resta.');
+  });
+
+  it('does not mention other devices for a local clear', () => {
+    expect(CATALOG.en.clearBodyLocal('Emma', 1)).toBe(
+      'It is removed from “Emma”. This can’t be undone. Your reading position stays.');
+    expect(CATALOG.en.clearBodyLocal('Emma', 2)).toBe(
+      'They are removed from “Emma”. This can’t be undone. Your reading position stays.');
+    expect(CATALOG.it.clearBodyLocal('Emma', 1)).toBe(
+      'Viene rimossa da “Emma”. Non si può annullare. La posizione di lettura resta.');
+    expect(CATALOG.it.clearBodyLocal('Emma', 2)).toBe(
+      'Vengono rimosse da “Emma”. Non si può annullare. La posizione di lettura resta.');
+  });
+
+  it('names the book in action outcomes', () => {
+    expect(CATALOG.en.actionBusy('Emma')).toBe('“Emma” is in use. Try again in a moment.');
+    expect(CATALOG.it.actionBusy('Emma')).toBe('“Emma” è in uso. Riprova tra poco.');
+    expect(CATALOG.en.actionChanged('Emma')).toBe('“Emma” changed. Nothing was changed. Try again.');
+    expect(CATALOG.it.actionChanged('Emma')).toBe('“Emma” è cambiato. Non è stato modificato nulla. Riprova.');
   });
 
   it('stays English on an Italian device', async () => {

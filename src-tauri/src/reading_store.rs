@@ -28,6 +28,43 @@ pub struct ReadingState {
     pub(crate) cfi: Option<String>,
     highlights: Vec<Highlight>,
     pub(crate) words_per_minute: u32,
+    /// Fraction of the publication read, `0..=1` with at most three decimals;
+    /// absent when unknown. Omitted when `None`, so states written before it
+    /// existed keep their exact bytes.
+    ///
+    /// Decoding drops any non-number but keeps an invalid number, so that
+    /// [`encode`] can reject it on a write path. Stored payloads must therefore
+    /// be read through [`ReadingState::from_stored`].
+    #[serde(
+        default,
+        deserialize_with = "number_or_absent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) fraction: Option<f64>,
+}
+
+impl ReadingState {
+    /// Decode a persisted payload. A malformed fraction reads as absent, so it
+    /// never hides or blocks a book.
+    ///
+    /// # Errors
+    ///
+    /// Returns the decoding error when any other part of the payload is invalid.
+    pub(crate) fn from_stored(payload: &str) -> serde_json::Result<Self> {
+        let mut state: Self = serde_json::from_str(payload)?;
+        state.fraction = state.fraction.filter(|value| is_fraction(*value));
+        Ok(state)
+    }
+}
+
+fn number_or_absent<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<f64>, D::Error> {
+    Ok(serde_json::Value::deserialize(deserializer)?.as_f64())
+}
+
+fn is_fraction(value: f64) -> bool {
+    (0.0..=1.0).contains(&value) && (value * 1000.0).round() / 1000.0 == value
 }
 
 fn invalid_request() -> SyncError {
@@ -58,6 +95,9 @@ pub(crate) fn encode(state: &ReadingState) -> Result<String, String> {
     validate_id(&state.id)?;
     if !(60..=800).contains(&state.words_per_minute) {
         return Err("Invalid reading speed".into());
+    }
+    if state.fraction.is_some_and(|value| !is_fraction(value)) {
+        return Err("Invalid reading fraction".into());
     }
     let payload = serde_json::to_string(state).map_err(|e| e.to_string())?;
     if payload.len() > 8 * 1024 * 1024 {
@@ -124,7 +164,7 @@ impl ReadingStore {
             .map_err(|_| storage_error())?;
         tx.commit().map_err(|_| storage_error())?;
         payload
-            .map(|value| serde_json::from_str(&value).map_err(|_| storage_error()))
+            .map(|value| ReadingState::from_stored(&value).map_err(|_| storage_error()))
             .transpose()
     }
 
@@ -144,7 +184,7 @@ impl ReadingStore {
             .optional()
             .map_err(|_| storage_error())?;
         payload
-            .map(|value| serde_json::from_str(&value).map_err(|_| storage_error()))
+            .map(|value| ReadingState::from_stored(&value).map_err(|_| storage_error()))
             .transpose()
     }
 
@@ -264,6 +304,99 @@ mod tests {
                 created_at: "2026-12-08".into(),
             }],
             words_per_minute: 225,
+            fraction: None,
+        }
+    }
+
+    #[test]
+    fn fraction_round_trips_and_absence_keeps_the_pre_slice_bytes() {
+        const PRE_SLICE: &str = r#"{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cfi":"epubcfi(/6/2)","highlights":[{"id":"highlight","cfi":"epubcfi(/6/2)","section":0,"chapter":"Chapter","offset":2,"text":"Quoted passage","note":"Personal note","createdAt":"2026-12-08"}],"wordsPerMinute":225}"#;
+        assert_eq!(encode(&state()).unwrap(), PRE_SLICE);
+        assert_eq!(ReadingState::from_stored(PRE_SLICE).unwrap(), state());
+
+        let mut store = store();
+        let id = "a".repeat(64);
+        insert_book(&store, &id, false);
+        for fraction in [0.0, 0.123, 1.0] {
+            let mut value = state();
+            value.fraction = Some(fraction);
+            store
+                .save_leased_payload(&id, &encode(&value).unwrap())
+                .unwrap();
+            assert_eq!(store.read_reading_state_v2(&id).unwrap(), Some(value));
+        }
+    }
+
+    #[test]
+    fn writes_of_an_invalid_fraction_are_rejected_without_saving() {
+        let store = store();
+        let id = "a".repeat(64);
+        insert_book(&store, &id, false);
+        let guarded = Mutex::new(store);
+        let registry = BookLeaseRegistry::new();
+        let window = trusted_window();
+        let lease = acquire(&registry, &window, &id, LeaseMode::Reader);
+        for fraction in [-0.001, 1.001, f64::NAN, f64::INFINITY, 0.1234] {
+            let mut value = state();
+            value.fraction = Some(fraction);
+            let error = write_leased_reading_state_for(
+                &registry,
+                &guarded,
+                &window,
+                WriteLeasedReadingStateInput {
+                    lease_id: lease.clone(),
+                    state: value,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                error,
+                SyncError::new(SyncErrorCode::InvalidRequest),
+                "{fraction}"
+            );
+        }
+        // The same holds for a number arriving over IPC.
+        for raw in ["-0.001", "1.001", "0.1234", "2"] {
+            let mut json = serde_json::to_value(state()).unwrap();
+            json["fraction"] = serde_json::from_str(raw).unwrap();
+            let input: WriteLeasedReadingStateInput =
+                serde_json::from_value(serde_json::json!({ "leaseId": lease, "state": json }))
+                    .unwrap();
+            assert!(
+                write_leased_reading_state_for(&registry, &guarded, &window, input).is_err(),
+                "{raw}"
+            );
+        }
+        assert_eq!(reading_row(&guarded.lock().unwrap(), &id), None);
+    }
+
+    #[test]
+    fn a_malformed_stored_fraction_reads_as_absent() {
+        let mut store = store();
+        let id = "a".repeat(64);
+        insert_book(&store, &id, false);
+        for raw in [r#""x""#, "null", "2", "{}", "-1", "0.1234"] {
+            let payload = encode(&state()).unwrap().replace(
+                r#""wordsPerMinute":225"#,
+                &format!(r#""wordsPerMinute":225,"fraction":{raw}"#),
+            );
+            store
+                .0
+                .execute(
+                    "INSERT OR REPLACE INTO reading_states (book_id, payload) VALUES (?1, ?2)",
+                    params![&id, payload],
+                )
+                .unwrap();
+            assert_eq!(
+                store.read_reading_state_v2(&id).unwrap(),
+                Some(state()),
+                "{raw}"
+            );
+            assert_eq!(
+                store.read_retained_state(&id).unwrap(),
+                Some(state()),
+                "{raw}"
+            );
         }
     }
 

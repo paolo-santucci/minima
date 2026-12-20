@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-reading-marks"
+description = "Enables the list_reading_marks command without any pre-configured scope."
+commands.allow = ["list_reading_marks"]
+
+[[permission]]
+identifier = "deny-list-reading-marks"
+description = "Denies the list_reading_marks command without any pre-configured scope."
+commands.deny = ["list_reading_marks"]

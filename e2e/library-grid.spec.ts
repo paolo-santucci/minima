@@ -128,6 +128,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
     const bytes = () => Uint8Array.from(atob(fixtureBase64), char => char.charCodeAt(0)).buffer;
     const answer = async (command: string, args: any): Promise<unknown> => {
       switch (command) {
+        case 'list_reading_marks': return { items: [] };
         case 'list_library': return books.map(({ unfilled, fill, ...row }) => row);
         case 'backfill_catalog_metadata': {
           const scripted = script.shift();
@@ -309,7 +310,7 @@ test.describe('book menu', () => {
     await installNativeMock(page);
     await openLibrary(page);
     await cover(page, 1).click({ button: 'right' });
-    await expect(menu(page).getByRole('button', { name: 'Remove downloaded copy' })).toBeFocused();
+    await expect(menu(page).getByRole('button', { name: 'Mark as finished' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(menu(page)).toHaveCount(0);
     await expect(cover(page, 1)).toBeFocused();
@@ -381,7 +382,7 @@ test.describe('book menu', () => {
     await openLibrary(page);
     const offered = () => menu(page).getByRole('button').evaluateAll(buttons =>
       buttons.map(button => [button.textContent?.trim(), (button as HTMLButtonElement).disabled]));
-    const expected = [['Remove downloaded copy', false], ['Remove from library', false], ['Cancel', false]];
+    const expected = [['Mark as finished', false], ['Remove downloaded copy', false], ['Remove from library', false], ['Cancel', false]];
     await cover(page, 0).click({ button: 'right' });
     expect(await offered()).toEqual(expected);
     await page.keyboard.press('Escape');
@@ -1159,7 +1160,7 @@ test.describe('series folder', () => {
       buttons.map(button => [button.textContent?.trim(), (button as HTMLButtonElement).disabled]));
     await folderCard(page).click();
     await folder(page).locator('.book').first().click({ button: 'right' });
-    expect(await offered()).toEqual([['Remove downloaded copy', false], ['Remove from library', false], ['Cancel', false]]);
+    expect(await offered()).toEqual([['Mark as finished', false], ['Remove downloaded copy', false], ['Remove from library', false], ['Cancel', false]]);
     // The menu takes the first Escape and the folder the second.
     await page.keyboard.press('Escape');
     await expect(menu(page)).toHaveCount(0);
@@ -1170,7 +1171,7 @@ test.describe('series folder', () => {
     await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
     await folderCard(page).click();
     await folder(page).locator('.book').first().click({ button: 'right' });
-    expect(await offered()).toEqual([['Remove downloaded copy', true], ['Remove from library', true], ['Cancel', false]]);
+    expect(await offered()).toEqual([['Mark as finished', true], ['Remove downloaded copy', true], ['Remove from library', true], ['Cancel', false]]);
   });
 
   test('the folder card is disabled while an operation is pending', async ({ page }) => {
@@ -1802,7 +1803,7 @@ test('grouping, sorting, folder use and the fill stay local and write nothing', 
   expect(foreign).toEqual([]);
   const sent = await page.evaluate(() => [...new Set(window.__mock.commands)].sort());
   // Reads and the backfill only: no mutating or provider command.
-  const local = ['backfill_catalog_metadata', 'list_library', 'list_materialization_catalog', 'read_cover_thumbnail', 'read_sync_settings', 'read_sync_snapshot', 'supports_obsidian_file_export'];
+  const local = ['backfill_catalog_metadata', 'list_library', 'list_reading_marks', 'list_materialization_catalog', 'read_cover_thumbnail', 'read_sync_settings', 'read_sync_snapshot', 'supports_obsidian_file_export'];
   expect(sent).toContain('backfill_catalog_metadata');
   expect(sent.filter(command => !local.includes(command))).toEqual([]);
 });

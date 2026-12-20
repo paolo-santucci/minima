@@ -94,6 +94,7 @@ async function installReaderMock(page: Page, options: MockOptions = {}) {
         invoke: async (command: string, args: Record<string, unknown> = {}) => {
           w.__commands.push(command);
           switch (command) {
+            case 'list_reading_marks': return { items: [] };
             case 'list_library': return books;
             case 'supports_obsidian_file_export': return false;
             case 'read_sync_settings': return { secureStorage: 'available', provider: null };

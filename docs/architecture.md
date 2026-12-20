@@ -67,7 +67,7 @@ Authority: the caller never supplies a provider URL, scope or credential. The na
 
 ## Library shelf (local grid)
 
-The library screen groups and sorts the books present on the device, and folds two or more books of a series into a folder. It adds no IPC command, schema version or network path.
+The library screen groups and sorts the books present on the device, and folds two or more books of a series into a folder. The grid itself adds no schema version or network path; its marks and book actions are described under [Reading marks and book actions](#reading-marks-and-book-actions).
 
 Read path. `list_library` keeps its name and request. Each row of the reply is a `LibraryEntry`: the four `BookMetadata` fields plus `titleSort`, `authors` (name and sort name), `published`, `series`, `seriesIndex` and `language`, cached from the EPUB in the catalog columns. Both `library_store.rs` and `native-library.ts` bound each enriched field on its own and read a bad value as `null`, so it never hides a book; identity fields stay strict. `BookMetadata` is unchanged and remains the import payload, journal value and compare-and-swap row. The browser preview returns every enriched field as `null`, so it has no series folder and no publication year.
 
@@ -81,11 +81,22 @@ Pure modules in `src/lib/`:
 
 Components: `LibraryGrid.svelte` (counted heading, View button, headed groups and folder cards), `BookCard.svelte` (one book and its actions menu), `SeriesFolder.svelte` (full-screen folder), `ViewSheet.svelte` and `Sheet.svelte` (the View choices in the modal sheet pattern). `App.svelte` keeps the shelf state, the lifecycle, resume and reader flows and focus restoration.
 
-Not built: reading progress and finished marks, remote books and their availability marks (discovery stays unwired), the Settings page, export from the library, the book actions sheet and the Italian translation of the app. Playwright covers this screen against mocked IPC only; installed-runtime and physical-device behavior are not verified.
+Not built: remote books and their availability marks (discovery stays unwired), the Settings page, export from the library, the book actions sheet and the Italian translation of the app. Playwright covers this screen against mocked IPC only; installed-runtime and physical-device behavior are not verified.
+
+## Reading marks and book actions
+
+A cover shows a thin progress bar, or a check when the book is finished, never a number. The book menu marks a book finished or unfinished and clears its highlights and notes.
+
+- `src/lib/reading-marks.ts` — pure derivation of one mark per book from the local reading summaries and the merged journal. Marks are derived on read and never written back, so another device's progress cannot move the position or pace stored here.
+- `src/lib/book-actions.ts` — the menu rows and the mark and clear actions over injected ports: one lease and outcome contract for the native app and the browser preview. `storage.ts` composes it.
+- `reading_marks.rs` — the read-only command `list_reading_marks`: one item per listed book with a reading state, on its own connection, reading neither publication bytes nor the sync document.
+- `highlight_clear.rs` — the guarded command `clear_book_highlights`, described in [Synchronization](sync.md#finished-marks-progress-fraction-and-highlight-clear).
+
+The browser preview keeps finished marks in the IndexedDB `marks` store and has no journal or synchronization.
 
 ## Reader files and frame isolation
 
-Publication frames are same-origin blob documents: the engine builds each section as a blob and renders it in a frame that shares the application origin. Script stripping and the per-document CSP are defence in depth, not an isolation boundary, and native isolation evidence remains open. The app declares a Tauri AppManifest with a per-command allowlist: each of the 43 registered commands (`COMMANDS` in `src-tauri/build.rs`) is granted to window `main` alongside `core:default`, with no `deny-*` entries and no platform filter, and `scripts/native-config.test.mjs` keeps the handler list, the manifest and the grants equal. The trusted-window checks and typed contracts listed above still apply. The allowlist separates windows, not documents, so it is not an isolation boundary for publication frames. Nothing here is installed-device evidence; the installed-runtime isolation test (NFR-02) is deferred to M6.
+Publication frames are same-origin blob documents: the engine builds each section as a blob and renders it in a frame that shares the application origin. Script stripping and the per-document CSP are defence in depth, not an isolation boundary, and native isolation evidence remains open. The app declares a Tauri AppManifest with a per-command allowlist: each of the 51 registered commands (`COMMANDS` in `src-tauri/build.rs`) is granted to window `main` alongside `core:default`, with no `deny-*` entries and no platform filter, and `scripts/native-config.test.mjs` keeps the handler list, the manifest and the grants equal. The trusted-window checks and typed contracts listed above still apply. The allowlist separates windows, not documents, so it is not an isolation boundary for publication frames. Nothing here is installed-device evidence; the installed-runtime isolation test (NFR-02) is deferred to M6.
 
 - `settings_store.rs` — device-local preferences (UX-017) over the catalog v3 `settings` table: `settings_load`, `settings_save` and `settings_reset`. Rust owns the key allowlist (Obsidian, book-map and quote-export keys), accepts only JSON strings of at most 16384 bytes, and for folder keys only a safe vault-relative path (no leading slash, `..` segment, backslash or control character, at most 1024 bytes). The table has no sync trigger, so nothing reaches the outbox; defaults live on the TypeScript side and a reset deletes the row. The vault grant is not a setting.
 - `local_import.rs` — native import of a user-selected EPUB: bounded base64 decode, SHA-256 identity, `epub_preflight.rs` and the catalog insert, returning `imported` or `duplicate` or a code-only refusal. It is separate from `library_store.rs` to avoid a cycle with the preflight, and it is the only native command for a user import. The preflight applies per-entry declared-size refusal: an entry whose declared expanded size disagrees with its data is rejected, never trusted.

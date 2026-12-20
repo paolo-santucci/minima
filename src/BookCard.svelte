@@ -1,14 +1,21 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import BookCover from './BookCover.svelte';
+  import Icon from './Icon.svelte';
+  import type { BookMenuRow } from './lib/book-actions';
   import type { BookMetadata } from './lib/model';
+  import type { ReadingMark } from './lib/reading-marks';
+  import type { LibraryStrings } from './lib/strings';
+  import { spokenPercent } from './lib/reading-marks';
 
   /** One library book: the opening control and its actions menu (bible §6.6). */
   let {
     entry,
     coverUrl,
     caption,
-    actions,
+    mark,
+    strings,
+    rows,
     disabled,
     actionsDisabled,
     menuOpen,
@@ -21,14 +28,18 @@
     coverUrl: string | undefined;
     /** Null in the grid, which shows the author; a folder's caption replaces it, empty when unknown. */
     caption: string | null;
-    actions: { evict: boolean; remove: boolean } | null;
+    /** Reading progress or finished (bible §6.6); drawn on the cover and said in its name, never as a number. */
+    mark: ReadingMark;
+    strings: LibraryStrings;
+    /** The menu's rows in order, from `bookMenuRows`. */
+    rows: BookMenuRow[];
     disabled: boolean;
     actionsDisabled: boolean;
     menuOpen: boolean;
     /** The application holds the one open menu; the card only asks. */
     onmenu: (open: boolean) => void;
     onopen: () => void;
-    onaction: (action: 'evict' | 'remove', trigger: HTMLElement) => void;
+    onaction: (action: Exclude<BookMenuRow, 'divider'>, trigger: HTMLElement) => void;
     /** The cover button, so the application can return the focus to this book. */
     element?: HTMLElement;
   } = $props();
@@ -41,12 +52,19 @@
   /** Set when a long press opened the menu, so its release does not also open the book. */
   let longPressed = false;
   const language = $derived(entry.language ?? undefined);
+  /** Visible labels; the lifecycle two are older app strings, not yet in the catalog. */
+  const labels = $derived<Record<Exclude<BookMenuRow, 'divider'>, string>>({
+    finish: strings.bookMenuFinish, unfinish: strings.bookMenuUnfinish, clear: strings.bookMenuClear,
+    evict: 'Remove downloaded copy', remove: 'Remove from library',
+  });
+  const markPhrase = $derived(mark.kind === 'finished' ? strings.markFinished
+    : mark.kind === 'progress' ? strings.markRead(spokenPercent(mark.fraction)) : null);
 
   function startLongPress() {
     // A release swallowed by the menu must not carry over to this gesture.
     longPressed = false;
     cancelLongPress();
-    if (actions) timer = setTimeout(() => { longPressed = true; onmenu(true); }, 500);
+    timer = setTimeout(() => { longPressed = true; onmenu(true); }, 500);
   }
   function cancelLongPress() { clearTimeout(timer); }
   $effect(() => cancelLongPress);
@@ -55,9 +73,12 @@
     onmenu(false);
     element?.focus({ preventScroll: true });
   }
-  function act(action: 'evict' | 'remove') {
+  function act(action: Exclude<BookMenuRow, 'divider'>) {
     onmenu(false);
-    if (element) onaction(action, element);
+    if (!element) return;
+    // A mark asks nothing, so the focus goes back to the cover; a removal moves it to its confirmation.
+    if (action === 'finish' || action === 'unfinish') element.focus({ preventScroll: true });
+    onaction(action, element);
   }
   function onMenuKeydown(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
@@ -133,30 +154,38 @@
        and screen readers reach them through the focus-only Actions button. -->
   <button class="book" bind:this={element}
     onclick={() => { if (longPressed) { longPressed = false; return; } onopen(); }}
-    oncontextmenu={event => { if (actions) { event.preventDefault(); onmenu(true); } }}
+    oncontextmenu={event => { event.preventDefault(); onmenu(true); }}
     onpointerdown={startLongPress} onpointerup={cancelLongPress} onpointerleave={cancelLongPress} onpointercancel={cancelLongPress}
     {disabled}>
-    <BookCover title={entry.title} author={entry.author} src={coverUrl} />
+    <!-- The slot keeps the bar's 9 px under every cover, so titles stay aligned across a row. -->
+    <i class="cover-slot">
+      <BookCover title={entry.title} author={entry.author} src={coverUrl} />
+      {#if mark.kind === 'progress'}
+        <i class="read-bar" aria-hidden="true"><i style:width={mark.fraction * 100 + '%'}></i></i>
+      {:else if mark.kind === 'finished'}
+        <i class="read-disc" aria-hidden="true"><Icon name="check" /></i>
+      {/if}
+    </i>
     <strong id={'book-title-' + entry.id} lang={language}>{entry.title}</strong>{#if caption === null}<span lang={language}>{entry.author}</span>{:else if caption}<span>{caption}</span>{/if}
+    {#if markPhrase}<i class="visually-hidden">{markPhrase}</i>{/if}
   </button>
-  {#if actions}
-    <!-- Named by its visible text and described by the book's title, so the title names only the cover. -->
-    <button class="reveal book-actions" aria-expanded={menuOpen} aria-describedby={'book-title-' + entry.id} onclick={() => onmenu(!menuOpen)}>Book actions</button>
-    {#if menuOpen}
-      <!-- CANON GAP: bible §6.6 describes a book actions sheet; this anchored menu is the existing
-           one, kept until the sheet is built, and the bible sets no anatomy or placement for it. -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="book-menu" bind:this={menu} onkeydown={onMenuKeydown}>
-        <div class="lifecycle-actions" role="group" aria-label="Book actions" aria-describedby={'book-title-' + entry.id}>
-          {#if actions.evict}
-            <button class="text-button" onclick={() => act('evict')} disabled={actionsDisabled}>Remove downloaded copy</button>
+  <!-- Named by its visible text and described by the book's title, so the title names only the cover. -->
+  <button class="reveal book-actions" aria-expanded={menuOpen} aria-describedby={'book-title-' + entry.id} onclick={() => onmenu(!menuOpen)}>Book actions</button>
+  {#if menuOpen}
+    <!-- CANON GAP: bible §6.6 describes a book actions sheet; this anchored menu is the existing
+         one, kept until the sheet is built, and the bible sets no anatomy or placement for it. -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="book-menu" bind:this={menu} onkeydown={onMenuKeydown}>
+      <div class="lifecycle-actions" role="group" aria-label="Book actions" aria-describedby={'book-title-' + entry.id}>
+        {#each rows as action (action)}
+          {#if action === 'divider'}
+            <hr />
+          {:else}
+            <button class="text-button" class:danger={action === 'clear' || action === 'remove'} onclick={() => act(action)} disabled={actionsDisabled}>{labels[action]}</button>
           {/if}
-          {#if actions.remove}
-            <button class="text-button danger" onclick={() => act('remove')} disabled={actionsDisabled}>Remove from library</button>
-          {/if}
-        </div>
-        <button class="text-button" onclick={dismiss}>Cancel</button>
+        {/each}
       </div>
-    {/if}
+      <button class="text-button" onclick={dismiss}>Cancel</button>
+    </div>
   {/if}
 </li>

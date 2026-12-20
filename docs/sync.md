@@ -64,6 +64,14 @@ Binary provider request contracts use an injected transport. The SyncEngine has 
 
 A native composition factory now pairs the SQLite capture repository and library source with the same provider folder for journal and binary transports. The coordinator requires publication preparation, drains up to 128 staged snapshots per batch and eight batches per explicit action, and returns a deferred result without network access if capture reports remaining work. A later invocation resumes durable staging. Overlapping calls on one coordinator are rejected; the guard is released after failures. Callers must reuse a single active coordinator. This is a composition boundary, not a consent boundary or scheduler. The library's explicit foreground action is its only caller, and this cycle moves remote changes into the journal only, not into reader state; the [foreground projection stage](#foreground-projection-stage) applies them afterwards. Provider kind, approved destination and credential are resolved by the native trust boundary, not supplied by the caller. CI for the new regression tests is pending; prior native binary transport CI passed.
 
+## Finished marks, progress fraction and highlight clear
+
+A progress operation carries the reading `fraction` of its device, published with a manual synchronization like the rest of the progress. Capture adds no operation when only the fraction differs, except the first time it becomes known. Another device derives its card from the newest progress head and writes nothing into its own reading state.
+
+Finished lives only in the journal's `finished` entity of a book. `PersistentJournalRepository.setFinished` appends it directly to the stored document under the revision check; capture never authors it. A book is finished when any current head is non-null. Marking unfinished names the heads the card was derived from and is refused as stale if they changed, so an unseen concurrent finish survives.
+
+Clearing highlights and notes is a guarded append. `planHighlightClear` authors one tombstone for every live highlight key of the book, parented on all its heads, and `clear_book_highlights` writes the emptied reading state and the document in one `IMMEDIATE` transaction, only if the lease, revision and displayed state still match and the proposed document adds nothing but those tombstones. Highlights this device has not received survive.
+
 ## M4 materialization
 
 Applying merged journal state to this device is a step of its own: the projection stage of the foreground run below, and the individual review and lifecycle actions. Every step is an explicit native-only action over a fresh, revision-bound snapshot; nothing runs at startup or on a timer, and browser preview composes none of it. M4 is validated by deterministic tests only (`landed-component`/`product-wiring`): no installed application, physical device, real keyring session or live provider has exercised it.
@@ -89,7 +97,7 @@ Each mutation below is one `IMMEDIATE` transaction in `materialization_store.rs`
 - `install_sync_content` downloads a book never observed here; `redownload_sync_content` restores the bytes of an observed, evicted one and changes only the content row. Native code checks size, SHA-256 and the EPUB preflight again before writing. The body is read under its own foreground ticket (`publication-read.ts`), which finishes without a journal success.
 - `evict_sync_content` removes cached bytes only. Metadata, notes, reading state, origin, evidence, journal and observations stay, and nothing is staged for sync.
 - `remove_sync_publication` is global removal: it appends one book tombstone over the exact reviewed heads and hides the book. It creates no highlight or progress tombstone and deletes no remote object. A remote tombstone is applied by `apply_sync_publication` during the foreground projection stage: it marks a publication of this device removed and observes the tombstone, without writing reading state or bytes. A tombstone for a publication this device never had stays in the journal only. A local or applied remote tombstone retains cached bytes, annotations, reading state and history; library reads and re-import of that identity are refused, and no restore action exists.
-- `adopt_sync_resume` performs resume adoption of one reviewed device position: only the CFI changes (see [Reading Core](reading-core.md#resume-from-another-device)).
+- `adopt_sync_resume` performs resume adoption of one reviewed device position: only the CFI changes, together with the reading fraction of the adopted progress (removed when that progress carries none) (see [Reading Core](reading-core.md#resume-from-another-device)).
 
 ### Recoverability and eviction
 

@@ -7,6 +7,7 @@ mod content_store;
 mod cover_thumbnails;
 mod epub_metadata;
 mod epub_preflight;
+mod highlight_clear;
 mod ipc_support;
 mod library_store;
 mod local_import;
@@ -14,6 +15,7 @@ mod materialization_commands;
 mod materialization_store;
 mod obsidian_file;
 mod reader_lease;
+mod reading_marks;
 mod reading_store;
 mod remote_discovery;
 mod remote_discovery_commands;
@@ -33,6 +35,7 @@ mod sync_store;
 mod sync_verify;
 use catalog_backfill::{backfill_catalog_metadata, CatalogBackfill};
 use cover_thumbnails::{read_cover_thumbnail, write_cover_thumbnail, CoverStore};
+use highlight_clear::{clear_book_highlights, HighlightClearStore};
 use library_store::{list_library, read_publication, read_publication_v2, LibraryStore};
 use local_import::import_local_publication;
 use materialization_commands::{
@@ -43,6 +46,7 @@ use obsidian_file::{
     choose_obsidian_note, supports_obsidian_file_export, write_obsidian_note, ExportSession,
 };
 use reader_lease::{acquire_book_lease, release_book_lease, BookLeaseRegistry, WindowId};
+use reading_marks::{list_reading_marks, ReadingMarksStore};
 use reading_store::{read_reading_state_v2, write_leased_reading_state, ReadingStore};
 use remote_discovery_commands::{discover_remote_files, list_remote_files, RemoteDiscovery};
 use remote_link::link_remote_file;
@@ -176,6 +180,8 @@ where
     F: AuthorizationFlow + Send + Sync + 'static,
 {
     app.manage(Mutex::new(ReadingStore::open(db)?));
+    app.manage(Mutex::new(ReadingMarksStore::open(db)?));
+    app.manage(Mutex::new(HighlightClearStore::open(db)?));
     app.manage(Mutex::new(LibraryStore::open(db)?));
     app.manage(Mutex::new(SettingsStore::open(db)?));
     app.manage(Mutex::new(CatalogBackfill::open(db)?));
@@ -282,7 +288,9 @@ pub fn run() {
             read_remote_range,
             download_remote_file,
             record_remote_metadata,
-            link_remote_file
+            link_remote_file,
+            list_reading_marks,
+            clear_book_highlights
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -549,8 +557,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 49);
-        assert_eq!(handlers.len(), 49);
+        assert_eq!(manifest.len(), 51);
+        assert_eq!(handlers.len(), 51);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

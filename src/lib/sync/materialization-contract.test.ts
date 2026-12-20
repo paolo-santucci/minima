@@ -946,3 +946,28 @@ describe('purity', () => {
     ]);
   });
 });
+
+describe('reading-state fraction', () => {
+  it('survives decode and the leased-write encode, and stays absent when unknown', () => {
+    const read = { ...state, fraction: 0.4 };
+    expect(decodeReadingState(read)).toEqual(read);
+    const request = { leaseId: '00000000-0000-4000-8000-000000000001', state: read };
+    expect(encodeWriteLeasedStateRequest(request).input.state).toEqual(read);
+    expect(Object.hasOwn(decodeReadingState(state), 'fraction')).toBe(false);
+  });
+
+  it('makes states that differ only in fraction unequal', () => {
+    expect(sameReadingState({ ...state, fraction: 0.4 }, { ...state, fraction: 0.5 })).toBe(false);
+    expect(sameReadingState({ ...state, fraction: 0 }, state)).toBe(false);
+    expect(sameReadingState({ ...state, fraction: 0.4 }, { ...state, fraction: 0.4 })).toBe(true);
+  });
+
+  it.each(['x', 2, -0.001, 0.1234, Number.NaN, null, {}])(
+    'reads a malformed stored value (%s) as absent and refuses to write it',
+    fraction => {
+      expect(decodeReadingState({ ...state, fraction })).toEqual(state);
+      const request = { leaseId: '00000000-0000-4000-8000-000000000001', state: { ...state, fraction } };
+      expectFailure(() => encodeWriteLeasedStateRequest(request), 'invalid-request');
+    },
+  );
+});

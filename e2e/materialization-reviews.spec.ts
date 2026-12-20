@@ -104,6 +104,7 @@ async function installMock(page: Page, options: MockOptions = {}) {
           const bytes = () => Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer;
           if (command === heldCommand) { heldCommand = ''; await hold(); }
           switch (command) {
+            case 'list_reading_marks': return { items: [] };
             case 'list_library': return options.removed ? [] : [{ id: book, ...metadata }];
             case 'supports_obsidian_file_export': return false;
             case 'read_sync_settings': return settings();

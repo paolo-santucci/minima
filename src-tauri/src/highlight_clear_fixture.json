@@ -1,0 +1,52 @@
+{
+  "comment": "planHighlightClear output for clear_book_highlights (multi-head, journal-only highlight, notes); consumed by src/lib/sync/persistent.test.ts and the Rust validator tests. stored is the sync document before the clear; request.document is the proposed one.",
+  "stored": "{\"version\":1,\"deviceId\":\"00000000-0000-4000-8000-000000000999\",\"journal\":{\"operations\":[{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000100\",\"id\":\"00000000-0000-4000-8000-000000000201\",\"kind\":\"highlight\",\"parents\":[],\"value\":{\"cfi\":\"epubcfi(/6/2)\",\"chapter\":\"One\",\"createdAt\":\"2026-12-08\",\"id\":\"00000000-0000-4000-8000-000000000100\",\"note\":\"Original\",\"offset\":0,\"section\":0,\"text\":\"Quote\"}},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000101\",\"id\":\"00000000-0000-4000-8000-000000000202\",\"kind\":\"highlight\",\"parents\":[],\"value\":{\"cfi\":\"epubcfi(/6/2)\",\"chapter\":\"One\",\"createdAt\":\"2026-12-08\",\"id\":\"00000000-0000-4000-8000-000000000101\",\"note\":\"\",\"offset\":0,\"section\":0,\"text\":\"Quote\"}},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000101\",\"id\":\"00000000-0000-4000-8000-000000000203\",\"kind\":\"highlight\",\"parents\":[],\"value\":null},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000102\",\"id\":\"00000000-0000-4000-8000-000000000204\",\"kind\":\"highlight\",\"parents\":[],\"value\":{\"cfi\":\"epubcfi(/6/2)\",\"chapter\":\"One\",\"createdAt\":\"2026-12-08\",\"id\":\"00000000-0000-4000-8000-000000000102\",\"note\":\"Remote note\",\"offset\":0,\"section\":0,\"text\":\"Quote\"}},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000104\",\"id\":\"00000000-0000-4000-8000-000000000205\",\"kind\":\"highlight\",\"parents\":[],\"value\":null},{\"bookId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"highlightId\":\"00000000-0000-4000-8000-000000000100\",\"id\":\"00000000-0000-4000-8000-000000000206\",\"kind\":\"highlight\",\"parents\":[],\"value\":{\"cfi\":\"epubcfi(/6/2)\",\"chapter\":\"One\",\"createdAt\":\"2026-12-08\",\"id\":\"00000000-0000-4000-8000-000000000100\",\"note\":\"Original\",\"offset\":0,\"section\":0,\"text\":\"Quote\"}}],\"version\":2},\"observed\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/highlight/00000000-0000-4000-8000-000000000100\":\"00000000-0000-4000-8000-000000000201\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/highlight/00000000-0000-4000-8000-000000000100\":\"00000000-0000-4000-8000-000000000206\"}}",
+  "request": {
+    "leaseId": "00000000-0000-4000-8000-000000000700",
+    "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "revision": 0,
+    "expected": {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cfi": "epubcfi(/6/2)",
+      "highlights": [
+        {
+          "id": "00000000-0000-4000-8000-000000000100",
+          "cfi": "epubcfi(/6/2)",
+          "section": 0,
+          "chapter": "One",
+          "offset": 0,
+          "text": "Quote",
+          "note": "Original",
+          "createdAt": "2026-12-08"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "cfi": "epubcfi(/6/2)",
+          "section": 0,
+          "chapter": "One",
+          "offset": 0,
+          "text": "Quote",
+          "note": "",
+          "createdAt": "2026-12-08"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "cfi": "epubcfi(/6/2)",
+          "section": 0,
+          "chapter": "One",
+          "offset": 0,
+          "text": "Quote",
+          "note": "",
+          "createdAt": "2026-12-08"
+        }
+      ],
+      "wordsPerMinute": 225
+    },
+    "document": "{\"version\":1,\"deviceId\":\"00000000-0000-4000-8000-000000000999\",\"journal\":{\"operations\":[{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000100\",\"id\":\"00000000-0000-4000-8000-000000000001\",\"kind\":\"highlight\",\"parents\":[\"00000000-0000-4000-8000-000000000201\"],\"value\":null},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000101\",\"id\":\"00000000-0000-4000-8000-000000000002\",\"kind\":\"highlight\",\"parents\":[\"00000000-0000-4000-8000-000000000202\",\"00000000-0000-4000-8000-000000000203\"],\"value\":null},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000102\",\"id\":\"00000000-0000-4000-8000-000000000003\",\"kind\":\"highlight\",\"parents\":[\"00000000-0000-4000-8000-000000000204\"],\"value\":null},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000100\",\"id\":\"00000000-0000-4000-8000-000000000201\",\"kind\":\"highlight\",\"parents\":[],\"value\":{\"cfi\":\"epubcfi(/6/2)\",\"chapter\":\"One\",\"createdAt\":\"2026-12-08\",\"id\":\"00000000-0000-4000-8000-000000000100\",\"note\":\"Original\",\"offset\":0,\"section\":0,\"text\":\"Quote\"}},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000101\",\"id\":\"00000000-0000-4000-8000-000000000202\",\"kind\":\"highlight\",\"parents\":[],\"value\":{\"cfi\":\"epubcfi(/6/2)\",\"chapter\":\"One\",\"createdAt\":\"2026-12-08\",\"id\":\"00000000-0000-4000-8000-000000000101\",\"note\":\"\",\"offset\":0,\"section\":0,\"text\":\"Quote\"}},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000101\",\"id\":\"00000000-0000-4000-8000-000000000203\",\"kind\":\"highlight\",\"parents\":[],\"value\":null},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000102\",\"id\":\"00000000-0000-4000-8000-000000000204\",\"kind\":\"highlight\",\"parents\":[],\"value\":{\"cfi\":\"epubcfi(/6/2)\",\"chapter\":\"One\",\"createdAt\":\"2026-12-08\",\"id\":\"00000000-0000-4000-8000-000000000102\",\"note\":\"Remote note\",\"offset\":0,\"section\":0,\"text\":\"Quote\"}},{\"bookId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"highlightId\":\"00000000-0000-4000-8000-000000000104\",\"id\":\"00000000-0000-4000-8000-000000000205\",\"kind\":\"highlight\",\"parents\":[],\"value\":null},{\"bookId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"highlightId\":\"00000000-0000-4000-8000-000000000100\",\"id\":\"00000000-0000-4000-8000-000000000206\",\"kind\":\"highlight\",\"parents\":[],\"value\":{\"cfi\":\"epubcfi(/6/2)\",\"chapter\":\"One\",\"createdAt\":\"2026-12-08\",\"id\":\"00000000-0000-4000-8000-000000000100\",\"note\":\"Original\",\"offset\":0,\"section\":0,\"text\":\"Quote\"}}],\"version\":2},\"observed\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/highlight/00000000-0000-4000-8000-000000000100\":\"00000000-0000-4000-8000-000000000001\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/highlight/00000000-0000-4000-8000-000000000100\":\"00000000-0000-4000-8000-000000000206\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/highlight/00000000-0000-4000-8000-000000000101\":\"00000000-0000-4000-8000-000000000002\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/highlight/00000000-0000-4000-8000-000000000102\":\"00000000-0000-4000-8000-000000000003\"}}",
+    "tombstones": [
+      "00000000-0000-4000-8000-000000000001",
+      "00000000-0000-4000-8000-000000000002",
+      "00000000-0000-4000-8000-000000000003"
+    ]
+  }
+}

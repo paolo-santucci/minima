@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookRecord, ReadingState } from './model';
 import { ReadingStateService } from './state-repository';
-import { nativeStateRepository } from './native-state';
+import { nativeReadingMarks, nativeStateRepository } from './native-state';
+import { BookActions, type ClearPlan, type FinishedWriter, type HighlightClearer } from './book-actions';
+import { deriveBookMarks, journalMarks, storedFraction, type BookMarks, type LocalReading } from './reading-marks';
+import type { HighlightClearPlan } from './sync/persistent';
 import { LibraryService, browserLibraryStore } from './library-repository';
 import { nativeCoverStore, nativeLibrary } from './native-library';
 import { CoverShelf } from './cover-thumbnails';
@@ -23,14 +26,17 @@ import { SettingsRepository, browserSettingsStore, nativeSettingsStore } from '.
 
 /** Bytes, not a Blob: WebKit cannot store Blobs in IndexedDB in ephemeral sessions. */
 interface CoverRecord { id: string; type: string; bytes: ArrayBuffer }
+/** Preview-only finished mark; the native app keeps it in the sync journal. */
+interface MarkRecord { id: string; finishedAt: string | null }
 
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
   if (!connection) connection = new Promise((resolve, reject) => {
-    const req = indexedDB.open('minima-poc', 2);
-    // Version 2 adds the device-local cover thumbnails; existing stores are kept.
+    const req = indexedDB.open('minima-poc', 3);
+    // Version 2 adds the device-local cover thumbnails, version 3 the finished marks;
+    // existing stores and their records are kept.
     req.onupgradeneeded = () => {
-      for (const store of ['books', 'states', 'covers']) {
+      for (const store of ['books', 'states', 'covers', 'marks']) {
         if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store, { keyPath: 'id' });
       }
     };
@@ -58,6 +64,25 @@ async function write(store: string, value: BookRecord | ReadingState | CoverReco
     req.onerror = () => reject(req.error ?? new Error('IndexedDB put failed: ' + store));
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted: ' + store));
+  });
+}
+/** Read and replace one record in a single transaction. `change` returns undefined to
+ * write nothing; resolves whether it wrote. */
+async function update<T>(store: string, key: string, change: (current: T | undefined) => T | undefined): Promise<boolean> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite');
+    const objects = tx.objectStore(store);
+    const req = objects.get(key);
+    let written = false;
+    req.onsuccess = () => {
+      const next = change(req.result as T | undefined);
+      if (next === undefined) return;
+      objects.put(next);
+      written = true;
+    };
+    tx.oncomplete = () => resolve(written);
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB update aborted: ' + store));
   });
 }
 async function bookIds(): Promise<string[]> {
@@ -302,6 +327,88 @@ export function nativeMaterializationSession(
     createId: () => crypto.randomUUID(),
   });
 }
+
+function previewReading({ id, cfi, fraction, highlights }: ReadingState): LocalReading {
+  return {
+    bookId: id,
+    positioned: typeof cfi === 'string',
+    fraction: storedFraction(typeof fraction === 'number' ? fraction : undefined) ?? null,
+    highlights: Array.isArray(highlights) ? highlights.length : 0,
+  };
+}
+
+const listReadings = nativeReadingMarks();
+const journal = nativeJournalRepository();
+
+/** A mark per book, derived on every call and never stored: native rows merged with the
+ * journal, or the preview's states and `marks` stores. Rejects when a source cannot be read. */
+export async function readingMarks(): Promise<Map<string, BookMarks>> {
+  if (listReadings && journal) {
+    const [local, observed] = await Promise.all([listReadings(), journal.loadObserved()]);
+    return deriveBookMarks(local, journalMarks(observed.journal));
+  }
+  const [rows, records] = await Promise.all([read<ReadingState[]>('states'), read<MarkRecord[]>('marks')]);
+  return deriveBookMarks(rows.map(previewReading), {
+    finished: new Map(records.map(record => [record.id, { finished: record.finishedAt !== null, heads: [] }])),
+    latestFraction: new Map(),
+    annotated: new Set(),
+  });
+}
+
+/** The preview has one writer and no merge, so there is no basis to compare. */
+const previewFinished: FinishedWriter = {
+  setFinished: async (id, finished, _basis, at) =>
+    await update<MarkRecord>('marks', id, current =>
+      finished === (typeof current?.finishedAt === 'string')
+        ? undefined
+        : { id, finishedAt: finished ? at : null })
+      ? 'applied'
+      : 'unchanged',
+};
+
+/** `planned` is the counted highlight list, so a later change refuses the clear. */
+interface PreviewClearPlan extends ClearPlan { readonly planned: string }
+const isPreviewPlan = (plan: ClearPlan): plan is PreviewClearPlan => 'planned' in plan;
+const previewClearer: HighlightClearer = {
+  plan: async bookId => {
+    const highlights = (await read<ReadingState | undefined>('states', bookId))?.highlights;
+    if (!Array.isArray(highlights) || highlights.length === 0) return null;
+    const plan: PreviewClearPlan = {
+      bookId,
+      highlights: highlights.length,
+      notes: highlights.filter(highlight => highlight.note).length,
+      planned: JSON.stringify(highlights),
+    };
+    return plan;
+  },
+  apply: async plan => {
+    if (!isPreviewPlan(plan)) throw new ContractError('invalid-request');
+    const cleared = await update<ReadingState>('states', plan.bookId, state =>
+      state && JSON.stringify(state.highlights) === plan.planned ? { ...state, highlights: [] } : undefined);
+    return cleared ? 'applied' : 'stale';
+  },
+};
+
+const isNativePlan = (plan: ClearPlan): plan is HighlightClearPlan => 'tombstones' in plan;
+const nativeClearer = journal && nativeState
+  ? {
+      plan: async (bookId: string) =>
+        journal.planHighlightClear(bookId, (await nativeState.getV2(bookId)) ?? null),
+      apply: async (plan: ClearPlan, leaseId: string | undefined) => {
+        if (!isNativePlan(plan) || leaseId === undefined) throw new ContractError('invalid-request');
+        return await journal.clearHighlights(plan, leaseId) ? 'applied' as const : 'stale' as const;
+      },
+    }
+  : undefined;
+
+/** The library's book actions under the shared gate. Native writes go to the journal
+ * and never fall back to IndexedDB. */
+export const bookActions = new BookActions({
+  acquire: bookId => readerSessionGate.acquire(bookId, 'mutation', nativeMaterializationIpc()),
+  finished: journal ?? previewFinished,
+  clearer: nativeClearer ?? previewClearer,
+  now: () => new Date().toISOString(),
+});
 
 export async function fingerprint(file: Blob): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());

@@ -1722,6 +1722,7 @@ function resumeJournal(bookId: string, localCfi: string): Journal {
 }
 
 interface ResumeFixtureOptions {
+  fraction?: number;
   localCfi?: string;
   absentState?: boolean;
   adoptOutcome?: Outcome;
@@ -1744,6 +1745,7 @@ async function resumeFixture(options: ResumeFixtureOptions = {}) {
         cfi: localCfi,
         highlights: [clone(originalOne), clone(originalTwo)],
         wordsPerMinute: 280,
+        ...(options.fraction !== undefined && {fraction: options.fraction}),
       };
   const expectedForBook: Expected = {
     metadata: meta,
@@ -1854,6 +1856,20 @@ function selectionFor(result: ResumeReviewResult, operationId: string): ResumeSe
 }
 
 describe('resume review load and adoption orchestration', () => {
+  it('keeps the stored fraction in the retained review so an unchanged book still adopts', async () => {
+    const f = await resumeFixture({fraction: 0.4});
+    const loaded = reviewFrom(await f.session.loadResumeReview(f.id));
+    expect(loaded.review.expected.state?.fraction).toBe(0.4);
+
+    const result = await f.session.confirmResumeAdoption({
+      review: loaded.review,
+      selection: selectionFor(loaded, RESUME_A_TWO),
+    });
+
+    expect(result).toMatchObject({kind: 'outcome', outcome: {kind: 'applied'}});
+    expect(f.commands.adoptSyncResume.mock.calls[0]?.[0].expected.state?.fraction).toBe(0.4);
+  });
+
   it('loads a complete network-free review with unusable head facts, keep-local and no preselection', async () => {
     const f = await resumeFixture();
     const loaded = await f.session.loadResumeReview(f.id);

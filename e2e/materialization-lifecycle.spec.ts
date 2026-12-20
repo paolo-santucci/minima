@@ -190,6 +190,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
             commands.push(command);
             sessionStorage.setItem('mock-commands', JSON.stringify(commands));
             switch (command) {
+              case 'list_reading_marks': return { items: [] };
               case 'list_library':
                 return libraryBooks();
               case 'supports_obsidian_file_export':
@@ -961,7 +962,7 @@ test('every other lifecycle control is disabled while a confirmation is open', a
   // The library row's actions live behind its Actions menu (bible §6.6); open it so both rows' controls exist.
   await page.getByRole('button', { name: 'Book actions', exact: true }).press('Enter');
   const controls = page.locator('.lifecycle-actions button');
-  await expect(controls).toHaveCount(4);
+  await expect(controls).toHaveCount(5);
   await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
   await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
   for (const control of await controls.all()) await expect(control).toBeDisabled();

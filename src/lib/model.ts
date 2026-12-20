@@ -39,6 +39,8 @@ export interface ReadingState {
   cfi: string | null;
   highlights: Highlight[];
   wordsPerMinute: number;
+  /** Fraction of the book read, 0 to 1 with three decimals; absent when unknown, never null. */
+  fraction?: number;
 }
 export const emptyState = (id: string): ReadingState => ({ id, cfi: null, highlights: [], wordsPerMinute: 225 });
 export interface TocItem { label: string; href: string; subitems?: TocItem[] }
@@ -49,7 +51,7 @@ export interface Location {
   tocItem?: TocItem;
   range?: Range;
   time?: { section: number; total: number };
-  /** Fraction of the whole book before this position, from foliate's section progress. */
+  /** Fraction of the whole book up to the end of the visible page, from foliate's section progress. */
   fraction?: number;
   /** Whole pages after the visible one in this section; null without pages (scrolled layout). */
   pagesLeft?: number | null;

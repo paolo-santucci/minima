@@ -43,14 +43,14 @@ export interface ForegroundProjectionResult {
  * head differing from the observed version, or concurrent heads to report.
  * Remote-only publications stay a download choice. A removed publication is
  * reconsidered only when its book head changes, because nothing else of it may
- * be applied. Progress is never projected.
+ * be applied. Progress and finished marks are never projected: they are only read.
  */
 export function projectionCandidates(view: ProjectionView): string[] {
   const removed = new Map(view.items.map(item => [item.metadata.id, item.removed]));
   const pending = new Set<string>();
   for (const [key, versions] of heads(view.journal)) {
     const head = versions[0];
-    if (!head || head.kind === 'progress') continue;
+    if (!head || head.kind === 'progress' || head.kind === 'finished') continue;
     const isRemoved = removed.get(head.bookId);
     if (isRemoved === undefined || (isRemoved && head.kind !== 'book')) continue;
     if (versions.length > 1 || view.observed[key] !== head.id) pending.add(head.bookId);

@@ -18,10 +18,11 @@ export interface CatalogPresentation {
  * summaries never carry notes, anchors, quotes or bytes. */
 export function presentCatalogEntry(entry: CatalogAvailabilityEntry): CatalogPresentation {
   let status: string;
-  if (entry.removed) status = 'Removed globally; retained locally';
-  else if (entry.status === 'conflict') status = 'Conflict; review required';
-  else if (entry.status === 'tombstone') status = 'Remote deletion recorded';
-  else status = 'Live remote record';
+  if (entry.removed) status = 'Removed from the library on all devices';
+  else if (entry.status === 'conflict') status = 'Two versions: choose one';
+  else if (entry.pendingCapture) status = 'Changes waiting to synchronize';
+  else if (entry.status === 'tombstone') status = 'Removed on another device';
+  else status = 'Synchronized';
   let availability: string;
   if (entry.content.kind === 'present') availability = 'On this device';
   else if (entry.content.kind === 'absent') availability = 'Not downloaded';

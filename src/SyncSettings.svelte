@@ -192,7 +192,7 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (!open || event.key !== 'Escape') return;
+    if (!open || event.key !== 'Escape' || event.defaultPrevented) return;
     event.preventDefault();
     void closePanel();
   }

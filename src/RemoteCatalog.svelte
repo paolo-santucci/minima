@@ -149,16 +149,25 @@
     message = '';
     try {
       const snapshot = await load();
-      if (snapshot === undefined) message = 'Remote catalog unavailable on this device.';
+      if (snapshot === undefined) message = 'The list is not available on this device.';
       else if (snapshot === null) message = 'Local changes are pending. Refresh after synchronization.';
       else catalog = snapshot;
     } catch {
-      message = 'Could not read the remote catalog. Retry to refresh.';
+      message = 'The list could not be read. Refresh to try again.';
     }
     // A readable catalog is reported to the application; a failed read keeps the last
     // known snapshot instead of replacing it with an empty one.
     if (catalog !== null) oncatalog?.(catalog);
     return catalog !== null;
+  }
+
+  /** Closes the innermost layer of this list, for Android Back; false when there is none. */
+  export function back(): boolean {
+    if (!open) return false;
+    if (annotation) void cancelAnnotation();
+    else if (review) void cancelReview();
+    else void closeCatalog();
+    return true;
   }
 
   /** Refresh a visible review after an application-owned lifecycle commit. */
@@ -209,9 +218,9 @@
     reviewTrigger = null;
   }
 
+  /** On the section, so Escape closes the review or list first and not the sync panel around it. */
   function onKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.key !== 'Escape' || !open || busy) return;
-    if (!(event.target instanceof Node) || !catalogPanel?.contains(event.target)) return;
     event.preventDefault();
     if (review) void cancelReview();
     else void closeCatalog();
@@ -227,7 +236,7 @@
       const result = scope === 'local' ? await resolve(selection) : await resolveRemote(selection);
       if (result.status === 'resolved') outcome = 'Conflict resolved on this device.';
       else if (result.reason === 'book-busy') outcome = 'Book is busy. Review again when available.';
-      else outcome = 'Review no longer applicable. Review the refreshed catalog.';
+      else outcome = 'This review is out of date. Review the refreshed list.';
     } catch {
       outcome = 'Could not confirm the resolution result. Refresh and review before retrying.';
     } finally {
@@ -253,22 +262,21 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-<section aria-label="Remote catalog" tabindex="-1" bind:this={catalogPanel}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section aria-label="Synchronized books" tabindex="-1" bind:this={catalogPanel} onkeydown={onKeydown}>
   {#if !open}
-    <button class="text-button" onclick={refresh} disabled={disabled} bind:this={catalogTrigger}>Remote catalog</button>
+    <button class="text-button" onclick={refresh} disabled={disabled} bind:this={catalogTrigger}>Synchronized books</button>
   {:else}
-    <h2>Remote catalog</h2>
-    <p>Last merged catalog on this device. Reviewed live versions of existing local books or unobserved remote-only books can be resolved. Content availability is independent of the causal status, and every download, eviction or removal is confirmed before it runs.</p>
-    <button class="text-button" onclick={refresh} disabled={busy || disabled}>Refresh catalog</button>
-    <button class="text-button" onclick={closeCatalog} disabled={busy}>Close catalog</button>
+    <h2>Synchronized books</h2>
+    <p>The books as of the last synchronization. Where two versions differ you can choose one. Nothing is downloaded or removed until you confirm.</p>
+    <button class="text-button" onclick={refresh} disabled={busy || disabled}>Refresh list</button>
+    <button class="text-button" onclick={closeCatalog} disabled={busy}>Close list</button>
     {#if outcome}<p role="status">{outcome}</p>{/if}
     {#if busy}
-      <p role="status">Updating catalog…</p>
+      <p role="status">Updating the list…</p>
     {:else if message}
       <p role="status">{message}</p>
     {:else if shown}
-      <p>Journal revision {shown.revision}</p>
       <ul class="entries">
         {#each shown.entries as entry (entry.bookId)}
           {@const row = presentCatalogEntry(entry)}
@@ -280,9 +288,10 @@
             <!-- A book on the shelf is downloaded there, so no reason is owed for leaving it out here. -->
             {#if row.reason && !(entry.onShelf && entry.content.kind === 'absent' && entry.transfer.kind === 'none' && entry.transfer.reason === 'unavailable')}<p data-catalog-reason>{row.reason}</p>{/if}
             <ul>
-              {#each row.versions as version (version.operationId)}
+              {#each row.versions as version, index (version.operationId)}
                 {@const choice = selectCatalogConflict(snapshot,entry.bookId,version.operationId)}
                 <li>
+                  {#if row.versions.length > 1}<strong>Version {index + 1}</strong>{/if}
                   {#if version.metadata}
                     <span>{version.metadata.title || version.metadata.filename}</span>
                     {#if version.metadata.author}<span> · {version.metadata.author}</span>{/if}
@@ -290,7 +299,12 @@
                   {:else}
                     <span>Deletion record</span>
                   {/if}
-                  <small>Version {version.operationId}</small>
+                  <details>
+                    <summary>Technical details</summary>
+                    <p>Version {version.operationId}</p>
+                    <p>Publication {entry.bookId}</p>
+                    <p>Journal revision {snapshot.revision}</p>
+                  </details>
                   {#if choice}
                     {#if review?.selection.bookId === entry.bookId && review.selection.selectedId === version.operationId}
                       <section aria-label="Review selected version" tabindex="-1" bind:this={reviewPanel}>
@@ -333,10 +347,9 @@
                 <button class="text-button" onclick={event => ask('verify-copy', entry, event.currentTarget)} disabled={busy || disabled}>Verify remote copy</button>
               {/if}
             </div>
-            <small>Publication {entry.bookId}</small>
           </li>
         {:else}
-          <li>No remote catalog entries.</li>
+          <li>No synchronized books.</li>
         {/each}
       </ul>
     {/if}
@@ -349,5 +362,7 @@
   .entries > li { padding-block: 0.75rem; border-bottom: 1px solid currentColor; }
   small { display: block; overflow-wrap: anywhere; }
   li { overflow-wrap: anywhere; }
+  summary { display: flex; align-items: center; min-height: var(--minima-touch-target); color: var(--page-accent); cursor: pointer; }
+  details { overflow-wrap: anywhere; font-size: .875rem; color: var(--page-ink-muted); }
   .lifecycle-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .5rem; }
 </style>

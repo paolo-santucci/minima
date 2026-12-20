@@ -256,7 +256,7 @@ const fixedPositions = (cfi = FIXED_REMOTE_CFI) => ({
 
 /** Start a settings lifecycle change, which dismisses every materialization flow. */
 async function disconnectProvider(page: Page) {
-  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect.poll(() => count(page, 'disconnect_sync_provider')).toBe(1);
 }
@@ -274,7 +274,8 @@ async function expectPanelShape(panel: Locator) {
 }
 async function openAnnotation(page: Page) {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Remote catalog' }).click();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button', { name: 'Synchronized books' }).click();
   const trigger = page.getByRole('button', { name: 'Review annotation conflict' });
   await trigger.focus();
   await page.keyboard.press('Enter');
@@ -325,12 +326,13 @@ test('annotation review lists complete facts without preselection and resolves b
   await expect(panel.getByRole('radio').first()).toBeFocused();
   await page.keyboard.press('Space');
   await expect(confirm).toBeEnabled();
-  await page.keyboard.press('Tab');
+  // Each choice keeps its own facts behind a disclosure, which Tab passes on the way to the button.
+  for (let step = 0; step < 4 && !(await confirm.evaluate(node => node === document.activeElement)); step += 1) await page.keyboard.press('Tab');
   await expect(confirm).toBeFocused();
   await expect(confirm).toHaveCSS('outline-style', 'solid');
   await page.keyboard.press('Enter');
   await expect(panel).toHaveCount(0);
-  const catalog = page.getByRole('region', { name: 'Remote catalog' });
+  const catalog = page.getByRole('region', { name: 'Synchronized books' });
   await expect(catalog.getByRole('status').filter({ hasText: 'Annotation conflict resolved' })).toBeVisible();
   await expect(catalog).toBeFocused();
   const resolved = (await calls(page)).find(c => c.command === 'resolve_sync_annotation');
@@ -387,7 +389,7 @@ test('annotation Escape and Cancel write nothing and return focus to the trigger
   await page.keyboard.press('Escape');
   await expect(annotationPanel(page)).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  await expect(page.getByRole('region', { name: 'Remote catalog' }).getByRole('heading')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Synchronized books' }).getByRole('heading')).toBeVisible();
   await trigger.click();
   await annotationPanel(page).getByRole('button', { name: 'Cancel' }).click();
   await expect(trigger).toBeFocused();
@@ -427,8 +429,9 @@ test('a failed resolution shows fixed copy only', async ({ page }) => {
 test('a removed record exposes no retained content or actions', async ({ page }) => {
   await installMock(page, { ...conflict(), ...{ removed: true } });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Remote catalog' }).click();
-  const catalog = page.getByRole('region', { name: 'Remote catalog' });
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button', { name: 'Synchronized books' }).click();
+  const catalog = page.getByRole('region', { name: 'Synchronized books' });
   await expect(catalog.locator('[data-catalog-row]')).toHaveCount(1);
   await expect(page.locator('body')).not.toContainText('first note');
   await expect(catalog.getByRole('button', { name: /annotation|resume|^open|download/i })).toHaveCount(0);
@@ -455,10 +458,11 @@ test('resume review lists device sessions, blocks opening and adopts a point CFI
   await expect(confirm).toBeDisabled();
   expect(await writes(page)).toEqual([]);
 
-  await page.keyboard.press('Tab');
+  for (let step = 0; step < 3 && !(await panel.getByRole('radio').evaluate(node => node === document.activeElement)); step += 1) await page.keyboard.press('Tab');
   await expect(panel.getByRole('radio')).toBeFocused();
   await page.keyboard.press('Space');
-  await page.keyboard.press('Tab');
+  // Each choice keeps its own facts behind a disclosure, which Tab passes on the way to the button.
+  for (let step = 0; step < 4 && !(await confirm.evaluate(node => node === document.activeElement)); step += 1) await page.keyboard.press('Tab');
   await expect(confirm).toBeFocused();
   await expect(confirm).toHaveCSS('outline-style', 'solid');
   await page.keyboard.press('Enter');

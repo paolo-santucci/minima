@@ -155,9 +155,9 @@ describe('content lifecycle confirmation plans', () => {
         },
       },
     });
-    expect(LIFECYCLE_COPY.evict.consequence).toContain('cached book bytes');
-    expect(LIFECYCLE_COPY.evict.consequence).toContain('remote copy is not deleted');
-    expect(LIFECYCLE_COPY.evict.consequence).not.toContain('no restoration');
+    expect(LIFECYCLE_COPY.evict.consequence).toContain('book file from this device');
+    expect(LIFECYCLE_COPY.evict.consequence).toContain('sync folder is not deleted');
+    expect(LIFECYCLE_COPY.evict.consequence).not.toContain('cannot bring them back');
 
     const removal = planLifecycleConfirmation('remove',inputFor(present,{origin:'import'}));
     expect(removal).toMatchObject({
@@ -177,9 +177,8 @@ describe('content lifecycle confirmation plans', () => {
         },
       },
     });
-    expect(LIFECYCLE_COPY.remove.consequence).toContain('Local data and remote objects are retained');
-    expect(LIFECYCLE_COPY.remove.consequence).toContain('no restoration');
-    expect(LIFECYCLE_COPY.remove.consequence).toContain('user-facing access');
+    expect(LIFECYCLE_COPY.remove.consequence).toContain('on all devices');
+    expect(LIFECYCLE_COPY.remove.consequence).toContain('cannot bring them back');
     expect(LIFECYCLE_COPY.remove.consequence).not.toBe(LIFECYCLE_COPY.evict.consequence);
   });
 
@@ -218,8 +217,8 @@ describe('content lifecycle confirmation plans', () => {
         request:{command:'verify_sync_recoverability',bookId:BOOK_ID,revision:7,bookHeadId:HEAD},
       },
     });
-    expect(LIFECYCLE_COPY['verify-copy'].consequence).toContain('authorized foreground connection');
-    expect(LIFECYCLE_COPY['verify-copy'].consequence).toContain('does not synchronize the journal');
+    expect(LIFECYCLE_COPY['verify-copy'].consequence).toContain('Nothing is downloaded or deleted');
+    expect(LIFECYCLE_COPY['verify-copy'].consequence).toContain('library is not synchronized');
   });
 });
 

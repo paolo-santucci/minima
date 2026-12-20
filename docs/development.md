@@ -93,6 +93,17 @@ MINIMA_NATIVE_COMMIT=<40-hex> scripts/native/flatpak.sh \
   nothing. Details:
   [packaging/flatpak/README.md](../packaging/flatpak/README.md).
 
+The Android launcher icons are tracked in `src-tauri/icons/android`, and
+`android.sh generate` copies them over the generated template's. After changing
+the brand marks (`minima-washi.svg` and `minima-washi-foreground.svg`),
+regenerate them from an empty directory outside the checkout and replace the
+tracked directory with the `android` output:
+
+```sh
+repo=$PWD; out=$(mktemp -d)
+(cd "$out" && "$repo/node_modules/.bin/tauri" icon "$repo/src-tauri/icons/android-icon.json" -o "$out")
+```
+
 `MINIMA_NATIVE_COMMIT` is the shared input; `MINIMA_FLATPAK_REPO` names the
 checkout that contains it. Each action takes its own fresh output directory.
 Exit 0 means the requested action succeeded, 1 an execution failure and 2 a

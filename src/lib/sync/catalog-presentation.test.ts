@@ -42,7 +42,7 @@ function makeEntry(overrides: FactsInput = {}): CatalogAvailabilityEntry {
 describe('remote catalog presentation', () => {
   it('separates causal status from independent content availability', () => {
     expect(presentCatalogEntry(makeEntry())).toEqual({
-      status:'Live remote record',
+      status:'Synchronized',
       availability:'Not downloaded',
       versions:[{operationId:HEAD,metadata}],
       canOpen:false,
@@ -85,8 +85,8 @@ describe('remote catalog presentation', () => {
       content:{kind:'present',generation:1,byteLength:10},versions,
     }));
     expect(conflict).toMatchObject({
-      status:'Conflict; review required',availability:'On this device',canOpen:true,
-      transfer:null,reason:'Book alternatives need review.',
+      status:'Two versions: choose one',availability:'On this device',canOpen:true,
+      transfer:null,reason:'This book has two versions. Choose one.',
     });
     expect(conflict.versions).toEqual(versions);
 
@@ -95,7 +95,7 @@ describe('remote catalog presentation', () => {
       content:{kind:'present',generation:1,byteLength:10},versions:[{operationId:'delete',metadata:null}],
     }));
     expect(tombstone).toMatchObject({
-      status:'Remote deletion recorded',availability:'On this device',canOpen:false,
+      status:'Removed on another device',availability:'On this device',canOpen:false,
       transfer:null,reason:'This book was removed globally. Restoration is unavailable.',
     });
   });
@@ -106,7 +106,7 @@ describe('remote catalog presentation', () => {
       content:{kind:'present',generation:2,byteLength:10},
     }));
     expect(removed).toMatchObject({
-      status:'Removed globally; retained locally',availability:'On this device',
+      status:'Removed from the library on all devices',availability:'On this device',
       canOpen:false,transfer:null,reason:'This book was removed globally. Restoration is unavailable.',
       removed:true,
     });
@@ -114,9 +114,9 @@ describe('remote catalog presentation', () => {
 
   it('suppresses transfers with fixed pending-capture copy', () => {
     expect(presentCatalogEntry(makeEntry({pendingCapture:true}))).toMatchObject({
-      status:'Live remote record',availability:'Not downloaded',
+      status:'Changes waiting to synchronize',availability:'Not downloaded',
       canOpen:false,transfer:null,
-      reason:'Local changes need capture. Start a fresh action.',
+      reason:'Some changes are not synchronized yet. Synchronize, then try again.',
     });
   });
 

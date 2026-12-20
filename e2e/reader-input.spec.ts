@@ -129,7 +129,8 @@ test('the side margins follow the setting and the line stays within the measure'
   expect((await view(page)).left).toBeCloseTo(24, 0);
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-  await page.getByLabel(/Page margin/).fill('48');
+  await page.locator('summary', { hasText: 'More' }).click();
+  await page.getByLabel(/Margins/).fill('48');
   await expect.poll(async () => Math.round((await view(page)).left)).toBe(48);
 });
 
@@ -268,4 +269,18 @@ test('a removed highlight can be undone and is committed when the toast ends', a
   await frameOf(page);
   await openMap();
   await expect(page.getByText('No highlights yet.')).toBeVisible();
+});
+
+test('Night keeps the book frame see-through and the chosen pill covers its radio', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('radio', { name: 'Night', exact: true }).check();
+  // A frame whose scheme differs from its document's is painted opaque white.
+  await expect(page.locator('.publication')).toHaveCSS('color-scheme', 'normal');
+  const night = page.getByRole('radio', { name: 'Night', exact: true });
+  const radio = (await night.boundingBox())!;
+  const pill = (await page.locator('label', { has: night }).boundingBox())!;
+  expect(radio.width).toBeGreaterThanOrEqual(pill.width - 2);
+  expect(radio.height).toBeGreaterThanOrEqual(pill.height - 2);
 });

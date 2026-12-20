@@ -170,7 +170,8 @@ test('native run never opens IndexedDB', async ({ page }) => {
   const catalogReads = async () =>
     (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length;
   const readsBefore = await catalogReads();
-  await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
   const journalRow = page.locator('[data-catalog-row]').filter({ hasText: JOURNAL_ONLY.title });
   await expect(journalRow).toContainText('Not downloaded');
   await expect(page.getByText('Possible legacy copy')).toHaveCount(0);

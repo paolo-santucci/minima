@@ -105,27 +105,31 @@
   <h3>Annotation review</h3>
   <p role="status">{message}</p>
   {#if review}
-    <p>Journal revision {review.revision}</p>
-    <p>Book heads: {review.heads.join(', ')}</p>
-    <p>Highlight heads: {review.highlightHeads.join(', ')}</p>
-    <p class="review-note">{ANNOTATION_PROVENANCE_LABEL}</p>
     <ul>
-      {#each review.alternatives as alternative (alternative.operationId)}
+      {#each review.alternatives as alternative, index (alternative.operationId)}
         <li data-operation={alternative.operationId}>
           <label>
             <input type="radio" name="alternative" value={alternative.operationId} bind:group={choice} disabled={pending} />
-            {alternative.value ? 'Keep this version' : 'Delete the highlight'}
+            {alternative.value ? 'Keep version ' + (index + 1) : 'Delete the highlight'}
           </label>
           {#if alternative.value}
             <blockquote>{alternative.value.text}</blockquote>
-            <p>Locator: {alternative.value.cfi} ({alternative.value.chapter})</p>
+            <p>{alternative.value.chapter}</p>
             <p>Note: {alternative.value.note || 'none'}</p>
           {:else}
             <p>This alternative deletes the highlight.</p>
           {/if}
-          <p class="review-note">Operation: {alternative.operationId}</p>
-          <p class="review-note">Declared creation time: {alternative.provenance.declaredCreatedAt ?? 'none (deletion)'}</p>
-          <p class="review-note">Causal parents: {alternative.provenance.parents.join(', ') || 'none'}</p>
+          <details>
+            <summary>Technical details</summary>
+            {#if alternative.value}<p>Locator: {alternative.value.cfi}</p>{/if}
+            <p>Operation: {alternative.operationId}</p>
+            <p>Declared creation time: {alternative.provenance.declaredCreatedAt ?? 'none (deletion)'}</p>
+            <p>Causal parents: {alternative.provenance.parents.join(', ') || 'none'}</p>
+            <p>{ANNOTATION_PROVENANCE_LABEL}</p>
+            <p>Journal revision {review.revision}</p>
+            <p>Book heads: {review.heads.join(', ')}</p>
+            <p>Highlight heads: {review.highlightHeads.join(', ')}</p>
+          </details>
         </li>
       {/each}
       {#if offersDeletion}

@@ -123,8 +123,9 @@ async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
   await installNativeCatalogMock(page,reject,remote);
   await page.goto('/');
   if (!remote) await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
-  await page.getByRole('button',{name:'Remote catalog',exact:true}).click();
-  await expect(page.getByText('Conflict; review required')).toBeVisible();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button',{name: 'Synchronized books',exact:true}).click();
+  await expect(page.getByText('Two versions: choose one')).toBeVisible();
 }
 
 test('native catalog requires explicit confirmation and refreshes resolved metadata', async ({page}) => {
@@ -138,7 +139,7 @@ test('native catalog requires explicit confirmation and refreshes resolved metad
   await page.getByRole('button',{name:'Confirm selected version'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByText('Conflict resolved on this device.')).toBeVisible();
-  await expect(page.getByText('Journal revision 8')).toBeVisible();
+  await expect(page.locator('[data-catalog-row]')).toContainText('Reviewed title');
   await expect(page.getByRole('button',{name:'Reviewed title Author'})).toBeVisible();
   await expect(review).toHaveCount(0);
 });
@@ -146,9 +147,10 @@ test('native catalog requires explicit confirmation and refreshes resolved metad
 test('catalog and conflict review move focus and Escape returns to the invoking controls', async ({page}) => {
   await installNativeCatalogMock(page, false);
   await page.goto('/');
-  const trigger = page.getByRole('button', {name:'Remote catalog', exact:true});
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  const trigger = page.getByRole('button', {name: 'Synchronized books', exact:true});
   await trigger.click();
-  const catalog = page.getByRole('region', {name:'Remote catalog'});
+  const catalog = page.getByRole('region', {name: 'Synchronized books'});
   await expect(catalog).toBeFocused();
   const review = catalog.getByRole('button', {name:'Review this version'});
   await review.click();
@@ -164,7 +166,7 @@ test('native catalog does not silently retry a rejected conflict review', async 
   await mockNativeCatalog(page,true);
   await page.getByRole('button',{name:'Review this version'}).click();
   await page.getByRole('button',{name:'Confirm selected version'}).click();
-  await expect(page.getByText('Review no longer applicable. Review the refreshed catalog.')).toBeVisible();
+  await expect(page.getByText('This review is out of date. Review the refreshed list.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Confirm selected version'})).toHaveCount(0);
@@ -182,7 +184,7 @@ test('remote-only conflict confirmation resolves the journal without adding a lo
   await page.getByRole('button',{name:'Confirm selected version'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByText('Conflict resolved on this device.')).toBeVisible();
-  await expect(page.getByText('Journal revision 8')).toBeVisible();
+  await expect(page.locator('[data-catalog-row]')).toContainText('Reviewed title');
   await expect(page.getByText('Not downloaded')).toBeVisible();
   await expect(page.getByRole('button',{name:'Reviewed title Author'})).toHaveCount(0);
   await expect(review).toHaveCount(0);
@@ -192,7 +194,7 @@ test('remote-only rejected review requires fresh confirmation', async ({page}) =
   await mockNativeCatalog(page,true,true);
   await page.getByRole('button',{name:'Review this version'}).click();
   await page.getByRole('button',{name:'Confirm selected version'}).click();
-  await expect(page.getByText('Review no longer applicable. Review the refreshed catalog.')).toBeVisible();
+  await expect(page.getByText('This review is out of date. Review the refreshed list.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByRole('button',{name:'Confirm selected version'})).toHaveCount(0);
 });
@@ -201,7 +203,8 @@ test('a book on the shelf is not offered for download here, and the conflict act
   await installNativeCatalogMock(page, false, false, true);
   await page.goto('/');
   await expect(page.locator('.library-row .book').filter({hasText:'Cloud title'})).toBeVisible();
-  await page.getByRole('button',{name:'Remote catalog',exact:true}).click();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button',{name: 'Synchronized books',exact:true}).click();
   const row = page.locator('[data-catalog-row="' + 'b'.repeat(64) + '"]');
   await expect(row).toContainText('Not downloaded');
   await expect(row.getByRole('button',{name:'Download',exact:true})).toHaveCount(0);

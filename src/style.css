@@ -10,7 +10,8 @@
   --minima-touch-target: 48px; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-main { height: 100dvh; color: var(--page-ink); background: var(--page-sheet); }
+/* Edge-to-edge (bible §2): the left and right insets are kept once, for every surface. */
+main { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); height: 100dvh; color: var(--page-ink); background: var(--page-sheet); }
 button, textarea { font: inherit; color: inherit; }
 /* Buttons have no border (bible §5.1): a text button is accent text, a filled button is ink on the sheet. */
 button { cursor: pointer; border: 0; border-radius: var(--radius-control); background: transparent; padding: .5rem .7rem; }
@@ -29,7 +30,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 /* Border-less buttons sit against a clipping edge, so their outline is drawn inside. */
 .toc:focus-visible, .quote:focus-visible, .status:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
 button:disabled { color: var(--page-ink-muted); cursor: default; }
-.library { max-width: 46rem; margin: auto; padding: 2rem 1rem; height: 100%; overflow: auto; }
+.library { max-width: 46rem; margin: auto; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); height: 100%; overflow: auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 /* Library header (bible §6.6): the wordmark pushes the two icons to the end. */
 .library > header h1 { margin-right: auto; font-size: 2.25rem; line-height: 1; }
@@ -45,7 +46,8 @@ h1 { font: 2.4rem var(--page-serif); margin: 0; }
    however often it wraps. The publication spans the first three rows: it does not resize when
    the controls come and go. Notices and the selection button stay out of the flow. */
 .reader { height: 100%; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto auto; position: relative; }
-.publication { grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; }
+/* The book frame keeps its own scheme: one that differs from the app's is painted opaque white. */
+.publication { color-scheme: normal; grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; margin-top: env(safe-area-inset-top); }
 .status { grid-area: 4 / 1; border: 0; border-radius: 0; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); color: var(--page-ink-muted); width: 100%; }
 .reader-top, .reader-tools, .panel, .selection, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
 /* Bible §6.2: a quiet top bar, a position row and four tab items; no bordered boxes. */
@@ -96,7 +98,7 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .selection { bottom: 7rem; left: 50%; transform: translateX(-50%); padding: .3rem; border-radius: .5rem; white-space: nowrap; z-index: 4; }
 /* Notices keep to the content width on wide screens (bible §6.7). */
 /* E-ink has no second paper tone, so its edges are 1.5 px (bible §8.2), as the separators are. */
-.notice { border-width: var(--page-rule-width); position: fixed; top: .5rem; left: .5rem; right: .5rem; z-index: 6; padding: .8rem; max-width: 46rem; margin-inline: auto; }
+.notice { border-width: var(--page-rule-width); position: fixed; top: max(.5rem, env(safe-area-inset-top)); left: .5rem; right: .5rem; z-index: 6; padding: .8rem; max-width: 46rem; margin-inline: auto; }
 .error { border-color: var(--page-danger); display: flex; justify-content: space-between; gap: 1rem; }
 .reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 /* The first notice is one target high plus its padding, border and top offset. */
@@ -104,15 +106,48 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .removal-toast { top: calc(max(.5rem, env(safe-area-inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
 /* The map makes room, so the toast covers neither its header nor its filters. */
 .has-toast .book-map { padding-top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2rem); }
-.reader-notice + .reader-notice { top: calc(var(--minima-touch-target) + 2.6rem); }
+.reader-notice + .reader-notice { top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2.6rem); }
 .save-line { margin: 0; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
 
-.typography { display: grid; gap: 1rem; }
-.typography label { display: grid; gap: .4rem; }
-.typography .appearance { display: grid; gap: .25rem; margin: 0; padding: .5rem .75rem; border: 1px solid var(--page-rule); border-radius: 14px; }
-.typography .appearance label { display: flex; align-items: center; gap: .5rem; min-height: var(--minima-touch-target); }
-/* The shared input rule must not restyle the native range control. */
-.typography input[type=range] { min-height: var(--minima-touch-target); width: 100%; border: 0; padding: 0; background: transparent; color: initial; }
+/* Native controls drawn in the appearance's own inks, so E-ink stays black and white (bible §8.2).
+   :where keeps the specificity low, so the sheets' own radios still win. */
+input:where([type=range], [type=checkbox], [type=radio]) { appearance: none; border: 0; padding: 0; background: transparent; }
+input:where([type=checkbox], [type=radio]) { flex: none; width: 1.25rem; height: 1.25rem; margin: 0; border: 1.5px solid var(--page-ink); }
+input:where([type=checkbox]) { border-radius: .25rem; display: inline-grid; place-content: center; }
+input:where([type=checkbox]):checked { background: var(--page-ink); }
+input:where([type=checkbox]):checked::after { content: '✓'; color: var(--page-sheet); font-size: .9rem; line-height: 1; }
+input:where([type=radio]) { border-radius: 50%; padding: .1875rem; }
+input:where([type=radio]):checked { background: var(--page-ink); background-clip: content-box; }
+input:where([type=range]) { width: 100%; min-height: var(--minima-touch-target); }
+/* Disabled is muted ink, never opacity, which draws greys on e-ink. */
+input:where([type=checkbox], [type=radio]):disabled { border-color: var(--page-ink-muted); }
+input:where([type=checkbox], [type=radio]):disabled:checked { background-color: var(--page-ink-muted); }
+input[type=range]:disabled::-webkit-slider-thumb { background: var(--page-ink-muted); }
+input[type=range]:disabled::-moz-range-thumb { background: var(--page-ink-muted); }
+input[type=range]::-webkit-slider-runnable-track { height: .25rem; border-radius: .125rem; background: var(--page-rule); }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 1.25rem; height: 1.25rem; margin-top: -.5rem; border-radius: 50%; background: var(--page-ink); }
+input[type=range]::-moz-range-track { height: .25rem; background: var(--page-rule); }
+input[type=range]::-moz-range-thumb { width: 1.25rem; height: 1.25rem; border: 0; border-radius: 50%; background: var(--page-ink); }
+
+/* The Appearance panel (bible §6.3.1, §6.5): a card that leaves a strip of the page in view. */
+.panel.appearance-panel { align-self: end; max-height: calc(100% - 5rem); background: var(--page-card); border: 1px solid var(--page-rule); border-bottom: 0; box-shadow: none; padding: .5rem 1rem 1rem; }
+main[data-appearance="eink"] .panel.appearance-panel { border: var(--page-edge); border-bottom: 0; }
+@media (max-width: 599px) { .panel.appearance-panel { justify-self: stretch; width: 100%; } }
+@media (min-width: 600px) { .panel.appearance-panel { align-self: stretch; max-height: none; } }
+.appearance-panel fieldset { margin: 0 0 .75rem; padding: 0; border: 0; min-width: 0; }
+.appearance-panel legend { padding: 0 0 .25rem; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); }
+.appearance-panel .direction { display: flex; flex-wrap: wrap; gap: .5rem; }
+.appearance-panel .direction label { padding: 0 1rem; border: 1px solid var(--page-ink-muted); }
+.appearance-panel .direction input { border-color: transparent; }
+.appearance-panel .check { display: flex; align-items: center; gap: .75rem; min-height: var(--minima-touch-target); }
+.appearance-panel .size { display: flex; align-items: center; gap: .25rem; }
+.appearance-panel .size input { flex: 1; min-width: 0; }
+/* At a limit the button stays focusable; E-ink hides it and keeps its space (bible §8.2). */
+.appearance-panel .size button[aria-disabled=true] { color: var(--page-ink-muted); }
+main[data-appearance="eink"] .appearance-panel .size button[aria-disabled=true] { color: transparent; }
+.appearance-panel .size output { min-width: 3rem; text-align: right; font-variant-numeric: tabular-nums; }
+.appearance-panel .range { display: grid; gap: .25rem; margin-bottom: .75rem; }
+.appearance-panel summary { display: flex; align-items: center; min-height: var(--minima-touch-target); margin-bottom: .5rem; font-weight: 600; color: var(--page-accent); cursor: pointer; }
 
 /* Foreground synchronization status. It reuses the existing palette, border and
    spacing values; no new token is introduced for this surface. */
@@ -222,10 +257,12 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 /* E-ink: white with a 1.5 px black edge. */
 main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0; }
 .sheet::backdrop { background: transparent; }
+/* Sheets and folders sit in the top layer, out of reach of main's padding, so they keep their own insets. */
+.sheet, .series-folder { padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right)); }
 /* WebKit stops Tab on a sheet or folder itself: the ring is the app's (§5), inside the edge. */
 .sheet:focus-visible, .series-folder:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
 @media (min-width: 600px) {
-  .sheet { inset-block: 0; inset-inline: auto 0; width: min(100%, 24rem); height: 100%; max-height: 100%; }
+  .sheet { inset-block: 0; inset-inline: auto 0; width: min(100%, 24rem); height: 100%; max-height: 100%; padding-top: max(.5rem, env(safe-area-inset-top)); }
 }
 .grab-handle { display: block; width: 2.25rem; height: .25rem; margin-inline: auto; border-radius: .125rem; background: var(--page-ink-muted); }
 .sheet h2 { margin: 0; font-size: 1rem; font-weight: 600; }
@@ -241,7 +278,7 @@ main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0
    pill, so it takes the click and draws the focus ring; its 1 px edge is the form field's (§5). */
 .sheet .direction { display: flex; flex-wrap: wrap; gap: .5rem; padding-top: .5rem; }
 .direction label { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0 1.5rem; border-radius: 1.5rem; }
-.direction input { appearance: none; position: absolute; inset: 0; margin: 0; padding: 0; background: transparent; border-radius: inherit; }
+.direction input { appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; background: transparent; border: 1px solid var(--page-ink-muted); border-radius: inherit; }
 .direction label:has(:checked) { background: var(--page-ink); color: var(--page-sheet); }
 .direction label:has(:checked) input { border-color: var(--page-ink); }
 /* Pressed (§5): page.rule fill; E-ink inverts at once. */
@@ -334,3 +371,6 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 /* Danger is ink in E-ink, so a press inverts to show (§5). */
 main[data-appearance="eink"] .confirm-actions .confirm-destructive:active { background: var(--page-sheet); color: var(--page-ink); outline: var(--page-edge); outline-offset: -1.5px; }
 main[data-appearance="eink"] .confirm-dialog, main[data-appearance="eink"] .confirm-cancel { border: var(--page-edge); }
+/* A conflict review leads with what the reader can judge; the facts the sync record keeps sit behind this. */
+.review-panel details summary { display: flex; align-items: center; min-height: var(--minima-touch-target); color: var(--page-accent); cursor: pointer; }
+.review-panel details { overflow-wrap: anywhere; font-size: .875rem; color: var(--page-ink-muted); }

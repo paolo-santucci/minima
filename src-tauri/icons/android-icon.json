@@ -1,0 +1,6 @@
+{
+  "default": "minima-washi.svg",
+  "bg_color": "#F7F1E5",
+  "android_fg": "minima-washi-foreground.svg",
+  "android_fg_scale": 100
+}

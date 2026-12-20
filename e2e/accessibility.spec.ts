@@ -75,11 +75,14 @@ async function inspectFocused(page: Page): Promise<{ element: string; name: stri
   });
 }
 
+const words = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
 /** Rules for one focused element; empty when it passes. */
 function violationsOf(info: NonNullable<Awaited<ReturnType<typeof inspectFocused>>>): Violation[] {
   const found: Violation[] = [];
   if (!info.name) found.push({ element: info.element, rule: 'empty accessible name' });
-  else if (info.text && !info.name.toLowerCase().includes(info.text.toLowerCase())) {
+  // Spoken words are compared, so punctuation and the breaks between lines do not count (WCAG 2.5.3).
+  else if (info.text && !words(info.name).includes(words(info.text))) {
     found.push({ element: info.element, rule: 'accessible name "' + info.name + '" does not contain visible text "' + info.text + '"' });
   }
   if (!(info.outlineWidth > 0) || info.outlineStyle === 'none') {
@@ -96,6 +99,8 @@ function violationsOf(info: NonNullable<Awaited<ReturnType<typeof inspectFocused
 async function walkTabOrder(page: Page): Promise<{ visited: string[]; violations: Violation[] }> {
   const visited: string[] = [];
   const violations: Violation[] = [];
+  // Stop on a node already walked: several controls have the same description.
+  await page.evaluate(() => document.querySelectorAll('[data-walked]').forEach(node => node.removeAttribute('data-walked')));
   for (let step = 0; step < 60; step += 1) {
     await page.keyboard.press('Tab');
     const info = await inspectFocused(page);
@@ -103,7 +108,13 @@ async function walkTabOrder(page: Page): Promise<{ visited: string[]; violations
     // The publication host is the book, not an application control: its own
     // accessibility is the publication's and is recorded as open, not asserted here.
     if (info.tag === 'foliate-view') continue;
-    if (visited.includes(info.element)) break;
+    const walked = await page.evaluate(() => {
+      const node = document.activeElement!;
+      const seen = node.hasAttribute('data-walked');
+      node.setAttribute('data-walked', '');
+      return seen;
+    });
+    if (walked) break;
     visited.push(info.element);
     violations.push(...violationsOf(info));
   }
@@ -242,7 +253,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     await expect(page.locator('aside[aria-label="Contents"]')).toHaveCount(0);
     await status.focus();
 
-    // Appearance exposes the select, the range inputs and the appearance choices.
+    // Appearance exposes the appearance and font choices, the text size and the More group.
     await tabTo(page, 'Appearance', e => e.includes('"Appearance"'));
     await page.keyboard.press('Enter');
     await expect(page.locator('aside[aria-label="Appearance"]')).toBeVisible();
@@ -270,7 +281,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     expect(reached.some(e => e.startsWith('textarea'))).toBe(true);
     expect(reached.some(e => e.startsWith('button.quote'))).toBe(true);
     expect(reached.some(e => e.startsWith('button.toc'))).toBe(true);
-    expect(reached.some(e => e.startsWith('select'))).toBe(true);
+    expect(reached.some(e => e.startsWith('summary'))).toBe(true);
     expect(violations, 'controls without a name containing their text or without a focus indicator').toEqual([]);
 
     // The export action is reachable and operable with the keyboard alone.
@@ -390,6 +401,7 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     for (const panelName of ['Contents', 'Appearance', 'Highlights']) {
       await page.getByRole('button', { name: panelName, exact: true }).click();
       await expect(page.locator('aside[aria-label="' + panelName + '"]')).toBeVisible();
+      if (panelName === 'Appearance') await page.locator('summary', { hasText: 'More' }).click();
       await collect('reader ' + panelName);
       // The map covers the bar, so every panel is closed before the next one opens.
       await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -412,12 +424,12 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
 
     const undersized = all.filter(m => m.width < token || m.height < token);
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
-    // The three typography ranges, the two alignments, the three appearance choices, Follow system,
+    // The three typography ranges, the three fonts, the two alignments, the three appearance choices, Follow system,
     // the three page extras, the two status line modes and the two tap zone presets
     // (both measured by their label) and the note field must actually have been measured.
     // Show battery is offered only where the WebView reports a level (Chromium does, WebKit doesn't).
     const battery = await page.evaluate(() => 'getBattery' in navigator) ? 1 : 0;
-    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(15 + battery);
+    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(18 + battery);
     const notes = all.filter(m => m.element.startsWith('reader Highlights: textarea'));
     expect(notes).toHaveLength(1);
     // The note field was already 4rem high and is never made smaller.
@@ -630,6 +642,7 @@ test.describe('page extras and tap zones (bible §6.5 and §9.1)', () => {
 
     await revealControls(page);
     await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.locator('summary', { hasText: 'More' }).click();
     await page.getByRole('checkbox', { name: 'Show chapter title' }).check();
     await page.getByRole('checkbox', { name: 'Show clock' }).check();
     await page.getByRole('radio', { name: 'Forward anywhere' }).check();

@@ -7,6 +7,7 @@ import { makeBook } from '@foliate/view.js';
 import { Overlayer } from '@foliate/overlayer.js';
 import { readerCSS, type Typography, DEFAULT_TYPOGRAPHY } from './typography';
 import { tapAction, type TapPreset } from './tap-zones';
+import { pageGeometry } from './page-geometry';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
 
 export interface Publication {
@@ -39,7 +40,7 @@ interface View extends HTMLElement {
   renderer: HTMLElement & {
     setStyles?: (css: string) => void; page?: number; pages?: number;
     atEnd?: boolean; scrolled?: boolean; viewSize?: number; end?: number;
-    getContents(): { doc: Document; index?: number }[];
+    getContents(): { doc: Document; index?: number; overlayer?: { hitTest(event: MouseEvent): unknown[] } }[];
   };
 }
 export function metadataText(value: unknown): string {
@@ -104,6 +105,12 @@ export interface EngineEvents {
   toggle: () => void;
   error: (error: unknown) => void;
   annotation: (cfi: string) => void;
+  /** Whether temporary chrome is over the page, where a tap closes it (bible §9.1). */
+  controlsOpen?: () => boolean;
+  /** A key pressed inside the book; the application owns what keys do, in and out of the frame. */
+  key?: (event: KeyboardEvent) => void;
+  /** The reader turned or jumped, as opposed to the page being laid out again. */
+  turned?: () => void;
   /** A forward page turn was requested while the book's last page was shown; nothing turns. */
   pastEnd?: () => void;
 }
@@ -129,6 +136,10 @@ export class ReaderEngine {
   tapPreset: TapPreset = 'edges';
   private documents = new Map<number, Document>();
   private abort = new AbortController();
+  private resize: ResizeObserver | undefined;
+  private width = 0;
+  /** Whether the last press began with text selected: the press itself may drop the selection before the click. */
+  private pressedOnSelection = false;
   constructor(private host: HTMLElement, readonly book: Publication, highlights: Highlight[], private events: EngineEvents) {
     this.annotations = [...highlights];
     this.view = document.createElement('foliate-view') as View;
@@ -151,6 +162,12 @@ export class ReaderEngine {
       });
     });
     this.on('load', event => this.bindDocument(event.detail.doc, event.detail.index));
+    this.on('pointerdown', () => this.notePress());
+    // The margins beside the measure are outside the book's frame; its own clicks never get here.
+    this.on('click', event => {
+      const { clientX, clientY } = event as unknown as MouseEvent;
+      this.tap(clientX, clientY);
+    });
   }
   /** Content pages after the visible one in this section, for the status line (bible §4.5). */
   private pagesLeft(): number | null {
@@ -179,6 +196,15 @@ export class ReaderEngine {
     this.view.renderer.setAttribute('flow', 'paginated');
     this.appearance = appearance;
     this.setAppearance(appearance, typography);
+    // The geometry is in pixels of the page's width, so it follows rotation and window resizes.
+    if (typeof ResizeObserver === 'function') {
+      this.resize = new ResizeObserver(() => { if (this.host.clientWidth !== this.width) this.applyGeometry(); });
+      this.resize.observe(this.host);
+    }
+    // A swipe turns inside the paginator, without passing through navigate().
+    this.view.renderer.addEventListener?.('relocate', event => {
+      if ((event as CustomEvent<{ reason?: string }>).detail?.reason === 'snap') this.events.turned?.();
+    }, { signal: this.abort.signal });
     await this.view.init({ lastLocation: cfi ?? undefined, showTextStart: true });
   }
   private bindDocument(doc: Document, section: number) {
@@ -205,26 +231,38 @@ export class ReaderEngine {
       } catch (e) { this.events.error(e); }
     };
     doc.addEventListener('selectionchange', selection, options);
-    doc.addEventListener('keydown', e => {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        this.navigate(e.key === 'ArrowLeft' ? -1 : 1).catch(this.events.error);
-      } else if (e.key === 'Escape') this.events.toggle();
-    }, options);
+    doc.addEventListener('pointerdown', () => this.notePress(), options);
+    doc.addEventListener('keydown', e => this.events.key?.(e), options);
     doc.addEventListener('click', e => {
       if (doc.getSelection()?.toString().trim() || (e.target as Element | null)?.closest?.('a')) return;
+      // A tap on a highlight belongs to the highlight and never turns a page.
+      if (this.view.renderer.getContents?.().find(c => c.doc === doc)?.overlayer?.hitTest(e)[0]) return;
       // The paginator makes the frame as wide as the whole section and scrolls it, so the
       // event's coordinates only become a place on the visible page once offset by the frame.
       const page = this.host.getBoundingClientRect();
       const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
-      const x = ((frame?.left ?? page.left) + e.clientX - page.left) / (page.width || 1);
-      const y = ((frame?.top ?? page.top) + e.clientY - page.top) / (page.height || 1);
-      const action = tapAction(x, y, this.tapPreset, this.book.dir === 'rtl');
-      if (action === 'controls') this.events.toggle();
-      else this.navigate(action === 'left' ? -1 : 1).catch(this.events.error);
+      this.tap((frame?.left ?? page.left) + e.clientX, (frame?.top ?? page.top) + e.clientY);
     }, options);
     this.bindSwipe(doc);
   }
+  /** A tap at a place in the window: it closes open chrome, and otherwise follows the tap zones (bible §9.1). */
+  private tap(clientX: number, clientY: number) {
+    // A tap that drops a selection does only that: it never moves the position (bible §6.4).
+    const held = this.selected();
+    held?.removeAllRanges();
+    if (held || this.pressedOnSelection) { this.pressedOnSelection = false; return; }
+    if (this.events.controlsOpen?.()) { this.events.toggle(); return; }
+    const page = this.host.getBoundingClientRect();
+    const x = (clientX - page.left) / (page.width || 1);
+    const y = (clientY - page.top) / (page.height || 1);
+    const action = tapAction(x, y, this.tapPreset, this.rtl);
+    if (action === 'controls') this.events.toggle();
+    else this.navigate(action === 'left' ? -1 : 1).catch(this.events.error);
+  }
+  private selected(): globalThis.Selection | undefined {
+    return this.view.renderer.getContents?.().map(c => c.doc.getSelection?.()).find(s => s?.toString().trim()) ?? undefined;
+  }
+  private notePress() { this.pressedOnSelection = !!this.selected(); }
   /**
    * The renderers turn pages (or ignore the finger) without going through `navigate`, so a swipe
    * past the end is recognized here. The end is read at touchstart, before the paginator scrolls,
@@ -271,11 +309,14 @@ export class ReaderEngine {
     // Scrolled flow has no blank edge pages, so atEnd alone is true up to two screens early.
     return !renderer.scrolled || (renderer.viewSize ?? 0) - (renderer.end ?? 0) <= 2;
   }
+  /** Whether the publication reads right to left. */
+  get rtl(): boolean { return this.book.dir === 'rtl'; }
   async navigate(direction: number) {
     if (this.navigating || this.disposed) return;
     this.navigating = true;
     this.navigated = true;
     this.forwardPageTurn = this.book.dir === 'rtl' ? direction < 0 : direction > 0;
+    this.events.turned?.();
     try {
       if (this.forwardPageTurn && this.atBookEnd()) this.events.pastEnd?.();
       await (direction < 0 ? this.view.goLeft() : this.view.goRight());
@@ -290,6 +331,7 @@ export class ReaderEngine {
     this.navigating = true;
     this.navigated = true;
     this.forwardPageTurn = false;
+    this.events.turned?.();
     try { return await this.view.goTo(target); }
     finally { this.navigated = false; this.navigating = false; }
   }
@@ -309,15 +351,29 @@ export class ReaderEngine {
   }
   setAppearance(appearance: AppearanceName, typography: Typography) {
     this.typography = typography;
-    this.view.renderer.setAttribute('margin', typography.margin + 'px');
     this.view.renderer.setStyles?.(readerCSS(appearance, typography, this.fontFaces));
+    this.applyGeometry();
     if (appearance === this.appearance) return;
     this.appearance = appearance;
     // addAnnotation replaces an existing mark, so drawn highlights take the new style.
     for (const h of this.annotations) this.draw(h);
   }
+  /** Margins, measure and column count for the current page width (bible §4.4). */
+  private applyGeometry() {
+    const { renderer } = this.view;
+    const { margin, size, font } = this.typography;
+    renderer.setAttribute('margin', margin + 'px');
+    this.width = this.host.clientWidth ?? 0;
+    if (!this.width) return;
+    const geometry = pageGeometry({ width: this.width, margin, size, font });
+    renderer.setAttribute('gap', geometry.gap);
+    renderer.setAttribute('max-column-count', String(geometry.columns));
+    // Last: this is the attribute the paginator renders again for.
+    renderer.setAttribute('max-inline-size', geometry.maxInlineSize + 'px');
+  }
   dispose() {
     this.disposed = true;
+    this.resize?.disconnect();
     this.abort.abort();
     this.view.close();
     this.book.destroy?.();

@@ -103,6 +103,7 @@
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
   import { chapterPosition, type MapFilter } from './lib/book-map';
+  import { keyAction } from './lib/page-keys';
   import { loadStatusMode, nextStatusMode, saveStatusMode, statusLabel, statusText, type StatusMode } from './lib/status-line';
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
@@ -262,6 +263,13 @@
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
   let locationVersion = 0;
   let activeAnnotation = $state<string|null>(null);
+  /** A highlight taken off the page whose deletion waits for its toast to end (bible §6.4). */
+  let removal = $state<Highlight | null>(null);
+  const shownHighlights = $derived(reading?.highlights.filter(h => h.id !== removal?.id) ?? []);
+  let toast = $state<HTMLElement | null>(null);
+  /** The toast waits while the pointer or the keyboard is on it, so Undo cannot vanish from under either. */
+  let toastHovered = $state(false);
+  let toastFocused = $state(false);
   let readerSession: ReaderSession | undefined;
   // Durability of the newest captured position of the open session. The listener is
   // owned by that session: stopReader removes it before the lease is released.
@@ -630,6 +638,9 @@
     // library rows the actions they may offer.
     void refreshCatalog();
     document.addEventListener('visibilitychange', resetPace);
+    // Quitting or backgrounding commits a pending deletion (bible §6.4).
+    document.addEventListener('visibilitychange', commitIfHidden);
+    window.addEventListener('pagehide', commitRemoval);
     window.addEventListener('blur', resetPace);
     window.addEventListener('pagehide', resetPace);
     return () => {
@@ -649,6 +660,8 @@
       materialization?.dismiss();
       resume?.flow.cancel();
       document.removeEventListener('visibilitychange', resetPace);
+      document.removeEventListener('visibilitychange', commitIfHidden);
+      window.removeEventListener('pagehide', commitRemoval);
       window.removeEventListener('blur', resetPace);
       window.removeEventListener('pagehide', resetPace);
     };
@@ -855,7 +868,9 @@
   // focus starting point.
   let statusButton = $state<HTMLButtonElement | null>(null);
   /** The status line lives in the position row while the controls are open, so focus goes to the page's copy once it is drawn again. */
-  function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; exportOpen = false; void tick().then(() => statusButton?.focus()); } }
+  function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; exportOpen = false; void tick().then(focusPage); } }
+  /** The resting focus while reading is the page itself, so Space and Enter act on it (bible §9.3). */
+  function focusPage() { readerSurface?.focus({ preventScroll: true }); }
   let libraryButton = $state<HTMLButtonElement | null>(null);
   let toolsNav = $state<HTMLElement | null>(null);
   /** The keyboard way in: focus moves into the controls so the next Tab reaches them. */
@@ -872,10 +887,10 @@
     const closed = panel;
     panel = null; exportOpen = false;
     void tick().then(() => {
-      const opener = !controls ? statusButton
+      const opener = !controls ? null
         : closed === 'sync' ? readerSurface?.querySelector<HTMLElement>('.reader-title')
         : toolsNav?.querySelector<HTMLElement>('[data-tab="' + closed + '"]');
-      (opener ?? statusButton)?.focus();
+      if (opener) opener.focus(); else focusPage();
     });
   }
   /** Escape closes the topmost layer: the export sheet, then the open panel, and only then the controls (bible §9.3). */
@@ -987,6 +1002,9 @@
         },
         select: value => { if (!destroyed && readerSession === session) { selection = value; if (value) resetPace(); } },
         toggle: () => { if (!destroyed && readerSession === session) toggle(); },
+        controlsOpen: () => controls || panel !== null,
+        key: event => { if (!destroyed && readerSession === session) key(event); },
+        turned: () => { if (!destroyed && readerSession === session) commitRemoval(); }, // a turn ends the toast
         // A failure is reported in the library on return: the reading view shows no toast.
         pastEnd: () => {
           if (destroyed || readerSession !== session) return;
@@ -1483,6 +1501,7 @@
     };
   }
   async function stopReader() {
+    commitRemoval(); // closing the book commits it, before the session stops taking saves
     const session = readerSession;
     readerSession = undefined; // Reject callbacks from this session before draining.
     stopSaveStatus?.(); stopSaveStatus = undefined; // Before the lease is released by close().
@@ -1517,6 +1536,7 @@
   }
   async function exportNote(mode: 'snapshot' | 'native' | 'merge', file?: File) {
     if (!current || !reading || exportBusy) return;
+    commitRemoval(); // the export holds what the reader sees
     exportBusy = true; exportOutcome = null; error = '';
     const book = $state.snapshot(current);
     const highlights = $state.snapshot(reading).highlights;
@@ -1543,20 +1563,46 @@
   }
   function highlight() {
     if (!reading || !selection) return;
+    // Highlighting the passage just removed restores it, with its note.
+    if (removal?.cfi === selection.cfi) { selection.clear(); selection = null; undoRemoval(); return; }
     if (reading.highlights.some(h => h.cfi === selection?.cfi)) { selection.clear(); selection = null; return; }
     const selected = selection;
     const item: Highlight = { id: crypto.randomUUID(), cfi: selected.cfi, text: selected.text, section: selected.section,
       chapter: selected.chapter, offset: selected.offset, note: '', createdAt: new Date().toISOString() };
     reading.highlights.push(item);
     engine?.add(item);
-    selected.clear(); selection = null; statusButton?.focus(); persist();
+    selected.clear(); selection = null; focusPage(); persist();
+  }
+  /** Ends the toast: only now is the deletion saved, so Undo never costs a sync operation. */
+  function commitRemoval() {
+    if (!removal || !reading) return;
+    const { id } = removal;
+    const held = toast?.contains(document.activeElement);
+    reading.highlights = reading.highlights.filter(h => h.id !== id);
+    removal = null; toastHovered = toastFocused = false;
+    persist();
+    if (held) void tick().then(() => focusAfterRemoval());
+  }
+  function undoRemoval() {
+    if (!removal) return;
+    const { id } = removal;
+    engine?.add(removal);
+    removal = null; toastHovered = toastFocused = false;
+    void tick().then(() => focusAfterRemoval(id));
+  }
+  /** Focus stays on the surface in front: the restored card or the map's Close, else the page. */
+  function focusAfterRemoval(restored?: string) {
+    if (!mapOpen) { focusPage(); return; }
+    const card = restored ? readerSurface?.querySelector<HTMLElement>('.book-map [data-id="' + CSS.escape(restored) + '"] .quote') : null;
+    (card ?? readerSurface?.querySelector<HTMLElement>('.book-map .icon-button'))?.focus();
   }
   async function deleteHighlight(item: Highlight) {
     const session = readerSession;
     if (!reading || !session) return;
-    // Persist the user's deletion before waiting for the asynchronous renderer.
-    reading.highlights = reading.highlights.filter(h => h.id !== item.id);
-    persist();
+    commitRemoval();
+    removal = item;
+    // The pressed button is gone with its card, so Undo takes the focus.
+    void tick().then(() => toast?.querySelector('button')?.focus({ preventScroll: true }));
     try { await engine?.remove(item); } catch (e) {
       if (!destroyed && readerSession === session) fail(e);
     }
@@ -1596,7 +1642,17 @@
     }).catch(() => { batteryLevel = null; });
     return () => { stopped = true; manager?.removeEventListener('levelchange', update); };
   });
-  function cycleStatus() { changeStatusMode(nextStatusMode(statusMode)); }
+  function commitIfHidden() { if (document.hidden) commitRemoval(); }
+  $effect(() => {
+    if (!removal || toastHovered || toastFocused) return;
+    const timer = setTimeout(commitRemoval, 6000);
+    return () => clearTimeout(timer);
+  });
+  function cycleStatus(event: MouseEvent) {
+    changeStatusMode(nextStatusMode(statusMode));
+    // After a tap the focus returns to the page, so Space turns it; a keyboard press stays on the button.
+    if (event.detail > 0) focusPage();
+  }
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; exportOpen = false; controls = false; }).catch(fail); }
   function openView(): void {
@@ -1641,6 +1697,7 @@
     if (resume) { void cancelResume(); return true; }
     return false;
   }
+  /** Keys from the window and, through the engine, from inside the book's frame. */
   function key(event: KeyboardEvent) {
     onLifecycleKeydown(event);
     if (event.defaultPrevented) return;
@@ -1650,14 +1707,22 @@
     }
     const target = event.target as HTMLElement | null;
     // Text entry keeps its own keys; Escape must still work from buttons (FR-27). The status
-    // button is the reader's resting focus, so page turns stay live while it holds focus.
+    // button keeps page turns live, but Space and Enter press it like any button.
     if (target?.matches('input, textarea, select')) return;
     if (event.key === 'Escape') {
       if (exportOpen) closeExport();
       else if (panel) closePanel();
       else toggle();
     }
-    else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !target?.matches('button:not(.status)')) { event.preventDefault(); nav(event.key === 'ArrowLeft' ? -1 : 1); }
+    else {
+      // An open panel keeps its keys, so the book map scrolls instead of turning the page behind it.
+      const action = keyAction(event, engine?.rtl ?? false);
+      const presses = event.key === ' ' || event.key === 'Enter';
+      if (!action || panel || exportOpen || target?.closest(presses ? 'button, a, summary' : 'button:not(.status), summary')) return;
+      event.preventDefault();
+      if (action !== 'controls') nav(action === 'left' ? -1 : 1);
+      else if (!event.repeat) toggle();
+    }
   }
 </script>
 
@@ -1786,7 +1851,7 @@
       {#if isTauri()}<RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} shelf={shelfFacts} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} />{/if}
     </section>
   {:else}
-    <section class="reader" aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
+    <section class="reader" class:has-toast={removal} aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
       <div class="publication" bind:this={host}></div>
       <!-- Keyboard and screen reader ways to what taps and arrow keys do; drawn only while
            focused, so the page keeps only the book and the status line (P1, bible §6.2). -->
@@ -1812,6 +1877,17 @@
           ondismissFallback={() => { resumeFallback = false; }}
         />
       </div>
+      <!-- Outside the notices wrapper, whose stacking context would put it under the book map. -->
+      {#if removal}
+        <div class="notice reader-notice removal-toast" role="status" bind:this={toast}
+          style:--banners={(saveStatus.kind === 'failed' ? 1 : 0) + (resumeFallback ? 1 : 0)}
+          onpointerenter={() => { toastHovered = true; }} onpointerleave={() => { toastHovered = false; }}
+          onfocusin={e => { toastFocused = (e.target as Element).matches(':focus-visible'); }} onfocusout={() => { toastFocused = false; }}>
+          <span id="removal-message">Highlight removed</span>
+          <!-- Undo takes the focus, so its description says what happened. -->
+          <button class="text-button" type="button" aria-describedby="removal-message" onclick={undoRemoval}>Undo</button>
+        </div>
+      {/if}
       {#if controls && !mapOpen}
         <header class="reader-top">
           <button class="icon-button" aria-label="Library" bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
@@ -1837,7 +1913,7 @@
         <div class="selection"><button class="text-button" onpointerdown={e => e.preventDefault()} onclick={highlight}>Highlight selection</button></div>
       {/if}
       {#if mapOpen && current && reading}
-        <BookMap title={current.title} author={current.author} {toc} highlights={reading.highlights}
+        <BookMap title={current.title} author={current.author} {toc} highlights={shownHighlights}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
           remaining={statusLine} activeCfi={activeAnnotation} paged={appearance === 'eink'}
           onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} onexport={() => { exportOpen = true; }} />

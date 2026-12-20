@@ -288,7 +288,7 @@ There are three kinds, chosen by what the reader must do ([calm technology](../r
 
 | Kind | When | Look and behaviour |
 |---|---|---|
-| **Toast** | An event the reader caused: a highlight deleted, an export saved | One line at the top, an optional action (`Undo`), dismissed by the next page turn or after 6 s. `role="status"`. For a removed highlight the removal is committed when the toast ends (§6.4). |
+| **Toast** | An event the reader caused: a highlight deleted, an export saved | One line at the top, an optional action (`Undo`), dismissed by the next page turn or after 6 s; the 6 s wait while the pointer or the keyboard is on the toast (WCAG 2.2.1). `role="status"`. For a removed highlight the removal is committed when the toast ends (§6.4). |
 | **Banner** | A lasting state that needs action: sync paused, a file unavailable | Stays until resolved or dismissed. In the library, or in the reader only if data is at risk (D1). `role="status"` or `role="alert"`. |
 | **Dialog** | A decision that cannot be undone: removing from the synchronized library, resolving a conflict | Modal and titled. The destructive action is named by its result and uses `chrome.danger` with its label. Cancel is always present. |
 
@@ -414,7 +414,7 @@ A horizontal swipe turns the page in the reading direction. Swipes that start wi
   4. UX-016: from proposed to required, with E-ink. *Done with the appearance tokens.*
   5. LIB-003: covers move from "optional future catalog extension" to required: a cover thumbnail is made on the device and stored beside the catalog row, so catalog reads still exclude book BLOBs (LIB-004). *Library grid, typographic covers, Continue reading and the book actions menu are done; stored cover thumbnails are done (device-local cache table, owner decision 2026-12-18). The header's sync icon opens the sync settings and the full status, and the line under the header reads `Synced with Dropbox 2 min ago`.*
   6. §4.3 touch table: "Turn page" loses the temporary Previous and Next buttons; screen readers use accessibility actions. *Done with the reader controls: focus-only Previous page and Next page buttons.*
-  7. UX-006 and UX-007: the table of contents and the highlights list become one full-screen book map with filters (§6.3); in E-ink its lists are paged (§8.2). *Done with the book map, except two parts still to build: each chapter's first line in italics, and long-press Edit note and Delete with an undo toast (the note field and Delete stay on the card for now). The annotation bar, note sheet, deferred-commit undo, merge and tap-on-highlight rule of §6.4 and §9.1 (FR-28) are specified but not built: today a button floats at the bottom centre, a note needs the book map, and Delete has no undo.*
+  7. UX-006 and UX-007: the table of contents and the highlights list become one full-screen book map with filters (§6.3); in E-ink its lists are paged (§8.2). *Done with the book map, except two parts still to build: each chapter's first line in italics, and long-press Edit note and Delete with an undo toast (the note field and Delete stay on the card for now). Of §6.4 and §9.1 (FR-28), the deferred-commit undo (from the book map's Delete) is done, and a tap on a highlight never turns the page (it opens the book map, since there is no bar yet). The annotation bar, note sheet and merge are not built: today a button floats at the bottom centre and a note needs the book map.*
 
 ## 13. Open points
 

@@ -100,6 +100,10 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .error { border-color: var(--page-danger); display: flex; justify-content: space-between; gap: 1rem; }
 .reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 /* The first notice is one target high plus its padding, border and top offset. */
+.reader:focus { outline: none; }
+.removal-toast { top: calc(max(.5rem, env(safe-area-inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
+/* The map makes room, so the toast covers neither its header nor its filters. */
+.has-toast .book-map { padding-top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2rem); }
 .reader-notice + .reader-notice { top: calc(var(--minima-touch-target) + 2.6rem); }
 .save-line { margin: 0; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
 

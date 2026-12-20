@@ -103,7 +103,7 @@
         {:else}
           {@const item = row.highlight}
           <span class="node" aria-hidden="true">“</span>
-          <section class="highlight" class:active={activeCfi === item.cfi}>
+          <section class="highlight" data-id={item.id} class:active={activeCfi === item.cfi}>
             <button class="quote" onclick={() => ongo(item.cfi)}>{item.text}</button>
             <textarea aria-label="Personal note" placeholder="Personal note" value={item.note} oninput={e => onnote(item, e.currentTarget.value)}></textarea>
             <button class="text-button danger" onclick={() => ondelete(item)}>Delete</button>

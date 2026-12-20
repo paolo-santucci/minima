@@ -40,6 +40,19 @@
     return () => { alive = false; };
   });
 
+  /** Other devices are numbered when there is more than one, so their choices read differently. */
+  function nameOf(deviceId: string): string {
+    if (deviceId === local.deviceId) return 'This device (keep local)';
+    const others = devices.filter(device => device.deviceId !== local.deviceId);
+    return others.length > 1 ? 'Device ' + (others.findIndex(device => device.deviceId === deviceId) + 2) : 'Another device';
+  }
+
+  /** The time as the reader writes it; the recorded text where it is not a date. */
+  function when(recorded: string): string {
+    const date = new Date(recorded);
+    return Number.isNaN(date.getTime()) ? recorded : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+
   async function submit() {
     const candidate = result.review.candidates.find(item => item.operationId === choice);
     if (!candidate || pending || consumed) return;
@@ -76,25 +89,30 @@
 <section class="review-panel" aria-label="Resume position review" tabindex="-1" bind:this={panel} onkeydown={onKeydown}>
   <h3>Resume position review</h3>
   <p role="status">{message}</p>
-  <p>Journal revision {result.review.revision}</p>
-  <p>Current local position: {local.cfi ?? 'none'}</p>
   <ul>
     {#each devices as device (device.deviceId)}
       <li>
-        <p>Device {device.deviceId}{device.deviceId === local.deviceId ? ' · This device (keep local)' : ''}</p>
-        <p class="review-note">Head operations: {device.heads.join(', ')}</p>
+        <p>{nameOf(device.deviceId)}</p>
         <ul>
           {#each device.candidates as candidate (candidate.operationId)}
             <li>
               {#if !consumed && (candidate.deviceId !== local.deviceId || candidate.cfi !== local.cfi)}
                 <label>
                   <input type="radio" name="position" value={candidate.operationId} bind:group={choice} disabled={pending} />
-                  Position {candidate.cfi}
+                  {nameOf(device.deviceId)}, read {when(candidate.declaredReadAt)}
                 </label>
               {:else}
-                <p>Position {candidate.cfi}</p>
+                <p>Read {when(candidate.declaredReadAt)}</p>
               {/if}
-              <p class="review-note">Declared metadata, snapshot time: {candidate.declaredReadAt}</p>
+              <details>
+                <summary>Technical details</summary>
+                <p>Device {device.deviceId}</p>
+                <p>Position {candidate.cfi}</p>
+                <p>Declared metadata, snapshot time: {candidate.declaredReadAt}</p>
+                <p>Head operations: {device.heads.join(', ')}</p>
+                <p>Journal revision {result.review.revision}</p>
+                <p>Current local position: {local.cfi ?? 'none'}</p>
+              </details>
             </li>
           {/each}
         </ul>

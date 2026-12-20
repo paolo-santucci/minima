@@ -54,24 +54,15 @@ export function contrastRatio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** Opacity foliate's overlayer applies to a highlight fill (`--overlayer-highlight-opacity`). */
-const OVERLAY_OPACITY = 0.3;
-
 /**
- * The fill to give foliate's highlight overlay so that, at its fixed opacity over
- * the sheet, the reader sees exactly `page.highlight`. `null` where the
- * appearance has no tint (E-ink draws the underline alone).
+ * The fill of foliate's highlight overlay, which is drawn over the text: blended
+ * with `darken` (Paper) or `lighten` (Night) at full opacity, it shows exactly
+ * `page.highlight` on the sheet and leaves the ink as it is (bible §4.2). `null`
+ * where the appearance has no tint (E-ink draws the underline alone).
  */
 export function highlightFill(name: AppearanceName): string | null {
   const t = PAGE_TOKENS[name];
-  if (t.highlight === t.sheet) return null;
-  const channel = (offset: number) => {
-    const tint = parseInt(t.highlight.slice(offset, offset + 2), 16);
-    const sheet = parseInt(t.sheet.slice(offset, offset + 2), 16);
-    const fill = Math.round((tint - (1 - OVERLAY_OPACITY) * sheet) / OVERLAY_OPACITY);
-    return Math.min(255, Math.max(0, fill)).toString(16).padStart(2, '0').toUpperCase();
-  };
-  return '#' + channel(1) + channel(3) + channel(5);
+  return t.highlight === t.sheet ? null : t.highlight;
 }
 
 /**
@@ -94,6 +85,10 @@ export function cssVariables(name: AppearanceName, moreContrast = false): Record
     '--page-card': t.card, '--page-danger': t.danger,
     '--page-edge': eink ? '1.5px solid ' + t.ink : 'none', '--page-rule-width': eink ? '1.5px' : '1px',
     '--icon-stroke': eink ? '1.9' : '1.5',
+    // Native controls and scrollbars follow the appearance rather than the OS.
+    'color-scheme': name === 'night' ? 'dark' : 'light',
+    // Read by foliate's overlayer; see highlightFill.
+    '--overlayer-highlight-opacity': '1', '--overlayer-highlight-blend-mode': name === 'night' ? 'lighten' : 'darken',
   };
 }
 

@@ -113,7 +113,7 @@ test('semantic chapter spans spine sections; typography survives reopening', asy
   let frame = await publicationFrame(page, 'Beginning');
   await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Appearance',exact:true}).click();
-  await page.getByLabel('Font', {exact:true}).selectOption('sans');
+  await page.getByRole('radio', {name:'Sans', exact:true}).check();
   await expect.poll(async () => frame.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).toContain('system-ui');
   await page.getByRole('button',{name:'Library',exact:true}).click();
   await page.reload();

@@ -315,6 +315,13 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
         }
         case 'cancel_remote_discovery':
           return { status: 'not-running' };
+        // Android Back: the application listens only while it has something to close.
+        case 'plugin:app|register_listener':
+          Object.assign(mock, { back: (args as { handler: { onmessage(message: unknown): void } }).handler });
+          return null;
+        case 'plugin:app|remove_listener':
+          Object.assign(mock, { back: undefined });
+          return null;
         default:
           mock.unknown.push(command);
           throw new Error('Unexpected native command: ' + command);
@@ -366,8 +373,11 @@ const opened = (page: Page) => page.evaluate(() => window.__mock.commands.filter
 async function openLibrary(page: Page) {
   await page.goto('/');
   await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
-  await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
   await expect(page.locator('[data-catalog-row]')).toHaveCount(BOOKS.length);
+  // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
+  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
   await expect(shelf(page).locator('.book-actions')).toHaveCount(BOOKS.length);
 }
 
@@ -385,6 +395,34 @@ async function mouseLongPress(page: Page, target: Locator) {
 
 test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => window.__mock.unknown)).toEqual([]);
+});
+
+test.describe('Android Back (bible §2)', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Mobile' });
+  type Backed = { back?: { onmessage(message: unknown): void } };
+  const listening = (page: Page) => page.evaluate(() => !!(window.__mock as unknown as Backed).back);
+  const back = async (page: Page) => {
+    await expect.poll(() => listening(page)).toBe(true);
+    await page.evaluate(() => (window.__mock as unknown as Backed).back!.onmessage({}));
+  };
+
+  test('closes one layer at a time and leaves the empty library to the system', async ({ page }) => {
+    await installNativeMock(page);
+    await page.goto('/');
+    await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
+    expect(await listening(page)).toBe(false);
+
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await back(page);
+    await expect(page.getByRole('dialog', { name: 'View' })).toHaveCount(0);
+    await expect.poll(() => listening(page)).toBe(false);
+
+    await cover(page, 0).click({ button: 'right' });
+    await expect(menu(page)).toBeVisible();
+    await back(page);
+    await expect(menu(page)).toHaveCount(0);
+    await expect.poll(() => listening(page)).toBe(false);
+  });
 });
 
 test.describe('book menu', () => {
@@ -426,6 +464,7 @@ test.describe('book menu', () => {
   test('with every action disabled the menu focuses Cancel', async ({ page }) => {
     await installNativeMock(page);
     await openLibrary(page);
+    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
     await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove downloaded copy' }).click();
     await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
     await cover(page, 1).click({ button: 'right' });
@@ -650,7 +689,8 @@ test.describe('library refresh', () => {
     await openLibrary(page);
     await cover(page, 0).click();
     await closeReader(page);
-    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     for (const remaining of [BOOKS.length - 1, BOOKS.length - 2]) {
       await removeBook(page, 1);
       await expect(shelf(page).locator('.book')).toHaveCount(remaining);
@@ -669,7 +709,8 @@ test.describe('library refresh', () => {
     await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }, BOOKS[1], BOOKS[2]], held: ['backfill_catalog_metadata'] });
     await page.goto('/');
     await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
-    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(shelf(page).locator('.book-actions')).toHaveCount(3);
     await hold(page, 'list_library');
     await unhold(page, 'backfill_catalog_metadata');
@@ -690,7 +731,8 @@ test.describe('library refresh', () => {
     await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }, BOOKS[1], BOOKS[2]], held: ['backfill_catalog_metadata'] });
     await page.goto('/');
     await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
-    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(shelf(page).locator('.book-actions')).toHaveCount(3);
     await hold(page, 'list_library');
     await removeBook(page, 1);
@@ -729,7 +771,8 @@ test.describe('library refresh', () => {
     await installNativeMock(page, { conflict: true });
     await page.goto('/');
     await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
-    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     const before = await count(page, 'list_library');
     await page.getByRole('button', { name: 'Review this version' }).click();
     await page.getByRole('button', { name: 'Confirm selected version' }).click();
@@ -1260,8 +1303,11 @@ test.describe('series folder', () => {
     const books = [...SERIES, row(9, 'Zadig', 'Voltaire', '1747')];
     await installNativeMock(page, { books });
     await page.goto('/');
-    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
+    // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
+    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
     const offered = () => menu(page).getByRole('button').evaluateAll(buttons =>
       buttons.map(button => [button.textContent?.trim(), (button as HTMLButtonElement).disabled]));
     await folderCard(page).click();
@@ -1273,6 +1319,7 @@ test.describe('series folder', () => {
     await expect(folder(page).locator('.book').first()).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
     await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove downloaded copy' }).click();
     await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
     await folderCard(page).click();
@@ -1318,8 +1365,11 @@ test.describe('flows over a series folder', () => {
   async function enterFolder(page: Page, { books = SERIES, sync = false, name = 'Little Women, 7 books', ...options }: MockOptions & { sync?: boolean; name?: string } = {}) {
     await installNativeMock(page, { books, ...options });
     await page.goto('/');
-    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
+    // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
+    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
     if (sync) {
       await syncButton(page).click();
       await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
@@ -1483,8 +1533,11 @@ test.describe('focus restore', () => {
   async function start(page: Page, books: Book[], options: MockOptions = {}) {
     await installNativeMock(page, { ...options, books });
     await page.goto('/');
-    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+    if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
+  // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
+  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
   }
 
   async function ask(page: Page, target: Locator, action: 'Remove from library' | 'Remove downloaded copy' = 'Remove from library') {

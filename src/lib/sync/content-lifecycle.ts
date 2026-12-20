@@ -37,27 +37,27 @@ export const LIFECYCLE_COPY: Readonly<Record<LifecycleAction, {
 }>> = {
   download: {
     title: 'Download this book?',
-    consequence: 'Download this book to this device? It becomes available offline and keeps your sync history.',
+    consequence: 'Download this book to this device? You can then read it offline.',
     confirmLabel: 'Confirm download',
   },
   redownload: {
     title: 'Download the book again?',
-    consequence: 'Download the book bytes again? Metadata, observations, annotations and reading history stay on this device.',
+    consequence: 'Download the book file again? Your highlights, notes and reading history stay on this device.',
     confirmLabel: 'Confirm redownload',
   },
   evict: {
-    title: 'Remove cached bytes?',
-    consequence: 'Remove only cached book bytes from this device. Metadata, annotations, notes, reading position and sync history stay on this device, and the remote copy is not deleted.',
+    title: 'Remove the downloaded copy?',
+    consequence: 'Remove the book file from this device? Your highlights, notes and reading position stay, and the copy in your sync folder is not deleted.',
     confirmLabel: 'Confirm eviction',
   },
   remove: {
     title: 'Remove this book from the library?',
-    consequence: 'Remove this book from the library? Local data and remote objects are retained, and M4 offers no restoration or user-facing access to the retained content.',
+    consequence: 'Remove this book from the library on all devices? Your file in the sync folder is not deleted. Your highlights and notes are kept, but minima cannot bring them back yet.',
     confirmLabel: 'Confirm removal',
   },
   'verify-copy': {
     title: 'Verify the remote copy?',
-    consequence: 'Check the remote book copy without downloading or deleting local bytes? This requires an authorized foreground connection and does not synchronize the journal.',
+    consequence: 'Check that the copy in your sync folder is intact? Nothing is downloaded or deleted, and your library is not synchronized.',
     confirmLabel: 'Confirm verification',
   },
 };

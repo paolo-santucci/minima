@@ -52,6 +52,10 @@ RUST_TARGET=x86_64-linux-android
 FIXTURE_REL=tests/fixtures/native-smoke/minima-smoke.epub
 ANDROID_MANIFEST_REL=src-tauri/gen/android/app/src/main/AndroidManifest.xml
 ANDROID_INTENT_FILTER_REL=src-tauri/mobile/android-intent-filter.xml
+# Brand launcher icons, generated once from src-tauri/icons/android-icon.json
+# (docs/development.md) and copied over the template's after `android init`.
+ANDROID_ICONS_REL=src-tauri/icons/android
+ANDROID_RES_REL=src-tauri/gen/android/app/src/main/res
 DEEP_LINK_SCHEME=minima
 DEEP_LINK_HOST=oauth
 DEVICE_LABEL="disposable x86_64 emulator (emulator-N, ro.kernel.qemu=1, sys.boot_completed=1)"
@@ -483,6 +487,15 @@ main() {
         native_finish
       fi
       native_add_command "merged $ANDROID_INTENT_FILTER_REL into $ANDROID_MANIFEST_REL"
+      run_action "$ROOT" "cp -R $ANDROID_ICONS_REL/. $ANDROID_RES_REL/" \
+        cp -R "$ROOT/$ANDROID_ICONS_REL/." "$ROOT/$ANDROID_RES_REL/"
+      # The template's vector layers (Tauri logo on green) are unused once the
+      # adaptive icon points at the brand set.
+      if ! rm -f -- "$ROOT/$ANDROID_RES_REL/drawable/ic_launcher_background.xml" \
+        "$ROOT/$ANDROID_RES_REL/drawable-v24/ic_launcher_foreground.xml"; then
+        native_fail "cannot remove the template launcher drawables from $ANDROID_RES_REL"
+        native_finish
+      fi
       native_action_complete
       ;;
     build)

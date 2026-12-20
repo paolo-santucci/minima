@@ -242,7 +242,7 @@ export const MATERIALIZATION_NOT_EVALUATED = 'Not evaluated';
 
 /** Sanitized copy for an unknown or malformed materialization result. */
 export const MATERIALIZATION_ERROR_MESSAGE =
-  'The materialization result is unavailable; run the action again.';
+  'The result is unavailable. Synchronize again.';
 
 /**
  * Local retention copy (`FR-18`). It claims only that local data stays on the

@@ -6,8 +6,10 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -38,6 +40,13 @@ const MOBILE_ANDROID_FRAGMENT = fileURLToPath(
 const TAURI_CONFIG = fileURLToPath(new URL('../../src-tauri/tauri.conf.json', import.meta.url));
 const GENERATED_MANIFEST_REL = 'src-tauri/gen/android/app/src/main/AndroidManifest.xml';
 const DEEP_LINK_FRAGMENT_REL = 'src-tauri/mobile/android-intent-filter.xml';
+const ICONS = fileURLToPath(new URL('../../src-tauri/icons/', import.meta.url));
+const ICONS_REL = 'src-tauri/icons/android';
+const GENERATED_RES_REL = 'src-tauri/gen/android/app/src/main/res';
+const TEMPLATE_ICON_DRAWABLES = [
+  'drawable/ic_launcher_background.xml',
+  'drawable-v24/ic_launcher_foreground.xml',
+];
 
 // Tauri's generated AndroidManifest shape: the deep-link filter must land
 // inside this activity, not beside it.
@@ -137,6 +146,11 @@ if [[ "\${1:-}" == android && "\${2:-}" == init ]]; then
     </application>
 </manifest>
 MINIMA_MANIFEST
+  res=src-tauri/gen/android/app/src/main/res
+  mkdir -p "$res/drawable" "$res/drawable-v24" "$res/mipmap-mdpi"
+  echo '<color>#3DDC84</color>' > "$res/drawable/ic_launcher_background.xml"
+  echo '<vector/>' > "$res/drawable-v24/ic_launcher_foreground.xml"
+  echo 'template icon' > "$res/mipmap-mdpi/ic_launcher.png"
 fi
 if [[ "\${1:-}" == --version ]]; then echo 'tauri-cli 2.13.0'; fi
 echo "cwd=$PWD"
@@ -255,6 +269,8 @@ function setup(t, options = {}) {
   copyFileSync(FIXTURE, join(repo, 'tests', 'fixtures', 'native-smoke', 'minima-smoke.epub'));
   mkdirSync(join(repo, 'src-tauri', 'mobile'), { recursive: true });
   copyFileSync(MOBILE_ANDROID_FRAGMENT, join(repo, DEEP_LINK_FRAGMENT_REL));
+
+  cpSync(join(ICONS, 'android'), join(repo, ICONS_REL), { recursive: true });
 
   const template = join(root, 'local-tauri-template');
   writeExecutable(template, LOCAL_CLI_BODY);
@@ -624,6 +640,53 @@ test('generate merges the reviewed fragment after android init', (t) => {
   assert.equal((manifest.match(/android:scheme="minima"/g) ?? []).length, 1);
   assert.equal((manifest.match(/android:host="oauth"/g) ?? []).length, 1);
   assert.match(argv(harness), /local-tauri android init/);
+});
+
+test('generate replaces the template launcher icons with the tracked brand set', (t) => {
+  const harness = setup(t, { localCli: false });
+  const result = runAndroid(harness, 'generate');
+
+  assert.equal(result.status, 0, result.stderr);
+  const res = join(harness.repo, GENERATED_RES_REL);
+  const tracked = readdirSync(join(ICONS, 'android'), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name).slice(join(ICONS, 'android').length + 1));
+  assert.ok(tracked.length > 0);
+  for (const name of tracked) {
+    assert.equal(sha256File(join(res, name)), sha256File(join(ICONS, 'android', name)), name);
+  }
+  for (const name of TEMPLATE_ICON_DRAWABLES) assert.ok(!existsSync(join(res, name)), name);
+});
+
+test('generate fails when the tracked brand icon set is missing', (t) => {
+  const harness = setup(t, { localCli: false });
+  rmSync(join(harness.repo, ICONS_REL), { recursive: true, force: true });
+  const result = runAndroid(harness, 'generate');
+
+  assert.equal(result.status, 1, result.stderr);
+  assert.notEqual(provenance(harness).result.disposition, 'pending');
+});
+
+test('tracked Android launcher icons come from the washi brand source', () => {
+  const brand = readFileSync(join(ICONS, 'minima-washi.svg'), 'utf8');
+  const foreground = readFileSync(join(ICONS, 'minima-washi-foreground.svg'), 'utf8');
+  for (const id of ['monogram', 'bookmark']) {
+    const path = brand.match(new RegExp(`<path id="${id}"[^\n]*/>`))?.[0];
+    assert.ok(path && foreground.includes(path), `foreground ${id} matches the brand path`);
+  }
+  assert.doesNotMatch(foreground, /id="background"/);
+  assert.match(
+    readFileSync(join(ICONS, 'android', 'values', 'ic_launcher_background.xml'), 'utf8'),
+    /<color name="ic_launcher_background">#F7F1E5<\/color>/,
+  );
+  const adaptive = readFileSync(join(ICONS, 'android', 'mipmap-anydpi-v26', 'ic_launcher.xml'), 'utf8');
+  assert.match(adaptive, /@mipmap\/ic_launcher_foreground/);
+  assert.match(adaptive, /@color\/ic_launcher_background/);
+  for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+    for (const name of ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']) {
+      assert.ok(existsSync(join(ICONS, 'android', `mipmap-${density}`, name)), `${density}/${name}`);
+    }
+  }
 });
 
 test('desktop tauri.conf.json registers no mobile deep-link scheme', () => {

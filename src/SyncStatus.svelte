@@ -90,8 +90,8 @@
     {#if reasonMessage}<p class="sync-reason" id="sync-status-reason">{reasonMessage}</p>{/if}
     {#if detailMessage}<p class="sync-detail" data-sync-detail={status.detail}>{detailMessage}</p>{/if}
   </div>
-  {#if progress}
-    <p class="sync-progress" data-sync-progress>{progress.batches} batches, {progress.captured} staged changes captured.</p>
+  {#if running && progress && progress.captured > 0}
+    <p class="sync-progress" data-sync-progress>Synchronizing {progress.captured === 1 ? '1 change' : progress.captured + ' changes'}.</p>
   {/if}
   {#if outcomeRows.length > 0}
     <dl class="sync-outcomes">

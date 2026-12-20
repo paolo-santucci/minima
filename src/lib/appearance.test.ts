@@ -42,15 +42,12 @@ describe('appearance tokens', () => {
     expect(PAGE_TOKENS.eink.highlight).toBe(PAGE_TOKENS.eink.sheet);
   });
 
-  it('gives the overlay fill that, at the engine\'s 30% opacity, lands on the tint', () => {
-    const channels = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-    for (const name of ['paper', 'night'] as const) {
-      const fill = channels(highlightFill(name)!);
-      const sheet = channels(PAGE_TOKENS[name].sheet);
-      const tint = channels(PAGE_TOKENS[name].highlight);
-      fill.forEach((c, i) => expect(Math.abs(0.3 * c + 0.7 * sheet[i] - tint[i])).toBeLessThanOrEqual(1));
-    }
+  it('fills the overlay with the tint itself, blended so the ink keeps its colour (bible §4.2)', () => {
+    for (const name of ['paper', 'night'] as const) expect(highlightFill(name)).toBe(PAGE_TOKENS[name].highlight);
     expect(highlightFill('eink')).toBeNull();
+    expect(cssVariables('paper')['--overlayer-highlight-blend-mode']).toBe('darken');
+    expect(cssVariables('night')['--overlayer-highlight-blend-mode']).toBe('lighten');
+    expect(cssVariables('night')['color-scheme']).toBe('dark');
   });
 
   it('raises muted ink to full ink with more contrast, and Paper ink to black (bible §4.1)', () => {

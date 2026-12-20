@@ -1420,9 +1420,9 @@ describe('eviction and global removal orchestration', () => {
   it('uses distinct confirmations and sends exact guarded eviction and removal requests', async () => {
     expect(LIFECYCLE_COPY.evict.consequence).not.toBe(LIFECYCLE_COPY.remove.consequence);
     expect(LIFECYCLE_COPY.remove.consequence)
-      .toContain('Local data and remote objects are retained');
+      .toContain('on all devices');
     expect(LIFECYCLE_COPY.remove.consequence)
-      .toContain('no restoration or user-facing access');
+      .toContain('cannot bring them back');
 
     const eviction = lifecycleFixture();
     const evictPlan = lifecyclePlan('evict');

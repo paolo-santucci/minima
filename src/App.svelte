@@ -4,6 +4,7 @@
   import { isTauri } from '@tauri-apps/api/core';
   import RemoteCatalog, { lifecycleRowActions, type AnnotationFlow, type LifecycleRequest } from './RemoteCatalog.svelte';
   import ResumeReview from './ResumeReview.svelte';
+  import AppearancePanel from './AppearancePanel.svelte';
   import { conflictedHighlights } from './lib/sync/annotation-review';
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
   import SyncSettings from './SyncSettings.svelte';
@@ -101,9 +102,11 @@
   import { downloadAdmission } from './lib/sync/download-admission';
   import { loadLastRead, saveLastRead, type LastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
-  import { batteryText, clockText, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
+  import { batteryText, clockText, DEFAULT_PAGE_EXTRAS, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
   import { chapterPosition, type MapFilter } from './lib/book-map';
   import { keyAction } from './lib/page-keys';
+  import { followBackButton } from './lib/back-button';
+  import { onBackButtonPress } from '@tauri-apps/api/app';
   import { loadStatusMode, nextStatusMode, saveStatusMode, statusLabel, statusText, type StatusMode } from './lib/status-line';
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
@@ -111,7 +114,7 @@
   import { ReadingPace } from './lib/reading-pace';
   import { ChapterIndex } from './lib/chapter-index';
   import {
-    APPEARANCES, chooseAppearance, cssVariables, loadAppearance, resolveAppearance, saveAppearance, setFollowSystem,
+    DEFAULT_APPEARANCE, chooseAppearance, cssVariables, loadAppearance, resolveAppearance, saveAppearance, setFollowSystem,
     type AppearanceName, type AppearancePreference,
   } from './lib/appearance';
   import { DEFAULT_TYPOGRAPHY, loadTypography, saveTypography, normalizeTypography, type Typography } from './lib/typography';
@@ -259,7 +262,6 @@
   /** `prefers-contrast: more` raises muted ink to full ink (bible §4.1). */
   let moreContrast = $state(false);
   const appearance = $derived(resolveAppearance(appearancePreference, systemDark));
-  const APPEARANCE_LABELS: Record<AppearanceName, string> = { paper: 'Paper', night: 'Night', eink: 'E-ink' };
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
   let locationVersion = 0;
   let activeAnnotation = $state<string|null>(null);
@@ -475,7 +477,7 @@
   let lifecyclePanel = $state<HTMLElement>();
   /** The catalog as the book menu reads it, marked with what the shelf knows. */
   const shelvedCatalog = $derived(catalog && applyShelfFacts(catalog, shelfFacts));
-  let remoteCatalog = $state<{ refreshAfterLifecycle(): Promise<boolean> }>();
+  let remoteCatalog = $state<{ refreshAfterLifecycle(): Promise<boolean>; back(): boolean }>();
   let lifecycleReport = $state<MaterializationReport | null>(null);
   let materialization: MaterializationSession | undefined;
   let lifecycleRequestIds: (() => string) | undefined;
@@ -1293,7 +1295,7 @@
   function lifecycleSuccessCopy(action: LifecycleConfirmationPlan['action']): string {
     if (action === 'download') return 'Book downloaded to this device.';
     if (action === 'redownload') return 'Book downloaded again on this device.';
-    if (action === 'evict') return 'Cached bytes removed from this device.';
+    if (action === 'evict') return 'Downloaded copy removed from this device.';
     if (action === 'remove') return 'Book removed from the synchronized library.';
     return 'Remote copy verified.';
   }
@@ -1607,6 +1609,13 @@
       if (!destroyed && readerSession === session) fail(e);
     }
   }
+  /** Everything in the Appearance panel goes back to its default (bible §6.5). */
+  function resetAppearance() {
+    changeAppearance({ ...DEFAULT_APPEARANCE });
+    changeTypography({ ...DEFAULT_TYPOGRAPHY });
+    changeExtras({ ...DEFAULT_PAGE_EXTRAS });
+    changeStatusMode('time');
+  }
   function changeExtras(change: Partial<PageExtras>) {
     extras = normalizePageExtras({ ...extras, ...change });
     try { savePageExtras(extras); } catch (e) { fail(e); }
@@ -1697,6 +1706,27 @@
     if (resume) { void cancelResume(); return true; }
     return false;
   }
+  const android = isTauri() && /Android/.test(navigator.userAgent);
+  /** Whether Back has something of the app's to close. */
+  const backNeeded = $derived(!!current || bookMenu !== null || lifecyclePlan !== null || resume !== null || viewOpen || openSeries !== null || syncOpen);
+  /** Android Back closes the topmost layer and never more than one (bible §2). */
+  function goBack(): void {
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]:not(.series-folder)');
+    if (dialog) { dialog.close(); return; }
+    if (current) {
+      if (selection) { selection.clear(); selection = null; }
+      else if (exportOpen) closeExport();
+      else if (panel) closePanel();
+      else if (controls) toggle();
+      else void closeBook();
+    } else if (escapeInner()) return;
+    else if (openSeries !== null) void closeSeriesFolder();
+    else if (syncOpen && !remoteCatalog?.back()) syncSettingsPanel?.toggle();
+  }
+  $effect(() => {
+    if (!android || !backNeeded) return;
+    return untrack(() => followBackButton(handler => onBackButtonPress(handler), goBack, fail));
+  });
   /** Keys from the window and, through the engine, from inside the book's frame. */
   function key(event: KeyboardEvent) {
     onLifecycleKeydown(event);
@@ -1811,6 +1841,7 @@
           oncancel={cancelForegroundSync}
         />
       {/if}
+      {#if isTauri()}<div hidden={!syncOpen}><RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} shelf={shelfFacts} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} /></div>{/if}
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if shelfEntries.length === 0}
         <p class="empty">Nothing but the book. Import an EPUB to begin.</p>
@@ -1848,7 +1879,6 @@
         <ViewSheet view={libraryView} {strings} onchange={changeView} onclose={closeView} notices={appNotices} />
       {/if}
       {#if !openFolder}{@render libraryFlows()}{/if}
-      {#if isTauri()}<RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} shelf={shelfFacts} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} />{/if}
     </section>
   {:else}
     <section class="reader" class:has-toast={removal} aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
@@ -1868,7 +1898,7 @@
       <button class="reveal" onclick={() => nav(1)}>Next page</button>
       <!-- Notices are toasts and banners (bible §6.7); the wrapper is out of the grid flow so the
            saved line cannot resize the publication. -->
-      <div style="position:absolute;top:calc(var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
+      <div style="position:absolute;top:calc(env(safe-area-inset-top) + var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
         <ReaderNotices
           {saveStatus}
           {resumeFallback}
@@ -1934,10 +1964,9 @@
             </div>
         </aside>
       {/if}
-      {#if panel === 'appearance' || panel === 'sync'}
+      {#if panel === 'sync'}
         <aside class="panel" aria-label={PANEL_TITLES[panel]}>
           <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
-          {#if panel === 'sync'}
             <!-- The same status the library's sync icon opens (bible §6.2). -->
             {#if !isTauri() || syncSnapshotReady}
               <SyncStatus
@@ -1955,44 +1984,13 @@
                 oncancel={cancelForegroundSync}
               />
             {/if}
-          {:else}
-            <div class="typography">
-              <label>Font <select aria-label="Font" value={typography.font} onchange={e => changeTypography(normalizeTypography({...typography, font: e.currentTarget.value}))}><option value="serif">Serif</option><option value="sans">Sans</option><option value="original">Original</option></select></label>
-              <label>Text size ({typography.size}%) <input aria-label="Text size" type="range" min="80" max="180" step="5" value={typography.size} onchange={e => changeTypography({size: e.currentTarget.valueAsNumber})} /></label>
-              <label>Line spacing ({typography.lineHeight.toFixed(2)}) <input type="range" min="1.2" max="2.2" step="0.05" value={typography.lineHeight} onchange={e => changeTypography({lineHeight: e.currentTarget.valueAsNumber})} /></label>
-              <label>Page margin ({typography.margin}px) <input type="range" min="12" max="48" step="4" value={typography.margin} onchange={e => changeTypography({margin: e.currentTarget.valueAsNumber})} /></label>
-              <fieldset class="appearance">
-                <legend>Alignment</legend>
-                <label><input type="radio" name="align" value="justify" checked={typography.align === 'justify'} onchange={() => changeTypography({align: 'justify'})} /> Justified</label>
-                <label><input type="radio" name="align" value="left" checked={typography.align === 'left'} onchange={() => changeTypography({align: 'left'})} /> Ragged right</label>
-              </fieldset>
-              <fieldset class="appearance">
-                <legend>Appearance</legend>
-                {#each APPEARANCES as name (name)}
-                  <label><input type="radio" name="appearance" value={name} checked={appearance === name} onchange={() => changeAppearance(chooseAppearance(name))} /> {APPEARANCE_LABELS[name]}</label>
-                {/each}
-                <label><input type="checkbox" checked={appearancePreference.followSystem} onchange={e => changeAppearance(setFollowSystem(appearancePreference, e.currentTarget.checked))} /> Follow system</label>
-              </fieldset>
-              <fieldset class="appearance">
-                <legend>Page</legend>
-                <label><input type="checkbox" checked={extras.runningHead} onchange={e => changeExtras({ runningHead: e.currentTarget.checked })} /> Show chapter title</label>
-                <label><input type="checkbox" checked={extras.clock} onchange={e => changeExtras({ clock: e.currentTarget.checked })} /> Show clock</label>
-                {#if batterySupported}<label><input type="checkbox" checked={extras.battery} onchange={e => changeExtras({ battery: e.currentTarget.checked })} /> Show battery</label>{/if}
-              </fieldset>
-              <fieldset class="appearance">
-                <legend>Status line</legend>
-                <label><input type="radio" name="status-mode" checked={statusMode === 'time'} onchange={() => changeStatusMode('time')} /> Time</label>
-                <label><input type="radio" name="status-mode" checked={statusMode === 'pages'} onchange={() => changeStatusMode('pages')} /> Pages</label>
-              </fieldset>
-              <fieldset class="appearance">
-                <legend>Tap zones</legend>
-                <label><input type="radio" name="tap-zones" checked={extras.tapZones === 'edges'} onchange={() => changeExtras({ tapZones: 'edges' })} /> Edges</label>
-                <label><input type="radio" name="tap-zones" checked={extras.tapZones === 'forward'} onchange={() => changeExtras({ tapZones: 'forward' })} /> Forward anywhere</label>
-              </fieldset>
-              <button class="text-button" onclick={() => changeTypography(DEFAULT_TYPOGRAPHY)}>Reset typography</button>
-            </div>
-          {/if}
         </aside>
+      {:else if panel === 'appearance'}
+        <AppearancePanel {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported}
+          onappearance={name => changeAppearance(chooseAppearance(name))}
+          onfollow={on => changeAppearance(setFollowSystem(appearancePreference, on))}
+          ontypography={changeTypography} onextras={changeExtras} onstatus={changeStatusMode}
+          onreset={resetAppearance} onclose={closePanel} />
       {/if}
     </section>
   {/if}

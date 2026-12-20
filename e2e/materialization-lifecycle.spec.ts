@@ -412,7 +412,8 @@ async function commandCount(page: Page, command: string): Promise<number> {
 }
 
 async function openCatalog(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
   await expect(page.locator('[data-catalog-row]').first()).toBeVisible();
 }
 
@@ -453,7 +454,7 @@ test('a remote-only publication shows its own availability label and leaves its 
   await expect(row).toHaveCount(1);
   // The availability label is independent of the causal status label.
   await expect(row.getByText('Not downloaded')).toBeVisible();
-  await expect(row.getByText('Live remote record')).toBeVisible();
+  await expect(row.getByText('Synchronized')).toBeVisible();
   // Its shelf card is the one way to download it (FR-23).
   await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
   // A remote-only publication is not openable and offers no opening control.
@@ -505,8 +506,9 @@ test('a committed download still opens, with no database text, when the catalog 
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   // The catalog cannot be read, so it has no row to wait for.
-  await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
-  await expect(page.getByText('Could not read the remote catalog. Retry to refresh.')).toBeVisible();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
+  await expect(page.getByText('The list could not be read. Refresh to try again.')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(SENTINEL);
   await expect(libraryRow(page)).not.toHaveAccessibleName(notOnDevice);
 });
@@ -622,7 +624,7 @@ test('a conflicted, tombstoned or pending-capture publication suppresses every t
   const row = page.locator('[data-catalog-row]');
   await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
-  await expect(row.getByText('Local changes need capture. Start a fresh action.')).toBeVisible();
+  await expect(row.getByText('Some changes are not synchronized yet. Synchronize, then try again.')).toBeVisible();
 });
 
 test('eviction and global removal are separate confirmations with distinct consequence copy', async ({ page }) => {
@@ -651,19 +653,19 @@ test('eviction and global removal are separate confirmations with distinct conse
   await expect(remove).toBeVisible();
 
   await evict.click();
-  await expect(page.getByRole('heading', { name: 'Remove cached bytes?' })).toBeVisible();
-  await expect(page.getByText('Remove only cached book bytes from this device.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Remove the downloaded copy?' })).toBeVisible();
+  await expect(page.getByText('Remove the book file from this device?')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm eviction', exact: true })).toBeVisible();
   // Cancelling writes nothing and returns the focus to the invoking control.
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Remove cached bytes?' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Remove the downloaded copy?' })).toHaveCount(0);
   await expect(evict).toBeFocused();
   expect(await commandCount(page, 'evict_sync_content')).toBe(0);
 
   await remove.click();
   await expect(page.getByRole('heading', { name: 'Remove this book from the library?' })).toBeVisible();
-  await expect(page.getByText('Local data and remote objects are retained')).toBeVisible();
-  await expect(page.getByText('M4 offers no restoration')).toBeVisible();
+  await expect(page.getByText('on all devices')).toBeVisible();
+  await expect(page.getByText('cannot bring them back')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm removal', exact: true })).toBeVisible();
   expect(await commandCount(page, 'remove_sync_publication')).toBe(0);
 });
@@ -687,7 +689,7 @@ test('a globally removed publication keeps a labelled record without any transfe
   await openCatalog(page);
 
   const row = page.locator('[data-catalog-row]');
-  await expect(row.getByText('Removed globally; retained locally')).toBeVisible();
+  await expect(row.getByText('Removed from the library on all devices')).toBeVisible();
   await expect(row.getByText('This book was removed globally. Restoration is unavailable.')).toBeVisible();
   await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
@@ -712,7 +714,7 @@ test('confirmed global removal does not contact the provider and removes the lib
   await page.getByRole('button', {name:'Confirm removal'}).click();
   await expect(page.locator('[data-lifecycle-status]')).toContainText('Book removed from the synchronized library.');
   await expect(page.getByRole('button', {name:/Minima Fixture/})).toHaveCount(0);
-  await expect(page.locator('[data-catalog-row]')).toContainText('Removed globally; retained locally');
+  await expect(page.locator('[data-catalog-row]')).toContainText('Removed from the library on all devices');
   expect(await commandCount(page, 'remove_sync_publication')).toBe(1);
   expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
   expect(external).toEqual([]);
@@ -853,8 +855,9 @@ test('the confirmation is keyboard operable, dismissible and returns the focus',
 test('a failing catalog never renders provider, path or database text', async ({ page }) => {
   await installNativeMock(page, { catalogFailure: true });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
-  await expect(page.getByText('Could not read the remote catalog. Retry to refresh.')).toBeVisible();
+  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
+  await expect(page.getByText('The list could not be read. Refresh to try again.')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(SENTINEL);
 });
 
@@ -940,7 +943,7 @@ test('a confirmed eviction keeps the record, ignores the legacy copy and can be 
   await row.getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm eviction', exact: true }).click();
   const status = page.locator('[data-lifecycle-status]');
-  await expect(status).toHaveText('Cached bytes removed from this device.');
+  await expect(status).toHaveText('Downloaded copy removed from this device.');
   // The raising control is gone and the book stays on the shelf as one not on this device,
   // so its card takes the focus; the status only announces the result (spec §5.1.10).
   await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
@@ -989,7 +992,7 @@ test('a lease release failure after a committed eviction is not reported as a fa
   await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm eviction', exact: true }).click();
   const status = page.locator('[data-lifecycle-status]');
-  await expect(status).toContainText('Cached bytes removed from this device.');
+  await expect(status).toContainText('Downloaded copy removed from this device.');
   await expect(status).toContainText('the book could not be released');
   await expect(status).not.toContainText('did not complete');
 });

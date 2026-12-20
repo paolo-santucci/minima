@@ -583,7 +583,7 @@ describe('ReaderEngine highlight marks', () => {
     const { engine, drawn } = setup();
     await engine.start(null, 'paper');
     const mark = drawn() as { append: ReturnType<typeof vi.fn> };
-    expect(overlay.highlight).toHaveBeenCalledWith([], { color: '#CD994F' });
+    expect(overlay.highlight).toHaveBeenCalledWith([], { color: '#EEDDC4' });
     expect(overlay.underline).toHaveBeenCalledWith([], { color: '#8A5A1B', width: 1 });
     expect(mark.append).toHaveBeenCalledWith({ underline: true });
   });

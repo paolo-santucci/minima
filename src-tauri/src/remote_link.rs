@@ -19,7 +19,7 @@
 //! row is not something a reader sees. A SHA-256 with no live catalog book is the
 //! ordinary reply `{ "status": "no-catalog-book" }`, not an error, so that the caller
 //! can create the book first and link again; `not-downloaded` and `hash-mismatch`
-//! are replies of the same kind. Nothing calls this command yet.
+//! are replies of the same kind. The download of a found file links it after installing.
 
 use crate::ipc_support::{require_trusted, storage};
 use crate::materialization_store::is_fingerprint;
@@ -115,7 +115,7 @@ pub(crate) async fn link(
 /// book with that SHA-256. It takes the same `kind`, `session` and `destination`
 /// as the reads and passes the same gates; the row must belong to the listing of
 /// the folder the caller is approved for now. Nothing is synchronized and no
-/// provider request is made. Nothing calls this command yet.
+/// provider request is made.
 ///
 /// # Errors
 ///

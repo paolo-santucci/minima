@@ -21,7 +21,11 @@
  * 2. `verifyPublication` over the bytes with that SHA-256 (size, identity, DRM and ZIP
  *    preflight), so nothing unverified reaches the install path. The bytes are copied
  *    once here and verified again by the install path, which re-verifies by design.
- * 3. `review` of the journal for that id, then `install`. The install port takes the
+ *    A caller that knows which book it wants passes `expected`: other bytes are refused
+ *    before anything else. Bytes that are the attested ones but fail the preflight are
+ *    recorded `unsupported` on the listed row (`record`), so the shelf says so.
+ * 3. `review` of the journal for that id, then `install`. A removed or conflicted book
+ *    and uncaptured local edits end here with nothing written. The install port takes the
  *    mutation lease before any canonical read and releases it in its own `finally`; a
  *    busy reader or contention is a deferral, never a retry here.
  *    A book the journal has never seen goes to `create` instead, which authors its
@@ -33,10 +37,11 @@
  *    decides whether one is produced: a source already recorded yields `change: null`.
  *    Appending it stays with the caller, who must use exactly the returned `parents`
  *    (the head ids `review` read the value from) under the journal CAS, or a concurrent
- *    head would be overwritten. A created book already records the source.
+ *    head would be overwritten. A created book already records the source. A book that
+ *    already has the most sources the format allows opens with `change: null`.
  *
- * A linked book still uploads its own content-addressed copy: nothing here touches an
- * upload path.
+ * Nothing here touches an upload path. Whether a linked book needs its own
+ * content-addressed copy is decided at publication (exception A in `publications.ts`).
  *
  * Callers must know two things. Re-opening an already linked file downloads it first,
  * so a caller that already knows the row is linked should route it to the local book
@@ -49,8 +54,8 @@
  * delete a never-linked row and keep a linked one as `no-remote-copy`, which a link then
  * refuses as `remote-file-gone`. This module only reports it.
  *
- * Nothing constructs this flow outside `nativeDiscoveredDownload`, which nothing calls
- * yet: no sync cycle, foreground session or UI.
+ * `nativeDiscoveredDownload` in `native-coordinator.ts` composes this flow, and
+ * `cloud-download.ts` drives it from a tapped card.
  */
 import { withLinkedSource, type BookValue, type Change } from './journal';
 import type { DeferredReason, RefusedReason } from './materialization-contract';
@@ -80,10 +85,16 @@ export type DiscoveredBookReview =
       heads: string[];
       /** The reviewed transfer, or `null` when the bytes are already on this device. */
       install: SelectedBookTransferConfirmation | null;
-    };
+    }
+  /** The book was removed here or in the journal. */
+  | { kind: 'removed' }
+  /** The journal holds concurrent versions that the user has not resolved. */
+  | { kind: 'conflicted' }
+  /** Local edits are not captured yet, so the journal cannot answer. */
+  | { kind: 'capture-pending' };
 
 export interface DiscoveredDownloadPorts {
-  remote: Pick<RemoteLibraryPort, 'download' | 'link'>;
+  remote: Pick<RemoteLibraryPort, 'download' | 'link' | 'record'>;
   /** The application flow: a stale generation means the user dismissed this open. */
   flow: TransferFlowControl;
   review(sha256: string): Promise<DiscoveredBookReview>;
@@ -111,15 +122,15 @@ export type DiscoveredDownloadResult =
   | { kind: 'revision-changed' }
   /** The provider no longer has the file; native marked or removed the row (LIB-002). */
   | { kind: 'remote-file-gone' }
-  | { kind: 'deferred'; reason: DeferredReason | 'download-busy' }
-  | { kind: 'refused'; reason: RefusedReason }
+  | { kind: 'deferred'; reason: DeferredReason | 'download-busy' | 'capture-pending' }
+  | { kind: 'refused'; reason: RefusedReason | 'conflicted' }
   | { kind: 'verification-failed' }
   | { kind: 'link-refused'; reason: LinkRefusal }
   /** The book is installed on this device but the link failed; opening again retries it. */
   | { kind: 'installed-unlinked'; bookId: string; reason: UnlinkedReason }
   | { kind: 'source-refused'; reason: 'sources-full' | 'invalid-link' };
 
-/** The outcomes shared by the download and the link: a modelled native code, or `undefined`. */
+/** The outcomes shared by the download, the recording and the link: a modelled native code, or `undefined`. */
 function modelledRefusal(code: SyncErrorCode): DiscoveredDownloadResult | undefined {
   if (code === 'offline') return { kind: 'offline', message: OFFLINE_MESSAGE };
   if (code === 'revision-changed') return { kind: 'revision-changed' };
@@ -143,15 +154,26 @@ function isVerificationRefusal(error: unknown): boolean {
     (error instanceof Error && error.constructor === Error);
 }
 
+/**
+ * Whether these are the bytes `id` names. Separates a file that fails the preflight,
+ * which is a fact about the listed file, from bytes that do not match their attestation.
+ */
+async function isAttestedContent(id: string, bytes: ArrayBuffer): Promise<boolean> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') === id;
+}
+
 const CANCELLED: DiscoveredDownloadResult = { kind: 'refused', reason: 'cancelled' };
 
 /**
  * Opens one listed remote file. Resolves a typed outcome for every expected result and
- * rejects for a native cancellation or any failure that is not modelled.
+ * rejects for a native cancellation or any failure that is not modelled. `expected` is
+ * the SHA-256 of the book the caller wants; other bytes are `verification-failed`.
  */
 export async function downloadDiscovered(
   ports: DiscoveredDownloadPorts,
   file: RemoteFileKey,
+  expected?: string,
 ): Promise<DiscoveredDownloadResult> {
   const generation = ports.flow.generation();
   const download = await ports.remote.download(file, MAX_PUBLICATION_BYTES);
@@ -166,15 +188,26 @@ export async function downloadDiscovered(
   const { sha256, size, bytes } = download.value;
   const buffer = bytes.slice().buffer;
   if (buffer.byteLength !== size) return { kind: 'verification-failed' };
+  if (expected !== undefined && sha256 !== expected) return { kind: 'verification-failed' };
   try {
     await verifyPublication(sha256, buffer);
   } catch (error) {
     if (!isVerificationRefusal(error)) throw error;
+    if (await isAttestedContent(sha256, buffer)) {
+      const recorded = await ports.remote.record(file, { status: 'unsupported' });
+      if (!recorded.ok) {
+        const modelled = modelledRefusal(recorded.code);
+        if (modelled) return modelled;
+        throw syncFailure(recorded.code);
+      }
+    }
     return { kind: 'verification-failed' };
   }
 
   const review = await ports.review(sha256);
   if (!ports.flow.isCurrent(generation)) return CANCELLED;
+  if (review.kind === 'removed' || review.kind === 'conflicted') return { kind: 'refused', reason: review.kind };
+  if (review.kind === 'capture-pending') return { kind: 'deferred', reason: review.kind };
   let leaseReleaseFailed = false;
   if (review.kind === 'unknown') {
     const created = await ports.create({
@@ -229,9 +262,10 @@ export async function downloadDiscovered(
   if (review.kind === 'unknown') return { ...opened, change: null, parents: [] };
 
   const recorded = withLinkedSource(review.value, { path: file.path, revision: file.revision, size });
-  if (recorded.kind !== 'linked') return { kind: 'source-refused', reason: recorded.kind };
-  // The journal value decides: an already recorded source returns the very same value.
-  const change: Change | null = recorded.value === review.value
+  if (recorded.kind === 'invalid-link') return { kind: 'source-refused', reason: recorded.kind };
+  // The journal value decides: an already recorded source returns the very same value,
+  // and a full source list records nothing more without blocking the open.
+  const change: Change | null = recorded.kind === 'sources-full' || recorded.value === review.value
     ? null
     : { kind: 'book', bookId: sha256, value: recorded.value };
   return { ...opened, change, parents: [...review.heads] };

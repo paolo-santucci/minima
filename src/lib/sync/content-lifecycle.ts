@@ -284,6 +284,8 @@ function planVerification(input: LifecycleInput): LifecycleDecision {
   if (entry.content.kind !== 'present') {
     return refused(entry.content.kind === 'absent' ? 'content-absent' : 'unavailable');
   }
+  // A listed source backs the book without a minima copy: checking for one would report it missing.
+  if (entry.listedSource) return refused('unavailable');
   const version = entry.versions.length === 1 ? entry.versions[0] : undefined;
   if (!version || version.metadata === null) return refused('unavailable');
   const request: LifecycleRequestPlan = {

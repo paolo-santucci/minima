@@ -30,8 +30,12 @@ export const DISCLOSURE_CATEGORIES = [
   'remote-library-discovery',
 ] as const;
 
-/** The disclosure contract version native records and re-validates; v1 rows read as no consent. */
-export const DISCLOSURE_VERSION = 2 as const;
+/**
+ * The disclosure contract version native records and re-validates; rows of an earlier version read
+ * as no consent. Version 3 keeps the version 2 tuple and adds that a device holding a book uploads
+ * its own copy when the book's source file disappears from the folder.
+ */
+export const DISCLOSURE_VERSION = 3 as const;
 
 /** The ordered disclosure tuple native records and re-validates on read. */
 export type DisclosureCategories = typeof DISCLOSURE_CATEGORIES;

@@ -167,6 +167,8 @@ A changed revision of the same path is treated as a different file, consistent w
 
 **LIB-012 (new; refines LIB-006, SYN-026).** Opening a book that is not on the device **is** the explicit download request. No separate download step exists.
 
+> **Note (2026-12-20):** "does not upload again" now holds only while the linked source file stays listed in the sync folder. When it is removed or changed, a device that holds the book uploads and verifies its own copy on the next synchronization ([remote discovery specification](archive/sp-20261220-library-remote-discovery-spec.md) §5.4).
+
 | State | Cover signifier (bottom trailing corner) | Tap |
 |---|---|---|
 | On this device | none | opens the book |

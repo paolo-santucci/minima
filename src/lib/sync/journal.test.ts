@@ -271,6 +271,32 @@ describe('journal v2 sources union merge', () => {
     const gone = appendChange(root, { kind: 'book', bookId, value: null }, id(4), [id(1)]);
     expect(heads(mergeJournals(gone, b)).get(bookId + '/book')).toHaveLength(2);
   });
+  it('collapses the same source appended on two devices into one head, in either input order', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub')]);
+    const b = edit(root, 3, 1, [src('a.epub')]);
+    const once = mergeJournals(a, b);
+    const head = merged(once);
+    expect(head.parents).toEqual([id(2), id(3)]);
+    expect(sourcesOf(once)).toEqual([src('a.epub')]);
+    expect(merged(mergeJournals(b, a)).id).toBe(head.id);
+    expect(encodeJournal(mergeJournals(b, a))).toBe(encodeJournal(once));
+    expect(encodeJournal(mergeJournals(once, a, b))).toBe(encodeJournal(once));
+    expect(decodeJournal(encodeJournal(once))).toEqual(once);
+  });
+  it('treats equal source sets recorded in a different order as equal heads', () => {
+    const root = base([]);
+    const a = edit(root, 2, 1, [src('a.epub'), src('b.epub')]);
+    const b = edit(root, 3, 1, [src('b.epub'), src('a.epub')]);
+    expect(sourcesOf(mergeJournals(a, b))).toEqual([src('a.epub'), src('b.epub')]);
+  });
+  it('collapses concurrent identical edits of any field, but not identical tombstones', () => {
+    const root = base([]);
+    const renamed = (opId: number) => edit(root, opId, 1, [], { title: 'Renamed' });
+    expect(merged(mergeJournals(renamed(2), renamed(3))).value).toMatchObject({ title: 'Renamed' });
+    const gone = (opId: number) => appendChange(root, { kind: 'book', bookId, value: null }, id(opId), [id(1)]);
+    expect(heads(mergeJournals(gone(4), gone(5))).get(bookId + '/book')).toHaveLength(2);
+  });
   it('leaves an upgraded v1 journal untouched', () => {
     const upgraded = decodeJournal(v1doc([v1book, v1progress]));
     expect(upgraded.operations).toHaveLength(2);

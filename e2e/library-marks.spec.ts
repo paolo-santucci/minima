@@ -85,12 +85,26 @@ async function install(page: Page, options: { held?: boolean; state?: { cfi: str
         case 'write_leased_reading_state':
           mock.saved.push(structuredClone((args.input ?? args).state));
           return { saved: true };
+        // Shelf, object transfer and cancel commands: empty or not-current answers.
+        case 'list_remote_shelf':
+          return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+        case 'read_remote_thumbnail':
+        case 'record_remote_object':
+          return null;
+        case 'match_listed_sources':
+          return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+            ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+        case 'download_remote_object':
+          throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+        case 'cancel_remote_download':
+        case 'cancel_remote_discovery':
+          return { status: 'not-running' };
         default:
           mock.unknown.push(command);
           throw new Error('Unexpected native command: ' + command);
       }
     };
-    Object.assign(window, { isTauri: true, __marks: mock, __TAURI_INTERNALS__: { invoke } });
+    Object.assign(window, { isTauri: true, __marks: mock, __TAURI_INTERNALS__: { invoke, transformCallback: () => 0 } });
   }, { options, books: BOOKS, marks: MARKS, finished: FINISHED, fixture: FIXTURE.toString('base64'), alpha: ALPHA });
   await page.goto('/');
   await expect(page.getByRole('list', { name: 'Library' }).locator('.book')).toHaveCount(5);

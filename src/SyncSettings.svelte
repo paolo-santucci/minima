@@ -23,6 +23,7 @@
   } from './lib/sync/provider-session';
   import { foregroundReasonMessage, type StatusReason } from './lib/sync/foreground-status';
   import { messageFor, validateWebdavCredential, validateWebdavDestination } from './lib/sync/settings';
+  import { strings } from './lib/strings';
 
   interface Props {
     /**
@@ -479,6 +480,7 @@
             {/each}
           </ul>
           <p data-disclosure-category={DISCOVERY_CATEGORY}>{DISCOVERY_SENTENCE}</p>
+          <p data-disclosure-reupload>{strings.disclosureReupload}</p>
         </div>
       {/if}
       {#if switching}
@@ -493,6 +495,7 @@
             {/each}
           </ul>
           <p data-disclosure-category={DISCOVERY_CATEGORY}>{DISCOVERY_SENTENCE}</p>
+          <p data-disclosure-reupload>{strings.disclosureReupload}</p>
           <p>The former setup is disconnected first, and nothing is sent before you confirm.</p>
           <div class="actions">
             <button class="text-button" onclick={confirmSwitch} disabled={busy}>Confirm switch</button>

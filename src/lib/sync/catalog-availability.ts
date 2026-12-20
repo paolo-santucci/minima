@@ -54,6 +54,8 @@ export interface CatalogEligibilityFacts {
   removed: boolean;
   pendingCapture: boolean;
   localMetadata: BookMetadata | null;
+  /** The book has a card on the shelf, which is then the only place that offers its download. */
+  onShelf?: boolean;
 }
 
 export interface CatalogAvailabilityEntry extends RemoteCatalogEntry {
@@ -67,6 +69,9 @@ export interface CatalogAvailabilityEntry extends RemoteCatalogEntry {
   canOpen: boolean;
   canRequestDownload: boolean;
   transfer: CatalogTransferEligibility;
+  onShelf?: boolean;
+  /** A source file of the book is currently listed, so no minima copy is expected to verify. */
+  listedSource?: boolean;
 }
 
 export interface CatalogAvailability {
@@ -117,6 +122,8 @@ export function catalogEntryEligibility(facts: CatalogEligibilityFacts): Catalog
       transfer = suppressed('local-divergence');
     } else transfer = {kind:'redownload',bookHeadId:version.operationId};
   }
+  // Applied last: only an offered transfer is withdrawn, so every other reason is kept.
+  if (facts.onShelf && transfer.kind !== 'none') transfer = suppressed('unavailable');
   return {canOpen,transfer};
 }
 
@@ -175,6 +182,29 @@ export async function listCatalogAvailability(
         ...eligibility,
         canRequestDownload:eligibility.transfer.kind !== 'none',
       };
+    }),
+  };
+}
+
+/** What the shelf and the last listing know, by book id. An absent set changes nothing. */
+export interface ShelfFacts {
+  shelfIds?: ReadonlySet<string>;
+  listedSourceIds?: ReadonlySet<string>;
+}
+
+/** Mark a loaded catalog with shelf facts and derive eligibility again. Pure:
+ * the input is not modified and no store or provider is consulted. */
+export function applyShelfFacts(catalog: CatalogAvailability, facts: ShelfFacts): CatalogAvailability {
+  return {
+    ...catalog,
+    entries:catalog.entries.map(entry => {
+      const marked: CatalogAvailabilityEntry = {
+        ...entry,
+        ...(facts.shelfIds?.has(entry.bookId) ? {onShelf:true} : {}),
+        ...(facts.listedSourceIds?.has(entry.bookId) ? {listedSource:true} : {}),
+      };
+      const eligibility = catalogEntryEligibility(marked);
+      return {...marked,...eligibility,canRequestDownload:eligibility.transfer.kind !== 'none'};
     }),
   };
 }

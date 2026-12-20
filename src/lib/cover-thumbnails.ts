@@ -58,6 +58,22 @@ export function decodeThumbnail(value: unknown): Blob | null {
   return new Blob([bytes], { type: mime });
 }
 
+/** A made thumbnail that the device stores accept. */
+function usable(image: Blob | null): image is Blob {
+  return image !== null && isMime(image.type) && image.size > 0 && image.size <= MAX_THUMBNAIL_BYTES;
+}
+
+/**
+ * The thumbnail maker of a listed file's cover (LIB-008): the bytes found in the EPUB, shrunk
+ * like a book's own cover. `null` leaves the typographic cover.
+ */
+export function listedThumbnail(shrink: Shrink = canvasShrink) {
+  return async (bytes: Uint8Array, mime: string): Promise<ThumbnailWire | null> => {
+    const image = await shrink(new Blob([bytes.slice()], { type: mime }));
+    return usable(image) ? encodeThumbnail(image) : null;
+  };
+}
+
 /** Draws the cover at thumbnail size and encodes it as JPEG. */
 export const canvasShrink: Shrink = async cover => {
   const bitmap = await createImageBitmap(cover);
@@ -89,7 +105,7 @@ export class CoverShelf {
       const source = await cover();
       if (!source) return false;
       const image = await this.shrink(source);
-      if (!image || !isMime(image.type) || image.size === 0 || image.size > MAX_THUMBNAIL_BYTES) return false;
+      if (!usable(image)) return false;
       await this.store.write(id, image);
       this.forget(id);
       return true;

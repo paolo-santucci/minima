@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 
-async function installNativeCatalogMock(page: Page, reject: boolean, remote = false) {
-  await page.addInitScript(({reject,remote}) => {
+async function installNativeCatalogMock(page: Page, reject: boolean, remote = false, cloud = false) {
+  await page.addInitScript(({reject,remote,cloud}) => {
     const id = 'a'.repeat(64);
     const uuid = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
     const original = {title:'Local title',author:'Author',filename:'a.epub'};
@@ -14,9 +14,12 @@ async function installNativeCatalogMock(page: Page, reject: boolean, remote = fa
         {kind:'book',bookId:id,id:uuid(1),parents:[],value:original},
         {kind:'book',bookId:id,id:uuid(2),parents:[uuid(1)],value:chosen},
         {kind:'book',bookId:id,id:uuid(3),parents:[uuid(1)],value:null},
+        // A book known from another device only: the shelf shows it with the cloud mark.
+        ...(cloud ? [{kind:'book',bookId:'b'.repeat(64),id:uuid(4),parents:[],value:{...original,title:'Cloud title',filename:'b.epub'}}] : []),
       ]}});
     let attempts = 0;
     Object.assign(window,{isTauri:true,__TAURI_INTERNALS__:{
+      transformCallback: () => 0,
       invoke: async (command: string, args: Record<string,unknown>) => {
         switch (command) {
           case 'supports_obsidian_file_export': return false;
@@ -95,11 +98,25 @@ async function installNativeCatalogMock(page: Page, reject: boolean, remote = fa
             return { status: 'no-catalog-book' };
           case 'record_remote_metadata':
             return null;
+          // Shelf, object transfer and cancel commands: empty or not-current answers.
+          case 'list_remote_shelf':
+            return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+          case 'read_remote_thumbnail':
+          case 'record_remote_object':
+            return null;
+          case 'match_listed_sources':
+            return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+              ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+          case 'download_remote_object':
+            throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+          case 'cancel_remote_download':
+          case 'cancel_remote_discovery':
+            return { status: 'not-running' };
           default: throw new Error('Unexpected native command: ' + command);
         }
       },
     }});
-  },{reject,remote});
+  },{reject,remote,cloud});
 }
 
 async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
@@ -178,6 +195,18 @@ test('remote-only rejected review requires fresh confirmation', async ({page}) =
   await expect(page.getByText('Review no longer applicable. Review the refreshed catalog.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByRole('button',{name:'Confirm selected version'})).toHaveCount(0);
+});
+
+test('a book on the shelf is not offered for download here, and the conflict action stays', async ({page}) => {
+  await installNativeCatalogMock(page, false, false, true);
+  await page.goto('/');
+  await expect(page.locator('.library-row .book').filter({hasText:'Cloud title'})).toBeVisible();
+  await page.getByRole('button',{name:'Remote catalog',exact:true}).click();
+  const row = page.locator('[data-catalog-row="' + 'b'.repeat(64) + '"]');
+  await expect(row).toContainText('Not downloaded');
+  await expect(row.getByRole('button',{name:'Download',exact:true})).toHaveCount(0);
+  await expect(row.locator('[data-catalog-reason]')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Review this version'})).toHaveCount(1);
 });
 
 test('native mock rejects the removed caller-scoped sync commands', async ({page}) => {

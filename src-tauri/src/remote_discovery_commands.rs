@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The Tauri commands of remote discovery (LIB-008): `discover_remote_files` and
-//! `list_remote_files`, and the state they share.
+//! The Tauri commands of remote discovery (LIB-008): `discover_remote_files`,
+//! `cancel_remote_discovery` and `list_remote_files`, and the state they share.
 //!
 //! The command layer only authenticates the caller, resolves what the run belongs
 //! to and hands over to [`crate::remote_discovery`], which owns the listing. Like
-//! `materialization_commands.rs` it holds no listing logic of its own. Nothing
-//! calls either command yet: the sync cycle and the UI do not use them, and
-//! production activation waits for the owner's consent decision.
+//! `materialization_commands.rs` it holds no listing logic of its own.
+//! "Synchronize now" lists and cancels the listing, and the catalogue run that
+//! follows pages the rows.
 
 use crate::ipc_support::{require_trusted, storage};
 use crate::remote_discovery::{
@@ -16,8 +16,9 @@ use crate::remote_discovery::{
 use crate::remote_files_store::{ListQuery, RemoteFileRow, RemoteFilesStore, STATUSES};
 use crate::sync_http::{NativeReply, NativeRequest, SyncError, SyncErrorCode, SyncRequestState};
 use crate::sync_provider::ProviderKind;
+use serde::Serialize;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use tauri::async_runtime::spawn_blocking;
 use tauri::Manager;
@@ -25,30 +26,72 @@ use tauri::Manager;
 const DEFAULT_LIST_LIMIT: u32 = 50;
 const MAX_LIST_LIMIT: u32 = 200;
 
+/// The states of a single-flight permit (see [`Flight`]). One value, so that a
+/// cancel can only ever reach the run that holds the permit.
+const IDLE: u8 = 0;
+const RUNNING: u8 = 1;
+const CANCELLING: u8 = 2;
+
 /// The managed state of the discovery commands: this module's own store
-/// connection and a single-flight flag.
+/// connection and a single-flight permit.
 ///
 /// A second run while one is in flight is refused with `contention`: two runs
 /// would stamp and sweep the same rows with different markers.
 pub(crate) struct RemoteDiscovery {
     store: SharedStore,
-    in_flight: Arc<AtomicBool>,
-    /// Admits one whole-file download at a time (see [`Self::begin_download`]).
-    download_in_flight: Arc<AtomicBool>,
+    in_flight: Arc<AtomicU8>,
 }
 
-/// Clears the single-flight flag when the run ends. The run is a spawned task that
+/// Clears the single-flight permit when the run ends. The run is a spawned task that
 /// owns this guard, not the command future: if the WebView goes away and drops the
 /// command future, the task still finishes the transaction it is in, and only then
 /// is a new run admitted. Otherwise an orphan commit could land after a newer run
 /// had begun and overwrite its `seen_at` stamps, which that run's sweep would read
 /// as rows it did not see.
-pub(crate) struct Flight(Arc<AtomicBool>);
+pub(crate) struct Flight(Arc<AtomicU8>);
+
+impl Flight {
+    /// Take `permit` if it is idle, else refuse with `contention`.
+    fn take(permit: &Arc<AtomicU8>) -> Result<Self, SyncError> {
+        permit
+            .compare_exchange(IDLE, RUNNING, Ordering::Acquire, Ordering::Relaxed)
+            .map(|_| Self(Arc::clone(permit)))
+            .map_err(|_| SyncError::new(SyncErrorCode::Contention))
+    }
+
+    /// The view through which the run that holds this permit learns of a cancel.
+    fn cancellation(&self) -> Cancellation {
+        Cancellation(Arc::clone(&self.0))
+    }
+}
 
 impl Drop for Flight {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.0.store(IDLE, Ordering::Release);
     }
+}
+
+/// Whether the run in flight was asked to stop.
+struct Cancellation(Arc<AtomicU8>);
+
+impl Cancellation {
+    fn is_requested(&self) -> bool {
+        self.0.load(Ordering::Acquire) == CANCELLING
+    }
+}
+
+/// What `cancel_remote_discovery` found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CancelStatus {
+    Cancelling,
+    NotRunning,
+}
+
+/// The reply of `cancel_remote_discovery`.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub(crate) struct CancelReply {
+    status: CancelStatus,
 }
 
 impl RemoteDiscovery {
@@ -56,8 +99,7 @@ impl RemoteDiscovery {
     pub(crate) fn open(path: &Path) -> rusqlite::Result<Self> {
         Ok(Self {
             store: Arc::new(Mutex::new(RemoteFilesStore::open(path)?)),
-            in_flight: Arc::new(AtomicBool::new(false)),
-            download_in_flight: Arc::new(AtomicBool::new(false)),
+            in_flight: Arc::new(AtomicU8::new(IDLE)),
         })
     }
 
@@ -67,23 +109,29 @@ impl RemoteDiscovery {
         Arc::clone(&self.store)
     }
 
-    /// Admit one whole-file download. A download holds up to 50 MiB in memory and
-    /// again as its base64 form (see `remote_read_commands`), so a second one while
-    /// one is in flight is refused with `contention` instead of queued. The guard is
-    /// held by the command's own future: unlike a discovery run there is no write
-    /// to finish, so dropping the command releases the permit with the request.
-    pub(crate) fn begin_download(&self) -> Result<Flight, SyncError> {
-        self.download_in_flight
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map(|_| Flight(Arc::clone(&self.download_in_flight)))
-            .map_err(|_| SyncError::new(SyncErrorCode::Contention))
+    fn begin(&self) -> Result<Flight, SyncError> {
+        Flight::take(&self.in_flight)
     }
 
-    fn begin(&self) -> Result<Flight, SyncError> {
-        self.in_flight
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map(|_| Flight(Arc::clone(&self.in_flight)))
-            .map_err(|_| SyncError::new(SyncErrorCode::Contention))
+    /// Ask the run in flight to stop before its next provider request. It keeps
+    /// its permit until it has ended, so this never admits a second run.
+    fn cancel(&self) -> CancelReply {
+        let running = match self.in_flight.compare_exchange(
+            RUNNING,
+            CANCELLING,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => true,
+            Err(current) => current == CANCELLING,
+        };
+        CancelReply {
+            status: if running {
+                CancelStatus::Cancelling
+            } else {
+                CancelStatus::NotRunning
+            },
+        }
     }
 }
 
@@ -93,6 +141,7 @@ struct NativePort<R: tauri::Runtime> {
     kind: ProviderKind,
     session: u64,
     destination: String,
+    cancellation: Cancellation,
 }
 
 impl<R: tauri::Runtime> ListingPort for NativePort<R> {
@@ -102,6 +151,10 @@ impl<R: tauri::Runtime> ListingPort for NativePort<R> {
             .native_send(self.kind, self.session, &self.destination, request, limit)
             .await
     }
+
+    fn cancelled(&self) -> bool {
+        self.cancellation.is_requested()
+    }
 }
 
 /// List the approved folder once and record the EPUBs found (LIB-008).
@@ -109,7 +162,7 @@ impl<R: tauri::Runtime> ListingPort for NativePort<R> {
 /// The caller names a provider kind, a session generation and the approved
 /// folder; native code resolves the row, the credential and the endpoints, like
 /// `sync_provider_request`, but the requests are the discovery builders', never
-/// the caller's. Nothing calls this command yet.
+/// the caller's. "Synchronize now" calls it before publishing the journal.
 ///
 /// The run is a spawned task that owns the single-flight guard (see [`Flight`]),
 /// so it ends only when its last transaction has, even if the caller goes away.
@@ -118,7 +171,8 @@ impl<R: tauri::Runtime> ListingPort for NativePort<R> {
 ///
 /// See [`discover`]; plus `caller-authorization-rejected` for an untrusted
 /// window, `contention` while another run is in flight and the gate codes
-/// (`stale-session`, `unapproved`, `destination-mismatch`, ...) in their order.
+/// (`stale-session`, `unapproved`, `destination-mismatch`, ...) in their order;
+/// `cancelled` after [`cancel_remote_discovery`].
 #[tauri::command]
 pub(crate) async fn discover_remote_files<R: tauri::Runtime>(
     webview: tauri::WebviewWindow<R>,
@@ -135,12 +189,14 @@ pub(crate) async fn discover_remote_files<R: tauri::Runtime>(
     // front of every request.
     let scope = requests.approved_scope(kind, session, &destination)?;
     let store = Arc::clone(&discovery.store);
+    let cancellation = flight.cancellation();
     let run = spawn_owning(flight, async move {
         let port = NativePort {
             app,
             kind,
             session,
             destination: destination.clone(),
+            cancellation,
         };
         let report = discover(
             &port,
@@ -155,6 +211,22 @@ pub(crate) async fn discover_remote_files<R: tauri::Runtime>(
         Ok::<_, SyncError>(report.with_range_reads(range_reads))
     });
     run.await.map_err(storage)?
+}
+
+/// Stop the listing run in flight, if any. It ends before its next provider
+/// request, keeps what it already recorded and rejects with `cancelled`;
+/// calling this again, or with nothing running, changes nothing.
+///
+/// # Errors
+///
+/// `caller-authorization-rejected` for an untrusted window.
+#[tauri::command]
+pub(crate) async fn cancel_remote_discovery<R: tauri::Runtime>(
+    webview: tauri::WebviewWindow<R>,
+    discovery: tauri::State<'_, RemoteDiscovery>,
+) -> Result<CancelReply, SyncError> {
+    require_trusted(&webview)?;
+    Ok(discovery.cancel())
 }
 
 /// A page of the listing, ordered by path (see [`RemoteFilesStore::list`]).
@@ -272,21 +344,6 @@ mod tests {
     }
 
     #[test]
-    fn one_download_at_a_time_and_a_released_permit_admits_the_next() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let state = RemoteDiscovery::open(&dir.path().join("minima.sqlite3")).expect("store");
-        let first = state
-            .begin_download()
-            .expect("the first download is admitted");
-        let busy = state.begin_download().err().expect("a second one is not");
-        assert_eq!(busy.code, SyncErrorCode::Contention);
-        // Discovery has its own permit: a download does not block a listing run.
-        assert!(state.begin().is_ok());
-        drop(first);
-        assert!(state.begin_download().is_ok());
-    }
-
-    #[test]
     fn listing_validates_its_arguments_and_pages_by_path() {
         let store = seeded();
         let page_of = |status: Option<&str>, after: Option<&str>, limit: Option<u32>| {
@@ -337,9 +394,8 @@ mod tests {
     #[test]
     fn a_dropped_command_future_leaves_the_run_in_flight_until_its_work_ends() {
         let state = RemoteDiscovery {
-            download_in_flight: Arc::new(AtomicBool::new(false)),
             store: Arc::new(seeded()),
-            in_flight: Arc::new(AtomicBool::new(false)),
+            in_flight: Arc::new(AtomicU8::new(IDLE)),
         };
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let task = spawn_owning(state.begin().unwrap(), async move {
@@ -365,9 +421,8 @@ mod tests {
     #[test]
     fn one_run_at_a_time() {
         let state = RemoteDiscovery {
-            download_in_flight: Arc::new(AtomicBool::new(false)),
             store: Arc::new(seeded()),
-            in_flight: Arc::new(AtomicBool::new(false)),
+            in_flight: Arc::new(AtomicU8::new(IDLE)),
         };
         let first = state.begin().unwrap();
         assert_eq!(
@@ -376,5 +431,36 @@ mod tests {
         );
         drop(first);
         assert!(state.begin().is_ok());
+    }
+
+    #[test]
+    fn cancelling_stops_only_a_running_run_and_the_next_one_is_admitted() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = RemoteDiscovery::open(&dir.path().join("minima.sqlite3")).expect("store");
+        let reply = |state: &RemoteDiscovery| serde_json::to_value(state.cancel()).unwrap();
+        assert_eq!(
+            reply(&state),
+            serde_json::json!({ "status": "not-running" })
+        );
+
+        let flight = state.begin().unwrap();
+        let cancellation = flight.cancellation();
+        assert!(!cancellation.is_requested());
+        assert_eq!(reply(&state), serde_json::json!({ "status": "cancelling" }));
+        assert_eq!(reply(&state), serde_json::json!({ "status": "cancelling" }));
+        assert!(cancellation.is_requested());
+        assert_eq!(
+            state.begin().err().map(|e| e.code),
+            Some(SyncErrorCode::Contention),
+            "a cancelled run holds its flight until it has ended"
+        );
+
+        drop(flight);
+        assert_eq!(
+            reply(&state),
+            serde_json::json!({ "status": "not-running" })
+        );
+        let next = state.begin().expect("a new run is admitted");
+        assert!(!next.cancellation().is_requested());
     }
 }

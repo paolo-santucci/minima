@@ -10455,6 +10455,32 @@ mod tests {
     }
 
     #[test]
+    fn journal_v2_with_sources_and_a_merge_operation_decodes_and_reencodes_unchanged() {
+        let fixture: Value = serde_json::from_str(JOURNAL_V2_FIXTURE).unwrap();
+        let encoded = fixture["merged"].as_str().unwrap();
+        let journal: Value = serde_json::from_str(encoded).unwrap();
+        assert_eq!(serde_json::to_string(&journal).unwrap(), encoded);
+        let operations = journal["operations"].as_array().unwrap();
+        let merges: Vec<&Value> = operations
+            .iter()
+            .filter(|op| op["parents"].as_array().unwrap().len() == 2)
+            .collect();
+        assert_eq!(merges.len(), 1);
+        assert_eq!(merges[0]["value"]["sources"].as_array().unwrap().len(), 3);
+
+        let Ok(parsed) = parse_document(Some(&v2_stored_document(&journal))) else {
+            panic!("a merged v2 journal must parse");
+        };
+        let id = fixture["bookId"].as_str().unwrap();
+        assert_eq!(parsed.operations.len(), operations.len());
+        assert_eq!(
+            parsed.heads[&format!("{id}/book")].len(),
+            1,
+            "the merge is the only book head"
+        );
+    }
+
+    #[test]
     fn journal_v1_documents_keep_parsing_with_their_exact_shapes() {
         let id = "a".repeat(64);
         let meta = metadata(&id, "Title", "a.epub");

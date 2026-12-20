@@ -150,9 +150,9 @@ pub(crate) use paths::{is_safe_remote_path, validate_identity};
 use crate::ipc_support::storage;
 use crate::remote_files_store::{
     abandon_progress, bind_scope, count_epubs, count_pending, finish_listing, finish_walk,
-    load_range_support, load_state, new_marker, record_range_support, retire_all, retire_paths,
-    retire_unseen, save_cursor, save_walk, touch_subtree, upsert_listed, ListedFile,
-    RemoteFilesStore, Upsert,
+    load_range_support, load_state, mark_listing_complete, new_marker, record_range_support,
+    retire_all, retire_paths, retire_unseen, save_cursor, save_walk, touch_subtree, upsert_listed,
+    ListedFile, RemoteFilesStore, Upsert,
 };
 use crate::sync_http::{NativeReply, NativeRequest, SyncError, SyncErrorCode};
 use crate::sync_provider::ProviderKind;
@@ -202,6 +202,10 @@ pub(crate) type SharedStore = Arc<Mutex<RemoteFilesStore>>;
 
 fn provider_failed() -> SyncError {
     SyncError::new(SyncErrorCode::ProviderRequestFailed)
+}
+
+fn cancelled() -> SyncError {
+    SyncError::new(SyncErrorCode::Cancelled)
 }
 
 /// The bounds of one run. Production uses [`PRODUCTION`]; tests shrink them.
@@ -393,6 +397,12 @@ pub(crate) trait ListingPort {
         limit: usize,
     ) -> impl Future<Output = Result<NativeReply, SyncError>> + Send;
 
+    /// Whether the user asked this run to stop. Asked before every request, so a
+    /// cancelled run sends no further one; what it already received is committed.
+    fn cancelled(&self) -> bool {
+        false
+    }
+
     /// The current time, for the wall-time budget and the walk's checkpoints. A
     /// test injects a virtual clock so no budget depends on the machine's speed.
     fn now(&self) -> Instant {
@@ -411,8 +421,12 @@ pub(crate) trait ListingPort {
 /// Returns the port's error (`stale-session`, `reauthorization-required`, the
 /// provider and transport codes), `provider-request-failed` for a reply that is
 /// not a listing, `webdav-folder-unusable` for a missing folder and
-/// `storage-error`. Rows committed before the error stay, and a Dropbox cursor
-/// stays in step with them.
+/// `storage-error`; `cancelled` once [`ListingPort::cancelled`] says so. Rows
+/// committed before the error stay, and a Dropbox cursor stays in step with them.
+///
+/// The listing is marked complete only by a run that returns a `complete` report:
+/// binding the scope at its start marked it incomplete, so every other way out
+/// leaves it so.
 pub(crate) async fn discover<P: ListingPort>(
     port: &P,
     store: &SharedStore,
@@ -436,6 +450,14 @@ pub(crate) async fn discover<P: ListingPort>(
         Stop::Complete if run.skipped => DiscoveryStatus::Partial,
         Stop::Complete => DiscoveryStatus::Complete,
     };
+    // A cancel that arrived during the last request found nothing left to stop;
+    // the run is still rejected and its listing is not marked complete.
+    if port.cancelled() {
+        return Err(cancelled());
+    }
+    if status == DiscoveryStatus::Complete {
+        record_complete_listing(store, kind).await?;
+    }
     let bounded = matches!(stop, Stop::EntryCap | Stop::TooLarge) || run.too_deep || run.oversize;
     Ok(DiscoveryReport {
         status,
@@ -513,6 +535,9 @@ async fn discover_dropbox<P: ListingPort>(
     };
     let mut reset_used = false;
     loop {
+        if port.cancelled() {
+            return Err(cancelled());
+        }
         if run.admit(port.now()) != Admit::Go {
             return Ok(Stop::Paused);
         }
@@ -1007,6 +1032,9 @@ async fn walk_collections<P: ListingPort>(
             walk.queue.pop_front();
             continue;
         }
+        if port.cancelled() {
+            return Err(cancelled());
+        }
         if run.admit(port.now()) != Admit::Go {
             return Ok(Stop::Paused);
         }
@@ -1339,6 +1367,19 @@ async fn finish_webdav_walk(
 // Shared transactions
 // ---------------------------------------------------------------------------
 
+/// Mark the listing of the bound scope complete (see [`mark_listing_complete`]).
+async fn record_complete_listing(store: &SharedStore, kind: ProviderKind) -> Result<(), SyncError> {
+    let store = Arc::clone(store);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let transaction = guard.begin().map_err(storage)?;
+        mark_listing_complete(&transaction, kind).map_err(storage)?;
+        transaction.commit().map_err(storage)
+    })
+    .await
+    .map_err(storage)?
+}
+
 /// Forget the listing in progress; the next run starts a full one.
 async fn abandon_listing(store: &SharedStore, kind: ProviderKind) -> Result<(), SyncError> {
     let store = Arc::clone(store);
@@ -1437,6 +1478,8 @@ mod tests {
         queue: Mutex<VecDeque<Result<NativeReply, SyncError>>>,
         routes: Mutex<HashMap<String, Result<NativeReply, SyncError>>>,
         delay: Duration,
+        /// The run is cancelled once this many requests have been sent.
+        cancel_after: Option<usize>,
         origin: Instant,
         elapsed: Mutex<Duration>,
     }
@@ -1448,6 +1491,7 @@ mod tests {
                 queue: Mutex::default(),
                 routes: Mutex::default(),
                 delay: Duration::ZERO,
+                cancel_after: None,
                 origin: Instant::now(),
                 elapsed: Mutex::default(),
             }
@@ -1529,6 +1573,11 @@ mod tests {
 
         fn now(&self) -> Instant {
             self.origin + *self.elapsed.lock().unwrap()
+        }
+
+        fn cancelled(&self) -> bool {
+            self.cancel_after
+                .is_some_and(|after| self.sent.lock().unwrap().len() >= after)
         }
     }
 
@@ -4097,5 +4146,137 @@ mod tests {
             kept.listed, 2,
             "1.2 MB of replies is past the byte checkpoint"
         );
+    }
+
+    // ---- completeness -------------------------------------------------------
+
+    fn listing_complete(store: &SharedStore, kind: ProviderKind) -> Option<bool> {
+        let provider = if kind == D { "dropbox" } else { "webdav" };
+        store
+            .lock()
+            .unwrap()
+            .connection()
+            .query_row(
+                "SELECT listing_complete FROM discovery_state WHERE provider = ?1",
+                [provider],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    fn one_page(more: bool) -> Result<NativeReply, SyncError> {
+        Ok(page(vec![file("/Books/a.epub", "r1", 10)], "c1", more))
+    }
+
+    #[test]
+    fn only_a_complete_run_marks_the_listing_complete() {
+        let store = fresh();
+        let port = FakePort::queued(vec![one_page(false)]);
+        run(&port, &store, D, &limits()).unwrap();
+        assert_eq!(listing_complete(&store, D), Some(true));
+
+        let store = fresh();
+        run(&tree(), &store, W, &limits()).unwrap();
+        assert_eq!(listing_complete(&store, W), Some(true));
+    }
+
+    #[test]
+    fn a_partial_bounded_or_failed_run_leaves_the_listing_incomplete() {
+        let request_cap = DiscoveryLimits {
+            max_requests: 1,
+            ..limits()
+        };
+        let entry_cap = DiscoveryLimits {
+            max_entries: 0,
+            ..limits()
+        };
+        let offline = || Err(SyncError::new(SyncErrorCode::ProviderRequestFailed));
+        for (label, replies, bounds) in [
+            ("partial", vec![one_page(true)], request_cap),
+            ("bound reached", vec![one_page(true)], entry_cap),
+            (
+                "error after page 1",
+                vec![one_page(true), offline()],
+                limits(),
+            ),
+        ] {
+            let store = fresh();
+            let port = FakePort::queued(replies);
+            let _outcome = run(&port, &store, D, &bounds);
+            assert_eq!(listing_complete(&store, D), Some(false), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_failed_run_after_a_complete_one_leaves_the_listing_incomplete() {
+        let store = fresh();
+        run(
+            &FakePort::queued(vec![one_page(false)]),
+            &store,
+            D,
+            &limits(),
+        )
+        .unwrap();
+        let port = FakePort::queued(vec![Err(SyncError::new(
+            SyncErrorCode::ProviderRequestFailed,
+        ))]);
+        assert!(run(&port, &store, D, &limits()).is_err());
+        assert_eq!(listing_complete(&store, D), Some(false));
+    }
+
+    // ---- cancellation -------------------------------------------------------
+
+    #[test]
+    fn a_cancelled_dropbox_run_keeps_its_page_and_sends_nothing_more() {
+        let store = fresh();
+        let port = FakePort {
+            cancel_after: Some(1),
+            ..FakePort::queued(vec![one_page(true)])
+        };
+
+        let error = run(&port, &store, D, &limits()).unwrap_err();
+
+        assert_eq!(error.code, SyncErrorCode::Cancelled);
+        assert_eq!(port.urls(), [DROPBOX_LIST_FOLDER]);
+        assert_eq!(rows(&store, D), [row("a.epub", "r1", "pending")]);
+        assert_eq!(state(&store, D).cursor.as_deref(), Some("c1"));
+        assert_eq!(listing_complete(&store, D), Some(false));
+    }
+
+    #[test]
+    fn a_cancel_during_the_last_request_still_leaves_the_listing_incomplete() {
+        let store = fresh();
+        let port = FakePort {
+            cancel_after: Some(1),
+            ..FakePort::queued(vec![one_page(false)])
+        };
+
+        let error = run(&port, &store, D, &limits()).unwrap_err();
+
+        assert_eq!(error.code, SyncErrorCode::Cancelled);
+        assert_eq!(state(&store, D).cursor.as_deref(), Some("c1"));
+        assert_eq!(listing_complete(&store, D), Some(false));
+    }
+
+    #[test]
+    fn a_cancelled_webdav_walk_is_saved_and_resumes() {
+        let store = fresh();
+        let port = FakePort {
+            cancel_after: Some(1),
+            ..tree()
+        };
+
+        let error = run(&port, &store, W, &limits()).unwrap_err();
+
+        assert_eq!(error.code, SyncErrorCode::Cancelled);
+        assert_eq!(port.urls(), [ROOT]);
+        assert!(!rows(&store, W).is_empty());
+        assert!(state(&store, W).walk_json.is_some());
+        assert_eq!(listing_complete(&store, W), Some(false));
+
+        let resumed = tree();
+        run(&resumed, &store, W, &limits()).unwrap();
+        assert!(!resumed.urls().contains(&ROOT.to_owned()));
+        assert_eq!(listing_complete(&store, W), Some(true));
     }
 }

@@ -3,7 +3,7 @@
   import { tick, type Snippet } from 'svelte';
   import Icon from './Icon.svelte';
   import type { LibraryBook } from './lib/library-view';
-  import type { LibraryEntry } from './lib/model';
+  import type { ShelfEntry, ShelfKey } from './lib/shelf';
   import type { LibraryStrings } from './lib/strings';
 
   /**
@@ -16,14 +16,14 @@
     name: string;
     /** The members, already in series order; the first is the lead book. */
     books: LibraryBook[];
-    /** The listed row of every member, by id. */
-    entries: ReadonlyMap<string, LibraryEntry>;
+    /** The shelf entry of every member, by shelf key. */
+    entries: ReadonlyMap<ShelfKey, ShelfEntry>;
     strings: LibraryStrings;
     onclose: () => void;
     /** The application's inner-layer Escape route: true when it closed a menu or cancelled a flow. */
     escapeInner: () => boolean;
     /** Renders one card as a list item. */
-    book: Snippet<[entry: LibraryEntry, caption: string | null]>;
+    book: Snippet<[entry: ShelfEntry, caption: string | null]>;
     /** The application's pending questions and results, which the modal folder would otherwise make inert. */
     flows: Snippet;
     /** The application's notices, for the same reason. */
@@ -67,6 +67,11 @@
   }
 
   const lead = $derived(books[0]);
+  /** The series name is in the lead book's language, known only when it is on this device. */
+  const language = $derived.by(() => {
+    const listed = entries.get(lead.id);
+    return listed?.origin === 'local' ? listed.entry.language ?? undefined : undefined;
+  });
   const subtitle = $derived([lead.authors[0]?.name, strings.booksInLibrary(books.length)].filter(Boolean).join(' · '));
 
   /** `Book N · year`, without the parts that are unknown; empty, not null, when both are (bible §6.6). */
@@ -83,7 +88,7 @@
 <dialog class="series-folder" bind:this={dialog} aria-labelledby={titleId} {onclose}>
   <div class="folder-page">
     <button class="icon-button folder-back" bind:this={backButton} aria-label={strings.back} onclick={() => dialog?.close()}><Icon name="back" /></button>
-    <h2 id={titleId} lang={entries.get(lead.id)?.language ?? undefined}>{name}</h2>
+    <h2 id={titleId} lang={language}>{name}</h2>
     <p class="folder-subtitle">{subtitle}</p>
     <ul aria-labelledby={titleId}>
       {#each books as member (member.id)}

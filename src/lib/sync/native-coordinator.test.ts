@@ -11,11 +11,14 @@ const host = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
 import {
+  nativeCataloguePorts,
+  nativeCloudDownloadParts,
   nativeDiscoveredDownload,
   nativeForegroundPorts,
   nativeSelectedDownload,
   nativeSyncCoordinator,
 } from './native-coordinator';
+import { appendChange, emptyJournal } from './journal';
 import { PreparationError } from './publications';
 import type { ProviderSession } from './provider-session';
 import { messageFor } from './settings';
@@ -309,5 +312,119 @@ describe('typed journal-store boundary', () => {
     expect(error.code).toBe('provider-request-failed');
     const commands = host.invoke.mock.calls.map(call => call[0]);
     expect(commands).not.toContain('sync_provider_binary');
+  });
+});
+
+/* --- TASK-15: one provider session composes listing, publication and fallback --- */
+
+const complete = { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
+const control = { checkpoint: () => {}, onCapture: () => {} };
+const heldId = 'b'.repeat(64);
+
+/** A local document whose only book is held on this device and records one source file. */
+function sourcedDocument(): string {
+  const value = {
+    title: 'Book', author: 'Author', filename: 'book.epub',
+    sources: [{ path: 'Sub/book.epub', revision: '"e1"', size: 10 }],
+  };
+  const journal = appendChange(
+    emptyJournal(), { kind: 'book', bookId: heldId, value }, '00000000-0000-4000-8000-000000000001', []);
+  return JSON.stringify({ version: 1, deviceId: '00000000-0000-4000-8000-000000000000', journal, observed: {} });
+}
+
+/** A listed source file for the held book and an empty, writable remote folder. */
+function listedInvoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
+  if (command === 'discover_remote_files') return Promise.resolve(complete);
+  if (command === 'read_sync_snapshot') {
+    return Promise.resolve({ revision: 0, document: sourcedDocument(), pending: null });
+  }
+  if (command === 'commit_sync_snapshot') return Promise.resolve(true);
+  if (command === 'list_library') {
+    return Promise.resolve([{
+      id: heldId, title: 'Book', author: 'Author', filename: 'book.epub', titleSort: null, authors: null,
+      published: null, series: null, seriesIndex: null, language: null,
+    }]);
+  }
+  if (command === 'match_listed_sources') {
+    return Promise.resolve([{ bookId: heldId, presence: 'listed', rows: [], objectConfirmed: false }]);
+  }
+  const request = args?.request as { method: string } | undefined;
+  return Promise.resolve(request?.method === 'PUT'
+    ? { status: 201, headers: { etag: '"1"' }, body: '' }
+    : { status: 404, headers: {}, body: '' });
+}
+
+describe('discovering cycle composition', () => {
+  beforeEach(() => {
+    host.invoke.mockReset();
+    host.isTauri.mockReset().mockReturnValue(true);
+  });
+
+  it('makes no command while constructing ports and coordinators', () => {
+    const ports = nativeForegroundPorts('0');
+    ports.cycle(webdav);
+    ports.cycle(dropbox);
+    nativeCloudDownloadParts().remote(webdav);
+    nativeCataloguePorts(async () => {}).library(webdav);
+    expect(host.invoke).not.toHaveBeenCalled();
+  });
+
+  it('lists with the acquired session before fetching the journal', async () => {
+    host.invoke.mockImplementation(listedInvoke);
+
+    const cycle = await nativeForegroundPorts('0').cycle(webdav).run(control);
+
+    expect(host.invoke.mock.calls[0]).toEqual(
+      ['discover_remote_files', { kind: 'webdav', session: 9, destination: webdav.destination }]);
+    expect(host.invoke.mock.calls.map(([command]) => command)).toContain('sync_provider_request');
+    expect(cycle.discovery).toMatchObject({ kind: 'listed', session: webdav, report: complete });
+  });
+
+  it('applies the publication policy to the publish and the fallback', async () => {
+    host.invoke.mockImplementation(listedInvoke);
+
+    const cycle = await nativeForegroundPorts('0').cycle(webdav).run(control);
+
+    expect(cycle).toMatchObject({ status: 'reconciled', result: { preparation: { sourceBacked: 1 } } });
+    expect(cycle.discovery).toMatchObject({ fallback: { uploaded: 0, failed: 0, remaining: 0 } });
+    const commands = host.invoke.mock.calls.map(([command]) => command);
+    expect(commands.filter(command => command === 'match_listed_sources')).toHaveLength(2);
+    expect(commands).not.toContain('read_publication');
+    expect(commands).not.toContain('sync_provider_binary');
+  });
+
+  it('cancels the run and the listing together', async () => {
+    host.invoke.mockImplementation((command, args) => {
+      if (command === 'cancel_sync_run') return Promise.resolve({ cancelRequested: true });
+      if (command === 'cancel_remote_discovery') return Promise.resolve({ status: 'cancelling' });
+      return listedInvoke(command, args);
+    });
+    const ports = nativeForegroundPorts('0');
+    ports.cycle(webdav);
+
+    await expect(ports.cancellation.cancel({ runId: 'foreground-1' })).resolves.toEqual({ cancelRequested: true });
+
+    expect(host.invoke.mock.calls).toEqual([
+      ['cancel_sync_run', { input: { runId: 'foreground-1' } }],
+      ['cancel_remote_discovery', {}],
+    ]);
+  });
+
+  it('keeps the run cancellation answer when cancelling the listing fails', async () => {
+    host.invoke.mockImplementation(command => command === 'cancel_sync_run'
+      ? Promise.resolve({ cancelRequested: true })
+      : Promise.reject('RAW'));
+    const ports = nativeForegroundPorts('0');
+    ports.cycle(webdav);
+
+    await expect(ports.cancellation.cancel({ requestId: '1' })).resolves.toEqual({ cancelRequested: true });
+  });
+
+  it('fails closed in the browser preview', () => {
+    host.isTauri.mockReturnValue(false);
+    expect(() => nativeForegroundPorts('0').cycle(webdav)).toThrow('Native sync unavailable');
+    expect(() => nativeCloudDownloadParts()).toThrow('Native sync unavailable');
+    expect(() => nativeCataloguePorts(async () => {}).library(webdav)).toThrow('Native sync unavailable');
+    expect(host.invoke).not.toHaveBeenCalled();
   });
 });

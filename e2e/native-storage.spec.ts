@@ -72,7 +72,8 @@ async function installNativeMock(page: Page, backfill: BackfillScript = []): Pro
         __nativeCommands: commands,
         __idbOpens: opened,
         __TAURI_INTERNALS__: {
-          invoke: async (command: string) => {
+          transformCallback: () => 0,
+          invoke: async (command: string, args: Record<string, unknown> = {}) => {
             commands.push(command);
             switch (command) {
               case 'list_reading_marks': return { items: [] };
@@ -123,6 +124,20 @@ async function installNativeMock(page: Page, backfill: BackfillScript = []): Pro
                 return { status: 'no-catalog-book' };
               case 'record_remote_metadata':
                 return null;
+              // Shelf, object transfer and cancel commands: empty or not-current answers.
+              case 'list_remote_shelf':
+                return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+              case 'read_remote_thumbnail':
+              case 'record_remote_object':
+                return null;
+              case 'match_listed_sources':
+                return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+                  ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+              case 'download_remote_object':
+                throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              case 'cancel_remote_download':
+              case 'cancel_remote_discovery':
+                return { status: 'not-running' };
               default:
                 throw new Error('Unexpected native command: ' + command);
             }

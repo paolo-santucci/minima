@@ -125,7 +125,7 @@ export type UnsupportedReason =
 export type FailedReason = 'transport' | 'rejected' | 'short-read';
 
 /** Why the whole run must stop, not only this file. */
-export type StopReason = 'reauthorization' | 'contention' | 'session-ended' | 'unavailable' | 'aborted';
+export type StopReason = 'reauthorization' | 'session-ended' | 'unavailable' | 'aborted';
 
 /** Every outcome but `ready`: nothing is extracted. */
 export type Unextracted =
@@ -133,6 +133,8 @@ export type Unextracted =
   | { status: 'failed'; reason: FailedReason }
   | { status: 'changed' }
   | { status: 'gone' }
+  /** The transfer slot was held, or a tapped open pre-empted this read: leave the file for later (FR-20). */
+  | { status: 'deferred' }
   | { status: 'stop'; reason: StopReason };
 
 export type ExtractionOutcome =
@@ -160,7 +162,7 @@ const isBytes = (value: unknown): value is Uint8Array => value instanceof Uint8A
 
 /** Codes that mean the whole run cannot continue: the device or the local store is unavailable. */
 const UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
-  'offline', 'timed-out', 'cancelled', 'port-unavailable', 'runtime-unavailable', 'storage-error',
+  'offline', 'timed-out', 'port-unavailable', 'runtime-unavailable', 'storage-error',
   'secure-storage-unavailable', 'secure-storage-denied', 'secure-storage-error',
 ]);
 
@@ -175,8 +177,12 @@ const SESSION_CODES: ReadonlySet<string> = new Set([
  * Maps a native error code to the outcome it ends the file with. Only a refusal that concerns
  * this one file (a provider failure or a rejected request) is a per-file `failed`: a code that
  * says the run cannot go on stops it, so a dead connection never rewrites the listing as failed.
+ * A busy or pre-empted transfer slot defers the file, unless this run's own abort caused it.
  */
-function refusal(code: string): Unextracted {
+function refusal(code: string, signal: AbortSignal): Unextracted {
+  if (code === 'contention' || code === 'cancelled') {
+    return signal.aborted ? { status: 'stop', reason: 'aborted' } : { status: 'deferred' };
+  }
   if (UNAVAILABLE_CODES.has(code)) return { status: 'stop', reason: 'unavailable' };
   if (SESSION_CODES.has(code)) return { status: 'stop', reason: 'session-ended' };
   switch (code) {
@@ -186,8 +192,6 @@ function refusal(code: string): Unextracted {
       return { status: 'gone' };
     case 'reauthorization-required':
       return { status: 'stop', reason: 'reauthorization' };
-    case 'contention':
-      return { status: 'stop', reason: 'contention' };
     case 'invalid-request':
     case 'invalid-remote-path':
       return failed('rejected');
@@ -236,7 +240,7 @@ function rangedRead(file: RemoteFileRef, ports: ExtractionPorts, signal: AbortSi
     spent += length;
     const reply = await ports.readRange(offset, length);
     if (!reply.ok) {
-      return reply.code === 'range-unsupported' ? { status: 'fallback', cause: 'range-unsupported' } : refusal(reply.code);
+      return reply.code === 'range-unsupported' ? { status: 'fallback', cause: 'range-unsupported' } : refusal(reply.code, signal);
     }
     if (reply.value.status === 'whole-body') return { status: 'fallback', cause: 'whole-body' };
     if (reply.value.totalSize !== file.size) return { status: 'changed' };
@@ -253,7 +257,7 @@ async function extractByDownload(
 ): Promise<ExtractionOutcome> {
   if (signal.aborted) return { status: 'stop', reason: 'aborted' };
   const reply = await ports.download(MAX_EPUB_BYTES);
-  if (!reply.ok) return refusal(reply.code);
+  if (!reply.ok) return refusal(reply.code, signal);
   const { size, bytes } = reply.value;
   if (size !== file.size || bytes.length !== file.size) return { status: 'changed' };
   const outcome = await extractFrom(async (offset, length) => bytes.subarray(offset, offset + length), file, ports.makeThumbnail?.bind(ports));

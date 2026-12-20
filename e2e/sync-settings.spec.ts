@@ -28,6 +28,10 @@ const CATEGORIES = [
   'remote-library-discovery',
 ];
 
+/** The added disclosure sentence of version 3 (bible §10). */
+const REUPLOAD_SENTENCE =
+  'If a book file you put in the folder disappears, a device that has the book uploads its own copy.';
+
 /** The canonical WebDAV destination the settings panel accepts. */
 const DESTINATION = 'https://dav.example.test/books';
 
@@ -54,7 +58,7 @@ type MockProvider = {
 
 type MockConsent = {
   destination: string;
-  disclosureVersion: 2;
+  disclosureVersion: 3;
   categories: string[];
 };
 
@@ -147,6 +151,7 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
           pendingDisconnect = null;
         },
         __TAURI_INTERNALS__: {
+          transformCallback: () => 0,
           invoke: async (command: string, args: Record<string, unknown> = {}) => {
             commands.push(command);
             switch (command) {
@@ -172,7 +177,7 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                 // destination; anything else activates nothing.
                 if (input.consent !== undefined) {
                   if (
-                    input.consent.disclosureVersion !== 2 ||
+                    input.consent.disclosureVersion !== 3 ||
                     input.consent.destination !== input.destination ||
                     JSON.stringify(input.consent.categories) !== JSON.stringify(categories)
                   ) {
@@ -180,7 +185,7 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                   }
                   consent = {
                     destination: input.consent.destination,
-                    disclosureVersion: 2,
+                    disclosureVersion: 3,
                     categories: [...categories],
                   };
                   (window as unknown as { __minimaConsent: MockConsent | null }).__minimaConsent = consent;
@@ -337,6 +342,20 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                 return { status: 'no-catalog-book' };
               case 'record_remote_metadata':
                 return null;
+              // Shelf, object transfer and cancel commands: empty or not-current answers.
+              case 'list_remote_shelf':
+                return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+              case 'read_remote_thumbnail':
+              case 'record_remote_object':
+                return null;
+              case 'match_listed_sources':
+                return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+                  ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+              case 'download_remote_object':
+                throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              case 'cancel_remote_download':
+              case 'cancel_remote_discovery':
+                return { status: 'not-running' };
               default:
                 throw new Error('Unexpected native command: ' + command);
             }
@@ -358,6 +377,7 @@ async function installPreviewCounter(page: Page) {
     (window as unknown as { __minimaCommands: string[] }).__minimaCommands = commands;
     Object.assign(window, {
       __TAURI_INTERNALS__: {
+        transformCallback: () => 0,
         invoke: async (command: string) => {
           commands.push(command);
           return null;
@@ -639,6 +659,9 @@ test.describe('synchronization switch', () => {
       'It also looks through your sync folder to find EPUB files and keeps their titles and covers on this device.',
     );
     await expect(confirmation.locator('li[data-disclosure-category]')).toHaveCount(4);
+    // Its own paragraph, not a sixth category.
+    await expect(confirmation.locator('p[data-disclosure-reupload]')).toHaveText(REUPLOAD_SENTENCE);
+    await expect(confirmation.locator('[data-disclosure-reupload][data-disclosure-category]')).toHaveCount(0);
 
     // Declining sends no command and preserves the former setup.
     const before = await nativeCommands(page);
@@ -659,7 +682,7 @@ test.describe('synchronization switch', () => {
     expect(connect).toBeGreaterThan(disconnect);
     expect(await recordedConsent(page)).toEqual({
       destination: DESTINATION,
-      disclosureVersion: 2,
+      disclosureVersion: 3,
       categories: CATEGORIES,
     });
   });
@@ -734,9 +757,79 @@ test.describe('synchronization consent', () => {
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
     expect(await recordedConsent(page)).toEqual({
       destination: DESTINATION,
-      disclosureVersion: 2,
+      disclosureVersion: 3,
       categories: CATEGORIES,
     });
+  });
+});
+
+test.describe('synchronization disclosure version 3', () => {
+  /** The paragraph lies inside a 360 px viewport and nothing of it is cut off. */
+  async function expectUnclipped(page: Page, sentence: ReturnType<Page['locator']>) {
+    await sentence.scrollIntoViewIfNeeded();
+    await expect(sentence).toBeInViewport({ ratio: 1 });
+    expect(await sentence.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+
+  test('the connect form shows the added sentence unclipped at 360 px and records version 3', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await installNativeSyncMock(page);
+    await page.goto('/');
+    await trigger(page).click();
+    await fillWebdavFields(page, DESTINATION);
+
+    const disclosure = panel(page).locator('[data-sync-disclosure]');
+    const sentence = disclosure.locator('p[data-disclosure-reupload]');
+    await expect(sentence).toHaveText(REUPLOAD_SENTENCE);
+    await expect(disclosure.locator('[data-disclosure-category]')).toHaveCount(CATEGORIES.length);
+    await expect(disclosure.locator('[data-disclosure-reupload][data-disclosure-category]')).toHaveCount(0);
+    await expectUnclipped(page, sentence);
+
+    await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(panel(page).getByRole('status')).toContainText('is connected to');
+    expect(await recordedConsent(page)).toEqual({
+      destination: DESTINATION,
+      disclosureVersion: 3,
+      categories: CATEGORIES,
+    });
+  });
+
+  test('a connected provider without consent sends nothing and reaches the new sentence after a disconnect', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    // A version 2 row is read by native as no consent.
+    await installNativeSyncMock(page, {
+      provider: {
+        kind: 'webdav',
+        destination: DESTINATION,
+        verification: 'verified',
+        active: true,
+        appKey: null,
+        webdavAuthMode: 'basic',
+        credentialPresent: true,
+      },
+      consent: null,
+    });
+    await page.goto('/');
+    await openSyncPanel(page);
+
+    await expect(page.locator('#sync-status-reason')).toHaveText(
+      'No destination consent is recorded; disconnect and reconnect the provider to approve what may be sent.',
+    );
+    await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
+
+    await openSyncPanel(page);
+    await panel(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await expect(panel(page).getByRole('status')).toContainText('inactive');
+    for (const command of FOREGROUND_COMMANDS) expect(await nativeCommands(page)).not.toContain(command);
+
+    // The row is retained, so reconnecting goes through the existing switch confirmation.
+    await fillWebdavFields(page, DESTINATION);
+    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
+    const sentence = panel(page).locator('[data-switch-confirmation] p[data-disclosure-reupload]');
+    await expect(sentence).toHaveText(REUPLOAD_SENTENCE);
+    await expectUnclipped(page, sentence);
+    for (const command of FOREGROUND_COMMANDS) expect(await nativeCommands(page)).not.toContain(command);
   });
 });
 
@@ -752,7 +845,7 @@ test.describe('synchronization foreground ownership', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 3, categories: CATEGORIES },
       gateProvider: true,
     });
     await page.goto('/');
@@ -814,7 +907,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 3, categories: CATEGORIES },
       disconnectError: 'secure-storage-error',
     });
     await page.goto('/');
@@ -850,7 +943,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: null,
         credentialPresent: true,
       },
-      consent: { destination: '/', disclosureVersion: 2, categories: CATEGORIES },
+      consent: { destination: '/', disclosureVersion: 3, categories: CATEGORIES },
       connectError: 'provider-request-failed',
     });
     await page.goto('/');
@@ -893,7 +986,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: null,
         credentialPresent: true,
       },
-      consent: { destination: '/', disclosureVersion: 2, categories: CATEGORIES },
+      consent: { destination: '/', disclosureVersion: 3, categories: CATEGORIES },
       gateProvider: true,
     });
     await page.goto('/');
@@ -945,7 +1038,7 @@ test.describe('synchronization lifecycle transitions', () => {
         webdavAuthMode: 'basic',
         credentialPresent: true,
       },
-      consent: { destination: DESTINATION, disclosureVersion: 2, categories: CATEGORIES },
+      consent: { destination: DESTINATION, disclosureVersion: 3, categories: CATEGORIES },
       deferDisconnect: true,
     });
     await page.goto('/');

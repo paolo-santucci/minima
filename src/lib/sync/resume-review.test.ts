@@ -69,13 +69,13 @@ function expected(overrides: Partial<Expected> = {}): Expected {
   };
 }
 
-function bookOperation(id: string, parents: string[] = []): Operation {
+function bookOperation(id: string, parents: string[] = [], title = metadata.title): Operation {
   return {
     id,
     parents,
     kind: 'book',
     bookId: BOOK,
-    value: { title: metadata.title, author: metadata.author, filename: metadata.filename },
+    value: { title, author: metadata.author, filename: metadata.filename },
   };
 }
 
@@ -424,7 +424,7 @@ describe('planResumeAdoption', () => {
     {
       name: 'conflicting book heads',
       mutate: (input: ResumeAdoptionInput) => {
-        const extra = bookOperation(uuid(2));
+        const extra = bookOperation(uuid(2), [], 'Other title');
         input.snapshot.journal = journalOf([...input.snapshot.journal.operations, extra]);
         input.review = reviewOf(input.snapshot.journal, input.snapshot.expected);
         input.selection = selectionFrom(input.review, uuid(11));

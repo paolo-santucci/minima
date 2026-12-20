@@ -658,7 +658,7 @@ test('the documents record the reading marks and highlight clear increment', () 
   ]) {
     assert.ok(architecture.includes(name), `docs/architecture.md omits ${name}`);
   }
-  assert.match(architecture, /\b51 registered commands\b/);
+  assert.match(architecture, /\b58 registered commands\b/);
   const sync = read('docs/sync.md');
   assert.match(sync, /\bclear_book_highlights\b/, 'docs/sync.md names the guarded clear');
   assert.match(sync, /\bsetFinished\b/, 'docs/sync.md names the direct finished append');
@@ -696,4 +696,32 @@ test('an installed or live sentence pairing with a pass needs a negation, in eve
       );
     }
   }
+});
+
+test('docs/sync.md records the remote library cycle, its two exceptions and consent version 3', () => {
+  const text = read('docs/sync.md');
+  assert.match(text, /\bexception A\b/i, 'docs/sync.md names the listed-source exception');
+  assert.match(text, /\bexception B\b/i, 'docs/sync.md names the no-reachable-copy exception');
+  assert.match(text, /\bsource fallback\b/i, 'docs/sync.md names the source fallback');
+  assert.match(text, /\btransfer slot\b/i, 'docs/sync.md names the transfer slot');
+  assert.match(text, /\bdisclosure version 3\b/i, 'docs/sync.md states disclosure version 3');
+  assert.doesNotMatch(text, /connect carries disclosure version 2/i);
+  const sentence = read('src/lib/strings.ts').match(/disclosureReupload: '([^']+)'/)?.[1];
+  assert.ok(sentence && text.includes(sentence), 'docs/sync.md quotes the disclosure sentence the app shows');
+  assert.doesNotMatch(text, /nothing lists the folder|not yet reachable/i);
+});
+
+test('docs/architecture.md maps the remote library modules', () => {
+  const text = read('docs/architecture.md');
+  for (const name of ['remote_shelf', 'remote_transfer', 'shelf.ts', 'cloud-download']) {
+    assert.ok(text.includes(name), `docs/architecture.md omits ${name}`);
+  }
+  assert.doesNotMatch(text, /disclosure version 2\b|discovery stays unwired/i);
+});
+
+test('the agent invariants name disclosure version 3 and both publication exceptions', () => {
+  const text = read('AGENTS.md');
+  assert.match(text, /sync disclosure is version 3\b/i);
+  assert.match(text, /\bexception A\b/i);
+  assert.match(text, /\bexception B\b/i);
 });

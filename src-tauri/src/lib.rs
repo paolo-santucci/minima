@@ -25,6 +25,9 @@ mod remote_metadata;
 mod remote_read;
 mod provider_setup_commands;
 mod remote_read_commands;
+mod remote_shelf;
+mod remote_shelf_commands;
+mod remote_transfer;
 mod settings_store;
 mod sync_auth;
 mod sync_foreground;
@@ -48,9 +51,18 @@ use obsidian_file::{
 use reader_lease::{acquire_book_lease, release_book_lease, BookLeaseRegistry, WindowId};
 use reading_marks::{list_reading_marks, ReadingMarksStore};
 use reading_store::{read_reading_state_v2, write_leased_reading_state, ReadingStore};
-use remote_discovery_commands::{discover_remote_files, list_remote_files, RemoteDiscovery};
+use remote_discovery_commands::{
+    cancel_remote_discovery, discover_remote_files, list_remote_files, RemoteDiscovery,
+};
 use remote_link::link_remote_file;
-use remote_read_commands::{download_remote_file, read_remote_range, record_remote_metadata};
+use remote_read_commands::{
+    cancel_remote_download, download_remote_file, download_remote_object, read_remote_range,
+    record_remote_metadata,
+};
+use remote_shelf_commands::{
+    list_remote_shelf, match_listed_sources, read_remote_thumbnail, record_remote_object,
+};
+use remote_transfer::RemoteTransfers;
 use settings_store::{settings_load, settings_reset, settings_save, SettingsStore};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -186,6 +198,7 @@ where
     app.manage(Mutex::new(SettingsStore::open(db)?));
     app.manage(Mutex::new(CatalogBackfill::open(db)?));
     app.manage(RemoteDiscovery::open(db)?);
+    app.manage(RemoteTransfers::default());
     app.manage(Mutex::new(CoverStore::open(db)?));
     app.manage(Mutex::new(SyncStore::open(db)?));
     app.manage(materialization_commands::open(db)?);
@@ -290,7 +303,14 @@ pub fn run() {
             record_remote_metadata,
             link_remote_file,
             list_reading_marks,
-            clear_book_highlights
+            clear_book_highlights,
+            list_remote_shelf,
+            read_remote_thumbnail,
+            match_listed_sources,
+            record_remote_object,
+            download_remote_object,
+            cancel_remote_download,
+            cancel_remote_discovery
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -557,8 +577,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 51);
-        assert_eq!(handlers.len(), 51);
+        assert_eq!(manifest.len(), 58);
+        assert_eq!(handlers.len(), 58);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()
@@ -613,7 +633,7 @@ mod tests {
         );
         let disclosure: DisclosureInput = serde_json::from_value(serde_json::json!({
             "destination": DAV,
-            "disclosureVersion": 2,
+            "disclosureVersion": 3,
             "categories": [
                 "library-metadata",
                 "highlights-and-notes",
@@ -1210,7 +1230,7 @@ mod tests {
             .expect("webview");
         let disclosure: DisclosureInput = serde_json::from_value(serde_json::json!({
             "destination": DAV,
-            "disclosureVersion": 2,
+            "disclosureVersion": 3,
             "categories": [
                 "library-metadata",
                 "highlights-and-notes",
@@ -1444,6 +1464,79 @@ mod tests {
         ] {
             let rejected = invoke(&other, command, &args).expect_err("untrusted window");
             assert_eq!(rejected["code"], "caller-authorization-rejected", "{command}");
+        }
+    }
+
+    /// The shelf, object transfer and cancel commands trust the main window
+    /// only, and their rejection carries a code and a fixed message.
+    #[test]
+    fn shelf_and_transfer_commands_reject_an_untrusted_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                crate::remote_shelf_commands::list_remote_shelf,
+                crate::remote_shelf_commands::read_remote_thumbnail,
+                crate::remote_shelf_commands::match_listed_sources,
+                crate::remote_shelf_commands::record_remote_object,
+                crate::remote_read_commands::download_remote_object,
+                crate::remote_read_commands::cancel_remote_download,
+                crate::remote_discovery_commands::cancel_remote_discovery
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let other = tauri::WebviewWindowBuilder::new(&app, "secondary", Default::default())
+            .build()
+            .expect("webview");
+
+        let book = "a".repeat(64);
+        let approved = serde_json::json!({
+            "kind": "webdav", "session": 1, "destination": DAV, "bookId": book
+        });
+        let mut object = approved.clone();
+        object["transfer"] = serde_json::json!("t1");
+        for (command, args) in [
+            (
+                "list_remote_shelf",
+                serde_json::json!({ "provider": "webdav", "after": null }),
+            ),
+            (
+                "read_remote_thumbnail",
+                serde_json::json!({ "provider": "webdav", "path": "a.epub", "revision": "r" }),
+            ),
+            (
+                "match_listed_sources",
+                serde_json::json!({
+                    "provider": "webdav", "books": [{ "bookId": book, "sources": [] }]
+                }),
+            ),
+            ("record_remote_object", approved),
+            ("download_remote_object", object),
+            (
+                "cancel_remote_download",
+                serde_json::json!({ "transfer": "t1" }),
+            ),
+            ("cancel_remote_discovery", serde_json::json!({})),
+        ] {
+            let rejected = invoke(&other, command, &args).expect_err("untrusted window");
+            assert_eq!(
+                rejected["code"], "caller-authorization-rejected",
+                "{command}"
+            );
+            let fields: BTreeSet<&str> = rejected
+                .as_object()
+                .expect("an error object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(fields, BTreeSet::from(["code", "message"]), "{command}");
         }
     }
 

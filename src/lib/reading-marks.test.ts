@@ -141,3 +141,16 @@ describe('deriveBookMarks', () => {
     expect(deriveBookMarks([], journalMarks(emptyJournal())).size).toBe(0);
   });
 });
+
+describe('a book that is not on this device (FR-31)', () => {
+  it('takes the latest progress of any device, or the finished mark', () => {
+    const journal = journalOf(
+      [progress(1, '2026-12-01T00:00:00Z', 0.2), 1], [progress(2, '2026-12-02T00:00:00Z', 0.6), 2],
+      [finished(other), 3],
+    );
+    const marks = deriveBookMarks([], journalMarks(journal));
+
+    expect(marks.get(book)?.mark).toEqual({ kind: 'progress', fraction: 0.6 });
+    expect(marks.get(other)?.mark).toEqual({ kind: 'finished' });
+  });
+});

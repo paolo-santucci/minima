@@ -51,9 +51,11 @@
     const live = entry.local === 'native' && !entry.removed && !entry.pendingCapture && entry.status === 'live';
     const present = live && entry.content.kind === 'present';
     return {
-      evict: present,
+      // A listed source is not evidence that a removed copy can come back (FR-22).
+      evict: present && !(entry.listedSource && entry.recoverability.kind !== 'verified'),
       remove: live,
-      verify: present && entry.recoverability.kind !== 'verified',
+      // A listed source backs the book without a minima copy: there is none to report missing (FR-23).
+      verify: present && !entry.listedSource && entry.recoverability.kind !== 'verified',
     };
   }
 </script>
@@ -62,8 +64,10 @@
   import { tick } from 'svelte';
   import AnnotationReview from './AnnotationReview.svelte';
   import {
+    applyShelfFacts,
     selectCatalogConflict,
     type CatalogAvailability,
+    type ShelfFacts,
   } from './lib/sync/catalog-availability';
   import { presentCatalogEntry } from './lib/sync/catalog-presentation';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
@@ -79,6 +83,7 @@
     annotationConflicts = {},
     annotationFlow,
     disabled = false,
+    shelf = {},
   }: {
     load: () => Promise<CatalogAvailability | null> | undefined;
     resolve: (selection: BookConflictSelection) => Promise<LocalBookConflictResult>;
@@ -92,9 +97,12 @@
     /** Builds the application-owned load, confirm and cancel calls of one review. */
     annotationFlow?: (bookId: string, highlightId: string) => AnnotationFlow;
     disabled?: boolean;
+    /** What the shelf shows and lists now: a book there is downloaded from the shelf (FR-23). */
+    shelf?: ShelfFacts;
   } = $props();
 
   let catalog = $state<CatalogAvailability | null>(null);
+  const shown = $derived(catalog && applyShelfFacts(catalog, shelf));
   let open = $state(false);
   let busy = $state(false);
   let message = $state('');
@@ -259,17 +267,18 @@
       <p role="status">Updating catalog…</p>
     {:else if message}
       <p role="status">{message}</p>
-    {:else if catalog}
-      <p>Journal revision {catalog.revision}</p>
+    {:else if shown}
+      <p>Journal revision {shown.revision}</p>
       <ul class="entries">
-        {#each catalog.entries as entry (entry.bookId)}
+        {#each shown.entries as entry (entry.bookId)}
           {@const row = presentCatalogEntry(entry)}
           {@const actions = lifecycleRowActions(entry)}
-          {@const snapshot = catalog}
+          {@const snapshot = shown}
           <li data-catalog-row={entry.bookId}>
             <strong>{row.status}</strong>
             <p data-catalog-availability>{row.availability}</p>
-            {#if row.reason}<p data-catalog-reason>{row.reason}</p>{/if}
+            <!-- A book on the shelf is downloaded there, so no reason is owed for leaving it out here. -->
+            {#if row.reason && !(entry.onShelf && entry.content.kind === 'absent' && entry.transfer.kind === 'none' && entry.transfer.reason === 'unavailable')}<p data-catalog-reason>{row.reason}</p>{/if}
             <ul>
               {#each row.versions as version (version.operationId)}
                 {@const choice = selectCatalogConflict(snapshot,entry.bookId,version.operationId)}

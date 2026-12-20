@@ -2,6 +2,9 @@
 import type { ProviderKind, Verification } from './provider-session';
 import { APPLIED_MESSAGE, DEFERRED_REASONS, REASON_MESSAGES, REFUSED_REASONS, UNCHANGED_MESSAGE, type MaterializationReport, type OutcomeReason } from './materialization-contract';
 import { messageFor } from './settings';
+import type { CataloguePhase } from './catalogue-run';
+import type { DiscoveryStage } from './discovery-cycle';
+import { strings, type LibraryStrings } from '../strings';
 
 /**
  * The nine states the library may display (`FR-14`). The array is the single
@@ -217,6 +220,17 @@ export interface MaterializationRow {
   readonly value: string;
 }
 
+/** One labelled row about the sync folder, separate from the three outcomes (`FR-04`). */
+export interface FolderRow {
+  readonly label: string;
+  readonly value: string;
+}
+
+/** A listing that reached a bound is a lasting state, shown as a Banner (bible §6.8). */
+export interface ListingRow extends FolderRow {
+  readonly presentation: 'row' | 'banner';
+}
+
 /** M3 outcome rows and additive M4 materialization rows, kept separate. */
 export interface ForegroundResultView {
   readonly outcomes: readonly OutcomeRow[];
@@ -424,6 +438,35 @@ export function formatOutcome(outcome: ForegroundOutcomeView): readonly OutcomeR
     { outcome: 'content', label: 'Book files', value: contentValue(outcome?.content) },
     { outcome: 'application', label: 'Reading state', value: 'Not applied' },
   ];
+}
+
+/** The listing row, or null when this run listed nothing. Never carries a path or provider text. */
+export function formatListing(
+  discovery: DiscoveryStage | undefined,
+  copy: LibraryStrings = strings,
+): ListingRow | null {
+  if (discovery === undefined) return null;
+  const bound =
+    discovery.kind === 'not-listed'
+      ? discovery.code === 'library-too-large'
+      : discovery.report.status === 'bound-reached' || discovery.report.notice === 'library-too-large';
+  if (bound) return { label: copy.listingLabel, value: copy.listingTooLarge, presentation: 'banner' };
+  let value: string;
+  if (discovery.kind === 'not-listed') {
+    value = discovery.code === 'offline' ? copy.listingOffline : copy.listingFailed;
+  } else {
+    value = discovery.report.status === 'complete' ? copy.listingListed : copy.listingIncomplete;
+  }
+  return { label: copy.listingLabel, value, presentation: 'row' };
+}
+
+/** The reading row, drawn only while titles and covers are being read. */
+export function formatReading(
+  phase: CataloguePhase,
+  copy: LibraryStrings = strings,
+): FolderRow | null {
+  if (phase.kind === 'idle') return null;
+  return { label: copy.readingLabel, value: copy.readingProgress(phase.recorded, phase.total) };
 }
 
 function journalValue(journal: unknown): string {

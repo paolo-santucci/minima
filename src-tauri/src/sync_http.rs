@@ -1726,6 +1726,7 @@ where
     /// looked at), `ReauthorizationRequired` for a 401 reply and the transport
     /// codes. Every other status is a reply: what a 404, 412 or 416 means belongs
     /// to the caller, who knows the file.
+    #[allow(clippy::too_many_arguments)] // the gate inputs, the read and its sink
     pub(crate) async fn native_read(
         &self,
         kind: ProviderKind,
@@ -1734,6 +1735,7 @@ where
         request: &NativeRequest,
         mode: ReadMode<'_>,
         limit: usize,
+        received: ReceivedSink<'_>,
     ) -> Result<ReadReply, SyncError> {
         let ceiling = match mode {
             ReadMode::Range { .. } => MAX_RANGE_READ,
@@ -1745,7 +1747,39 @@ where
         let prepared = self
             .prepare_native(kind, session, destination, request)
             .await?;
-        let result = self.client.send_read(prepared, mode, limit).await;
+        let result = self.client.send_read(prepared, mode, limit, received).await;
+        self.ensure_current(session)?;
+        let reply = result?;
+        if reply.status == 401 {
+            return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
+        }
+        Ok(reply)
+    }
+
+    /// Read the whole publication object of `book_id`, at most 50 MiB, as
+    /// [`Self::native_read`] reads a discovered file. The request and its policy are
+    /// those of the other publication reads; the native read policy stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Every [`Self::prepare`] code, `StaleSession`, `ReauthorizationRequired` for a
+    /// 401 and the transport codes. Every other status is a reply.
+    pub(crate) async fn object_read(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+        book_id: &str,
+        received: ReceivedSink<'_>,
+    ) -> Result<ReadReply, SyncError> {
+        let request = publication_read_request(kind, destination, book_id)?;
+        let prepared = self
+            .prepare(kind, session, destination, &request, true)
+            .await?;
+        let result = self
+            .client
+            .send_read(prepared, ReadMode::Whole, MAX_PUBLICATION_BYTES, received)
+            .await;
         self.ensure_current(session)?;
         let reply = result?;
         if reply.status == 401 {
@@ -1786,8 +1820,29 @@ where
         let grant = row
             .grant_id
             .ok_or_else(|| SyncError::new(SyncErrorCode::CredentialAbsent))?;
-        let scope = format!("minima-discovery-scope\0{kind:?}\0{stored}\0{grant}");
-        Ok(format!("{:x}", Sha256::digest(scope.as_bytes())))
+        Ok(discovery_scope(kind, &stored, &grant))
+    }
+
+    /// [`Self::approved_scope`] of the stored configuration, for local reads of what
+    /// discovery recorded: no session, no destination from the caller, no credential
+    /// and no request. `None` when there is no active, verified row of `kind` with a
+    /// grant, so nothing listed earlier is shown.
+    ///
+    /// # Errors
+    ///
+    /// `StorageError`.
+    pub(crate) fn configured_scope(&self, kind: ProviderKind) -> Result<Option<String>, SyncError> {
+        let row = match self.approved_row(kind) {
+            Ok(row) => row,
+            Err(error) if error.code == SyncErrorCode::StorageError => return Err(error),
+            Err(_no_usable_row) => return Ok(None),
+        };
+        let (Some(grant), Ok(stored)) =
+            (&row.grant_id, validate_destination(kind, &row.destination))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(discovery_scope(kind, &stored, grant)))
     }
 
     /// Reject a transport result that completes after the generation it was
@@ -1803,6 +1858,13 @@ where
             Err(SyncError::new(SyncErrorCode::StaleSession))
         }
     }
+}
+
+/// The hash behind [`SyncRequestState::approved_scope`] and
+/// [`SyncRequestState::configured_scope`]; one definition, so they cannot differ.
+fn discovery_scope(kind: ProviderKind, destination: &str, grant: &str) -> String {
+    let scope = format!("minima-discovery-scope\0{kind:?}\0{destination}\0{grant}");
+    format!("{:x}", Sha256::digest(scope.as_bytes()))
 }
 
 pub(crate) struct SyncHttp {
@@ -2009,7 +2071,7 @@ impl SyncHttp {
             };
         }
         let (status, _headers, response) = self.dispatch(prepared).await?;
-        let reply = match bounded_body_or_overflow(response, limit, 0).await? {
+        let reply = match bounded_body_or_overflow(response, limit, 0, None).await? {
             Some(body) => NativeReply {
                 status,
                 body,
@@ -2031,6 +2093,7 @@ impl SyncHttp {
         prepared: PreparedRequest,
         mode: ReadMode<'_>,
         limit: usize,
+        received: ReceivedSink<'_>,
     ) -> Result<ReadReply, SyncError> {
         #[cfg(test)]
         let stub = self.stub.lock().unwrap().take();
@@ -2046,7 +2109,7 @@ impl SyncHttp {
         let (_, _, response) = self
             .dispatch_with(&self.read_client, Some(deadline), prepared)
             .await?;
-        read_response(response, mode, limit).await
+        read_response(response, mode, limit, received).await
     }
 
     /// Send one prepared publication read with the bounded immutable-read
@@ -2062,10 +2125,14 @@ impl SyncHttp {
 }
 
 async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, SyncError> {
-    bounded_body_or_overflow(response, limit, 0)
+    bounded_body_or_overflow(response, limit, 0, None)
         .await?
         .ok_or_else(|| SyncError::new(SyncErrorCode::ProviderRequestFailed))
 }
+
+/// Told how many body bytes of a native read have arrived, and the declared
+/// Content-Length: once with 0 before the first chunk, then after each one.
+pub(crate) type ReceivedSink<'a> = Option<&'a (dyn Fn(u64, Option<u64>) + Send + Sync)>;
 
 /// Read the body of a native read only if the reply head is the expected one.
 ///
@@ -2079,6 +2146,7 @@ async fn read_response(
     response: reqwest::Response,
     mode: ReadMode<'_>,
     limit: usize,
+    received: ReceivedSink<'_>,
 ) -> Result<ReadReply, SyncError> {
     let status = response.status().as_u16();
     let header = |name: reqwest::header::HeaderName, longest: usize| {
@@ -2108,12 +2176,12 @@ async fn read_response(
         return Err(SyncError::new(SyncErrorCode::ProviderRequestFailed));
     }
     let body = if expected {
-        match bounded_body_or_overflow(response, limit, limit).await? {
+        match bounded_body_or_overflow(response, limit, limit, received).await? {
             Some(bytes) => ReadBody::Read(bytes),
             None => ReadBody::OverLimit,
         }
     } else if status == 409 {
-        match bounded_body_or_overflow(response, MAX_ERROR_DETAIL, 0).await? {
+        match bounded_body_or_overflow(response, MAX_ERROR_DETAIL, 0, None).await? {
             Some(detail) => ReadBody::Detail(detail),
             None => ReadBody::Skipped,
         }
@@ -2137,9 +2205,14 @@ async fn bounded_body_or_overflow(
     mut response: reqwest::Response,
     limit: usize,
     capacity: usize,
+    received: ReceivedSink<'_>,
 ) -> Result<Option<Vec<u8>>, SyncError> {
-    if response.content_length().is_some_and(|n| n > limit as u64) {
+    let declared = response.content_length();
+    if declared.is_some_and(|n| n > limit as u64) {
         return Ok(None);
+    }
+    if let Some(received) = received {
+        received(0, declared);
     }
     let mut body = Vec::with_capacity(capacity.min(limit));
     while let Some(chunk) = response
@@ -2151,6 +2224,9 @@ async fn bounded_body_or_overflow(
             return Ok(None);
         }
         body.extend_from_slice(&chunk);
+        if let Some(received) = received {
+            received(body.len() as u64, declared);
+        }
     }
     Ok(Some(body))
 }
@@ -5500,6 +5576,7 @@ mod tests {
                 &request,
                 mode,
                 limit,
+                None,
             ))
             .unwrap_err();
             assert_eq!(error.code, SyncErrorCode::InvalidRequest, "{limit}");
@@ -5513,6 +5590,7 @@ mod tests {
             &request,
             range,
             10,
+            None,
         ))
         .unwrap_err();
         assert_eq!(stale.code, SyncErrorCode::StaleSession);
@@ -5526,6 +5604,7 @@ mod tests {
             &outside,
             ReadMode::Whole,
             10,
+            None,
         ))
         .unwrap_err();
         assert_eq!(error.code, SyncErrorCode::InvalidRequest);
@@ -5561,6 +5640,7 @@ mod tests {
                 &webdav_read(Some("bytes=0-9")),
                 range,
                 10,
+                None,
             ))
             .unwrap();
             released.join().unwrap();
@@ -5579,6 +5659,7 @@ mod tests {
             &webdav_read(None),
             ReadMode::Whole,
             10,
+            None,
         ))
         .unwrap_err();
         released.join().unwrap();
@@ -5603,6 +5684,7 @@ mod tests {
                 &webdav_read(Some("bytes=0-9")),
                 range,
                 10,
+                None,
             ));
             assert_eq!(changer.join().unwrap(), 2);
             assert_eq!(
@@ -5642,8 +5724,64 @@ mod tests {
         let url = serve_once(response);
         block_on(async move {
             let reply = reqwest::Client::new().get(url).send().await.unwrap();
-            read_response(reply, mode, limit).await
+            read_response(reply, mode, limit, None).await
         })
+    }
+
+    #[test]
+    fn a_book_object_read_is_inside_the_publication_policy_of_both_providers() {
+        let id = "a".repeat(64);
+        for (kind, destination) in [
+            (ProviderKind::Dropbox, "/Books"),
+            (ProviderKind::Webdav, DAV),
+        ] {
+            let request = publication_read_request(kind, destination, &id).unwrap();
+            assert!(
+                validate_for(kind, destination, &request, true).is_ok(),
+                "{kind:?}"
+            );
+        }
+        let harness = dav_harness();
+        let scripted = read_reply(404, ReadBody::Skipped);
+        let (entered, release) = stub_transport(
+            &harness.state.client,
+            StubResult::Read(Ok(scripted.clone())),
+        );
+        let released = release_when_in_flight(entered, release);
+        let reply = block_on(
+            harness
+                .state
+                .object_read(ProviderKind::Webdav, 1, DAV, &id, None),
+        );
+        released.join().unwrap();
+        assert_eq!(reply.unwrap(), scripted);
+    }
+
+    #[test]
+    fn the_sink_hears_every_chunk_of_a_whole_read_and_the_declared_length() {
+        for (response, declared) in [
+            (with_length(60, 60), Some(60)),
+            (chunked(&[20, 20, 20]), None),
+        ] {
+            // The fixtures answer 207; a whole read reads the body of a 200 only.
+            let mut response = response;
+            response[9..12].copy_from_slice(b"200");
+            let url = serve_once(response);
+            let heard = Mutex::new(Vec::new());
+            let sink = |received: u64, total: Option<u64>| {
+                heard.lock().unwrap().push((received, total));
+            };
+            let reply = block_on(async {
+                let reply = reqwest::Client::new().get(url).send().await.unwrap();
+                read_response(reply, ReadMode::Whole, 60, Some(&sink)).await
+            })
+            .unwrap();
+            assert_eq!(reply.body, ReadBody::Read(vec![b'x'; 60]));
+            let heard = heard.into_inner().unwrap();
+            assert_eq!(heard.first(), Some(&(0, declared)));
+            assert_eq!(heard.last(), Some(&(60, declared)));
+            assert!(heard.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+        }
     }
 
     #[test]
@@ -5941,7 +6079,7 @@ mod tests {
         let url = serve_once(response);
         block_on(async move {
             let reply = reqwest::Client::new().get(url).send().await.unwrap();
-            bounded_body_or_overflow(reply, limit, 0).await
+            bounded_body_or_overflow(reply, limit, 0, None).await
         })
     }
 

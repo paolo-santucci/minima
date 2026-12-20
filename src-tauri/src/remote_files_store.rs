@@ -917,6 +917,10 @@ pub(crate) fn load_state(
 /// last listing. The next run is then a full listing that ends in a sweep, which
 /// is how a changed folder or a changed account drops what the old one listed.
 ///
+/// Every call starts a run, so it also marks the listing incomplete (only
+/// [`mark_listing_complete`] can say otherwise) and drops the object
+/// confirmations of every other scope of the provider.
+///
 /// Call it first in the run's own transaction. When the scope changes, every row
 /// of the provider is retired in the same transaction by the rule of a vanished
 /// file ([`retire_all`]: unlinked rows deleted, linked rows kept as
@@ -948,6 +952,14 @@ pub(crate) fn bind_scope(
              walk_json = NULL, last_listing_at = NULL, last_full_verification_at = NULL,
              scope = excluded.scope
          WHERE scope IS NOT excluded.scope",
+        params![key(kind), scope],
+    )?;
+    connection.execute(
+        "UPDATE discovery_state SET listing_complete = 0 WHERE provider = ?1",
+        [key(kind)],
+    )?;
+    connection.execute(
+        "DELETE FROM remote_object_confirmations WHERE provider = ?1 AND scope <> ?2",
         params![key(kind), scope],
     )?;
     if changed {
@@ -1048,6 +1060,24 @@ pub(crate) fn finish_listing(
          VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL)
          ON CONFLICT(provider) DO UPDATE SET
              last_listing_at = excluded.last_listing_at, relist_marker = NULL",
+        [key(kind)],
+    )?;
+    Ok(())
+}
+
+/// Record that the run that just ended listed everything. Call it only for a run
+/// that reports a complete listing: until the next [`bind_scope`], a file that is
+/// not listed may then be read as absent from the provider.
+///
+/// # Errors
+///
+/// Returns the SQLite error.
+pub(crate) fn mark_listing_complete(
+    connection: &Transaction<'_>,
+    kind: ProviderKind,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "UPDATE discovery_state SET listing_complete = 1 WHERE provider = ?1",
         [key(kind)],
     )?;
     Ok(())
@@ -1953,5 +1983,33 @@ mod tests {
             Some("scope-2".to_owned())
         );
         assert_eq!(outbox_len(&store), 0);
+    }
+
+    #[test]
+    fn binding_a_scope_drops_the_confirmations_of_other_scopes_only() {
+        let mut store = RemoteFilesStore::memory();
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        for scope in [&a, &b] {
+            store
+                .connection()
+                .execute(
+                    "INSERT INTO remote_object_confirmations VALUES ('dropbox', ?1, ?2, 't')",
+                    params![scope, "c".repeat(64)],
+                )
+                .unwrap();
+        }
+        let tx = store.begin().unwrap();
+        bind_scope(&tx, D, &b).unwrap();
+        tx.commit().unwrap();
+
+        let kept: Vec<String> = store
+            .connection()
+            .prepare("SELECT scope FROM remote_object_confirmations")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(kept, [b]);
     }
 }

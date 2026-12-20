@@ -523,7 +523,7 @@ describe('settings snapshot decoding', () => {
   it('decodes consent, completion and the admission watermark exactly', async () => {
     const consent = {
       destination: SCOPE.destination,
-      disclosureVersion: 2,
+      disclosureVersion: 3,
       categories: [...DISCLOSURE_CATEGORIES],
     };
     const snapshot = {
@@ -565,13 +565,14 @@ describe('settings snapshot decoding', () => {
       ['incomplete provider record', { secureStorage: 'available', provider: { kind: 'webdav' } }],
       ['non-canonical watermark', { secureStorage: 'available', provider: null, admissionWatermark: '07' }],
       ['numeric watermark', { secureStorage: 'available', provider: null, admissionWatermark: 7 }],
-      ['short consent category tuple', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 2, categories: ['library-metadata'] } }],
-      ['reordered categories', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 2, categories: [...DISCLOSURE_CATEGORIES].reverse() } }],
-      ['version 2 with the previous four-category tuple', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 2, categories: DISCLOSURE_CATEGORIES.slice(0, 4) } }],
-      ['version 2 with an extra sixth category', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 2, categories: [...DISCLOSURE_CATEGORIES, 'extra-category'] } }],
-      ['version 2 with one swapped pair', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 2, categories: ['highlights-and-notes', 'library-metadata', ...DISCLOSURE_CATEGORIES.slice(2)] } }],
-      ['version 2 with a duplicated category', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 2, categories: [...DISCLOSURE_CATEGORIES.slice(0, 4), 'referenced-epub-files'] } }],
-      ['previous disclosure version', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 1, categories: [...DISCLOSURE_CATEGORIES] } }],
+      ['short consent category tuple', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 3, categories: ['library-metadata'] } }],
+      ['reordered categories', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 3, categories: [...DISCLOSURE_CATEGORIES].reverse() } }],
+      ['version 3 with the previous four-category tuple', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 3, categories: DISCLOSURE_CATEGORIES.slice(0, 4) } }],
+      ['version 3 with an extra sixth category', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 3, categories: [...DISCLOSURE_CATEGORIES, 'extra-category'] } }],
+      ['version 3 with one swapped pair', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 3, categories: ['highlights-and-notes', 'library-metadata', ...DISCLOSURE_CATEGORIES.slice(2)] } }],
+      ['version 3 with a duplicated category', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 3, categories: [...DISCLOSURE_CATEGORIES.slice(0, 4), 'referenced-epub-files'] } }],
+      ['version 2 with the five categories', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 2, categories: [...DISCLOSURE_CATEGORIES] } }],
+      ['version 1', { secureStorage: 'available', provider: null, consent: { destination: 'x', disclosureVersion: 1, categories: [...DISCLOSURE_CATEGORIES] } }],
       ['malformed completion', { secureStorage: 'available', provider: null, lastSuccess: { scope: SCOPE } }],
     ];
 
@@ -619,7 +620,7 @@ describe('connect disclosure', () => {
       credential: { mode: 'bearer', token: 'SENTINEL-BEARER' },
       consent: {
         destination: SCOPE.destination,
-        disclosureVersion: 2,
+        disclosureVersion: 3,
         categories: DISCLOSURE_CATEGORIES,
       },
     });
@@ -631,7 +632,7 @@ describe('connect disclosure', () => {
         credential: { mode: 'bearer', token: 'SENTINEL-BEARER' },
         consent: {
           destination: SCOPE.destination,
-          disclosureVersion: 2,
+          disclosureVersion: 3,
           categories: [...DISCLOSURE_CATEGORIES],
         },
       },

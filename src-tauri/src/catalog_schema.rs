@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-//! Catalog schema versions 3 to 7: richer book metadata, device-local tables and
+//! Catalog schema versions 3 to 9: richer book metadata, device-local tables and
 //! the metadata-backfill marker and parser generation.
 //!
 //! Adds nullable metadata columns to `books` (subtitle, sort keys, authors,
@@ -42,6 +42,11 @@
 //! Version 8 adds the nullable `remote_files.downloaded_sha256`: the hash native
 //! computed over a downloaded revision, the only one a link may name (see
 //! `catalog_schema_v8.sql`). Device-local, like the rest of the table.
+//!
+//! Version 9 adds the nullable `discovery_state.listing_complete` (whether the last
+//! run of the bound scope is known to have listed everything; NULL or 0 means it is
+//! not) and the device-local `remote_object_confirmations` table (see
+//! `catalog_schema_v9.sql`).
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -51,6 +56,7 @@ const SCHEMA_VERSION_5: i64 = 5;
 const SCHEMA_VERSION_6: i64 = 6;
 const SCHEMA_VERSION_7: i64 = 7;
 const SCHEMA_VERSION_8: i64 = 8;
+const SCHEMA_VERSION_9: i64 = 9;
 
 /// Catalog columns appended to `books`. All are nullable: a book imported
 /// before this version, or whose EPUB declares nothing, simply has no value.
@@ -91,7 +97,14 @@ const DISCOVERY_COLUMNS_V7: [(&str, &str); 1] = [(
     "INTEGER NULL CHECK(range_supported IS NULL OR range_supported IN (0,1))",
 )];
 
-/// Bring the shared database to catalog schema version 8.
+/// The column version 9 adds to `discovery_state`: 1 only while the listing of the
+/// bound scope is known to be complete.
+const DISCOVERY_COLUMNS_V9: [(&str, &str); 1] = [(
+    "listing_complete",
+    "INTEGER NULL CHECK(listing_complete IN (0,1))",
+)];
+
+/// Bring the shared database to catalog schema version 9.
 ///
 /// Requires the content schema v2 tables, so call it after
 /// [`crate::content_store::migrate`]. A database already at version 6 is not
@@ -108,7 +121,8 @@ pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     migrate_v5(connection)?;
     migrate_v6(connection)?;
     migrate_v7(connection)?;
-    migrate_v8(connection)
+    migrate_v8(connection)?;
+    migrate_v9(connection)
 }
 
 fn migrate_v3(connection: &mut Connection) -> rusqlite::Result<()> {
@@ -224,6 +238,21 @@ fn migrate_v8(connection: &mut Connection) -> rusqlite::Result<()> {
     transaction.commit()
 }
 
+fn migrate_v9(connection: &mut Connection) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if is_recorded(&transaction, SCHEMA_VERSION_9)? {
+        transaction.commit()?;
+        return Ok(());
+    }
+    transaction.execute_batch(include_str!("catalog_schema_v9.sql"))?;
+    add_missing_discovery_columns(&transaction, &DISCOVERY_COLUMNS_V9)?;
+    transaction.execute(
+        "INSERT INTO sync_migrations(version) VALUES (?1)",
+        [SCHEMA_VERSION_9],
+    )?;
+    transaction.commit()
+}
+
 /// Add each column of `columns` to `discovery_state` unless it is already there
 /// (SQLite has no `ADD COLUMN IF NOT EXISTS`), so a retry converges.
 fn add_missing_discovery_columns(
@@ -300,7 +329,7 @@ mod tests {
     #[test]
     fn adds_nullable_columns_and_device_local_tables_and_records_versions_3_to_7() {
         let conn = migrated();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
         let columns = names(&conn, "SELECT name FROM pragma_table_info('books')");
         assert_eq!(
             columns,
@@ -420,7 +449,7 @@ mod tests {
         conn.execute("INSERT INTO settings(key,value) VALUES ('k','1')", [])
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
         let mut failing = Connection::open_in_memory().unwrap();
         content_store::migrate(&mut failing).unwrap();
@@ -443,7 +472,7 @@ mod tests {
             .execute_batch("DROP TRIGGER inject_v3_failure")
             .unwrap();
         migrate(&mut failing).unwrap();
-        assert_eq!(versions(&failing), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(versions(&failing), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 
     #[test]
@@ -468,7 +497,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v4_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 
     #[test]
@@ -536,7 +565,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v5_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 
     #[test]
@@ -623,7 +652,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v6_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 
     #[test]
@@ -781,7 +810,7 @@ mod tests {
             .unwrap();
         migrate(&mut conn).unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 
     #[test]
@@ -908,5 +937,81 @@ mod tests {
             assert!(conn.execute(bad, []).is_err(), "accepted: {bad}");
         }
         assert!(outbox(&conn).is_empty());
+    }
+
+    #[test]
+    fn version_9_keeps_a_populated_v8_database_and_reopening_changes_nothing() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        for step in [
+            migrate_v3, migrate_v4, migrate_v5, migrate_v6, migrate_v7, migrate_v8,
+        ] {
+            step(&mut conn).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
+             VALUES ('webdav','a.epub','\"e1\"',10,'pending','t1');
+             INSERT INTO discovery_state(provider,scope,dropbox_cursor)
+             VALUES ('webdav','s','cur');",
+        )
+        .unwrap();
+        let before = outbox(&conn);
+
+        migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap();
+
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let row: (String, String, Option<i64>) = conn
+            .query_row(
+                "SELECT f.path, s.dropbox_cursor, s.listing_complete
+                 FROM remote_files f JOIN discovery_state s ON s.provider = f.provider",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("a.epub".to_owned(), "cur".to_owned(), None));
+        let confirmations: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM remote_object_confirmations",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(confirmations, 0);
+        assert!(conn
+            .execute("UPDATE discovery_state SET listing_complete = 2", [])
+            .is_err());
+        conn.execute(
+            "INSERT INTO remote_object_confirmations VALUES ('webdav', ?1, ?2, 't')",
+            ["a".repeat(64), "b".repeat(64)],
+        )
+        .unwrap();
+        assert_eq!(outbox(&conn), before, "no trigger watches the new table");
+    }
+
+    #[test]
+    fn a_failing_version_9_leaves_version_8_then_retries() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER inject_v9_failure BEFORE INSERT ON sync_migrations
+             WHEN NEW.version = 9
+             BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
+        )
+        .unwrap();
+        assert!(migrate(&mut conn).is_err());
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        let left = names(
+            &conn,
+            "SELECT name FROM sqlite_master WHERE name = 'remote_object_confirmations'
+             UNION ALL
+             SELECT name FROM pragma_table_info('discovery_state') WHERE name = 'listing_complete'",
+        );
+        assert!(left.is_empty(), "{left:?} survived rollback");
+
+        conn.execute_batch("DROP TRIGGER inject_v9_failure")
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 }

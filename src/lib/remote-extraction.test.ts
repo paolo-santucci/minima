@@ -341,13 +341,15 @@ describe('port refusals', () => {
     ['revision-changed', { status: 'changed' }],
     ['remote-file-gone', { status: 'gone' }],
     ['reauthorization-required', { status: 'stop', reason: 'reauthorization' }],
-    ['contention', { status: 'stop', reason: 'contention' }],
+    // Another transfer holds or pre-empted the slot: this file waits, the run goes on (FR-20).
+    ['contention', { status: 'deferred' }],
+    ['cancelled', { status: 'deferred' }],
     ['stale-session', { status: 'stop', reason: 'session-ended' }],
     ['invalid-request', { status: 'failed', reason: 'rejected' }],
     ['invalid-remote-path', { status: 'failed', reason: 'rejected' }],
     ['provider-request-failed', { status: 'failed', reason: 'transport' }],
     // The run cannot go on: nothing may be rewritten as a per-file failure.
-    ...['offline', 'timed-out', 'cancelled', 'port-unavailable', 'secure-storage-unavailable', 'secure-storage-denied', 'secure-storage-error', 'storage-error'].map(
+    ...['offline', 'timed-out', 'port-unavailable', 'secure-storage-unavailable', 'secure-storage-denied', 'secure-storage-error', 'storage-error'].map(
       (code): [string, ExtractionOutcome] => [code, { status: 'stop', reason: 'unavailable' }],
     ),
     ...['unapproved', 'inactive', 'destination-mismatch', 'credential-absent', 'caller-authorization-rejected', 'invalid-credential'].map(
@@ -398,6 +400,13 @@ describe('abort', () => {
     controller.abort();
     expect(await run(zip, server, { signal: controller.signal })).toEqual({ status: 'stop', reason: 'aborted' });
     expect(server.calls).toEqual([]);
+  });
+
+  it.each(['contention', 'cancelled'])('is aborted, not deferred, when a download ends %s after the signal fired', async (code) => {
+    const zip = buildEpub({});
+    const controller = new AbortController();
+    const server = serve(zip, { download: () => { controller.abort(); return { ok: false, code }; } });
+    expect(await run(zip, server, { rangeReads: false, signal: controller.signal })).toEqual({ status: 'stop', reason: 'aborted' });
   });
 
   it('stops before the next request when it fires between steps', async () => {

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildEpub, png } from '../remote-extraction-fixtures';
 import { MAX_FILES_PER_CYCLE, runExtractionQueue, type QueueLibrary } from './remote-extraction-queue';
-import type { RemoteFileRow, RemoteFileStatus, Recording, RemoteReply, RemoteFileKey } from './remote-library';
+import type { DownloadOptions, RemoteFileRow, RemoteFileStatus, Recording, RemoteReply, RemoteFileKey } from './remote-library';
 import type { SyncErrorCode } from './provider-session';
 
 interface Book {
@@ -85,6 +85,10 @@ function fake(books: Book[]): Fake {
         const bytes = byPath.get(file.path)?.bytes ?? new Uint8Array(0);
         return { ok: true, value: { size: bytes.length, sha256: '0'.repeat(64), bytes: bytes.slice() } };
       }),
+    cancelDownload: async (transfer) => {
+      log.push('cancel:' + transfer);
+      return { ok: true, value: 'cancelling' };
+    },
     record: (file, recording) =>
       exclusive((): RemoteReply<null> => {
         log.push('record:' + file.path + ':' + recording.status);
@@ -107,7 +111,7 @@ describe('extraction queue', () => {
 
     const summary = await runExtractionQueue(fx.library, live());
 
-    expect(summary).toEqual({ processed: 3, ready: 3, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0 });
+    expect(summary).toEqual({ processed: 3, ready: 3, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, deferred: 0 });
     expect([...fx.recorded.keys()]).toEqual(['a.epub', 'b.epub', 'z.epub']);
     expect(fx.recorded.get('a.epub')).toMatchObject({ status: 'ready', metadata: { title: 'a.epub' } });
     expect(fx.log.filter((l) => l.startsWith('record'))).toEqual(['record:a.epub:ready', 'record:b.epub:ready', 'record:z.epub:ready']);
@@ -125,7 +129,7 @@ describe('extraction queue', () => {
 
     const summary = await runExtractionQueue(fx.library, live());
 
-    expect(summary).toEqual({ processed: 3, ready: 1, unsupported: 1, failed: 1, skipped: 0, rejectedByNative: 0 });
+    expect(summary).toEqual({ processed: 3, ready: 1, unsupported: 1, failed: 1, skipped: 0, rejectedByNative: 0, deferred: 0 });
     expect(fx.recorded.get('a.epub')).toEqual({ status: 'unsupported' });
     expect(fx.recorded.get('c.epub')).toEqual({ status: 'failed' });
   });
@@ -158,7 +162,7 @@ describe('cycle limit', () => {
   it('handles at most 200 files and says it stopped at the limit', async () => {
     const fx = fake(empties(450));
     const summary = await runExtractionQueue(fx.library, live());
-    expect(summary).toEqual({ processed: MAX_FILES_PER_CYCLE, ready: 0, unsupported: 200, failed: 0, skipped: 0, rejectedByNative: 0, stoppedBy: 'cycle-limit' });
+    expect(summary).toEqual({ processed: MAX_FILES_PER_CYCLE, ready: 0, unsupported: 200, failed: 0, skipped: 0, rejectedByNative: 0, deferred: 0, stoppedBy: 'cycle-limit' });
     expect(fx.recorded.size).toBe(200);
     // Bounded listing: two pages of 200 are enough to learn there is more.
     expect(fx.listPages()).toBe(2);
@@ -182,21 +186,21 @@ describe('per-file outcomes', () => {
     const fx = fake([book('a.epub'), book('b.epub')]);
     fx.rangeRefusal = (path) => (path === 'a.epub' ? code : undefined);
     const summary = await runExtractionQueue(fx.library, live());
-    expect(summary).toEqual({ processed: 1, ready: 1, unsupported: 0, failed: 0, skipped: 1, rejectedByNative: 0 });
+    expect(summary).toEqual({ processed: 1, ready: 1, unsupported: 0, failed: 0, skipped: 1, rejectedByNative: 0, deferred: 0 });
     expect(fx.recorded.has('a.epub')).toBe(false);
   });
 
   it.each(['revision-changed', 'invalid-remote-path'] as const)('skips a file whose recording is refused with %s', async (code) => {
     const fx = fake([book('a.epub'), book('b.epub')]);
     fx.recordRefusal = (path) => (path === 'a.epub' ? code : undefined);
-    expect(await runExtractionQueue(fx.library, live())).toEqual({ processed: 1, ready: 1, unsupported: 0, failed: 0, skipped: 1, rejectedByNative: 0 });
+    expect(await runExtractionQueue(fx.library, live())).toEqual({ processed: 1, ready: 1, unsupported: 0, failed: 0, skipped: 1, rejectedByNative: 0, deferred: 0 });
   });
 
   it('records a book as unsupported, once, when native refuses its ready result as invalid', async () => {
     const fx = fake([book('a.epub'), book('b.epub')]);
     fx.recordRefusal = (path, status) => (path === 'a.epub' && status === 'ready' ? 'invalid-request' : undefined);
     const summary = await runExtractionQueue(fx.library, live());
-    expect(summary).toEqual({ processed: 2, ready: 1, unsupported: 1, failed: 0, skipped: 0, rejectedByNative: 0 });
+    expect(summary).toEqual({ processed: 2, ready: 1, unsupported: 1, failed: 0, skipped: 0, rejectedByNative: 0, deferred: 0 });
     expect(fx.recorded.get('a.epub')).toEqual({ status: 'unsupported' });
     expect(fx.log.filter((l) => l.startsWith('record:a.epub'))).toEqual(['record:a.epub:ready', 'record:a.epub:unsupported']);
   });
@@ -205,14 +209,14 @@ describe('per-file outcomes', () => {
     const fx = fake([book('a.epub'), book('b.epub')]);
     fx.recordRefusal = (path) => (path === 'a.epub' ? 'invalid-request' : undefined);
     const summary = await runExtractionQueue(fx.library, live());
-    expect(summary).toEqual({ processed: 1, ready: 1, unsupported: 0, failed: 0, skipped: 1, rejectedByNative: 1 });
+    expect(summary).toEqual({ processed: 1, ready: 1, unsupported: 0, failed: 0, skipped: 1, rejectedByNative: 1, deferred: 0 });
     expect(fx.log.filter((l) => l.startsWith('record:a.epub'))).toHaveLength(2);
   });
 
   it('skips a file whose unsupported or failed recording is refused as invalid, without a counter', async () => {
     const fx = fake([book('a.epub', 'pending', { extra: { 'META-INF/rights.xml': new Uint8Array([60, 120, 47, 62]) } })]);
     fx.recordRefusal = () => 'invalid-request';
-    expect(await runExtractionQueue(fx.library, live())).toMatchObject({ skipped: 1, rejectedByNative: 0 });
+    expect(await runExtractionQueue(fx.library, live())).toMatchObject({ skipped: 1, rejectedByNative: 0, deferred: 0 });
     expect(fx.log.filter((l) => l.startsWith('record'))).toHaveLength(1);
   });
 });
@@ -222,17 +226,9 @@ describe('run-level stops', () => {
     const fx = fake([book('a.epub'), book('b.epub'), book('c.epub')]);
     fx.rangeRefusal = (path) => (path === 'b.epub' ? 'reauthorization-required' : undefined);
     const summary = await runExtractionQueue(fx.library, live());
-    expect(summary).toEqual({ processed: 1, ready: 1, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, stoppedBy: 'reauthorization-required' });
+    expect(summary).toEqual({ processed: 1, ready: 1, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, deferred: 0, stoppedBy: 'reauthorization-required' });
     expect([...fx.recorded.keys()]).toEqual(['a.epub']);
     expect(fx.log.some((l) => l.endsWith('c.epub'))).toBe(false);
-  });
-
-  it('stops with a retry-later outcome on contention and does not retry the download', async () => {
-    const fx = fake([book('a.epub'), book('b.epub')]);
-    fx.downloadRefusal = () => 'contention';
-    const summary = await runExtractionQueue(fx.library, { ...live(), rangeReads: false });
-    expect(summary).toEqual({ processed: 0, ready: 0, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, stoppedBy: 'contention' });
-    expect(fx.log.filter((l) => l.startsWith('download'))).toEqual(['download:a.epub']);
   });
 
   it('stops when the session ended, at the read or at the recording', async () => {
@@ -267,13 +263,142 @@ describe('run-level stops', () => {
   });
 });
 
+describe('deferral', () => {
+  it.each(['contention', 'cancelled'] as const)('defers a file whose download ends %s, reads the next one and records nothing for it', async (code) => {
+    const fx = fake([book('a.epub'), book('b.epub'), book('c.epub')]);
+    fx.downloadRefusal = (path) => (path === 'b.epub' ? code : undefined);
+    const summary = await runExtractionQueue(fx.library, { ...live(), rangeReads: false });
+    expect(summary).toEqual({ processed: 2, ready: 2, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, deferred: 1 });
+    expect([...fx.recorded.keys()]).toEqual(['a.epub', 'c.epub']);
+    expect(fx.log.filter((l) => l === 'download:b.epub')).toHaveLength(1);
+  });
+
+  it('asks for the whole download as an extraction under a transfer id native accepts, one per file', async () => {
+    const fx = fake([book('a.epub'), book('b.epub')]);
+    const sent: (DownloadOptions | undefined)[] = [];
+    const download = fx.library.download;
+    fx.library.download = (file, maxBytes, options) => {
+      sent.push(options);
+      return download(file, maxBytes);
+    };
+    await runExtractionQueue(fx.library, { ...live(), rangeReads: false });
+    expect(sent.map((o) => o?.purpose)).toEqual(['extraction', 'extraction']);
+    for (const options of sent) expect(options?.transfer).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(sent[0]?.transfer).not.toBe(sent[1]?.transfer);
+  });
+});
+
+/** A download that stays in flight until the test settles it, like a slow native transfer. */
+function heldDownload(fx: Fake) {
+  const held = { transfer: undefined as string | undefined, settle: (_reply: Awaited<ReturnType<QueueLibrary['download']>>) => {} };
+  const started = new Promise<void>((resolve) => {
+    fx.library.download = (_file, _maxBytes, options) =>
+      new Promise((settle) => {
+        held.transfer = options?.transfer;
+        held.settle = settle;
+        resolve();
+      });
+  });
+  return { held, started };
+}
+
+describe('cancelling the transfer in flight (EC-24)', () => {
+  const cancels = (fx: Fake) => fx.log.filter((l) => l.startsWith('cancel:'));
+
+  it('cancels its own download by id when the run is aborted, and stops', async () => {
+    const fx = fake([book('a.epub'), book('b.epub')]);
+    const { held, started } = heldDownload(fx);
+    const controller = new AbortController();
+    const running = runExtractionQueue(fx.library, { rangeReads: false, signal: controller.signal });
+    await started;
+
+    controller.abort();
+    expect(cancels(fx)).toEqual(['cancel:' + held.transfer]);
+    held.settle({ ok: false, code: 'cancelled' });
+
+    expect(await running).toMatchObject({ processed: 0, deferred: 0, stoppedBy: 'aborted' });
+    expect(fx.recorded.size).toBe(0);
+  });
+
+  it('records nothing for a download that completed although the run was aborted', async () => {
+    const one = book('a.epub');
+    const fx = fake([one]);
+    const { held, started } = heldDownload(fx);
+    const controller = new AbortController();
+    const running = runExtractionQueue(fx.library, { rangeReads: false, signal: controller.signal });
+    await started;
+
+    controller.abort();
+    held.settle({ ok: true, value: { size: one.bytes.length, sha256: '0'.repeat(64), bytes: one.bytes.slice() } });
+
+    expect(await running).toMatchObject({ processed: 0, stoppedBy: 'aborted' });
+    expect(fx.recorded.size).toBe(0);
+  });
+
+  it('waits for the cancel request and survives its rejection', async () => {
+    const fx = fake([book('a.epub')]);
+    const { held, started } = heldDownload(fx);
+    let failCancel = (_error: Error) => {};
+    fx.library.cancelDownload = () => new Promise((_resolve, reject) => { failCancel = reject; });
+    const controller = new AbortController();
+    let ended = false;
+    const running = runExtractionQueue(fx.library, { rangeReads: false, signal: controller.signal }).finally(() => { ended = true; });
+    await started;
+
+    controller.abort();
+    held.settle({ ok: false, code: 'cancelled' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ended).toBe(false);
+    failCancel(new Error('cancel refused'));
+
+    expect((await running).stoppedBy).toBe('aborted');
+  });
+
+  it('sends no cancel for a transfer that has already ended, nor for a file pre-empted by a tapped open', async () => {
+    const fx = fake([book('a.epub'), book('b.epub')]);
+    fx.downloadRefusal = (path) => (path === 'b.epub' ? 'cancelled' : undefined);
+    const controller = new AbortController();
+    fx.afterRecord = () => controller.abort();
+    await runExtractionQueue(fx.library, { rangeReads: false, signal: controller.signal });
+    const later = new AbortController();
+    await runExtractionQueue(fx.library, { rangeReads: false, signal: later.signal });
+    later.abort();
+    expect(cancels(fx)).toEqual([]);
+  });
+});
+
+describe('progress', () => {
+  it('reports the waiting count once, then each recorded result, awaiting it before the next file', async () => {
+    const fx = fake([book('a.epub'), book('b.epub')]);
+    fx.rangeRefusal = (path) => (path === 'b.epub' ? 'provider-request-failed' : undefined);
+    const seen: string[] = [];
+    await runExtractionQueue(fx.library, {
+      ...live(),
+      onCollected: (total) => seen.push('collected:' + total),
+      onRecorded: async (status) => {
+        await Promise.resolve();
+        seen.push('recorded:' + status + ':' + fx.log.filter((l) => l.startsWith('range:b')).length);
+      },
+    });
+    expect(seen).toEqual(['collected:2', 'recorded:ready:0', 'recorded:failed:1']);
+  });
+
+  it('does not report a file that was not recorded', async () => {
+    const fx = fake([book('a.epub')]);
+    fx.rangeRefusal = () => 'revision-changed';
+    let recorded = 0;
+    await runExtractionQueue(fx.library, { ...live(), onRecorded: () => { recorded += 1; } });
+    expect(recorded).toBe(0);
+  });
+});
+
 describe('connection and session codes', () => {
   it('stops on offline at the first file and rewrites none of 200 pending rows as failed', async () => {
     const books = Array.from({ length: 200 }, (_, i) => book('f' + String(i).padStart(3, '0') + '.epub'));
     const fx = fake(books);
     fx.rangeRefusal = () => 'offline';
     const summary = await runExtractionQueue(fx.library, live());
-    expect(summary).toEqual({ processed: 0, ready: 0, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, stoppedBy: 'unavailable' });
+    expect(summary).toEqual({ processed: 0, ready: 0, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, deferred: 0, stoppedBy: 'unavailable' });
     expect(fx.recorded.size).toBe(0);
     expect(fx.log.filter((l) => l.startsWith('record'))).toEqual([]);
     expect(fx.log.filter((l) => l.startsWith('range'))).toHaveLength(1);
@@ -344,7 +469,7 @@ describe('abort', () => {
     const controller = new AbortController();
     controller.abort();
     const summary = await runExtractionQueue(fx.library, { rangeReads: undefined, signal: controller.signal });
-    expect(summary).toEqual({ processed: 0, ready: 0, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, stoppedBy: 'aborted' });
+    expect(summary).toEqual({ processed: 0, ready: 0, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, deferred: 0, stoppedBy: 'aborted' });
     expect(fx.log).toEqual([]);
   });
 

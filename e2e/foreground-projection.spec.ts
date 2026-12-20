@@ -109,7 +109,7 @@ async function installNativeMock(page: Page, options: MockOptions) {
                 appKey: null, webdavAuthMode: 'basic', credentialPresent: true,
               },
               consent: {
-                destination, disclosureVersion: 2,
+                destination, disclosureVersion: 3,
                 categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'remote-library-discovery'],
               },
               lastSuccess: null,
@@ -249,6 +249,20 @@ async function installNativeMock(page: Page, options: MockOptions) {
             return { status: 'no-catalog-book' };
           case 'record_remote_metadata':
             return null;
+          // Shelf, object transfer and cancel commands: empty or not-current answers.
+          case 'list_remote_shelf':
+            return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+          case 'read_remote_thumbnail':
+          case 'record_remote_object':
+            return null;
+          case 'match_listed_sources':
+            return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+              ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+          case 'download_remote_object':
+            throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+          case 'cancel_remote_download':
+          case 'cancel_remote_discovery':
+            return { status: 'not-running' };
           default:
             throw new Error('Unexpected native command: ' + command);
         }
@@ -256,7 +270,7 @@ async function installNativeMock(page: Page, options: MockOptions) {
 
       Object.assign(window, {
         isTauri: true,
-        __TAURI_INTERNALS__: { invoke },
+        __TAURI_INTERNALS__: { invoke, transformCallback: () => 0 },
         __commands: commands,
         __releaseProvider: () => releaseProvider(),
         __releaseApply: () => releaseApply(),

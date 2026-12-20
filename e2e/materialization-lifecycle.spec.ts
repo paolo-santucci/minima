@@ -87,8 +87,8 @@ type MockOptions = {
   deferVerification?: boolean;
   readingState?: unknown;
   releaseFailure?: boolean;
-  /** The provider body never arrives. */
-  holdBinary?: boolean;
+  /** The minima copy of a tapped book never arrives. */
+  holdObject?: boolean;
   /** Consent is recorded so the foreground journal synchronization can run. */
   journalSync?: boolean;
 };
@@ -101,7 +101,8 @@ type MockOptions = {
  */
 async function installNativeMock(page: Page, options: MockOptions = {}) {
   await page.addInitScript(
-    ({ options, fixtureBase64, lease, run, destination }) => {
+    ({ options, fixtureBase64, fingerprint, lease, run, destination }) => {
+      let rejectObject: ((reason: unknown) => void) | undefined;
       const commands: string[] = JSON.parse(sessionStorage.getItem('mock-commands') ?? '[]');
       (window as unknown as { __minimaCommands: string[] }).__minimaCommands = commands;
 
@@ -126,7 +127,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
       let syncRevision = revision;
       const settings = () => ({
         secureStorage: 'available',
-        ...(options.journalSync ? {consent: {destination, disclosureVersion: 2, categories: [
+        ...(options.journalSync ? {consent: {destination, disclosureVersion: 3, categories: [
           'library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files',
           'remote-library-discovery',
         ]}} : {}),
@@ -141,12 +142,26 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
           items.push({id: operation.bookId, ...operation.value, content: {kind: 'absent', generation: 0}});
         }
       }
-      const documentText = JSON.stringify({
-        version: 1,
-        deviceId: '00000000-0000-4000-8000-000000000010',
-        observed,
-        journal: { version: 1, operations },
-      });
+      // Native removal appends one tombstone over the book's heads, observes it and stages
+      // nothing: a removed publication never has a live head left in the journal.
+      const tombstone = (text: string, bookId: string): string => {
+        const held = JSON.parse(text);
+        const ops = held.journal.operations as { id: string; bookId: string; kind: string; parents: string[]; value: unknown }[];
+        const heads = ops.filter(op => op.kind === 'book' && op.bookId === bookId
+          && !ops.some(child => child.parents.includes(op.id)));
+        if (!heads.some(op => op.value)) return text;
+        const id = '00000000-0000-4000-8000-' + String(900 + ops.length).padStart(12, '0');
+        ops.push({ id, kind: 'book', bookId, parents: heads.map(op => op.id), value: null });
+        held.observed[bookId + '/book'] = id;
+        return JSON.stringify(held);
+      };
+      const documentText = [...items.filter(item => item.removed).map(item => item.id), ...removed].reduce(tombstone,
+        JSON.stringify({
+          version: 1,
+          deviceId: '00000000-0000-4000-8000-000000000010',
+          observed,
+          journal: { version: 1, operations },
+        }));
 
       const catalogItems = () =>
         items.map(item => {
@@ -186,6 +201,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
       Object.assign(window, {
         isTauri: true,
         __TAURI_INTERNALS__: {
+          transformCallback: () => 0,
           invoke: async (command: string, args: Record<string, unknown> = {}) => {
             commands.push(command);
             sessionStorage.setItem('mock-commands', JSON.stringify(commands));
@@ -214,7 +230,8 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
                 if (options.catalogFailure || (options.catalogFailureAfterInstall && installed.size > 0)) {
                   throw new Error('SQLITE_SELECT_secret_provider_path');
                 }
-                return { revision, pendingCapture: options.pendingCapture === true, items: catalogItems() };
+                // Native keeps one revision for the journal snapshot and the catalog rows.
+                return { revision: syncRevision, pendingCapture: options.pendingCapture === true, items: catalogItems() };
               case 'read_publication':
                 // The journal preparation of a foreground run verifies the local copy.
               case 'read_publication_v2':
@@ -250,7 +267,6 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
                 return { cancelRequested: true };
               case 'sync_provider_binary':
                 if ((args.request as {method: string}).method === 'PUT') return { status: 201, encoded: '' };
-                if (options.holdBinary) return new Promise(() => {});
                 return { status: 200, encoded: fixtureBase64 };
               case 'install_sync_content':
               case 'redownload_sync_content': {
@@ -287,6 +303,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
                 const input = args.input as { bookId: string };
                 if (options.remove === 'refused') return { kind: 'refused', reason: 'unavailable' };
                 removed.add(input.bookId);
+                syncDocument = tombstone(syncDocument ?? documentText, input.bookId);
                 sessionStorage.setItem('mock-removed', JSON.stringify([...removed]));
                 return { kind: 'applied', revision: revision + 1 };
               }
@@ -338,6 +355,27 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
                 return { status: 'no-catalog-book' };
               case 'record_remote_metadata':
                 return null;
+              // Shelf, object transfer and cancel commands: empty or not-current answers.
+              case 'list_remote_shelf':
+                return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+              case 'read_remote_thumbnail':
+              case 'record_remote_object':
+                return null;
+              case 'match_listed_sources':
+                return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+                  ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+              // The minima copy of the fixture book; a held one ends only when it is cancelled.
+              case 'download_remote_object':
+                if (args.bookId !== fingerprint) throw { code: 'provider-request-failed', message: 'The request failed.' };
+                if (options.holdObject) return new Promise((_resolve, reject) => { rejectObject = reject; });
+                return { status: 'downloaded', size: atob(fixtureBase64).length, sha256: fingerprint, bytes: fixtureBase64 };
+              case 'cancel_remote_download':
+                if (!rejectObject) return { status: 'not-running' };
+                rejectObject({ code: 'cancelled', message: 'The request was cancelled.' });
+                rejectObject = undefined;
+                return { status: 'cancelling' };
+              case 'cancel_remote_discovery':
+                return { status: 'not-running' };
               default:
                 throw new Error('Unexpected native command: ' + command);
             }
@@ -345,7 +383,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
         },
       });
     },
-    { options, fixtureBase64: FIXTURE.toString('base64'), lease: LEASE, run: RUN, destination: DESTINATION },
+    { options, fixtureBase64: FIXTURE.toString('base64'), fingerprint: FINGERPRINT, lease: LEASE, run: RUN, destination: DESTINATION },
   );
 }
 
@@ -403,7 +441,7 @@ async function publicationFrame(page: Page, text: string): Promise<Frame> {
   return found;
 }
 
-test('a remote-only publication shows its own availability label and a Download control of its own', async ({ page }) => {
+test('a remote-only publication shows its own availability label and leaves its download to the card', async ({ page }) => {
   const external = await watchExternalRequests(page);
   await installNativeMock(page, {
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
@@ -416,50 +454,61 @@ test('a remote-only publication shows its own availability label and a Download 
   // The availability label is independent of the causal status label.
   await expect(row.getByText('Not downloaded')).toBeVisible();
   await expect(row.getByText('Live remote record')).toBeVisible();
-  await expect(row.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
+  // Its shelf card is the one way to download it (FR-23).
+  await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
   // A remote-only publication is not openable and offers no opening control.
   await expect(row.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(0);
+  // Its shelf card says it is not here; with synchronization off, activating it opens and transfers nothing.
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
+  await libraryRow(page).click();
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
+  for (const command of ['acquire_book_lease', 'read_publication_v2', 'download_remote_object', 'sync_provider_binary', 'install_sync_content']) {
+    expect(await commandCount(page, command)).toBe(0);
+  }
   // The lifecycle control is a sibling of the row, never nested in another control.
   expect(await row.locator('button button').count()).toBe(0);
   expect(external).toEqual([]);
 });
 
-test('a confirmed download installs the content and the publication becomes openable', async ({ page }) => {
+test('tapping the card of a book that is not here installs it and opens it', async ({ page }) => {
   await installNativeMock(page, {
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
+    activeProvider: true,
   });
   await page.goto('/');
-  await openCatalog(page);
-
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
-  // The confirmation is explicit: no body is transferred before it is confirmed.
-  await expect(page.getByRole('heading', { name: 'Download this book?' })).toBeVisible();
-  await expect(page.getByText('Download this book to this device?')).toBeVisible();
-  expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
+  // Showing the library transfers nothing: only the tap does.
+  expect(await commandCount(page, 'download_remote_object')).toBe(0);
   expect(await commandCount(page, 'install_sync_content')).toBe(0);
 
-  await page.getByRole('button', { name: 'Confirm download', exact: true }).click();
-  await expect(page.locator('[data-lifecycle-status]')).toContainText('Book downloaded to this device.');
+  await libraryRow(page).click();
+  await publicationFrame(page, 'Reading is the quiet beginning.');
+  expect(await commandCount(page, 'download_remote_object')).toBe(1);
   expect(await commandCount(page, 'install_sync_content')).toBe(1);
-  // The refreshed library exposes the ordinary opening control.
-  await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeVisible();
+  // The install happens under the book lease, taken before it and released before the reader's.
+  const commands = await nativeCommands(page);
+  const install = commands.indexOf('install_sync_content');
+  expect(commands.indexOf('acquire_book_lease')).toBeLessThan(install);
+  expect(commands.indexOf('release_book_lease')).toBeGreaterThan(install);
 });
 
-test('a committed download remains reported when the catalog refresh fails', async ({ page }) => {
+test('a committed download still opens, with no database text, when the catalog can no longer be read', async ({ page }) => {
   await installNativeMock(page, {
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
     catalogFailureAfterInstall: true,
+    activeProvider: true,
   });
   await page.goto('/');
-  await openCatalog(page);
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm download', exact: true }).click();
-  const status = page.locator('[data-lifecycle-status]');
-  await expect(status).toContainText('Book downloaded to this device.');
-  await expect(status).toContainText('The action was committed, but the library could not refresh.');
-  await expect(status).not.toContainText(SENTINEL);
+  await libraryRow(page).click();
+  await publicationFrame(page, 'Reading is the quiet beginning.');
   expect(await commandCount(page, 'install_sync_content')).toBe(1);
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  // The catalog cannot be read, so it has no row to wait for.
+  await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
+  await expect(page.getByText('Could not read the remote catalog. Retry to refresh.')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(SENTINEL);
+  await expect(libraryRow(page)).not.toHaveAccessibleName(notOnDevice);
 });
 
 test('an installed publication reopens offline with its committed state and highlights', async ({ page }) => {
@@ -476,6 +525,7 @@ test('an installed publication reopens offline with its committed state and high
   };
   await installNativeMock(page, {
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
+    activeProvider: true,
     readingState: {
       id: FINGERPRINT,
       cfi: null,
@@ -484,24 +534,23 @@ test('an installed publication reopens offline with its committed state and high
     },
   });
   await page.goto('/');
-  await openCatalog(page);
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm download', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeVisible();
+  await libraryRow(page).click();
+  // The download opens the book: the install is done once its text shows.
+  await publicationFrame(page, 'Reading is the quiet beginning.');
 
   await page.reload();
-  await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeVisible();
-  await page.getByRole('button', { name: /Minima Fixture/ }).click();
+  await expect(libraryRow(page)).not.toHaveAccessibleName(notOnDevice);
+  await libraryRow(page).click();
   await publicationFrame(page, 'Reading is the quiet beginning.');
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Highlights', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reading is the quiet beginning.' })).toBeVisible();
   // The offline reopen reached no provider.
   expect(external).toEqual([]);
-  expect(await commandCount(page, 'sync_provider_binary')).toBe(1);
+  expect(await commandCount(page, 'download_remote_object')).toBe(1);
 });
 
-test('an observed absent publication offers a redownload and never a download', async ({ page }) => {
+test('an observed absent publication is redownloaded from its card, not from the catalog', async ({ page }) => {
   await installNativeMock(page, {
     items: [
       {
@@ -519,9 +568,10 @@ test('an observed absent publication offers a redownload and never a download', 
   await openCatalog(page);
 
   const row = page.locator('[data-catalog-row]');
-  await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toBeVisible();
-  await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
   await expect(row.getByText('Not downloaded')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
 });
 
 test('a present publication never offers a transfer', async ({ page }) => {
@@ -756,18 +806,7 @@ test('listing, reviewing and removing issue no provider request', async ({ page 
 });
 
 test('the synchronization status keeps the journal-only row and adds independent materialization rows', async ({ page }) => {
-  await installNativeMock(page, {
-    items: [
-      {
-        id: FINGERPRINT,
-        title: METADATA.title,
-        author: METADATA.author,
-        filename: METADATA.filename,
-        content: { kind: 'absent', generation: 1 },
-      },
-    ],
-    operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
-  });
+  await installNativeMock(page, observedOptions());
   await page.goto('/');
   await openSyncPanel(page);
 
@@ -776,35 +815,39 @@ test('the synchronization status keeps the journal-only row and adds independent
   await expect(status.locator('[data-sync-materialization-row="summary"]')).toHaveText('Not evaluated');
 
   await openCatalog(page);
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm download', exact: true }).click();
+  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm eviction', exact: true }).click();
   await expect(status.locator('[data-sync-materialization-row="publication"]')).toHaveText('Applied.');
   // The M3 rows are untouched by the M4 region.
   await expect(status.locator('[data-sync-outcome="journal"]')).toHaveCount(0);
 });
 
 test('the confirmation is keyboard operable, dismissible and returns the focus', async ({ page }) => {
-  await installNativeMock(page, {
-    operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
-  });
+  await installNativeMock(page, observedOptions());
   await page.goto('/');
   await openCatalog(page);
 
-  const download = page.getByRole('button', { name: 'Download', exact: true });
-  await download.focus();
+  const evict = page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true });
+  await evict.focus();
   await page.keyboard.press('Enter');
   const panel = page.locator('[data-lifecycle-confirmation]');
   await expect(panel).toBeVisible();
   await expect(panel).toBeFocused();
-  await expect(panel).toHaveAttribute('aria-label', 'Download this book?');
+  await expect(panel).toHaveAttribute('aria-label', /\?$/);
   // The panel announces its outcome in a live region.
   await expect(panel.locator('[data-lifecycle-status]')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  const confirm = page.getByRole('button', { name: 'Confirm eviction', exact: true });
+  await expect(confirm).toBeFocused();
+  expect(await confirm.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+  await expect(confirm).toHaveCSS('outline-style', 'solid');
+  await expect(confirm).toHaveCSS('outline-width', '2px');
 
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
-  await expect(download).toBeFocused();
+  await expect(evict).toBeFocused();
   // A dismissed confirmation writes nothing.
-  expect(await commandCount(page, 'install_sync_content')).toBe(0);
+  expect(await commandCount(page, 'evict_sync_content')).toBe(0);
 });
 
 test('a failing catalog never renders provider, path or database text', async ({ page }) => {
@@ -867,32 +910,28 @@ const indexedDbOpens = (page: Page) =>
   page.evaluate(() => (window as unknown as { __idbOpens: string[] }).__idbOpens);
 
 const libraryRow = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ });
+/** How the shelf card of a book without its bytes here ends its accessible name (FR-07). */
+const notOnDevice = /not on this device$/;
 
-test('an evicted publication can be redownloaded from the keyboard and focuses its library row', async ({ page }) => {
-  await installNativeMock(page, observedOptions({ content: { kind: 'absent', generation: 2 } }));
+test('an evicted publication can be redownloaded from its card with the keyboard', async ({ page }) => {
+  await installNativeMock(page, { ...observedOptions({ content: { kind: 'absent', generation: 2 } }), activeProvider: true });
   await page.goto('/');
-  await openCatalog(page);
-  await expect(libraryRow(page)).toHaveCount(0);
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
 
-  await page.getByRole('button', { name: 'Redownload', exact: true }).focus();
-  await page.keyboard.press('Enter');
-  await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
-  await page.keyboard.press('Tab');
-  const confirm = page.getByRole('button', { name: 'Confirm redownload', exact: true });
-  await expect(confirm).toBeFocused();
-  expect(await confirm.evaluate(element => element.matches(':focus-visible'))).toBe(true);
-  await expect(confirm).toHaveCSS('outline-style', 'solid');
-  await expect(confirm).toHaveCSS('outline-width', '2px');
+  await libraryRow(page).focus();
   await page.keyboard.press('Enter');
 
-  await expect(page.locator('[data-lifecycle-status]')).toHaveText('Book downloaded again on this device.');
+  await publicationFrame(page, 'Reading is the quiet beginning.');
   expect(await commandCount(page, 'redownload_sync_content')).toBe(1);
   expect(await commandCount(page, 'install_sync_content')).toBe(0);
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await expect(libraryRow(page)).not.toHaveAccessibleName(notOnDevice);
   await expect(libraryRow(page)).toBeFocused();
 });
 
 test('a confirmed eviction keeps the record, ignores the legacy copy and can be undone', async ({ page }) => {
-  await installNativeMock(page, observedOptions());
+  await installNativeMock(page, { ...observedOptions(), activeProvider: true });
   await page.goto('/');
   await seedLegacyRow(page);
   await openCatalog(page);
@@ -902,19 +941,19 @@ test('a confirmed eviction keeps the record, ignores the legacy copy and can be 
   await page.getByRole('button', { name: 'Confirm eviction', exact: true }).click();
   const status = page.locator('[data-lifecycle-status]');
   await expect(status).toHaveText('Cached bytes removed from this device.');
-  // Neither the library row nor the raising control survived and the shelf is empty, so the
-  // restore chain ends at Import EPUB; the status only announces the result (spec §5.1.10).
-  await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeFocused();
+  // The raising control is gone and the book stays on the shelf as one not on this device,
+  // so its card takes the focus; the status only announces the result (spec §5.1.10).
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
+  await expect(libraryRow(page)).toBeFocused();
   await expect(status).toHaveAttribute('role', 'status');
-  await expect(libraryRow(page)).toHaveCount(0);
   expect(await commandCount(page, 'evict_sync_content')).toBe(1);
   expect(await commandCount(page, 'import_publication')).toBe(0);
   expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
 
-  await row.getByRole('button', { name: 'Redownload', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm redownload', exact: true }).click();
-  await expect(status).toHaveText('Book downloaded again on this device.');
-  await expect(libraryRow(page)).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
+  await libraryRow(page).click();
+  await publicationFrame(page, 'Reading is the quiet beginning.');
+  expect(await commandCount(page, 'redownload_sync_content')).toBe(1);
   expect(await indexedDbOpens(page)).toEqual([]);
 });
 
@@ -974,20 +1013,22 @@ test('disconnect cancels an in-flight download instead of waiting for its body',
   await installNativeMock(page, {
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
     activeProvider: true,
-    holdBinary: true,
+    holdObject: true,
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-  await openCatalog(page);
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm download', exact: true }).click();
-  await expect.poll(() => commandCount(page, 'sync_provider_binary')).toBe(1);
+  await libraryRow(page).click();
+  await expect.poll(() => commandCount(page, 'download_remote_object')).toBe(1);
 
   await page.getByRole('region', { name: 'Synchronization settings' }).getByRole('button', { name: 'Disconnect' }).click();
   await expect.poll(() => commandCount(page, 'disconnect_sync_provider')).toBe(1);
   const commands = await nativeCommands(page);
-  expect(commands.indexOf('cancel_sync_run')).toBeGreaterThan(-1);
-  expect(commands.indexOf('finish_sync_run')).toBeLessThan(commands.indexOf('disconnect_sync_provider'));
+  const disconnect = commands.indexOf('disconnect_sync_provider');
+  expect(commands.indexOf('cancel_remote_download')).toBeGreaterThan(-1);
+  expect(commands.indexOf('cancel_remote_download')).toBeLessThan(disconnect);
+  // The download's ticket is released before the configuration changes.
+  expect(commands.indexOf('finish_sync_run')).toBeGreaterThan(-1);
+  expect(commands.indexOf('finish_sync_run')).toBeLessThan(disconnect);
   expect(commands).not.toContain('install_sync_content');
 });
 
@@ -1002,11 +1043,15 @@ test('the journal-only success stays shown alongside the materialization rows', 
   await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
   const journal = page.locator('[data-sync-outcome="journal"]');
   await expect(journal).toHaveText('Synchronized (journal only)');
+  // A tap during the run is refused as busy: wait until the run has released its ticket.
+  await expect.poll(() => commandCount(page, 'finish_sync_run')).toBe(1);
+  await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
 
-  await openCatalog(page);
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm download', exact: true }).click();
-  await expect(page.locator('[data-sync-materialization-row="publication"]')).toHaveText('Applied.');
+  await libraryRow(page).click();
+  await publicationFrame(page, 'Reading is the quiet beginning.');
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await openSyncPanel(page);
   await expect(journal).toHaveText('Synchronized (journal only)');
 });
 

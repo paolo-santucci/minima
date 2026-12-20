@@ -53,6 +53,13 @@
     "allow-record-remote-metadata",
     "allow-link-remote-file",
     "allow-list-reading-marks",
-    "allow-clear-book-highlights"
+    "allow-clear-book-highlights",
+    "allow-list-remote-shelf",
+    "allow-read-remote-thumbnail",
+    "allow-match-listed-sources",
+    "allow-record-remote-object",
+    "allow-download-remote-object",
+    "allow-cancel-remote-download",
+    "allow-cancel-remote-discovery"
   ]
 }

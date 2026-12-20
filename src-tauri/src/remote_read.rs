@@ -44,9 +44,8 @@
 
 use crate::ipc_support::storage;
 use crate::remote_discovery::{validate_identity, SharedStore};
-use crate::remote_files_store::{
-    find_readable, record_download_hash, retire_revision, Readable,
-};
+use crate::remote_files_store::{find_readable, record_download_hash, retire_revision, Readable};
+use crate::remote_transfer::{Progress, Transfer};
 use crate::sync_http::{
     content_range_matches, NativeRequest, ReadBody, ReadMode, ReadReply, SyncError, SyncErrorCode,
     DROPBOX_DOWNLOAD, MAX_PUBLICATION_BYTES, MAX_RANGE_READ,
@@ -137,31 +136,30 @@ fn describe(bytes: &[u8]) -> DownloadedFile {
     }
 }
 
-/// Describe downloaded bytes and attest their hash: the SHA-256 native computes is
-/// stored on the row of exactly this revision, and it is the only hash
-/// `link_remote_file` will accept for it. Hashing runs on the blocking pool, and the
-/// row is written in its own transaction afterwards.
+/// [`describe`] on the blocking pool.
+async fn describe_off_thread(bytes: Vec<u8>) -> Result<DownloadedFile, SyncError> {
+    spawn_blocking(move || describe(&bytes))
+        .await
+        .map_err(storage)
+}
+
+/// Attest a downloaded file's hash: the SHA-256 native computed is stored on the row
+/// of exactly this revision, and it is the only hash `link_remote_file` will accept
+/// for it. The row is written in its own transaction.
 ///
 /// # Errors
 ///
 /// `revision-changed` when the listing no longer holds this revision as a readable
 /// file of the scope (retired or replaced while the transfer ran), `storage-error`.
 /// Nothing is recorded on an error.
-pub(crate) async fn describe_and_attest(
-    store: &SharedStore,
-    target: &Target<'_>,
-    bytes: Vec<u8>,
-) -> Result<DownloadedFile, SyncError> {
-    let file = spawn_blocking(move || describe(&bytes))
-        .await
-        .map_err(storage)?;
+async fn attest(store: &SharedStore, target: &Target<'_>, sha256: &str) -> Result<(), SyncError> {
     let store = Arc::clone(store);
     let (kind, scope, path, revision, sha256) = (
         target.kind,
         target.scope.to_owned(),
         target.path.to_owned(),
         target.revision.to_owned(),
-        file.sha256.clone(),
+        sha256.to_owned(),
     );
     let recorded = spawn_blocking(move || {
         // A poisoned lock guards only a connection handle.
@@ -175,7 +173,7 @@ pub(crate) async fn describe_and_attest(
     .map_err(storage)?
     .map_err(storage)?;
     if recorded {
-        Ok(file)
+        Ok(())
     } else {
         Err(SyncError::new(SyncErrorCode::RevisionChanged))
     }
@@ -455,10 +453,106 @@ pub(crate) async fn download<P: ReadPort>(
     Err(SyncError::new(code))
 }
 
+/// [`download`] a listed file inside the held slot, then hash it and attest the hash.
+///
+/// A cancel drops the read and attests nothing; once the read and the hash are done
+/// the transfer is committed and the row is written.
+///
+/// # Errors
+///
+/// As [`download`], `cancelled`, `revision-changed` when the listing no longer holds
+/// this revision, and `storage-error`.
+pub(crate) async fn transfer_file<P: ReadPort>(
+    port: &P,
+    store: &SharedStore,
+    target: &Target<'_>,
+    max_bytes: u64,
+    transfer: &Transfer,
+    progress: Option<&Progress>,
+) -> Result<DownloadedFile, SyncError> {
+    let file = transfer
+        .run(async {
+            let bytes = download(port, store, target, max_bytes).await?;
+            describe_off_thread(bytes).await
+        })
+        .await?;
+    transfer.commit()?;
+    attest(store, target, &file.sha256).await?;
+    if let Some(progress) = progress {
+        progress.finish(file.size);
+    }
+    Ok(file)
+}
+
+/// Reads the minima copy of a book from the approved folder.
+pub(crate) trait ObjectPort {
+    /// The whole object of `book_id`, at most 50 MiB, as [`ReadPort::read`] does.
+    /// The implementation builds the object's name; the caller has validated the id.
+    fn read_object(
+        &self,
+        book_id: &str,
+    ) -> impl Future<Output = Result<ReadReply, SyncError>> + Send;
+}
+
+/// The answer to a download of a book's minima copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub(crate) enum ObjectDownload {
+    Downloaded(DownloadedFile),
+    /// The folder holds no copy of this book.
+    Missing,
+}
+
+/// Download the minima copy of a book inside the held slot. No listed row is read or
+/// written: the WebView verifies that the hash equals the book id.
+///
+/// # Errors
+///
+/// `invalid-request` for an id that is not 64 lower-case hex digits, `cancelled`,
+/// `provider-request-failed` for a body over 50 MiB or an unexpected status, the
+/// codes of [`refusal_code`] and the port's own.
+pub(crate) async fn transfer_object<P: ObjectPort>(
+    port: &P,
+    kind: ProviderKind,
+    book_id: &str,
+    transfer: &Transfer,
+    progress: Option<&Progress>,
+) -> Result<ObjectDownload, SyncError> {
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if book_id.len() != 64 || !book_id.bytes().all(hex) {
+        return Err(invalid_request());
+    }
+    let downloaded = transfer
+        .run(async {
+            let reply = port.read_object(book_id).await?;
+            let missing_path = matches!(
+                &reply.body,
+                ReadBody::Detail(detail) if dropbox_path_not_found(detail)
+            );
+            match (reply.status, reply.body) {
+                (200, ReadBody::Read(bytes)) => describe_off_thread(bytes).await.map(Some),
+                (200, _) => Err(SyncError::new(SyncErrorCode::ProviderRequestFailed)),
+                (404, _) => Ok(None),
+                (409, _) if kind == ProviderKind::Dropbox && missing_path => Ok(None),
+                (status, body) => Err(SyncError::new(refusal_code(kind, status, &body))),
+            }
+        })
+        .await?;
+    transfer.commit()?;
+    let Some(file) = downloaded else {
+        return Ok(ObjectDownload::Missing);
+    };
+    if let Some(progress) = progress {
+        progress.finish(file.size);
+    }
+    Ok(ObjectDownload::Downloaded(file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::remote_files_store::{upsert_listed, ListedFile, RemoteFilesStore};
+    use crate::remote_transfer::{Purpose, RemoteTransfers};
     use std::collections::VecDeque;
     use std::sync::Mutex;
     use tauri::async_runtime::block_on;
@@ -1274,6 +1368,290 @@ mod tests {
         );
     }
 
+    fn book_id() -> String {
+        "a".repeat(64)
+    }
+
+    type Hook = Box<dyn Fn() + Send + Sync>;
+
+    /// A port that runs a hook when asked to read, then answers or never does.
+    struct HookPort {
+        entered: Hook,
+        reply: Mutex<Option<Result<ReadReply, SyncError>>>,
+    }
+
+    impl HookPort {
+        fn answering(reply: Result<ReadReply, SyncError>) -> Self {
+            Self {
+                entered: Box::new(|| {}),
+                reply: Mutex::new(Some(reply)),
+            }
+        }
+
+        fn silent(entered: impl Fn() + Send + Sync + 'static) -> Self {
+            Self {
+                entered: Box::new(entered),
+                reply: Mutex::new(None),
+            }
+        }
+
+        async fn answer(&self) -> Result<ReadReply, SyncError> {
+            (self.entered)();
+            let reply = self.reply.lock().unwrap().take();
+            match reply {
+                Some(reply) => reply,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    impl ReadPort for HookPort {
+        async fn read(
+            &self,
+            _: &NativeRequest,
+            _: ReadMode<'_>,
+            _: usize,
+        ) -> Result<ReadReply, SyncError> {
+            self.answer().await
+        }
+
+        fn ensure_current(&self) -> Result<(), SyncError> {
+            Ok(())
+        }
+    }
+
+    impl ObjectPort for HookPort {
+        async fn read_object(&self, _: &str) -> Result<ReadReply, SyncError> {
+            self.answer().await
+        }
+    }
+
+    fn held_hash(store: &SharedStore) -> Option<String> {
+        store
+            .lock()
+            .unwrap()
+            .connection()
+            .query_row(
+                "SELECT downloaded_sha256 FROM remote_files WHERE path = 'A/ready.epub'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    fn open_transfer(transfers: &RemoteTransfers) -> Transfer {
+        block_on(transfers.admit(Purpose::Open, Some("open-0001"))).expect("the slot is free")
+    }
+
+    fn recorded_progress() -> (Progress, Arc<Mutex<Vec<(u64, Option<u64>)>>>) {
+        let sent: Arc<Mutex<Vec<(u64, Option<u64>)>>> = Arc::default();
+        let log = Arc::clone(&sent);
+        let progress = Progress::new(
+            move |p| log.lock().unwrap().push((p.received, p.total)),
+            std::time::Instant::now,
+        );
+        (progress, sent)
+    }
+
+    #[test]
+    fn a_cancelled_file_transfer_attests_nothing_and_frees_the_slot() {
+        let store = listing();
+        let transfers = Arc::new(RemoteTransfers::default());
+        let cancel = Arc::clone(&transfers);
+        let port = HookPort::silent(move || {
+            let reply = serde_json::to_value(cancel.cancel("open-0001").unwrap()).unwrap();
+            assert_eq!(reply["status"], "cancelling");
+        });
+        let (progress, sent) = recorded_progress();
+        let transfer = open_transfer(&transfers);
+        let target = dropbox("A/ready.epub", "r2");
+        let result = block_on(transfer_file(
+            &port,
+            &store,
+            &target,
+            3,
+            &transfer,
+            Some(&progress),
+        ));
+        assert_eq!(code(result), SyncErrorCode::Cancelled);
+        assert_eq!(held_hash(&store), None);
+        assert!(sent.lock().unwrap().is_empty());
+        drop(transfer);
+        drop(open_transfer(&transfers));
+    }
+
+    #[test]
+    fn a_completed_file_transfer_reports_the_whole_size_after_attesting() {
+        let store = listing();
+        let transfers = RemoteTransfers::default();
+        let transfer = open_transfer(&transfers);
+        let (progress, sent) = recorded_progress();
+        let port = HookPort::answering(whole(b"abc"));
+        let target = dropbox("A/ready.epub", "r2");
+        let file = block_on(transfer_file(
+            &port,
+            &store,
+            &target,
+            3,
+            &transfer,
+            Some(&progress),
+        ))
+        .unwrap();
+        assert_eq!(held_hash(&store).as_deref(), Some(file.sha256.as_str()));
+        assert_eq!(*sent.lock().unwrap(), [(0, Some(3)), (3, Some(3))]);
+        assert_eq!(
+            serde_json::to_value(transfers.cancel("open-0001").unwrap()).unwrap()["status"],
+            "not-running"
+        );
+    }
+
+    #[test]
+    fn a_failed_file_transfer_keeps_its_code_and_frees_the_slot() {
+        for (reply, expected) in [
+            (
+                Err(SyncError::new(SyncErrorCode::ProviderRequestFailed)),
+                SyncErrorCode::ProviderRequestFailed,
+            ),
+            (
+                Err(SyncError::new(SyncErrorCode::Offline)),
+                SyncErrorCode::Offline,
+            ),
+            (
+                Err(SyncError::new(SyncErrorCode::TimedOut)),
+                SyncErrorCode::TimedOut,
+            ),
+            (head(412), SyncErrorCode::RevisionChanged),
+            (head(404), SyncErrorCode::RemoteFileGone),
+        ] {
+            let store = listing();
+            let transfers = RemoteTransfers::default();
+            let transfer = open_transfer(&transfers);
+            let port = HookPort::answering(reply);
+            let target = dropbox("A/ready.epub", "r2");
+            let result = block_on(transfer_file(&port, &store, &target, 3, &transfer, None));
+            assert_eq!(code(result), expected);
+            assert_eq!(held_hash(&store), None);
+            drop(transfer);
+            drop(open_transfer(&transfers));
+        }
+    }
+
+    #[test]
+    fn an_open_preempts_a_running_extraction_within_two_seconds() {
+        let transfers = Arc::new(RemoteTransfers::default());
+        let (entered, reading) = std::sync::mpsc::channel::<()>();
+        let extraction = tauri::async_runtime::spawn({
+            let transfers = Arc::clone(&transfers);
+            async move {
+                let store = listing();
+                let transfer = transfers.admit(Purpose::Extraction, None).await?;
+                let port = HookPort::silent(move || entered.send(()).unwrap());
+                let target = dropbox("A/ready.epub", "r2");
+                transfer_file(&port, &store, &target, 3, &transfer, None).await
+            }
+        });
+        reading.recv().expect("the extraction is reading");
+        let asked = std::time::Instant::now();
+        let open = block_on(transfers.admit(Purpose::Open, Some("open-0001"))).expect("admitted");
+        assert!(asked.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(
+            code(block_on(extraction).expect("task")),
+            SyncErrorCode::Cancelled
+        );
+        drop(open);
+    }
+
+    fn object(
+        kind: ProviderKind,
+        id: &str,
+        reply: Result<ReadReply, SyncError>,
+    ) -> Result<ObjectDownload, SyncError> {
+        let transfers = RemoteTransfers::default();
+        let transfer = open_transfer(&transfers);
+        let port = HookPort::answering(reply);
+        block_on(transfer_object(&port, kind, id, &transfer, None))
+    }
+
+    #[test]
+    fn a_book_object_is_downloaded_or_missing() {
+        use ProviderKind::{Dropbox, Webdav};
+        let downloaded = object(Webdav, &book_id(), whole(b"abc")).unwrap();
+        assert_eq!(
+            serde_json::to_value(downloaded).unwrap(),
+            serde_json::json!({
+                "status": "downloaded",
+                "size": 3,
+                "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "bytes": "YWJj"
+            })
+        );
+        let not_found = r#"{"error":{".tag":"path","path":{".tag":"not_found"}}}"#;
+        for (kind, reply) in [
+            (Webdav, head(404)),
+            (Dropbox, head(404)),
+            (Dropbox, conflict(not_found)),
+        ] {
+            let missing = object(kind, &book_id(), reply).unwrap();
+            assert_eq!(
+                serde_json::to_value(missing).unwrap(),
+                serde_json::json!({ "status": "missing" })
+            );
+        }
+    }
+
+    #[test]
+    fn a_book_object_refuses_bad_ids_bad_statuses_and_over_fifty_mib() {
+        use ProviderKind::{Dropbox, Webdav};
+        for id in [
+            "".to_owned(),
+            "a".repeat(63),
+            "A".repeat(64),
+            format!("../{}", "a".repeat(61)),
+        ] {
+            let result = object(Webdav, &id, whole(b"abc"));
+            assert_eq!(code(result), SyncErrorCode::InvalidRequest, "{id}");
+        }
+        let over = Ok(ReadReply {
+            status: 200,
+            content_range: None,
+            etag: None,
+            body: ReadBody::OverLimit,
+        });
+        assert_eq!(
+            code(object(Webdav, &book_id(), over)),
+            SyncErrorCode::ProviderRequestFailed
+        );
+        for (kind, reply, expected) in [
+            (Webdav, head(500), SyncErrorCode::ProviderRequestFailed),
+            (
+                Dropbox,
+                conflict("{}"),
+                SyncErrorCode::ProviderRequestFailed,
+            ),
+            (Dropbox, head(403), SyncErrorCode::ReauthorizationRequired),
+        ] {
+            assert_eq!(code(object(kind, &book_id(), reply)), expected);
+        }
+    }
+
+    #[test]
+    fn a_cancelled_object_transfer_returns_nothing() {
+        let transfers = Arc::new(RemoteTransfers::default());
+        let cancel = Arc::clone(&transfers);
+        let port = HookPort::silent(move || {
+            cancel.cancel("open-0001").unwrap();
+        });
+        let transfer = open_transfer(&transfers);
+        let result = block_on(transfer_object(
+            &port,
+            ProviderKind::Webdav,
+            &book_id(),
+            &transfer,
+            None,
+        ));
+        assert_eq!(code(result), SyncErrorCode::Cancelled);
+    }
+
     #[test]
     fn a_download_records_its_own_hash_on_the_row_and_a_retired_row_takes_none() {
         let store = listing();
@@ -1292,7 +1670,8 @@ mod tests {
         };
         assert_eq!(held("A/ready.epub"), None);
 
-        let file = block_on(describe_and_attest(&store, &target, b"abc".to_vec())).unwrap();
+        let file = describe(b"abc");
+        block_on(attest(&store, &target, &file.sha256)).unwrap();
 
         assert_eq!(
             held("A/ready.epub").as_deref(),
@@ -1303,7 +1682,7 @@ mod tests {
         // gets no bytes to link.
         let retired = dropbox("gone.epub", "r4");
         assert_eq!(
-            block_on(describe_and_attest(&store, &retired, b"abc".to_vec()))
+            block_on(attest(&store, &retired, &file.sha256))
                 .unwrap_err()
                 .code,
             SyncErrorCode::RevisionChanged

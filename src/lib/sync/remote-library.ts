@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * Typed native adapter for the remote library commands (LIB-008, LIB-009):
- * `discover_remote_files`, `list_remote_files`, `read_remote_range`,
- * `download_remote_file`, `record_remote_metadata` and `link_remote_file`.
+ * discovery, listing, ranged and whole reads with progress and cancel, metadata
+ * recording, linking, object confirmation, and the local shelf reads.
  *
  * The adapter is the IPC boundary: it sends the arguments exactly as the native
  * commands declare them (camelCase), decodes and validates every reply, and turns
@@ -18,12 +18,19 @@
  * caller's run. Extraction keeps its own `short-read` outcome only for ports other than
  * this adapter, which cannot reach it.
  *
- * Nothing constructs this adapter yet: the sync cycle and the UI do not use it.
+ * The shelf port is separate because its commands are local and take no session.
  */
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import type { CoverImage, RemoteBookMetadata } from '../remote-extraction';
+import { MAX_THUMBNAIL_BYTES, THUMBNAIL_MIMES } from '../cover-thumbnails';
 import { decodeBinary, encodeBinary } from './native-http';
-import { SYNC_ERROR_CODES, syncFailure, type ProviderSession, type SyncErrorCode } from './provider-session';
+import {
+  SYNC_ERROR_CODES,
+  syncFailure,
+  type ProviderKind,
+  type ProviderSession,
+  type SyncErrorCode,
+} from './provider-session';
 
 /** A native answer: the decoded value, or the closed native error code that refused it. */
 export type RemoteReply<T> = { ok: true; value: T } | { ok: false; code: SyncErrorCode };
@@ -83,12 +90,101 @@ export type Recording =
   | { status: 'ready'; metadata: RemoteBookMetadata; thumbnail?: CoverImage }
   | { status: 'unsupported' | 'failed' };
 
+/** Names one transfer so that it can be cancelled: 8 to 64 characters of `[A-Za-z0-9-]`. */
+export type TransferId = string;
+
+export interface TransferProgress {
+  received: number;
+  /** `null` when neither the server nor the listing states a size. */
+  total: number | null;
+}
+
+/**
+ * `open` is a tapped book and pre-empts an `extraction`. Native requires `transfer`
+ * whenever progress is asked for.
+ */
+export interface DownloadOptions {
+  purpose: 'open' | 'extraction';
+  transfer?: TransferId;
+  onProgress?: (progress: TransferProgress) => void;
+}
+
+/** The minima copy of a book, or `missing` when the provider holds none. */
+export type ObjectDownload = { status: 'downloaded'; file: DownloadedFile } | { status: 'missing' };
+
+const CANCEL_STATUSES = ['cancelling', 'not-running'] as const;
+type CancelStatus = (typeof CANCEL_STATUSES)[number];
+
+const SHELF_ROW_STATUSES = ['ready', 'unsupported', 'pending', 'failed'] as const;
+
+export interface ShelfRow {
+  path: string;
+  revision: string;
+  size: number;
+  status: (typeof SHELF_ROW_STATUSES)[number];
+  /** Present on linked rows. */
+  fingerprint?: string;
+  /** The hash of this revision's download, linked or not. */
+  downloaded?: string;
+  /** Present once extraction recorded it. */
+  metadata?: RemoteBookMetadata;
+  thumbnail: boolean;
+}
+
+export interface ShelfPage {
+  /** `not-current`: the listing belongs to another provider, folder or grant and is withheld. */
+  scope: 'current' | 'not-current';
+  rows: ShelfRow[];
+  /** Files still to catalogue; counted on the first page only. */
+  unread: number;
+  listingComplete: boolean;
+  /** Cursor of the following page, when more rows may follow. */
+  next?: RemoteFileKey;
+}
+
+export type SourcePresence = 'listed' | 'absent' | 'unknown';
+
+export interface SourceMatch {
+  bookId: string;
+  presence: SourcePresence;
+  /** The listed rows that carry the book; empty unless `listed`. */
+  rows: RemoteFileKey[];
+  /** Whether the minima copy was already confirmed for the current folder. */
+  objectConfirmed: boolean;
+}
+
+/** Native page cap of `list_remote_shelf` and book cap of `match_listed_sources`. */
+export const SHELF_PAGE_SIZE = 500;
+
+/** Local, sessionless reads; usable offline and in the library before any sync. */
+export interface RemoteShelfPort {
+  shelf(after?: RemoteFileKey): Promise<RemoteReply<ShelfPage>>;
+  thumbnail(file: RemoteFileKey): Promise<RemoteReply<CoverImage | null>>;
+  /** At most `SHELF_PAGE_SIZE` distinct books; matches come back in input order. */
+  matchSources(books: { bookId: string; sources: RemoteFileKey[] }[]): Promise<RemoteReply<SourceMatch[]>>;
+}
+
 export interface RemoteLibraryPort {
   discover(): Promise<RemoteReply<DiscoveryReport>>;
   list(query: ListQuery): Promise<RemoteReply<RemoteFileRow[]>>;
   readRange(file: RemoteFileKey, offset: number, length: number): Promise<RemoteReply<RangeRead>>;
-  /** One whole download at a time natively: a second concurrent call is `contention`. */
-  download(file: RemoteFileKey, maxBytes: number): Promise<RemoteReply<DownloadedFile>>;
+  /**
+   * One whole download at a time natively: a second concurrent call is `contention`,
+   * unless an `open` pre-empts an `extraction`, which then ends `cancelled`.
+   * Without options the purpose is `extraction`.
+   */
+  download(file: RemoteFileKey, maxBytes: number, options?: DownloadOptions): Promise<RemoteReply<DownloadedFile>>;
+  /** Downloads the minima copy of a book; the caller verifies that the hash is the book id. */
+  downloadObject(
+    bookId: string,
+    transfer: TransferId,
+    onProgress?: (progress: TransferProgress) => void,
+  ): Promise<RemoteReply<ObjectDownload>>;
+  /** Idempotent: `not-running` when `transfer` is not the active one. */
+  cancelDownload(transfer: TransferId): Promise<RemoteReply<CancelStatus>>;
+  cancelDiscovery(): Promise<RemoteReply<CancelStatus>>;
+  /** Records that the minima copy of this book is verified present in the current folder. */
+  recordObject(bookId: string): Promise<RemoteReply<null>>;
   record(file: RemoteFileKey, recording: Recording): Promise<RemoteReply<null>>;
   /**
    * Binds a downloaded file's row to the catalog book with this SHA-256. Native accepts only
@@ -195,6 +291,138 @@ function decodeLink(value: unknown): LinkStatus | undefined {
   return LINK_STATUSES.find((status) => status === value.status);
 }
 
+function decodeObjectDownload(value: unknown): ObjectDownload | undefined {
+  if (!isRecord(value)) return undefined;
+  if (value.status === 'missing') return { status: 'missing' };
+  const file = value.status === 'downloaded' ? decodeDownload(value) : undefined;
+  return file === undefined ? undefined : { status: 'downloaded', file };
+}
+
+function decodeCancel(value: unknown): CancelStatus | undefined {
+  if (!isRecord(value)) return undefined;
+  return CANCEL_STATUSES.find((status) => status === value.status);
+}
+
+/** A channel that forwards only well-formed messages: progress is advisory and never fails a transfer. */
+function progressChannel(onProgress: (progress: TransferProgress) => void): Channel<unknown> {
+  return new Channel<unknown>((message) => {
+    if (!isRecord(message)) return;
+    const { received, total } = message;
+    if (isCount(received) && (total === null || isCount(total))) onProgress({ received, total });
+  });
+}
+
+/** Every item decoded, or `undefined` when this is not an array of at most `max` valid items. */
+function decodeList<T>(value: unknown, decode: Decoder<T>, max: number): T[] | undefined {
+  if (!Array.isArray(value) || value.length > max) return undefined;
+  const items: T[] = [];
+  for (const item of value) {
+    const decoded = decode(item);
+    if (decoded === undefined) return undefined;
+    items.push(decoded);
+  }
+  return items;
+}
+
+function decodeKey(value: unknown): RemoteFileKey | undefined {
+  if (!isRecord(value)) return undefined;
+  const { path, revision } = value;
+  if (typeof path !== 'string' || path === '' || typeof revision !== 'string') return undefined;
+  return { path, revision };
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+const isOptionalText = (value: unknown): value is string | null => value === null || isText(value);
+const isOptionalNumber = (value: unknown): value is number | null =>
+  value === null || (typeof value === 'number' && Number.isFinite(value));
+
+function decodeAuthor(value: unknown): RemoteBookMetadata['authors'][number] | undefined {
+  if (!isRecord(value) || !isText(value.name) || !isText(value.sort)) return undefined;
+  return { name: value.name, sort: value.sort };
+}
+
+/** The recorded metadata as native validated it on write; a row that no longer decodes is a defect. */
+function decodeMetadata(value: unknown): RemoteBookMetadata | undefined {
+  if (!isRecord(value)) return undefined;
+  const { title, author, subtitle, titleSort, published, series, seriesIndex, publisher, language } = value;
+  const { isbn10, isbn13, pages } = value;
+  const authors = decodeList(value.authors, decodeAuthor, Number.MAX_SAFE_INTEGER);
+  const subjects = decodeList(value.subjects, (item) => (isText(item) ? item : undefined), Number.MAX_SAFE_INTEGER);
+  if (!isText(title) || !isText(author) || !isText(titleSort) || authors === undefined || subjects === undefined) {
+    return undefined;
+  }
+  if (!isOptionalText(subtitle) || !isOptionalText(published) || !isOptionalText(series)) return undefined;
+  if (!isOptionalText(publisher) || !isOptionalText(language)) return undefined;
+  if (!isOptionalText(isbn10) || !isOptionalText(isbn13)) return undefined;
+  if (!isOptionalNumber(seriesIndex) || !isOptionalNumber(pages)) return undefined;
+  return {
+    title, author, subtitle, titleSort, authors, published, series, seriesIndex, publisher, language,
+    isbn10, isbn13, subjects, pages,
+  };
+}
+
+function decodeShelfRow(value: unknown): ShelfRow | undefined {
+  const key = decodeKey(value);
+  if (key === undefined || !isRecord(value)) return undefined;
+  const { size, fingerprint, downloaded, thumbnail } = value;
+  const status = SHELF_ROW_STATUSES.find((candidate) => candidate === value.status);
+  if (!isCount(size) || status === undefined || typeof thumbnail !== 'boolean') return undefined;
+  if (fingerprint !== undefined && !(isText(fingerprint) && SHA256_HEX.test(fingerprint))) return undefined;
+  if (downloaded !== undefined && !(isText(downloaded) && SHA256_HEX.test(downloaded))) return undefined;
+  const metadata = value.metadata === undefined ? undefined : decodeMetadata(value.metadata);
+  if (value.metadata !== undefined && metadata === undefined) return undefined;
+  return {
+    ...key,
+    ...(downloaded === undefined ? {} : { downloaded }),
+    size,
+    status,
+    thumbnail,
+    ...(fingerprint === undefined ? {} : { fingerprint }),
+    ...(metadata === undefined ? {} : { metadata }),
+  };
+}
+
+function decodeShelfPage(value: unknown): ShelfPage | undefined {
+  if (!isRecord(value)) return undefined;
+  const { scope, unread, listingComplete } = value;
+  const rows = decodeList(value.rows, decodeShelfRow, SHELF_PAGE_SIZE);
+  if (scope !== 'current' && scope !== 'not-current') return undefined;
+  if (rows === undefined || !isCount(unread) || typeof listingComplete !== 'boolean') return undefined;
+  const next = value.next === undefined ? undefined : decodeKey(value.next);
+  if (value.next !== undefined && next === undefined) return undefined;
+  return { scope, rows, unread, listingComplete, ...(next === undefined ? {} : { next }) };
+}
+
+function decodeThumbnailReply(value: unknown): CoverImage | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value)) return undefined;
+  const { encoded } = value;
+  const mime = THUMBNAIL_MIMES.find((candidate) => candidate === value.mime);
+  if (mime === undefined || !isText(encoded) || encoded.length > Math.ceil(MAX_THUMBNAIL_BYTES / 3) * 4) {
+    return undefined;
+  }
+  const bytes = decodeBytes(encoded);
+  if (bytes === undefined || bytes.length === 0 || bytes.length > MAX_THUMBNAIL_BYTES) return undefined;
+  return { mime, bytes };
+}
+
+/** One match per asked book, in the asked order: anything else would attribute a presence to the wrong book. */
+function matchesDecoder(books: readonly { bookId: string }[]): Decoder<SourceMatch[]> {
+  return (value) => {
+    if (!Array.isArray(value) || value.length !== books.length) return undefined;
+    const matches: SourceMatch[] = [];
+    for (const [index, item] of value.entries()) {
+      if (!isRecord(item) || item.bookId !== books[index].bookId) return undefined;
+      const { objectConfirmed } = item;
+      const presence = (['listed', 'absent', 'unknown'] as const).find((candidate) => candidate === item.presence);
+      const rows = decodeList(item.rows, decodeKey, Number.MAX_SAFE_INTEGER);
+      if (presence === undefined || rows === undefined || typeof objectConfirmed !== 'boolean') return undefined;
+      matches.push({ bookId: books[index].bookId, presence, rows, objectConfirmed });
+    }
+    return matches;
+  };
+}
+
 const decodeUnit: Decoder<null> = (value) => (value === null ? null : undefined);
 
 /**
@@ -245,12 +473,34 @@ export function nativeRemoteLibrary(session: ProviderSession): RemoteLibraryPort
         { ...approved, path: file.path, revision: file.revision, offset, length },
         rangeDecoder(length),
       ),
-    download: (file, maxBytes) =>
+    download: (file, maxBytes, options) =>
       call(
         'download_remote_file',
-        { ...approved, path: file.path, revision: file.revision, maxBytes },
+        {
+          ...approved,
+          path: file.path,
+          revision: file.revision,
+          maxBytes,
+          purpose: options?.purpose ?? 'extraction',
+          ...(options?.transfer === undefined ? {} : { transfer: options.transfer }),
+          ...(options?.onProgress === undefined ? {} : { progress: progressChannel(options.onProgress) }),
+        },
         decodeDownload,
       ),
+    downloadObject: (bookId, transfer, onProgress) =>
+      call(
+        'download_remote_object',
+        {
+          ...approved,
+          bookId,
+          transfer,
+          ...(onProgress === undefined ? {} : { progress: progressChannel(onProgress) }),
+        },
+        decodeObjectDownload,
+      ),
+    cancelDownload: (transfer) => call('cancel_remote_download', { transfer }, decodeCancel),
+    cancelDiscovery: () => call('cancel_remote_discovery', {}, decodeCancel),
+    recordObject: (bookId) => call('record_remote_object', { ...approved, bookId }, decodeUnit),
     record: (file, recording) =>
       call(
         'record_remote_metadata',
@@ -269,5 +519,33 @@ export function nativeRemoteLibrary(session: ProviderSession): RemoteLibraryPort
       ),
     link: (file, sha256) =>
       call('link_remote_file', { ...approved, path: file.path, revision: file.revision, sha256 }, decodeLink),
+  };
+}
+
+/** The local shelf reads of one provider, or `undefined` in the browser preview. */
+export function nativeRemoteShelf(provider: ProviderKind): RemoteShelfPort | undefined {
+  if (!isTauri()) return undefined;
+  return {
+    shelf: (after) =>
+      call(
+        'list_remote_shelf',
+        { provider, after: after === undefined ? null : { path: after.path, revision: after.revision } },
+        decodeShelfPage,
+      ),
+    thumbnail: (file) =>
+      call('read_remote_thumbnail', { provider, path: file.path, revision: file.revision }, decodeThumbnailReply),
+    matchSources: (books) =>
+      call(
+        'match_listed_sources',
+        {
+          provider,
+          // Only the two declared keys: journal sources also carry a size.
+          books: books.map(({ bookId, sources }) => ({
+            bookId,
+            sources: sources.map(({ path, revision }) => ({ path, revision })),
+          })),
+        },
+        matchesDecoder(books),
+      ),
   };
 }

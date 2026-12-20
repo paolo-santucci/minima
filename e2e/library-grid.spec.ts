@@ -2,6 +2,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
+import { CATALOG } from '../src/lib/strings';
 
 /**
  * Library grid on the native surface (LIB-003, bible §6.6). The native side is a fake
@@ -24,7 +25,8 @@ const BOOKS = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 
   language: index === 8 ? 'ar' : 'en',
 }));
 
-type Held = 'list_library' | 'backfill_catalog_metadata' | 'acquire_book_lease' | 'remove_sync_publication';
+type Held = 'list_library' | 'backfill_catalog_metadata' | 'acquire_book_lease' | 'remove_sync_publication'
+  | 'download_remote_object' | 'download_remote_file';
 
 interface Mock {
   commands: string[];
@@ -39,6 +41,8 @@ interface Mock {
   drop(id: string): void;
   release(command: string, index?: number): void;
   reject(command: string, index?: number): void;
+  /** One progress message of the latest download's channel. */
+  progress(received: number, total: number | null): void;
 }
 
 declare global {
@@ -68,6 +72,21 @@ interface MockOptions {
   remote?: boolean;
   /** Another device read the first book further, so opening it asks where to continue. */
   resume?: boolean;
+  /** A connected provider with books that are not on this device. */
+  cloud?: Cloud;
+}
+
+interface Cloud {
+  /** Books only the journal knows. */
+  journal?: { id: string; value: Record<string, unknown>; fraction?: number; finished?: boolean }[];
+  /** Files of the stored folder listing. */
+  rows?: Record<string, unknown>[];
+  /** Files still to catalogue. */
+  unread?: number;
+  /** The provider is set up but not active: synchronization is off. */
+  inactive?: boolean;
+  /** A listing that reached its bound and left one file to read. */
+  listing?: 'bound';
 }
 
 const LEASE = '00000000-0000-4000-8000-0000000000ee';
@@ -93,13 +112,19 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
   await page.addInitScript(({ options, remoteBook, fixtureBase64, lease, run, destination }) => {
     let books: Book[] = options.books!;
     const held = new Set<string>(options.held ?? []);
-    const waiting = new Map<string, { release(): void; reject(): void }[]>();
+    const waiting = new Map<string, { release(): void; reject(code?: string): void }[]>();
     const script = [...(options.backfill ?? [])];
     const leases = new Set<string>();
     let backfills = 0;
     let revision = 7;
+    const localCfi = 'epubcfi(/6/2!/4/4/1:0)';
     const operationId = (index: number) => '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0');
     const value = ({ title, author, filename }: Book) => ({ title, author, filename });
+    // A version 2 journal value carries every enrichment field.
+    const complete = (known: Record<string, unknown>) => ({
+      subtitle: null, titleSort: known.title, authors: [{ name: known.author, sort: known.author }], published: null, series: null,
+      seriesIndex: null, publisher: null, language: null, isbn10: null, isbn13: null, subjects: [], pages: null, sources: [], ...known,
+    });
     const bringRemote = () => { if (!books.some(book => book.id === remoteBook.id)) books = [...books, remoteBook]; };
     const operations: unknown[] = books.map((book, index) => ({ kind: 'book', id: operationId(index), bookId: book.id, parents: [], value: value(book) }));
     const observed = Object.fromEntries(books.map((book, index) => [book.id + '/book', operationId(index)]));
@@ -112,19 +137,55 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
     if (options.remote) {
       operations.push({ kind: 'book', id: operationId(200), bookId: remoteBook.id, parents: [], value: value(remoteBook) });
     }
-    const localCfi = 'epubcfi(/6/2!/4/4/1:0)';
     if (options.resume) {
       for (const [at, device, cfi] of [[300, '10', localCfi], [301, '20', 'epubcfi(/6/2!/4/4/1:2)']] as const) {
         operations.push({ kind: 'progress', id: operationId(at), bookId: books[0].id, parents: [], deviceId: '00000000-0000-4000-8000-0000000000' + device,
           value: { cfi, wordsPerMinute: 225, readAt: '2026-02-03T04:05:06.000Z' } });
       }
     }
+    const cloud = options.cloud;
+    for (const [index, { id, value: known, fraction, finished }] of (cloud?.journal ?? []).entries()) {
+      operations.push({ kind: 'book', id: operationId(400 + index), bookId: id, parents: [], value: complete(known) });
+      if (fraction !== undefined) {
+        operations.push({ kind: 'progress', id: operationId(500 + index), bookId: id, parents: [], deviceId: '00000000-0000-4000-8000-000000000020',
+          value: { cfi: localCfi, wordsPerMinute: 225, readAt: '2026-02-03T04:05:06.000Z', fraction } });
+      }
+      if (finished) {
+        operations.push({ kind: 'finished', id: operationId(600 + index), bookId: id, parents: [], value: { finishedAt: '2026-02-03T04:05:06.000Z' } });
+      }
+    }
+    const version = cloud ? 2 : 1;
+    let connected = !cloud?.inactive;
+    let channel: { onmessage(message: unknown): void } | undefined;
+    let rows = cloud?.rows ?? [];
+    const download = () => ({ status: 'downloaded', size: bytes().byteLength, sha256: remoteBook.id, bytes: fixtureBase64 });
+    const cloudSettings = () => ({
+      secureStorage: 'available',
+      consent: { destination, disclosureVersion: 3, categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'remote-library-discovery'] },
+      provider: { kind: 'webdav', destination, verification: 'verified', active: connected, appKey: null, webdavAuthMode: 'bearer', credentialPresent: connected },
+    });
+    /** The arrangement fields the native capture puts in a held book's journal value. */
+    const enrichment = (bookId: string) => {
+      const book = books.find(held => held.id === bookId);
+      return book ? { titleSort: book.titleSort, authors: book.authors, published: book.published,
+        series: book.series, seriesIndex: book.seriesIndex, language: book.language } : {};
+    };
     let journalDocument = JSON.stringify({
       version: 1,
       deviceId: '00000000-0000-4000-8000-000000000010',
       observed,
-      journal: { version: 1, operations },
+      journal: { version, operations: cloud ? (operations as { kind: string; bookId: string; value: Record<string, unknown> | null }[])
+        .map(op => op.kind === 'book' && op.value ? { ...op, value: complete({ ...enrichment(op.bookId), ...op.value }) } : op) : operations },
     });
+    // A removal reaches the journal as a tombstone, as the native store writes it.
+    let tombstones = 0;
+    const tombstone = (bookId: string) => {
+      const held = JSON.parse(journalDocument);
+      const parents = held.journal.operations.filter((op: any) => op.kind === 'book' && op.bookId === bookId).map((op: any) => op.id);
+      held.journal.operations.push({ kind: 'book', id: operationId(700 + tombstones++), bookId, parents, value: null });
+      journalDocument = JSON.stringify(held);
+      revision += 1;
+    };
     const bytes = () => Uint8Array.from(atob(fixtureBase64), char => char.charCodeAt(0)).buffer;
     const answer = async (command: string, args: any): Promise<unknown> => {
       switch (command) {
@@ -139,10 +200,13 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
           return { updated: filled.length, remaining: eligible.length - filled.length, failed: 0 };
         }
         case 'supports_obsidian_file_export': return false;
-        case 'read_sync_settings': return options.remote
+        case 'disconnect_sync_provider':
+          connected = false;
+          return cloudSettings();
+        case 'read_sync_settings': return cloud ? cloudSettings() : options.remote
           ? {
               secureStorage: 'available',
-              consent: { destination, disclosureVersion: 2, categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'remote-library-discovery'] },
+              consent: { destination, disclosureVersion: 3, categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'remote-library-discovery'] },
               provider: { kind: 'webdav', destination, verification: 'verified', active: true, appKey: null, webdavAuthMode: 'bearer', credentialPresent: true },
             }
           : { secureStorage: 'available', provider: null };
@@ -167,7 +231,12 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
           })),
         };
         case 'read_cover_thumbnail': return null;
+        case 'discover_remote_files': return { status: cloud?.listing ? 'bound-reached' : 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: cloud?.listing ? 1 : 0 };
+        // The listing holds no file, so the reading after it has nothing to do.
+        case 'list_remote_files': return cloud?.listing && args.status === 'pending'
+          ? [{ path: 'books/waiting.epub', revision: '"w"', size: 11, status: 'pending' }] : [];
         case 'write_cover_thumbnail': return null;
+        case 'read_remote_range': return { status: 'whole-body' };
         case 'read_reading_state_v2':
           return options.resume ? { id: args.bookId ?? args.input?.bookId ?? books[0].id, cfi: localCfi, wordsPerMinute: 225, highlights: [] } : null;
         case 'adopt_sync_resume': return { kind: 'applied', revision: revision + 1 };
@@ -185,6 +254,8 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
           return { status: 'imported' };
         case 'evict_sync_content':
         case 'remove_sync_publication':
+          // An eviction only drops the bytes: the journal keeps the book.
+          if (command === 'remove_sync_publication') tombstone(args.input.bookId);
           books = books.filter(book => book.id !== args.input.bookId);
           return { kind: 'applied', revision: revision + 1 };
         case 'acquire_sync_session': return {
@@ -198,18 +269,52 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
         case 'sync_provider_request': return {
           status: 200,
           headers: { etag: '"1"' },
-          body: JSON.stringify({ version: 1, operations }),
+          // A cloud library's remote journal is its version 2 one.
+          body: JSON.stringify(cloud?.listing ? JSON.parse(journalDocument).journal : { version: 1, operations }),
         };
         case 'sync_provider_binary': return { status: 200, encoded: fixtureBase64 };
         case 'finish_sync_run':
-          // The run brought one book to this device.
-          bringRemote();
+          // A reconciled run brought one book to this device; a released download ticket did not.
+          if (args.input.terminal === 'reconciled') bringRemote();
           return args.input.terminal === 'reconciled'
             ? { terminal: 'reconciled', lastSuccess: { scope: { configurationId: 'configuration-1', kind: 'webdav', destination }, completedAt: '2026-01-02T03:04:05Z' } }
             : { terminal: args.input.terminal };
         case 'install_sync_content':
           bringRemote();
           return { kind: 'applied', revision: revision + 1 };
+        // Shelf, object transfer and cancel commands: empty or not-current answers.
+        case 'list_remote_shelf':
+          return cloud && connected
+            ? { scope: 'current', rows, unread: cloud.unread ?? 0, listingComplete: true }
+            : { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+        case 'read_remote_thumbnail':
+          return cloud ? { mime: 'image/png', encoded: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' } : null;
+        case 'record_remote_object':
+          return null;
+        case 'match_listed_sources':
+          return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+            ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+        case 'download_remote_object':
+          if (args.bookId === remoteBook.id) return download();
+          throw { code: 'provider-request-failed', message: 'The request failed.' };
+        // Every listed file holds bytes that are not a readable publication.
+        case 'download_remote_file': {
+          const broken = btoa('not an epub');
+          const digest = await crypto.subtle.digest('SHA-256', Uint8Array.from('not an epub', char => char.charCodeAt(0)));
+          return { size: 11, sha256: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(''), bytes: broken };
+        }
+        case 'record_remote_metadata':
+          rows = rows.map(row => row.path === args.path ? { path: row.path, revision: '', size: row.size, status: args.status, thumbnail: false } : row);
+          return null;
+        case 'cancel_remote_download': {
+          // As native does: the waiting read ends as cancelled.
+          for (const name of ['download_remote_object', 'download_remote_file']) {
+            waiting.get(name)?.splice(0).forEach(call => call.reject('cancelled'));
+          }
+          return { status: 'cancelling' };
+        }
+        case 'cancel_remote_discovery':
+          return { status: 'not-running' };
         default:
           mock.unknown.push(command);
           throw new Error('Unexpected native command: ' + command);
@@ -222,15 +327,17 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
       hold: command => { held.add(command); },
       unhold: command => { held.delete(command); },
       pending: command => waiting.get(command)?.length ?? 0,
-      drop: id => { books = books.filter(book => book.id !== id); },
+      drop: id => { tombstone(id); books = books.filter(book => book.id !== id); },
+      progress: (received, total) => channel?.onmessage({ received, total }),
       release: (command, index = 0) => waiting.get(command)?.splice(index, 1)[0]?.release(),
       reject: (command, index = 0) => waiting.get(command)?.splice(index, 1)[0]?.reject(),
     };
     const invoke = async (command: string, args: unknown = {}) => {
       mock.commands.push(command);
+      channel = (args as { progress?: typeof channel }).progress ?? channel;
       const gate = held.has(command) ? new Promise<void>((release, fail) => {
         const queue = waiting.get(command) ?? [];
-        queue.push({ release, reject: () => fail({ code: 'storage-error' }) });
+        queue.push({ release, reject: (code = 'storage-error') => fail({ code, message: 'The request failed.' }) });
         waiting.set(command, queue);
       }) : undefined;
       const backfill = command === 'backfill_catalog_metadata';
@@ -244,7 +351,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
         if (backfill) backfills -= 1;
       }
     };
-    Object.assign(window, { isTauri: true, __mock: mock, __TAURI_INTERNALS__: { invoke } });
+    Object.assign(window, { isTauri: true, __mock: mock, __TAURI_INTERNALS__: { invoke, transformCallback: () => 0 } });
   }, { options: { ...options, books: options.books ?? BOOKS }, remoteBook: REMOTE, fixtureBase64: FIXTURE.toString('base64'), lease: LEASE, run: RUN, destination: DESTINATION });
 }
 
@@ -533,9 +640,8 @@ test.describe('library refresh', () => {
     await installNativeMock(page, { books: [BOOKS[1]], remote: true });
     await page.goto('/');
     await expect.poll(() => count(page, 'backfill_catalog_metadata')).toBe(1);
-    await page.getByRole('button', { name: 'Remote catalog', exact: true }).click();
-    await page.getByRole('button', { name: 'Download', exact: true }).click();
-    await page.getByRole('button', { name: 'Confirm download', exact: true }).click();
+    await title(page, 'Remote Book').click();
+    await closeReader(page);
     await expect(title(page, 'Remote Book (filled)')).toBeVisible();
   });
 
@@ -1404,17 +1510,26 @@ test.describe('focus restore', () => {
   }
   const focusMoves = (page: Page) => page.evaluate(() => (window as unknown as { __focusMoves: { count: number } }).__focusMoves.count);
 
-  for (const [action, confirm] of [['Remove from library', 'Confirm removal'], ['Remove downloaded copy', 'Confirm eviction']] as const) {
-    test(`${action} in a two-book folder dissolves it and focuses the survivor`, async ({ page }) => {
-      await start(page, duo);
-      await folderCard(page, folderName(duo)).click();
-      await ask(page, card(page, 'First'), action);
-      await confirmAction(page, confirm);
-      await expect(page.getByRole('dialog')).toHaveCount(0);
-      await expect(gridCard(page, 'Second')).toBeFocused();
-      await expect(status(page)).toHaveCount(1);
-    });
-  }
+  test('Remove from library in a two-book folder dissolves it and focuses the survivor', async ({ page }) => {
+    await start(page, duo);
+    await folderCard(page, folderName(duo)).click();
+    await ask(page, card(page, 'First'));
+    await confirmAction(page);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(gridCard(page, 'Second')).toBeFocused();
+    await expect(status(page)).toHaveCount(1);
+  });
+
+  test('Remove downloaded copy keeps the book in its folder, marked as not on this device and focused', async ({ page }) => {
+    await start(page, duo, { cloud: {} });
+    await folderCard(page, folderName(duo)).click();
+    await ask(page, card(page, 'First'), 'Remove downloaded copy');
+    await confirmAction(page, 'Confirm eviction');
+    await expect(card(page, 'First')).toHaveAccessibleName(/not on this device$/);
+    await expect(card(page, 'First')).toBeFocused();
+    await expect(folder(page).locator('.book')).toHaveCount(2);
+    await expect(status(page)).toHaveCount(1);
+  });
 
   test('the dissolving removal moves the focus once', async ({ page }) => {
     await start(page, duo);
@@ -1806,4 +1921,393 @@ test('grouping, sorting, folder use and the fill stay local and write nothing', 
   const local = ['backfill_catalog_metadata', 'list_library', 'list_reading_marks', 'list_materialization_catalog', 'read_cover_thumbnail', 'read_sync_settings', 'read_sync_snapshot', 'supports_obsidian_file_export'];
   expect(sent).toContain('backfill_catalog_metadata');
   expect(sent.filter(command => !local.includes(command))).toEqual([]);
+});
+
+/** Every command that would reach the provider. */
+const PROVIDER_COMMANDS = ['acquire_sync_session', 'discover_remote_files', 'sync_provider_request', 'sync_provider_binary',
+  'download_remote_file', 'download_remote_object', 'read_remote_range'];
+
+const cloudValue = (title: string, extra: Record<string, unknown> = {}) =>
+  ({ title, author: 'Test Author', filename: title + '.epub', published: '2003', ...extra });
+const fileRow = (name: string, extra: Record<string, unknown> = {}) => ({
+  path: 'books/' + name + '.epub', revision: '"' + name + '"', size: 1000, status: 'ready', thumbnail: false,
+  metadata: {
+    title: name, author: 'Test Author', subtitle: null, titleSort: name, authors: [{ name: 'Test Author', sort: 'Author, Test' }],
+    published: '2004', series: null, seriesIndex: null, publisher: null, language: null, isbn10: null, isbn13: null, subjects: [], pages: null,
+  },
+  ...extra,
+});
+const BROKEN = { path: 'books/broken.epub', revision: '', size: 10, status: 'unsupported', thumbnail: false };
+const CLOUD: Cloud = {
+  journal: [{ id: ids(40), value: cloudValue('Cloud Book'), fraction: 0.4 }, { id: ids(41), value: cloudValue('Done Book'), finished: true }],
+  rows: [fileRow('Found Book', { thumbnail: true }), fileRow('Plain Book'), BROKEN],
+};
+
+const card = (page: Page, title: string) => shelf(page).locator('.book', { hasText: title });
+const providerCalls = (page: Page) => page.evaluate(names => window.__mock.commands.filter(name => names.includes(name)), PROVIDER_COMMANDS);
+
+async function openShelf(page: Page, cloud: Cloud = CLOUD, books: Book[] = BOOKS.slice(0, 2)) {
+  await installNativeMock(page, { books, cloud });
+  await page.goto('/');
+  // Every card on this device, then the listing that brings the others.
+  if (books.length) await expect(shelf(page).locator('.book').first()).toBeVisible();
+}
+
+test.describe('one shelf', () => {
+  test('local, journal and found books share one grid, and only books not on this device are marked', async ({ page }) => {
+    await openShelf(page);
+    await expect(shelf(page).locator('.book')).toHaveCount(7);
+    await expect(page.locator('.shelf-heading')).toHaveText('Library · 7 books');
+    for (const title of ['Cloud Book', 'Done Book', 'Found Book', 'Plain Book']) {
+      await expect(card(page, title)).toHaveAccessibleName(new RegExp(title + '.*not on this device$'));
+      await expect(card(page, title).locator('.cloud-disc')).toHaveCount(1);
+    }
+    await expect(card(page, 'Alpha')).not.toHaveAccessibleName(/not on this device/);
+    await expect(card(page, 'Alpha').locator('.cloud-disc')).toHaveCount(0);
+    await expect(card(page, 'broken.epub')).toHaveAccessibleName(/broken\.epub.*unsupported$/);
+    await expect(card(page, 'broken.epub').getByText('Unsupported', { exact: true })).toBeVisible();
+    await expect(card(page, 'broken.epub').locator('.cloud-disc')).toHaveCount(0);
+    await expect(card(page, 'Found Book').locator('img')).toHaveAttribute('src', /^blob:/);
+    await expect(card(page, 'Plain Book').locator('.typographic')).toBeVisible();
+  });
+
+  test('a card not on this device has no menu and is never disabled', async ({ page }) => {
+    await openShelf(page);
+    await expect(shelf(page).locator('.book-actions')).toHaveCount(2);
+    for (const title of ['Cloud Book', 'Found Book', 'broken.epub']) {
+      await card(page, title).click({ button: 'right' });
+      await expect(menu(page)).toHaveCount(0);
+      await expect(card(page, title)).toBeEnabled();
+    }
+    expect(await page.evaluate(() => window.__mock.commands)).not.toContain('acquire_book_lease');
+    expect(await providerCalls(page)).toEqual([]);
+  });
+
+  test('a book not on this device shows its progress or finished mark beside the cloud', async ({ page }) => {
+    await openShelf(page);
+    await expect(card(page, 'Cloud Book').locator('.read-bar')).toHaveCount(1);
+    await expect(card(page, 'Cloud Book')).toHaveAccessibleName(/40% read.*not on this device/);
+    await expect(card(page, 'Done Book').locator('.read-disc')).toHaveCount(1);
+    await expect(card(page, 'Done Book').locator('.cloud-disc')).toHaveCount(1);
+  });
+
+  test('unread files are counted in one quiet line under the heading', async ({ page }) => {
+    await openShelf(page, { unread: 3 });
+    const line = page.getByText('3 books still to catalogue', { exact: true });
+    await expect(line).toBeVisible();
+    const [heading, under] = [(await page.locator('.shelf-heading').boundingBox())!, (await line.boundingBox())!];
+    expect(under.y - (heading.y + heading.height)).toBeCloseTo(4, 0);
+    await expect(line).toHaveCSS('font-size', '12px');
+  });
+
+  test('with nothing unread there is no line', async ({ page }) => {
+    await openShelf(page);
+    await expect(card(page, 'Found Book')).toBeVisible();
+    await expect(page.locator('.catalogue-line')).toHaveCount(0);
+  });
+
+  test('when unread files are all there is, the empty state stays with the line under it', async ({ page }) => {
+    await openShelf(page, { unread: 1 }, []);
+    await expect(page.getByText('1 book still to catalogue', { exact: true })).toBeVisible();
+    await expect(page.getByText('Nothing but the book.')).toBeVisible();
+  });
+
+  test('a series of two local books and one cloud book is one folder without a disc', async ({ page }) => {
+    const local = [member(1, 'First', '1868', 1), member(2, 'Second', '1869', 2)];
+    const value = cloudValue('Third', { author: 'Louisa May Alcott', authors: [{ name: 'Louisa May Alcott', sort: 'Alcott, Louisa May' }], published: '1870', series: 'Little Women', seriesIndex: 3 });
+    await openShelf(page, { journal: [{ id: ids(40), value }] }, local);
+    await expect(folderCard(page, 'Little Women, 3 books')).toBeVisible();
+    await expect(folderCard(page, 'Little Women, 3 books').locator('.cloud-disc')).toHaveCount(0);
+    await folderCard(page, 'Little Women, 3 books').click();
+    expect(await folderTitles(page)).toEqual(['First', 'Second', 'Third']);
+    await expect(folder(page).locator('.cloud-disc')).toHaveCount(1);
+  });
+
+  test('a restart offline shows the same cards without a provider request; disconnecting keeps only journal books', async ({ page }) => {
+    await openShelf(page);
+    await expect(shelf(page).locator('.book')).toHaveCount(7);
+    const before = await shelf(page).locator('.book strong').allTextContents();
+    await page.reload();
+    await page.context().setOffline(true);
+    await expect(shelf(page).locator('.book strong')).toHaveText(before);
+    expect(await providerCalls(page)).toEqual([]);
+    await page.locator('[aria-label="Synchronization"]').click();
+    await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await expect(card(page, 'Found Book')).toHaveCount(0);
+    await expect(card(page, 'broken.epub')).toHaveCount(0);
+    await expect(card(page, 'Cloud Book')).toHaveCount(1);
+    await expect(shelf(page).locator('.book')).toHaveCount(4);
+    expect(await providerCalls(page)).toEqual([]);
+  });
+
+  for (const appearance of ['paper', 'night', 'eink']) {
+    test(`in ${appearance} the cloud disc has a 3:1 edge and icon, inside a 48 px target`, async ({ page }) => {
+      await seedAppearance(page, appearance);
+      await openShelf(page);
+      const ratios = await card(page, 'Cloud Book').locator('.cloud-disc').evaluate(disc => {
+        const luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+          .map(value => value / 255).map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+          .reduce((sum, c, at) => sum + c * [0.2126, 0.7152, 0.0722][at], 0);
+        const ratio = (a: string, b: string) => {
+          const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+          return (high + 0.05) / (low + 0.05);
+        };
+        const style = getComputedStyle(disc);
+        const sheet = getComputedStyle(disc.closest('main')!).backgroundColor;
+        const icon = disc.querySelector('svg')!;
+        return {
+          width: disc.getBoundingClientRect().width,
+          icon: icon.getBoundingClientRect().width,
+          edgeOnDisc: ratio(style.borderTopColor, style.backgroundColor),
+          edgeOnSheet: ratio(style.borderTopColor, sheet),
+          iconOnDisc: ratio(getComputedStyle(icon).color, style.backgroundColor),
+        };
+      });
+      expect(ratios.width).toBe(28);
+      expect(ratios.icon).toBe(16);
+      for (const value of [ratios.edgeOnDisc, ratios.edgeOnSheet, ratios.iconOnDisc]) expect(value).toBeGreaterThanOrEqual(3);
+      const box = (await card(page, 'Cloud Book').boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(48);
+    });
+  }
+
+  test('at 360 px the Italian line and label are not clipped', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await openShelf(page, { ...CLOUD, unread: 123 });
+    const line = page.locator('.catalogue-line');
+    const label = card(page, 'broken.epub').locator('.unsupported-label');
+    for (const [target, text] of [[line, CATALOG.it.stillToCatalogue(123)], [label, CATALOG.it.unsupportedLabel]] as const) {
+      await target.evaluate((element, italian) => { element.textContent = italian; }, text);
+      expect(await target.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      const box = (await target.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(360);
+    }
+    const cover = (await card(page, 'broken.epub').locator('.cover').boundingBox())!;
+    const inside = (await label.boundingBox())!;
+    expect(inside.x).toBeGreaterThanOrEqual(cover.x);
+    expect(inside.x + inside.width).toBeLessThanOrEqual(cover.x + cover.width);
+  });
+});
+
+const REMOTE_CLOUD: Cloud = {
+  journal: [
+    { id: FINGERPRINT, value: cloudValue('Remote Book', { filename: 'remote.epub' }) },
+    { id: ids(40), value: cloudValue('Cloud Book') },
+  ],
+  rows: [BROKEN],
+};
+const toast = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
+const invoked = (page: Page, name: string) => page.evaluate(name => window.__mock.commands.filter(command => command === name).length, name);
+const progress = (page: Page, received: number, total: number | null) =>
+  page.evaluate(([received, total]) => window.__mock.progress(received!, total), [received, total] as const);
+
+/** Opens the shelf with the object download held and taps the book that will succeed. */
+async function startDownload(page: Page, cloud: Cloud = REMOTE_CLOUD) {
+  await openShelf(page, cloud);
+  await hold(page, 'download_remote_object');
+  await card(page, 'Remote Book').click();
+  await expect.poll(() => invoked(page, 'download_remote_object')).toBe(1);
+}
+
+test.describe('tap to download', () => {
+  test('the ring follows the bytes received and the name says the percentage', async ({ page }) => {
+    await startDownload(page);
+    const book = card(page, 'Remote Book');
+    await expect(book).toHaveAccessibleName(/downloading$/);
+    await expect(book.locator('.ring-track')).toHaveCount(1);
+    await expect(book.locator('.ring-fill')).toHaveCount(0);
+    await progress(page, 40, 100);
+    await expect(book).toHaveAccessibleName(/downloading, 40%$/);
+    await expect(book.locator('.ring-fill')).toHaveAttribute('stroke-dasharray', '40 100');
+    await expect(book.locator('.ring-fill')).toHaveCSS('stroke-width', '2px');
+    await expect(book.locator('.ring-fill')).toBeVisible();
+    await expect(book.locator('.download-percent')).toBeHidden();
+    await expect(book.locator('.cloud-disc svg')).toBeVisible();
+  });
+
+  test('with no known total there is only the track', async ({ page }) => {
+    await startDownload(page);
+    await progress(page, 4000, null);
+    await expect(card(page, 'Remote Book')).toHaveAccessibleName(/downloading$/);
+    await expect(card(page, 'Remote Book').locator('.ring-fill')).toHaveCount(0);
+  });
+
+  test('in E-ink the disc becomes a percentage and nothing moves', async ({ page }) => {
+    await seedAppearance(page, 'eink');
+    await startDownload(page);
+    const book = card(page, 'Remote Book');
+    const pill = book.locator('.cloud-disc');
+    await expect(pill).toHaveText('…');
+    await progress(page, 40, 100);
+    await expect(book.locator('.download-percent')).toHaveText('40%');
+    await expect(book.locator('.download-percent')).toBeVisible();
+    await expect(book.locator('.download-ring')).toBeHidden();
+    await expect(pill.locator('svg')).toBeHidden();
+    await expect(pill).toHaveCSS('height', '28px');
+    await expect(pill).toHaveCSS('font-weight', '600');
+    await expect(pill).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await progress(page, 100, 100);
+    expect((await pill.boundingBox())!.width).toBeGreaterThanOrEqual(28);
+    await expect(book.locator('.download-percent')).toHaveText('100%');
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  });
+
+  test('under reduced motion the ring changes value only', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await startDownload(page);
+    await progress(page, 40, 100);
+    const fill = card(page, 'Remote Book').locator('.ring-fill');
+    await expect(fill).toHaveCSS('transition-duration', '0s');
+    await expect(fill).toHaveCSS('animation-name', 'none');
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  });
+
+  test('activating again by keyboard cancels at once, and the next download can start', async ({ page }) => {
+    await startDownload(page);
+    await progress(page, 40, 100);
+    const book = card(page, 'Remote Book');
+    await book.focus();
+    await page.keyboard.press('Enter');
+    await expect(toast(page, 'Download cancelled')).toBeVisible({ timeout: 200 });
+    await expect(book).toHaveAccessibleName(/not on this device$/, { timeout: 200 });
+    await expect(book.locator('.download-ring')).toHaveCount(0, { timeout: 200 });
+    await expect(book).toBeFocused();
+    expect(await invoked(page, 'cancel_remote_download')).toBe(1);
+    await expect.poll(() => invoked(page, 'finish_sync_run')).toBe(1);
+    expect(await invoked(page, 'install_sync_content')).toBe(0);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => invoked(page, 'download_remote_object')).toBe(2);
+  });
+
+  test('a finished download opens the book', async ({ page }) => {
+    await startDownload(page);
+    await page.evaluate(() => window.__mock.release('download_remote_object'));
+    await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
+    expect(await invoked(page, 'finish_sync_run')).toBe(1);
+  });
+
+  test('with a dialog open the download installs without opening and focus stays', async ({ page }) => {
+    await startDownload(page);
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    const sheet = page.getByRole('dialog');
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Tab');
+    const focused = await page.evaluate(() => document.activeElement!.outerHTML);
+    await page.evaluate(() => window.__mock.release('download_remote_object'));
+    await expect.poll(() => invoked(page, 'finish_sync_run')).toBe(1);
+    await expect(card(page, 'Remote Book').locator('.cloud-disc')).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+    expect(await page.evaluate(() => document.activeElement!.outerHTML)).toBe(focused);
+    await expect(page.getByRole('region', { name: 'Reader' })).toHaveCount(0);
+  });
+
+  test('a failed download marks the card and the next tap retries', async ({ page }) => {
+    await openShelf(page, REMOTE_CLOUD);
+    const book = card(page, 'Cloud Book');
+    await book.click();
+    await expect(book).toHaveAccessibleName(/download failed$/);
+    await expect(book.locator('.download-failed')).toHaveText('!');
+    await expect(book.locator('.download-failed')).toHaveCSS('font-weight', '600');
+    await expect(book.locator('.cloud-disc svg')).toHaveCount(0);
+    await book.click();
+    await expect.poll(() => invoked(page, 'download_remote_object')).toBe(2);
+    await expect(book).toHaveAccessibleName(/download failed$/);
+  });
+
+  for (const state of ['offline', 'synchronization off'] as const) {
+    test(`with ${state} a tap explains and reaches no provider`, async ({ page }) => {
+      await openShelf(page, { ...REMOTE_CLOUD, rows: [], inactive: state !== 'offline' });
+      if (state === 'offline') await page.context().setOffline(true);
+      const book = card(page, 'Cloud Book');
+      await book.focus();
+      await page.keyboard.press('Enter');
+      await expect(toast(page, 'This book isn’t on this device yet. Connect to download it.')).toBeVisible();
+      await expect(book).toHaveAccessibleName(/not on this device$/);
+      await expect(book).toBeFocused();
+      expect(await providerCalls(page)).toEqual([]);
+    });
+  }
+
+  test('a second card says another is downloading and requests nothing', async ({ page }) => {
+    await startDownload(page);
+    await card(page, 'Cloud Book').click();
+    await expect(toast(page, 'Another book is downloading. Try again when it finishes.')).toBeVisible();
+    await expect(card(page, 'Remote Book')).toHaveAccessibleName(/downloading$/);
+    await expect(card(page, 'Cloud Book')).toHaveAccessibleName(/not on this device$/);
+    expect(await invoked(page, 'download_remote_object')).toBe(1);
+    expect(await invoked(page, 'acquire_sync_session')).toBe(1);
+  });
+
+  test('an unsupported card explains without a request, and the toast ends after 6 s', async ({ page }) => {
+    await page.clock.install();
+    await openShelf(page, REMOTE_CLOUD);
+    await card(page, 'broken.epub').click();
+    const sentence = toast(page, 'This book can’t be opened. It’s protected or damaged.');
+    await expect(sentence).toBeVisible();
+    expect(await providerCalls(page)).toEqual([]);
+    await page.clock.fastForward(6100);
+    await expect(sentence).toHaveCount(0);
+  });
+
+  test('a found file that fails the preflight turns unsupported and says why', async ({ page }) => {
+    await openShelf(page, { rows: [fileRow('Found Book')] });
+    await card(page, 'Found Book').click();
+    await expect(toast(page, 'This book can’t be opened. It’s protected or damaged.')).toBeVisible();
+    // The unsupported file is named as it is (spec §4.3).
+    await expect(card(page, 'Found Book.epub')).toHaveAccessibleName(/unsupported$/);
+    expect(await invoked(page, 'install_sync_content')).toBe(0);
+  });
+
+  test('a change of settings cancels the download', async ({ page }) => {
+    await startDownload(page);
+    await page.locator('[aria-label="Synchronization"]').click();
+    await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await expect.poll(() => invoked(page, 'cancel_remote_download')).toBe(1);
+    await expect.poll(() => invoked(page, 'disconnect_sync_provider')).toBe(1);
+    await expect(card(page, 'Remote Book')).toHaveAccessibleName(/not on this device$/);
+  });
+});
+
+test.describe('remote discovery states against the bible', () => {
+  const LONG = 'The_Collected_Letters_of_Somebody_Longnamed_1884.epub';
+
+  test('at 360 px a file name used as a title wraps and Unsupported stays one word', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await openShelf(page, { rows: [{ ...BROKEN, path: 'books/' + LONG }] });
+    const book = card(page, LONG);
+    const title = book.locator('strong');
+    expect(await title.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    const lines = await book.locator('.unsupported-label').evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    });
+    expect(lines).toBe(1);
+  });
+
+  test('in E-ink the toast edge takes the 1.5 px width of the appearance, in black', async ({ page }) => {
+    await seedAppearance(page, 'eink');
+    await openShelf(page, REMOTE_CLOUD);
+    await card(page, 'broken.epub').click();
+    const sentence = toast(page, 'This book can’t be opened. It’s protected or damaged.');
+    await expect(sentence).toHaveCSS('border-top-color', 'rgb(0, 0, 0)');
+    expect(await sentence.evaluate(element => getComputedStyle(element).getPropertyValue('--page-rule-width'))).toBe('1.5px');
+    // Chromium rounds a computed 1.5 px down, so a wider value shows that the edge follows the token.
+    await sentence.evaluate(element => (element as HTMLElement).style.setProperty('--page-rule-width', '3px'));
+    await expect(sentence).toHaveCSS('border-top-width', '3px');
+  });
+
+  test('the listing Banner keeps space.2 from the reading row under it', async ({ page }) => {
+    await installNativeMock(page, { books: BOOKS.slice(0, 2), cloud: { listing: 'bound' } });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book').first()).toBeVisible();
+    await hold(page, 'download_remote_file');
+    await page.locator('[aria-label="Synchronization"]').click();
+    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
+    const banner = page.locator('[data-sync-banner]');
+    const row = page.locator('[data-sync-folder-row="reading"]');
+    await expect(row).toBeVisible();
+    const [above, below] = [(await banner.boundingBox())!, (await row.boundingBox())!];
+    expect(below.y - (above.y + above.height)).toBeCloseTo(8, 0);
+  });
 });

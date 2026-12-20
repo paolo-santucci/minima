@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CATALOG, UI_LANGUAGE, strings, type LibraryStrings } from './strings';
+import { REASON_MESSAGES } from './sync/materialization-contract';
 
 const plain: Record<'en' | 'it', Record<string, string>> = {
   en: {
@@ -10,6 +11,22 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     markFinished: 'finished', bookMenuFinish: 'Mark as finished', bookMenuUnfinish: 'Mark as unfinished',
     bookMenuClear: 'Clear highlights and notes', clearConfirm: 'Clear',
     actionFailed: 'That didn’t work. Nothing was changed.',
+    unsupportedLabel: 'Unsupported', stateNotOnDevice: 'not on this device',
+    stateDownloadFailed: 'download failed', stateUnsupported: 'unsupported',
+    downloadCancelled: 'Download cancelled',
+    anotherDownloading: 'Another book is downloading. Try again when it finishes.',
+    offlineNotOnDevice: 'This book isn’t on this device yet. Connect to download it.',
+    cannotDownloadYet: 'This book can’t be downloaded yet. Synchronize on a device that has it.',
+    cannotOpen: 'This book can’t be opened. It’s protected or damaged.',
+    removedBook: 'You removed this book, so it’s no longer shown.',
+    storageBusy: 'Storage is busy. Start a fresh action.',
+    disclosureReupload: 'If a book file you put in the folder disappears, a device that has the book uploads its own copy.',
+    listingLabel: 'Sync folder', listingListed: 'Checked',
+    listingFailed: 'The folder couldn’t be listed. Synchronize again.',
+    listingOffline: 'The folder couldn’t be listed while offline. Check the connection and synchronize again.',
+    listingIncomplete: 'Only part of the folder was listed. Synchronize again.',
+    listingTooLarge: 'The sync folder holds more books than minima lists; some were left out.',
+    readingLabel: 'Titles and covers',
   },
   it: {
     view: 'Vista', close: 'Chiudi', back: 'Indietro', order: 'Ordine', groupBy: 'Raggruppa per', sortBy: 'Ordina per',
@@ -18,11 +35,28 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     markFinished: 'letto', bookMenuFinish: 'Segna come letto', bookMenuUnfinish: 'Segna come da leggere',
     bookMenuClear: 'Cancella evidenziazioni e note', clearConfirm: 'Cancella',
     actionFailed: 'Non è riuscito. Non è stato modificato nulla.',
+    unsupportedLabel: 'Non supportato', stateNotOnDevice: 'non su questo dispositivo',
+    stateDownloadFailed: 'download non riuscito', stateUnsupported: 'non supportato',
+    downloadCancelled: 'Download annullato',
+    anotherDownloading: 'È in corso il download di un altro libro. Riprova quando è finito.',
+    offlineNotOnDevice: 'Questo libro non è ancora su questo dispositivo. Connettiti per scaricarlo.',
+    cannotDownloadYet: 'Questo libro non si può ancora scaricare. Sincronizza da un dispositivo che ce l’ha.',
+    cannotOpen: 'Questo libro non si può aprire. È protetto o danneggiato.',
+    removedBook: 'Hai rimosso questo libro, quindi non viene più mostrato.',
+    storageBusy: 'L’archivio è occupato. Ripeti l’azione.',
+    disclosureReupload: 'Se il file di un libro che hai messo nella cartella scompare, un dispositivo che ha il libro carica la propria copia.',
+    listingLabel: 'Cartella di sincronizzazione', listingListed: 'Controllata',
+    listingFailed: 'Non è stato possibile elencare la cartella. Sincronizza di nuovo.',
+    listingOffline: 'Non è stato possibile elencare la cartella senza connessione. Controlla la connessione e sincronizza di nuovo.',
+    listingIncomplete: 'È stata elencata solo una parte della cartella. Sincronizza di nuovo.',
+    listingTooLarge: 'La cartella di sincronizzazione contiene più libri di quanti minima ne elenchi; alcuni sono stati esclusi.',
+    readingLabel: 'Titoli e copertine',
   },
 };
 const formatters = [
   'libraryHeading', 'books', 'booksInLibrary', 'bookNumber',
   'markRead', 'clearTitle', 'clearBody', 'clearBodyLocal', 'actionBusy', 'actionChanged',
+  'stillToCatalogue', 'stateDownloading', 'downloadPercent', 'readingProgress',
 ] as const;
 const counts = (format: (count: number) => string) => [0, 1, 2].map(format);
 
@@ -113,6 +147,37 @@ describe('string catalog', () => {
     expect(CATALOG.it.actionBusy('Emma')).toBe('“Emma” è in uso. Riprova tra poco.');
     expect(CATALOG.en.actionChanged('Emma')).toBe('“Emma” changed. Nothing was changed. Try again.');
     expect(CATALOG.it.actionChanged('Emma')).toBe('“Emma” è cambiato. Non è stato modificato nulla. Riprova.');
+  });
+
+  it('counts the files still to catalogue', () => {
+    expect([1, 3].map(CATALOG.en.stillToCatalogue)).toEqual(['1 book still to catalogue', '3 books still to catalogue']);
+    expect([1, 3].map(CATALOG.it.stillToCatalogue)).toEqual(['1 libro ancora da catalogare', '3 libri ancora da catalogare']);
+  });
+
+  it('names a download with its progress, or without when the total is unknown', () => {
+    expect(CATALOG.en.stateDownloading(40)).toBe('downloading, 40%');
+    expect(CATALOG.it.stateDownloading(40)).toBe('download in corso, 40%');
+    expect(CATALOG.en.stateDownloading(0)).toBe('downloading, 0%');
+    expect(CATALOG.en.stateDownloading(null)).toBe('downloading');
+    expect(CATALOG.it.stateDownloading(null)).toBe('download in corso');
+    expect(CATALOG.en.downloadPercent(40)).toBe('40%');
+    expect(CATALOG.it.downloadPercent(40)).toBe('40%');
+  });
+
+  it('reports how many titles have been read', () => {
+    expect(CATALOG.en.readingProgress(3, 20)).toBe('Reading titles and covers: 3 of 20');
+    expect(CATALOG.it.readingProgress(3, 20)).toBe('Lettura di titoli e copertine: 3 di 20');
+  });
+
+  it('discloses that a holding device uploads its own copy when a source file disappears', () => {
+    expect(CATALOG.en.disclosureReupload).toBe(
+      'If a book file you put in the folder disappears, a device that has the book uploads its own copy.');
+    expect(CATALOG.it.disclosureReupload).toBe(
+      'Se il file di un libro che hai messo nella cartella scompare, un dispositivo che ha il libro carica la propria copia.');
+  });
+
+  it('reuses the existing contention sentence for a refused cover tap', () => {
+    expect(CATALOG.en.storageBusy).toBe(REASON_MESSAGES.contention);
   });
 
   it('stays English on an Italian device', async () => {

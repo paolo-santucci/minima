@@ -1160,6 +1160,75 @@ describe('setFinished', () => {
   });
 });
 
+describe('appendBookSource', () => {
+  const key = bookId + '/book';
+  const value = {title:'Title',author:'Author',filename:'a.epub'};
+  const source = {path:'Calibre/a.epub',revision:'r1',size:5};
+  const linked: Extract<Change,{kind:'book'}> = {kind:'book',bookId,value:{...value,sources:[source]}};
+  const root = () => appendChange(emptyJournal(),{kind:'book',bookId,value},uuid(201),[]);
+  function seeded(journal = root(), observed: Record<string,string> = {[key]:uuid(201)}) {
+    const context = setup();
+    context.storage.document = documentFor(journal,observed);
+    return {...context, repo:context.repository(), commit:vi.spyOn(context.storage,'commit')};
+  }
+
+  it('appends on exactly the given heads without touching the outbox', async () => {
+    const {storage,repo,commit} = seeded();
+    storage.stage(state([]));
+    const pending = storage.pending;
+    expect(await repo.appendBookSource(linked,[uuid(201)])).toBe('appended');
+    const [head, ...rest] = heads(await repo.load()).get(key)!;
+    expect(rest).toEqual([]);
+    expect(head).toMatchObject({parents:[uuid(201)],value:{sources:[source]}});
+    expect(parseDocument(storage.document).observed[key]).toBe(head.id);
+    expect(commit).toHaveBeenCalledWith(0,storage.document);
+    expect(storage.pending).toEqual(pending);
+  });
+
+  it('does not mark a book seen that this device had not observed', async () => {
+    const {storage,repo} = seeded(root(),{});
+    expect(await repo.appendBookSource(linked,[uuid(201)])).toBe('appended');
+    expect(parseDocument(storage.document).observed).toEqual({});
+  });
+
+  it('reports other heads as stale and writes nothing', async () => {
+    const fork = appendChange(root(),{kind:'book',bookId,value:{...value,title:'Renamed'}},uuid(202),[]);
+    const {repo,commit} = seeded(fork);
+    expect(await repo.appendBookSource(linked,[uuid(201)])).toBe('stale');
+    expect(await repo.appendBookSource(linked,[])).toBe('stale');
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('is stale for a book the journal does not know', async () => {
+    const {repo,commit} = seeded(emptyJournal(),{});
+    expect(await repo.appendBookSource(linked,[])).toBe('stale');
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('reports an already recorded source as unchanged', async () => {
+    const {repo,commit} = seeded(appendChange(emptyJournal(),linked,uuid(201),[]));
+    expect(await repo.appendBookSource(linked,[uuid(201)])).toBe('unchanged');
+    expect(await repo.appendBookSource(linked,[uuid(202)])).toBe('unchanged');
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('reports a lost revision check as stale after one attempt', async () => {
+    const {storage,repo,commit} = seeded();
+    const before = storage.document;
+    storage.rejectNext = true;
+    expect(await repo.appendBookSource(linked,[uuid(201)])).toBe('stale');
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(storage.document).toBe(before);
+  });
+
+  it('refuses a tombstone or a change that records no source', async () => {
+    const {repo,commit} = seeded();
+    await expect(repo.appendBookSource({kind:'book',bookId,value:null},[uuid(201)])).rejects.toThrow('source');
+    await expect(repo.appendBookSource({kind:'book',bookId,value},[uuid(201)])).rejects.toThrow('source');
+    expect(commit).not.toHaveBeenCalled();
+  });
+});
+
 describe('highlight clear', () => {
   const device = uuid(999);
   const note = (id: string, text: string): Highlight => ({...highlight,id,note:text});

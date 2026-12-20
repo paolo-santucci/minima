@@ -59,12 +59,14 @@ interface Setup {
   marks?: typeof MARKS;
   operations?: object[];
   highlights?: Record<string, ReturnType<typeof highlights>>;
+  /** Alpha has a source file in the sync folder and a downloaded copy on this device. */
+  source?: { listed: boolean; verified: boolean };
 }
 declare global { interface Window { __actions: Mock } }
 
 async function installNative(page: Page, setup: Setup = {}) {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.addInitScript(({ books, marks, operations, local }) => {
+  await page.addInitScript(({ books, marks, operations, local, source }) => {
     const states = Object.fromEntries(Object.entries(local).map(([id, items]) =>
       [id, { id, cfi: 'epubcfi(/6/4)', highlights: items, wordsPerMinute: 225, fraction: 0.42 }]));
     const mock: Window['__actions'] = {
@@ -72,6 +74,9 @@ async function installNative(page: Page, setup: Setup = {}) {
       document: JSON.stringify({ version: 1, deviceId: '00000000-0000-4000-8000-000000000010', observed: {}, journal: { version: 2, operations } }),
     };
     let revision = 1;
+    const destination = 'https://dav.example.test/books';
+    const file = { path: 'alpha.epub', revision: 'r1' };
+    const metadata = { title: 'Alpha', author: 'Test Author', filename: 'Alpha.epub' };
     const invoke = async (command: string, args: any = {}): Promise<unknown> => {
       mock.commands.push(command);
       switch (command) {
@@ -91,7 +96,9 @@ async function installNative(page: Page, setup: Setup = {}) {
         }
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
         case 'supports_obsidian_file_export': return false;
-        case 'read_sync_settings': return { secureStorage: 'available', provider: null };
+        case 'read_sync_settings': return { secureStorage: 'available', provider: source
+          ? { kind: 'webdav', destination, verification: 'verified', active: true, appKey: null, webdavAuthMode: 'basic', credentialPresent: true }
+          : null, consent: null, lastSuccess: null, admissionWatermark: '0' };
         case 'read_sync_snapshot': return { revision, pending: null, document: mock.document };
         case 'commit_sync_snapshot':
           if (mock.rejectWrites) throw { code: 'storage-error' };
@@ -99,7 +106,14 @@ async function installNative(page: Page, setup: Setup = {}) {
           mock.commits += 1;
           revision += 1;
           return true;
-        case 'list_materialization_catalog': return { revision, pendingCapture: false, items: [] };
+        case 'list_materialization_catalog': return { revision, pendingCapture: false, items: source ? [{
+          metadata: { id: books[0].id, ...metadata },
+          content: { kind: 'present', generation: 1, byteLength: 1024 },
+          removed: false,
+          recoverability: source.verified
+            ? { kind: 'verified', evidenceId: '00000000-0000-4000-8000-0000000000aa' }
+            : { kind: 'missing' },
+        }] : [] };
         case 'read_cover_thumbnail':
         case 'write_cover_thumbnail': return null;
         case 'acquire_book_lease':
@@ -107,13 +121,40 @@ async function installNative(page: Page, setup: Setup = {}) {
             ? { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' }
             : { kind: 'deferred', reason: 'contention' };
         case 'release_book_lease': return { released: true };
+        // Shelf, object transfer and cancel commands: empty or not-current answers.
+        case 'list_remote_shelf':
+          return source
+            ? { scope: 'current', rows: [], unread: 0, listingComplete: true }
+            : { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+        case 'read_remote_thumbnail':
+        case 'record_remote_object':
+          return null;
+        case 'match_listed_sources':
+          return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+            (source?.listed
+              ? { bookId, presence: 'listed', rows: [file], objectConfirmed: false }
+              : { bookId, presence: source ? 'absent' : 'unknown', rows: [], objectConfirmed: false }));
+        case 'download_remote_object':
+          throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+        case 'cancel_remote_download':
+        case 'cancel_remote_discovery':
+          return { status: 'not-running' };
         default: throw new Error('Unexpected native command: ' + command);
       }
     };
-    Object.assign(window, { isTauri: true, __actions: mock, __TAURI_INTERNALS__: { invoke } });
+    Object.assign(window, { isTauri: true, __actions: mock, __TAURI_INTERNALS__: { invoke, transformCallback: () => 0 } });
   }, {
     books: setup.books ?? BOOKS, marks: setup.marks ?? MARKS,
-    operations: setup.operations ?? [finishedOp(1, id(2))],
+    source: setup.source ?? null,
+    operations: setup.operations ?? [finishedOp(1, id(2)), ...(setup.source ? [{
+      kind: 'book', id: '00000000-0000-4000-8000-000000000099', bookId: id(1), parents: [],
+      value: {
+        title: 'Alpha', author: 'Test Author', filename: 'Alpha.epub', subtitle: null, titleSort: 'Alpha',
+        authors: [{ name: 'Test Author', sort: 'Author, Test' }], published: null, series: null, seriesIndex: null,
+        publisher: null, language: 'en', isbn10: null, isbn13: null, subjects: [], pages: null,
+        sources: [{ path: 'alpha.epub', revision: 'r1', size: 1024 }],
+      },
+    }] : [])],
     local: setup.highlights ?? { [id(1)]: highlights(2, 1) },
   });
   await page.goto('/');
@@ -204,6 +245,22 @@ async function askClear(page: Page, title = 'Alpha') {
   await expect(dialog(page)).toBeVisible();
 }
 const clearCalls = (page: Page) => page.evaluate(() => window.__actions.cleared);
+
+test.describe('a book backed by a listed source', () => {
+  for (const [name, source, offered] of [
+    ['whose source is gone', { listed: false, verified: false }, 1],
+    ['listed and without a verified copy', { listed: true, verified: false }, 0],
+    ['listed with a verified copy', { listed: true, verified: true }, 1],
+  ] as const) {
+    test(`Remove downloaded copy for a book ${name}: ${offered ? 'offered' : 'left out'}`, async ({ page }) => {
+      await installNative(page, { source });
+      await expect.poll(() => page.evaluate(() => window.__actions.commands.includes('match_listed_sources'))).toBe(true);
+      await openMenu(page, 'Alpha');
+      await expect(item(page, 'Remove from library')).toBeVisible();
+      await expect(item(page, 'Remove downloaded copy')).toHaveCount(offered);
+    });
+  }
+});
 
 test.describe('clear highlights and notes', () => {
   test('the dialog counts, names the book and focuses Cancel; Cancel and Escape change nothing', async ({ page }) => {

@@ -5,6 +5,7 @@ import type { BookMetadata } from '../model';
 import type { CatalogItem, CatalogReply } from './materialization-contract';
 import type { RemoteCatalogEntry } from './remote-catalog';
 import {
+  applyShelfFacts,
   catalogEntryEligibility,
   catalogReasonMessage,
   listCatalogAvailability,
@@ -269,6 +270,63 @@ describe('explicit catalog transfer selection', () => {
       expect(selectCatalogDownload(catalog,id)).toBeNull();
       expect(selectCatalogTransfer(catalog,id)).toBeNull();
     }
+  });
+});
+
+describe('shelf facts', () => {
+  const remoteOnly = (bookId: string) => makeEntry({
+    bookId,local:'absent',localMetadata:null,content:{kind:'absent',generation:null},
+  });
+
+  it('offers no download or redownload selection for a book shown on the shelf', () => {
+    const evicted = makeEntry({
+      bookId:'evicted',observedOperation:OTHER_HEAD,content:{kind:'absent',generation:2},
+    });
+    const catalog = applyShelfFacts(
+      {revision:7,entries:[remoteOnly('remote'),evicted,remoteOnly('unshelved')]},
+      {shelfIds:new Set(['remote','evicted'])},
+    );
+    for (const id of ['remote','evicted']) {
+      expect(selectCatalogTransfer(catalog,id)).toBeNull();
+      expect(selectCatalogDownload(catalog,id)).toBeNull();
+      expect(catalog.entries.find(value => value.bookId === id)).toMatchObject({
+        transfer:{kind:'none',reason:'unavailable'},canRequestDownload:false,
+      });
+    }
+    expect(selectCatalogTransfer(catalog,'unshelved')).toMatchObject({kind:'download'});
+  });
+
+  it('leaves conflict, removal and pending entries unchanged for shelf books', () => {
+    const entries = [
+      makeEntry({
+        bookId:'conflict',status:'conflict',observedOperation:OTHER_HEAD,
+        versions:[{operationId:HEAD,metadata:book('conflict')},{operationId:OTHER_HEAD,metadata:null}],
+      }),
+      makeEntry({bookId:'removed',removed:true}),
+      makeEntry({bookId:'deleted',status:'tombstone',content:{kind:'absent',generation:null}}),
+      makeEntry({bookId:'pending',pendingCapture:true}),
+      makeEntry({bookId:'present'}),
+    ];
+    const result = applyShelfFacts(
+      {revision:7,entries},
+      {shelfIds:new Set(entries.map(value => value.bookId))},
+    );
+    expect(result.entries).toMatchObject(entries);
+    expect(selectCatalogConflict(result,'conflict',HEAD)).not.toBeNull();
+  });
+
+  it('marks books backed by a listed source', () => {
+    const result = applyShelfFacts(
+      {revision:7,entries:[remoteOnly('listed'),remoteOnly('other')]},
+      {listedSourceIds:new Set(['listed'])},
+    );
+    expect(result.entries.map(value => value.listedSource === true)).toEqual([true,false]);
+    expect(result.entries.every(value => value.canRequestDownload)).toBe(true);
+  });
+
+  it('changes nothing when no shelf facts are given', () => {
+    const catalog = {revision:7,entries:[remoteOnly('remote'),makeEntry({bookId:'present'})]};
+    expect(applyShelfFacts(catalog,{})).toStrictEqual(catalog);
   });
 });
 

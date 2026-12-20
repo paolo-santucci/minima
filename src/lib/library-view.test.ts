@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it } from 'vitest';
 import { arrangeLibrary, type LibraryBook, type LibraryView } from './library-view';
+import { toLibraryBook } from './library-entry';
 
 function book(id: string, over: Partial<LibraryBook> = {}): LibraryBook {
   return { id, title: id, titleSort: id, authors: [], published: null, series: null, seriesIndex: null, ...over };
@@ -143,5 +144,28 @@ describe('library view edge cases', () => {
     expect(groupIds([], {})).toEqual([]);
     expect(groupIds([book('a')], {})).toEqual([{ label: null, cards: ['a'] }]);
     expect(groupIds([book('b'), book('a')], { groupBy: 'year' })).toEqual([{ label: null, cards: ['a', 'b'] }]);
+  });
+});
+
+describe('books that are not on this device', () => {
+  const austen = { author: 'Jane Austen', filename: 'x.epub' };
+  const books = [
+    book('a', { series: 'Novels', seriesIndex: 1 }),
+    book('b', { series: 'Novels', seriesIndex: 2 }),
+    toLibraryBook({ id: 'c', title: 'c', ...austen, series: 'Novels', seriesIndex: 3, published: '1815-12-23' }),
+  ];
+
+  it('joins the series folder of the local books', () => {
+    const [group, ...rest] = arrangeLibrary(books, view({ groupBy: 'title' }), 'en').flatMap((g) => g.cards);
+
+    expect(rest).toEqual([]);
+    expect(ids([group])).toEqual(['[Novels:a,b,c]']);
+  });
+
+  it('is grouped by its published year', () => {
+    const groups = arrangeLibrary([book('d'), toLibraryBook({ id: 'e', title: 'e', ...austen, published: '1815' })],
+      view({ groupBy: 'year' }), 'en');
+
+    expect(groups.map((g) => g.label)).toEqual(['1815', null]);
   });
 });

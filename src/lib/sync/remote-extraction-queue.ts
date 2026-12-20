@@ -11,9 +11,10 @@
  * timer, no retry loop and no auto-start: the caller runs it and awaits it.
  *
  * Outcomes that concern one file (its revision changed, it vanished) skip that
- * file, since the next listing refreshes it. Outcomes that concern the run (a
- * lost authorization, a download already in flight elsewhere, an ended session, an
- * abort) stop it and are reported in the summary. A rejection of a port that is
+ * file, since the next listing refreshes it. A file whose transfer met another
+ * download, or was pre-empted by a tapped open, is deferred: it stays waiting and
+ * the run goes on (FR-20). Outcomes that concern the run (a lost authorization,
+ * an ended session, an abort) stop it and are reported in the summary. A rejection of a port that is
  * not a modelled outcome stops the run and propagates.
  */
 import { extractRemoteBook, type ExtractionOutcome, type ExtractionPorts, type StopReason } from '../remote-extraction';
@@ -30,7 +31,7 @@ const PAGE_SIZE = 200;
 const WAITING: readonly RemoteFileStatus[] = ['pending', 'failed'];
 
 /** The reads, the listing and the recording the queue uses; the rest of the adapter is not its business. */
-export type QueueLibrary = Pick<RemoteLibraryPort, 'list' | 'readRange' | 'download' | 'record'>;
+export type QueueLibrary = Pick<RemoteLibraryPort, 'list' | 'readRange' | 'download' | 'cancelDownload' | 'record'>;
 
 export interface QueueOptions {
   /** The folder's probed range support (DAV-005), from the discovery report. */
@@ -38,12 +39,15 @@ export interface QueueOptions {
   signal: AbortSignal;
   /** Shrinks a cover to a thumbnail (see `ExtractionPorts.makeThumbnail`); without it covers are attached as they are. */
   makeThumbnail?: ExtractionPorts['makeThumbnail'];
+  /** Called once, before the first read, with the number of files this run will handle. */
+  onCollected?(total: number): void;
+  /** Called once per persisted result and awaited, so no later file is read before it settles. */
+  onRecorded?(status: 'ready' | 'unsupported' | 'failed'): void | Promise<void>;
 }
 
 export type QueueStop =
   | 'aborted'
   | 'reauthorization-required'
-  | 'contention'
   | 'session-ended'
   /** The device is offline, timed out or its local store failed: nothing was rewritten as failed. */
   | 'unavailable'
@@ -61,6 +65,8 @@ export interface QueueSummary {
   skipped: number;
   /** Files native recording refused even as `unsupported`: left pending, counted in `skipped` too. */
   rejectedByNative: number;
+  /** Files left waiting because the transfer slot was busy or their read was pre-empted. */
+  deferred: number;
   /** Why the run ended before the waiting files were exhausted; absent when it ran to the end. */
   stoppedBy?: QueueStop;
 }
@@ -68,7 +74,6 @@ export interface QueueSummary {
 const STOP_OF: Record<StopReason, QueueStop> = {
   aborted: 'aborted',
   reauthorization: 'reauthorization-required',
-  contention: 'contention',
   'session-ended': 'session-ended',
   unavailable: 'unavailable',
 };
@@ -81,18 +86,35 @@ const STOP_OF: Record<StopReason, QueueStop> = {
  *   a modelled outcome, and any rejection of a port; files persisted before it keep their result
  */
 export async function runExtractionQueue(library: QueueLibrary, options: QueueOptions): Promise<QueueSummary> {
-  const summary: QueueSummary = { processed: 0, ready: 0, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0 };
+  const summary: QueueSummary = { processed: 0, ready: 0, unsupported: 0, failed: 0, skipped: 0, rejectedByNative: 0, deferred: 0 };
   const waiting = await collectWaiting(library, options.signal);
   if (waiting === 'aborted' || waiting === 'listing-inconsistent') return { ...summary, stoppedBy: waiting };
 
-  for (const row of waiting.slice(0, MAX_FILES_PER_CYCLE)) {
+  const batch = waiting.slice(0, MAX_FILES_PER_CYCLE);
+  options.onCollected?.(batch.length);
+  for (const row of batch) {
     if (options.signal.aborted) return { ...summary, stoppedBy: 'aborted' };
     const file = { path: row.path, revision: row.revision, size: row.size };
     const outcome = await extractRemoteBook(
       file,
       {
         readRange: (offset, length) => library.readRange(file, offset, length),
-        download: (maxBytes) => library.download(file, maxBytes),
+        download: async (maxBytes) => {
+          // An id of its own: an aborted run cancels this transfer and never a tapped download (EC-24).
+          const transfer = crypto.randomUUID();
+          let cancelling: Promise<unknown> | undefined;
+          const cancel = () => {
+            // A refused cancel only lets the transfer run to its end; the run stops either way.
+            cancelling = library.cancelDownload(transfer).catch(() => undefined);
+          };
+          options.signal.addEventListener('abort', cancel, { once: true });
+          try {
+            return await library.download(file, maxBytes, { purpose: 'extraction', transfer });
+          } finally {
+            options.signal.removeEventListener('abort', cancel);
+            await cancelling;
+          }
+        },
         makeThumbnail: options.makeThumbnail,
       },
       options,
@@ -102,6 +124,12 @@ export async function runExtractionQueue(library: QueueLibrary, options: QueueOp
       summary.skipped += 1;
       continue;
     }
+    if (outcome.status === 'deferred') {
+      summary.deferred += 1;
+      continue;
+    }
+    // A file read while the run was being aborted is left waiting: nothing is recorded after an abort.
+    if (options.signal.aborted) return { ...summary, stoppedBy: 'aborted' };
     let stored = outcome.status;
     let recorded = await library.record(file, recordingOf(outcome));
     if (!recorded.ok && recorded.code === 'invalid-request' && outcome.status === 'ready') {
@@ -119,6 +147,7 @@ export async function runExtractionQueue(library: QueueLibrary, options: QueueOp
     if (!recorded.ok) throw syncFailure(recorded.code);
     summary.processed += 1;
     summary[stored] += 1;
+    await options.onRecorded?.(stored);
   }
   return waiting.length > MAX_FILES_PER_CYCLE ? { ...summary, stoppedBy: 'cycle-limit' } : summary;
 }
@@ -129,7 +158,7 @@ function isRowGone(code: string): boolean {
 }
 
 /** What is persisted for an extraction that ended with a result (the others never reach here). */
-function recordingOf(outcome: Exclude<ExtractionOutcome, { status: 'changed' | 'gone' | 'stop' }>) {
+function recordingOf(outcome: Exclude<ExtractionOutcome, { status: 'changed' | 'gone' | 'deferred' | 'stop' }>) {
   return outcome.status === 'ready'
     ? { status: 'ready' as const, metadata: outcome.metadata, thumbnail: outcome.thumbnail }
     : { status: outcome.status };

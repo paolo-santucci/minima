@@ -82,6 +82,11 @@ async function installMock(page: Page, options: MockOptions = {}) {
     const calls: { command: string; input?: unknown }[] = [];
     let revision = 7;
     const operations: unknown[] = [bookOperation, ...(options.operations ?? [])];
+    // A removed publication has a tombstone over its book head, as native removal writes it.
+    if (options.removed) {
+      operations.push({ id: '00000000-0000-4000-8000-000000000900', kind: 'book', bookId: book,
+        parents: [(bookOperation as { id: string }).id], value: null });
+    }
     let state = { id: book, cfi: localCfi, wordsPerMinute: 225, highlights: options.highlights ?? [] };
     const release: (() => void)[] = [];
     const hold = () => new Promise<void>(resolve => { release.push(resolve); });
@@ -99,6 +104,7 @@ async function installMock(page: Page, options: MockOptions = {}) {
       __addOperation: (operation: unknown) => { operations.push(operation); revision += 1; },
       isTauri: true,
       __TAURI_INTERNALS__: {
+        transformCallback: () => 0,
         invoke: async (command: string, args: { input?: Record<string, unknown> } = {}) => {
           calls.push({ command, input: args.input });
           const bytes = () => Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer;
@@ -200,6 +206,20 @@ async function installMock(page: Page, options: MockOptions = {}) {
               return { status: 'no-catalog-book' };
             case 'record_remote_metadata':
               return null;
+            // Shelf, object transfer and cancel commands: empty or not-current answers.
+            case 'list_remote_shelf':
+              return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
+            case 'read_remote_thumbnail':
+            case 'record_remote_object':
+              return null;
+            case 'match_listed_sources':
+              return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
+                ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+            case 'download_remote_object':
+              throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+            case 'cancel_remote_download':
+            case 'cancel_remote_discovery':
+              return { status: 'not-running' };
             default: throw new Error('Unexpected command ' + command);
           }
         },

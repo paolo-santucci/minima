@@ -238,9 +238,11 @@ pub(crate) fn content_scope_admits_evidence(
 
 /// The only disclosure version this build can record.
 ///
-/// Version 2 adds `remote-library-discovery`. There is no migration: a row
-/// recorded under version 1 reads as no consent, so the operator re-approves.
-pub(crate) const DISCLOSURE_VERSION: u8 = 2;
+/// Version 3 keeps the five categories of version 2 and changes what the panel
+/// tells the operator about them, so earlier approval does not carry over. There
+/// is no migration: a row recorded under an earlier version reads as no consent,
+/// and the next connect records this one. A version 2 table accepts it as is.
+pub(crate) const DISCLOSURE_VERSION: u8 = 3;
 
 /// The categories a synchronized run may send, in their only accepted order.
 ///
@@ -3767,7 +3769,9 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync_http::SyncErrorCode;
+    use crate::sync_auth::{NativeTokenSender, SystemClock};
+    use crate::sync_foreground::{CallerIdentity, SyncForegroundState};
+    use crate::sync_http::{Request, SyncErrorCode, SyncRequestState};
     use crate::sync_secret::{
         fake::{FakeBackend, GateOperation},
         BackendError, CredentialAddress, SecretCredential, SecretOutcome, SecretStore,
@@ -4528,7 +4532,7 @@ mod tests {
             .0
             .execute(
                 "UPDATE sync_provider
-                 SET consent_version = 2, consent_destination = destination,
+                 SET consent_version = 3, consent_destination = destination,
                      consent_categories = '[\"book\",\"state\"]',
                      journal_completed_at = ?1",
                 [OLD_APPROVAL],
@@ -4545,7 +4549,7 @@ mod tests {
         assert_eq!(deactivated.attempt_revision, consented.attempt_revision + 1);
         assert_eq!(deactivated.grant_id, grant);
         assert_eq!(deactivated.configuration_id, configuration);
-        assert_eq!(deactivated.consent_version, Some(2));
+        assert_eq!(deactivated.consent_version, Some(3));
         assert_eq!(deactivated.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             deactivated.journal_completed_at.as_deref(),
@@ -5845,7 +5849,7 @@ mod tests {
                 .0
                 .execute(
                     "UPDATE sync_provider
-                     SET consent_version = 2, consent_destination = destination,
+                     SET consent_version = 3, consent_destination = destination,
                          consent_categories = '[\"book\"]',
                          journal_completed_at = ?1",
                     [OLD_APPROVAL],
@@ -6008,7 +6012,7 @@ mod tests {
             "credential": { "mode": "basic", "username": "reader", "password": PROVIDER_PASSWORD },
             "consent": {
                 "destination": DAV,
-                "disclosureVersion": 2,
+                "disclosureVersion": 3,
                 "categories": DISCLOSURE_CATEGORIES,
             },
         }))
@@ -6016,7 +6020,7 @@ mod tests {
         let (webdav, consent) = webdav.into_parts();
         let consent = consent.expect("the disclosure is decoded");
         assert_eq!(consent.destination, DAV);
-        assert_eq!(consent.disclosure_version, 2);
+        assert_eq!(consent.disclosure_version, 3);
         assert_eq!(consent.categories, DISCLOSURE_CATEGORIES);
         match webdav {
             ConnectInput::Webdav { credential, .. } => {
@@ -6625,15 +6629,15 @@ mod tests {
     }
 
     #[test]
-    fn stored_consent_accepts_only_the_exact_v2_tuple() {
+    fn stored_consent_accepts_only_the_exact_v3_tuple() {
         let mut provider = store();
         let consented = consented_active(&mut provider);
         assert_eq!(
             stored_consent(&consented),
             Some(expected_consent(DAV)),
-            "the v2 five-tuple is accepted"
+            "the v3 five-tuple is accepted"
         );
-        assert_eq!(consented.consent_version, Some(2));
+        assert_eq!(consented.consent_version, Some(3));
 
         // The schema CHECK keeps a v1 row from ever being written, so the
         // stored shapes are exercised on clones of the row as read back.
@@ -6643,9 +6647,14 @@ mod tests {
         let cases = [
             ("v1 version, v2 tuple", Some(1), DISCLOSURE_CATEGORIES_JSON),
             ("v1 version, v1 tuple", Some(1), v1_tuple),
-            ("v2 version, 4-tuple", Some(2), v1_tuple),
-            ("v2 version, reordered", Some(2), reordered),
-            ("v2 version, extra category", Some(2), extra),
+            (
+                "v2 version, current tuple",
+                Some(2),
+                DISCLOSURE_CATEGORIES_JSON,
+            ),
+            ("v3 version, 4-tuple", Some(3), v1_tuple),
+            ("v3 version, reordered", Some(3), reordered),
+            ("v3 version, extra category", Some(3), extra),
             ("no version", None, DISCLOSURE_CATEGORIES_JSON),
         ];
         for (label, version, categories) in cases {
@@ -6654,6 +6663,102 @@ mod tests {
             row.consent_categories = Some(categories.to_string());
             assert_eq!(stored_consent(&row), None, "{label}");
         }
+    }
+
+    #[test]
+    fn a_stored_v2_consent_authorizes_nothing_until_a_v3_connect() {
+        let mut script = fake::webdav_connect_script();
+        script.extend(fake::webdav_connect_script());
+        let (setup, backend) = fake::plain(
+            "consent-v2",
+            fake::ScriptedProbes::new(script),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(
+            setup
+                .lifecycle
+                .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
+        )
+        .expect("disclosed connect");
+
+        // The row exactly as a version 2 build left it, completion included.
+        let mut provider = SyncProviderStore::open(&setup.path).expect("provider store");
+        let connected = row(&setup.path, ProviderKind::Webdav);
+        assert!(provider
+            .complete_journal(&ownership(&connected))
+            .expect("complete")
+            .is_some());
+        provider
+            .0
+            .execute("UPDATE sync_provider SET consent_version = 2", [])
+            .expect("the schema stores a version 2 row");
+        let stored = row(&setup.path, ProviderKind::Webdav);
+        assert!(stored.active);
+        assert_eq!(stored.verification, Verification::Verified);
+        assert_eq!(stored_consent(&stored), None);
+        assert!(provider.foreground_candidate().expect("read").is_none());
+        let value = read_state(&setup);
+        assert!(value["consent"].is_null());
+        assert!(value["lastSuccess"].is_null());
+
+        let reads = backend.reads();
+        let foreground = SyncForegroundState::new(
+            SyncProviderStore::open(&setup.path).expect("provider store"),
+            Arc::clone(&setup.secrets),
+            setup.session.clone(),
+            AdmissionWatermark::new(),
+        );
+        let caller = CallerIdentity::from_parts("main", Some("tauri://localhost/index.html"));
+        let refused = foreground
+            .acquire(&caller, "1")
+            .err()
+            .expect("no admission");
+        assert_eq!(refused.code, SyncErrorCode::Unapproved);
+
+        let requests = SyncRequestState::new(
+            SyncProviderStore::open(&setup.path).expect("provider store"),
+            Arc::clone(&setup.secrets),
+            setup.session.clone(),
+            Arc::new(AccessTokenCache::new(Arc::new(SystemClock))),
+            Arc::new(NativeTokenSender::new().expect("token sender")),
+        )
+        .expect("request state");
+        let session = setup.session.current();
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "method": "GET",
+            "url": format!("{DAV}/minima-journal-v2.json"),
+            "headers": {},
+        }))
+        .expect("request shape");
+        // The gate answers before the credential load and therefore before any
+        // provider request.
+        let scope = requests.approved_scope(ProviderKind::Webdav, session, DAV);
+        assert_eq!(scope.expect_err("no scope").code, SyncErrorCode::Unapproved);
+        let text =
+            fake::block(requests.provider_request(ProviderKind::Webdav, session, DAV, &request));
+        assert_eq!(
+            text.err().expect("no text dispatch").code,
+            SyncErrorCode::Unapproved
+        );
+        let binary =
+            fake::block(requests.provider_binary(ProviderKind::Webdav, session, DAV, &request));
+        assert_eq!(
+            binary.err().expect("no binary dispatch").code,
+            SyncErrorCode::Unapproved
+        );
+        assert_eq!(backend.reads(), reads, "no credential load");
+
+        // The same database, on the current schema, takes a version 3 connect.
+        fake::block(setup.lifecycle.disconnect(ProviderKind::Webdav)).expect("disconnect");
+        fake::block(
+            setup
+                .lifecycle
+                .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
+        )
+        .expect("version 3 connect");
+        let replaced = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(replaced.consent_version, Some(3));
+        assert!(stored_consent(&replaced).is_some());
     }
 
     #[test]
@@ -6674,7 +6779,7 @@ mod tests {
 
         assert_eq!(session.destination, DAV);
         let stored = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(stored.consent_version, Some(2));
+        assert_eq!(stored.consent_version, Some(3));
         assert_eq!(stored.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             stored.consent_categories.as_deref(),
@@ -6684,7 +6789,7 @@ mod tests {
 
         let value = read_state(&setup);
         assert_eq!(value["consent"]["destination"], DAV);
-        assert_eq!(value["consent"]["disclosureVersion"], 2);
+        assert_eq!(value["consent"]["disclosureVersion"], 3);
         assert_eq!(
             value["consent"]["categories"].to_string(),
             DISCLOSURE_CATEGORIES_JSON
@@ -6758,7 +6863,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 3,
+                    disclosure_version: 2,
                     categories: exact(),
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6766,7 +6871,15 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 2,
+                    disclosure_version: 4,
+                    categories: exact(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 3,
                     categories: missing,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6774,7 +6887,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 2,
+                    disclosure_version: 3,
                     categories: extra,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6782,7 +6895,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 2,
+                    disclosure_version: 3,
                     categories: reordered,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6790,7 +6903,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 2,
+                    disclosure_version: 3,
                     categories: duplicated,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6798,7 +6911,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: format!("{DAV}/elsewhere"),
-                    disclosure_version: 2,
+                    disclosure_version: 3,
                     categories: exact(),
                 },
                 SyncErrorCode::InvalidDestination,
@@ -6882,7 +6995,7 @@ mod tests {
         .expect("disclosed replacement connect");
         let redisclosed = row(&setup.path, ProviderKind::Webdav);
         assert_ne!(redisclosed.configuration_id, replaced.configuration_id);
-        assert_eq!(redisclosed.consent_version, Some(2));
+        assert_eq!(redisclosed.consent_version, Some(3));
         assert_eq!(redisclosed.consent_destination.as_deref(), Some(DAV));
         assert_eq!(redisclosed.journal_completed_at, None);
         let value = read_state(&setup);
@@ -6980,7 +7093,7 @@ mod tests {
         let replaced = row(&setup.path, ProviderKind::Webdav);
         assert_ne!(replaced.grant_id, previous.grant_id);
         assert_ne!(replaced.configuration_id, previous.configuration_id);
-        assert_eq!(replaced.consent_version, Some(2));
+        assert_eq!(replaced.consent_version, Some(3));
         assert_eq!(replaced.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             replaced.consent_categories.as_deref(),
@@ -7036,7 +7149,7 @@ mod tests {
         )
         .expect("disclosed connect");
         let consented = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(consented.consent_version, Some(2));
+        assert_eq!(consented.consent_version, Some(3));
         assert_eq!(consented.consent_destination.as_deref(), Some(DAV));
     }
 
@@ -7059,7 +7172,7 @@ mod tests {
         let state = settings(provider, fake_secrets(FakeBackend::new()));
         let value = serialized(&state.snapshot().expect("snapshot"));
         assert_eq!(value["consent"]["destination"], DAV);
-        assert_eq!(value["consent"]["disclosureVersion"], 2);
+        assert_eq!(value["consent"]["disclosureVersion"], 3);
         assert_eq!(
             value["consent"]["categories"].to_string(),
             DISCLOSURE_CATEGORIES_JSON
@@ -7266,7 +7379,7 @@ mod tests {
         let failed_row = one(&mut failed);
         assert_eq!(failed_row.verification, Verification::Failed);
         assert!(!failed_row.active);
-        assert_eq!(failed_row.consent_version, Some(2));
+        assert_eq!(failed_row.consent_version, Some(3));
         assert!(failed
             .complete_journal(&ownership(&failed_row))
             .expect("failed")
@@ -7392,12 +7505,12 @@ mod tests {
     const V1_CATEGORIES_JSON: &str = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
 
     #[test]
-    fn a_legacy_check_rejects_v2_consent_while_a_fresh_table_accepts_later_versions() {
+    fn a_legacy_check_rejects_later_consent_while_a_fresh_table_accepts_later_versions() {
         // An existing table keeps the CHECK it was created with, and SQLite
         // cannot alter a CHECK in place. There is no rebuild step (the owner
         // decided there are no users to migrate), so a developer database
-        // created by a version-1 build must be deleted: recording v2 consent
-        // there fails with a constraint error instead of storing it.
+        // created by a version-1 build must be deleted: recording a later
+        // consent there fails with a constraint error instead of storing it.
         let path = temp_path("legacy-check");
         let legacy = Connection::open(&path).expect("open legacy database");
         legacy
@@ -7418,7 +7531,7 @@ mod tests {
                  consent_categories = ?2",
                 params![i64::from(DISCLOSURE_VERSION), DISCLOSURE_CATEGORIES_JSON],
             )
-            .expect_err("the pinned legacy CHECK refuses v2 consent");
+            .expect_err("the pinned legacy CHECK refuses a later consent version");
         assert!(
             rejected.to_string().contains("CHECK constraint failed"),
             "{rejected}"
@@ -7428,7 +7541,7 @@ mod tests {
         let mut provider = store();
         let consented = consented_active(&mut provider);
         assert!(stored_consent(&consented).is_some());
-        for future in [3_i64, 4] {
+        for future in [4_i64, 5] {
             provider
                 .0
                 .execute("UPDATE sync_provider SET consent_version = ?1", [future])

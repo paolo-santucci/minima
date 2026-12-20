@@ -4,7 +4,7 @@
   import BookCover from './BookCover.svelte';
   import Icon from './Icon.svelte';
   import type { GroupBy, LibraryBook, LibraryGroup } from './lib/library-view';
-  import type { LibraryEntry } from './lib/model';
+  import type { ShelfEntry, ShelfKey } from './lib/shelf';
   import type { LibraryStrings } from './lib/strings';
 
   /** The library grid: the counted heading and one headed list of covers per group (bible §6.6). */
@@ -12,6 +12,7 @@
     groups,
     groupBy,
     count,
+    unread,
     entries,
     strings,
     book,
@@ -28,18 +29,20 @@
     groupBy: GroupBy;
     /** Books, not cards. */
     count: number;
-    /** The listed row of every arranged book, by id. */
-    entries: ReadonlyMap<string, LibraryEntry>;
+    /** Found files whose title is not read yet; no line at zero. */
+    unread: number;
+    /** The shelf entry of every arranged book, by shelf key. */
+    entries: ReadonlyMap<ShelfKey, ShelfEntry>;
     strings: LibraryStrings;
     /** Renders one card as a list item. */
-    book: Snippet<[entry: LibraryEntry, caption: string | null]>;
+    book: Snippet<[entry: ShelfEntry, caption: string | null]>;
     /** Asks for the View sheet, which the application owns. */
     onview: () => void;
     /** True while a decision is pending under the shelf, so the sheet never hides it. */
     viewDisabled: boolean;
     /** So the application can return the focus here when the sheet closes. */
     viewButton?: HTMLButtonElement;
-    /** Cover images by book id; a folder shows its first book's. */
+    /** Cover images by shelf key; a folder shows its first book's. */
     coverUrls: Readonly<Record<string, string | null | undefined>>;
     /** Asks for the folder of this series key, which the application owns. */
     onfolder: (key: string) => void;
@@ -48,6 +51,12 @@
     /** Filled with the folder cards by series key, so the application can return the focus to one. */
     folderCards: Map<string, HTMLButtonElement>;
   } = $props();
+
+  /** A book's language is known only when it is on this device. */
+  function languageOf(key: ShelfKey): string | undefined {
+    const listed = entries.get(key);
+    return listed?.origin === 'local' ? listed.entry.language ?? undefined : undefined;
+  }
 
   const sections = $derived.by(() => {
     const seen = new Map<string, number>();
@@ -62,7 +71,7 @@
         key: repeat + ':' + name,
         heading: group.label ?? unknown,
         // An author's name is shown in the book's language (bible §10).
-        language: groupBy === 'author' && group.label !== null ? entries.get(lead.id)?.language ?? undefined : undefined,
+        language: groupBy === 'author' && group.label !== null ? languageOf(lead.id) : undefined,
         cards: group.cards,
       };
     });
@@ -71,7 +80,10 @@
 
 <!-- The list is named "Library"; the count is for sighted readers. -->
 <div class="shelf-header">
-  <p class="shelf-heading" aria-hidden="true">{strings.libraryHeading(count)}</p>
+  <div class="shelf-title">
+    <p class="shelf-heading" aria-hidden="true">{strings.libraryHeading(count)}</p>
+    {#if unread > 0}<p class="catalogue-line">{strings.stillToCatalogue(unread)}</p>{/if}
+  </div>
   <button class="view-button" bind:this={viewButton} onclick={onview} disabled={viewDisabled}><Icon name="view" />{strings.view}</button>
 </div>
 <ul class="shelf" aria-label="Library">
@@ -81,8 +93,8 @@
       <ul aria-labelledby={'library-group-' + index}>
         {#each section.cards as card (card.kind === 'series' ? 'series:' + card.key : card.book.id)}
           {#if card.kind === 'series'}
-            {@const first = entries.get(card.books[0].id)}
-            {@const language = first?.language ?? undefined}
+            {@const first = entries.get(card.books[0].id)?.book}
+            {@const language = languageOf(card.books[0].id)}
             <!-- CANON GAP: bible §6.6 gives no offset for the two frames; 4 px each, from the
                  library-grouped mockups. No long press and no actions on a folder. -->
             <li class="library-row">
@@ -93,7 +105,7 @@
                 <i class="cover-slot">
                   <i class="folder-stack" aria-hidden="true">
                     <i class="folder-frame"></i><i class="folder-frame"></i>
-                    <BookCover title={first?.title ?? card.name} author={first?.author ?? ''} src={coverUrls[card.books[0].id]} />
+                    <BookCover title={first?.title ?? card.name} author={first?.authors[0]?.name ?? ''} src={coverUrls[card.books[0].id]} />
                   </i>
                 </i>
                 <strong lang={language}>{card.name}</strong><span>{strings.books(card.books.length)}</span>

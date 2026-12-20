@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Known behaviour (BUG-003, accepted): concurrent book heads that differ only in `sources` are
+ * Known behaviour (BUG-003, accepted): concurrent book heads that are equal apart from `sources` are
  * merged by an operation whose id derives from the heads it merges. Two devices that merge in
  * different orders (incrementally versus all at once) write different merge operations; both
  * converge to the same sources once journals are exchanged, but extra merge operations can
@@ -390,8 +390,9 @@ function mergeHeadSources(heads: LiveBook[], byId: Map<string, Operation>): Sour
 }
 
 /**
- * Appends one merge operation for every book entity whose concurrent heads differ only in
- * `sources` (or are earlier merge results), so they never surface as a book conflict.
+ * Appends one merge operation for every book entity whose concurrent heads are equal apart
+ * from `sources` (identical heads included, so two devices recording the same source agree),
+ * so they never surface as a book conflict. Tombstone heads are not merged.
  * The operation id is derived from the sorted head ids and the value from the graph alone, hence
  * two devices that merge the same heads write byte-identical operations; a merge over a union that
  * already merged is a no-op (a single head remains). Heads that differ in anything else stay
@@ -409,10 +410,6 @@ function withSourceMerges(operations: Operation[]): Operation[] {
     }
     for (const partition of partitions.values()) {
       if (partition.length < 2) continue;
-      // Identical heads are a conflict unless they are merge results themselves (two devices that
-      // merged different head sets and then exchanged journals); the id proves the derivation.
-      const sourcesDiffer = new Set(partition.map(op => canonical(op.value.sources))).size > 1;
-      if (!sourcesDiffer && !partition.every(op => op.id === mergeOperationId(op.parents))) continue;
       const parents = partition.map(op => op.id).sort();
       merges.push({ kind: 'book', bookId: partition[0].bookId, id: mergeOperationId(parents), parents,
         value: { ...partition[0].value, sources: mergeHeadSources(partition, byId) } });

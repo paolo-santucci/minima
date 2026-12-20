@@ -266,6 +266,33 @@ export class PersistentJournalRepository implements JournalRepository {
     throw new Error('Local sync contention; finished mark not changed');
   }
 
+  /** Record a book's new remote source on exactly the reviewed heads, in one
+   * revision-checked journal append that stages no outbox entry. `unchanged` when every
+   * head already records the change's sources. `stale` when the heads differ from
+   * `parents`, the book is unknown or the revision moved: nothing is written and the
+   * caller reviews again. The observed version advances only if this device had seen the
+   * single parent. Throws on a change that records no source. */
+  async appendBookSource(change: Extract<Change, { kind: 'book' }>, parents: string[]):
+    Promise<'appended' | 'stale' | 'unchanged'> {
+    const sources = change.value?.sources;
+    if (!sources?.length) throw new Error('Book change records no source');
+    const snapshot = await this.storage.read(false);
+    const doc = decode(snapshot.document,this.createId);
+    const key = entityKey(change);
+    const current = heads(doc.journal).get(key) ?? [];
+    if (!current.length) return 'stale';
+    const recorded = current.every(head => head.kind === 'book' && sources.every(source =>
+      head.value?.sources?.some(s => s.path === source.path && s.revision === source.revision)));
+    if (recorded) return 'unchanged';
+    if (current.map(op => op.id).sort().join() !== [...parents].sort().join()) return 'stale';
+    const id = this.createId();
+    const journal = appendChange(doc.journal,change,id,parents);
+    const observed = parents.length === 1 && doc.observed[key] === parents[0]
+      ? {...doc.observed,[key]:id}
+      : doc.observed;
+    return await this.storage.commit(snapshot.revision,encode({...doc,journal,observed})) ? 'appended' : 'stale';
+  }
+
   /** Count and tombstone every highlight of the book this device knows of: the union by
    * id of the local ones and the live journal heads. Each key with a live head gets one
    * tombstone parented on all its heads; highlights never captured have none and vanish

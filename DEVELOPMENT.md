@@ -38,7 +38,7 @@ Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md
 
 ## Owner decisions (2026-12-17) — M5
 
-- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19, 50 since `list_reading_marks` of 2026-12-19, 51 since `clear_book_highlights` of 2026-12-19) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
+- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19, 50 since `list_reading_marks` of 2026-12-19, 51 since `clear_book_highlights` of 2026-12-19, 58 since the shelf reads, the object download and the two cancel commands of 2026-12-20) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
 - Reader and library controls have a 48 CSS px minimum touch target on every platform.
 - The native app never reads, imports or deletes IndexedDB data. Books, highlights or notes that exist only there are no longer shown by the native app; the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded" instead of "Possible legacy copy". Browser preview is unchanged.
 - No installed-runtime, physical-device or live-provider evidence is claimed for these changes. Rubric v1 values are unchanged.
@@ -98,6 +98,18 @@ See the [specification](docs/specs/archive/sp-20261219-library-progress-marks-sp
 - Two new native commands, `list_reading_marks` and `clear_book_highlights` (51 in total), in `reading_marks.rs` and `highlight_clear.rs`; two new TypeScript modules, `reading-marks.ts` and `book-actions.ts`. No new network path.
 - Not built: remote discovery in the UI, the Settings page, export from the library, the full book actions sheet, the Italian UI.
 - Not verified: no physical device, installed-runtime smoke or live provider run.
+- Rubric v1 values are unchanged.
+
+## Increment: remote library in the app (2026-12-20)
+
+Branch `feature/library-remote-discovery`, not merged. See the [specification](docs/specs/archive/sp-20261220-library-remote-discovery-spec.md) and the [module map](docs/architecture.md#remote-library-and-cloud-shelf).
+
+- "Synchronize now" lists the sync folder, publishes the journal with two publication exceptions, uploads the copy of held books whose source files are gone (at most 50 per synchronization) and reads titles and covers (at most 200 files).
+- One shelf holds local, journal-only and found books; a cloud card downloads on tap, with progress and cancel.
+- Schema v9, seven new commands (58 in total), sync disclosure version 3.
+- Known limits: the Remote catalog download and redownload path is unreachable from the UI but not removed; if the first journal read after a removal fails, the removed card can show until the next good read; a moved or renamed source counts as gone.
+- The `ui-designer` audit of this increment ran (Chromium and WebKit, mocked native layer), and its layout findings were fixed.
+- Not verified: no physical device, installed-runtime smoke or live provider run. Automated coverage uses fakes, injected transports and mocked IPC.
 - Rubric v1 values are unchanged.
 
 ## Work remaining

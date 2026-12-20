@@ -22,7 +22,7 @@ import { ReaderSessionGate } from './inactive-highlights';
 import type { BookValue } from './journal';
 import type { InstallRequest, Outcome } from './materialization-contract';
 import type { SyncErrorCode } from './provider-session';
-import type { DownloadedFile, LinkStatus, RemoteFileKey, RemoteReply } from './remote-library';
+import type { DownloadedFile, LinkStatus, Recording, RemoteFileKey, RemoteReply } from './remote-library';
 import {
   SelectedBookMaterializer,
   type SelectedBookTransferConfirmation,
@@ -62,6 +62,7 @@ interface Fixture {
   leases: { acquireBookLease: ReturnType<typeof vi.fn>; releaseBookLease: ReturnType<typeof vi.fn> };
   install: ReturnType<typeof vi.fn>;
   create: ReturnType<typeof vi.fn>;
+  record: ReturnType<typeof vi.fn>;
   cancel(): void;
 }
 
@@ -87,6 +88,7 @@ async function fixture(options: {
     expected: { metadata: null, state: null, content: null, removed: false },
     flow: { generation: () => 1, isCurrent: () => true },
   };
+  const record = vi.fn(async (_file: RemoteFileKey, _recording: Recording): Promise<RemoteReply<null>> => ok(null));
   const review = vi.fn(async (sha: string): Promise<DiscoveredBookReview> =>
     options.review?.(sha) ?? { kind: 'known', value: bookValue, heads: HEADS, install: confirmation });
   const leases = {
@@ -116,7 +118,7 @@ async function fixture(options: {
     options.createResult ?? { kind: 'created' });
   return {
     create,
-    id, ports: { remote: { download, link }, flow, review, install, create }, download, link, review, installed, leases, install,
+    id, ports: { remote: { download, link, record }, flow, review, install, create }, record, download, link, review, installed, leases, install,
     cancel: () => { current = false; },
   };
 }
@@ -244,7 +246,9 @@ describe('discovered download: modelled outcomes', () => {
   it('reports a source that cannot be recorded instead of swallowing it', async () => {
     const full = Array.from({ length: 16 }, (_, index) => ({ path: 'a' + index + '.epub', revision: 'r', size: 1 }));
     const f = await fixture({ review: () => ({ kind: 'known', value: { ...bookValue, sources: full }, heads: HEADS, install: null }) });
-    expect(await downloadDiscovered(f.ports, file)).toEqual({ kind: 'source-refused', reason: 'sources-full' });
+    // The 16-source cap records nothing more but never blocks the open.
+    expect(await downloadDiscovered(f.ports, file))
+      .toEqual({ kind: 'opened', bookId: f.id, change: null, parents: HEADS });
     const unsafe = await fixture();
     expect(await downloadDiscovered(unsafe.ports, { path: '../escape.epub', revision: 'r' }))
       .toEqual({ kind: 'source-refused', reason: 'invalid-link' });
@@ -406,5 +410,78 @@ describe('discovered download: install outcomes', () => {
     expect(await downloadDiscovered(f.ports, file)).toEqual({ kind: 'refused', reason: 'invalid-selection' });
     expect(f.install).not.toHaveBeenCalled();
     expect(f.link).not.toHaveBeenCalled();
+  });
+});
+
+describe('discovered download: the expected book identity', () => {
+  it('refuses other bytes before the review and records nothing', async () => {
+    const f = await fixture();
+    expect(await downloadDiscovered(f.ports, file, 'a'.repeat(64))).toEqual({ kind: 'verification-failed' });
+    expect(f.review).not.toHaveBeenCalled();
+    expect(f.record).not.toHaveBeenCalled();
+    expect(f.link).not.toHaveBeenCalled();
+  });
+
+  it('opens when the bytes are the expected book, with one remote read', async () => {
+    const f = await fixture();
+    expect(await downloadDiscovered(f.ports, file, f.id)).toMatchObject({ kind: 'opened', bookId: f.id });
+    expect(f.download).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('discovered download: review refusals', () => {
+  it.each([
+    ['removed', { kind: 'refused', reason: 'removed' }],
+    ['conflicted', { kind: 'refused', reason: 'conflicted' }],
+    ['capture-pending', { kind: 'deferred', reason: 'capture-pending' }],
+  ] as const)('writes nothing when the review answers %s', async (kind, expected) => {
+    const f = await fixture({ review: () => ({ kind }) });
+    expect(await downloadDiscovered(f.ports, file)).toEqual(expected);
+    expect(f.install).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+    expect(f.link).not.toHaveBeenCalled();
+    expect(f.record).not.toHaveBeenCalled();
+  });
+});
+
+describe('discovered download: a file that fails the preflight', () => {
+  const drm = new Uint8Array(zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8('<container/>'),
+    'META-INF/encryption.xml': strToU8('<encryption/>'),
+  }));
+
+  async function protectedFixture(): Promise<Fixture> {
+    const sha256 = await sha256Of(drm);
+    return fixture({ downloadReply: ok({ size: drm.length, sha256, bytes: drm }) });
+  }
+
+  it('installs nothing and records the row unsupported', async () => {
+    const f = await protectedFixture();
+    expect(await downloadDiscovered(f.ports, file)).toEqual({ kind: 'verification-failed' });
+    expect(f.record).toHaveBeenCalledWith(file, { status: 'unsupported' });
+    expect(f.review).not.toHaveBeenCalled();
+    expect(f.install).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+    expect(f.link).not.toHaveBeenCalled();
+  });
+
+  it('reports a revision that changed before the recording', async () => {
+    const f = await protectedFixture();
+    f.record.mockResolvedValue(refused('revision-changed'));
+    expect(await downloadDiscovered(f.ports, file)).toEqual({ kind: 'revision-changed' });
+  });
+
+  it('rejects when the recording fails for an unmodelled reason', async () => {
+    const f = await protectedFixture();
+    f.record.mockResolvedValue(refused('storage-error'));
+    await expect(downloadDiscovered(f.ports, file)).rejects.toMatchObject({ code: 'storage-error' });
+  });
+
+  it('records nothing when the bytes are not the attested ones', async () => {
+    const f = await fixture();
+    f.download.mockResolvedValue(ok({ size: drm.length, sha256: f.id, bytes: drm }));
+    expect(await downloadDiscovered(f.ports, file)).toEqual({ kind: 'verification-failed' });
+    expect(f.record).not.toHaveBeenCalled();
   });
 });

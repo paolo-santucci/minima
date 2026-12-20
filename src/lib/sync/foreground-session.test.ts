@@ -737,6 +737,7 @@ describe('purity', () => {
     const specifiers = [...source.matchAll(/from '([^']+)'/g)].map(match => match[1]);
     expect(specifiers).toEqual([
       './coordinator',
+      './discovery-cycle',
       './engine',
       './materialization-contract',
       './provider-session',
@@ -750,5 +751,23 @@ describe('purity', () => {
     expect(source).not.toMatch(/\bwindow\.|\bdocument\./);
     expect(source).not.toContain(['Sync', 'Scope'].join(''));
     expect(source).not.toContain(['Sync', 'Session'].join(''));
+  });
+});
+
+describe('discovery pass-through (FR-04)', () => {
+  const listing = { kind: 'not-listed', code: 'offline' } as const;
+
+  it('carries the discovery stage and leaves the sync outcomes as without a listing', async () => {
+    const plain = await setup().owner.start();
+    const { owner } = setup({ run: async (control) => {
+      control.onCapture({ batches: 1, captured: 1, pending: false });
+      return { ...RECONCILED, discovery: listing };
+    } });
+    const outcome = await owner.start();
+    expect(outcome).toEqual({ ...plain, discovery: listing });
+    expect(plain).not.toHaveProperty('discovery');
+    expect(formatOutcome(outcome)).toEqual(formatOutcome(plain));
+    expect(statusOf(outcome)).toEqual(statusOf(plain));
+    expect(owner.snapshot().outcome?.discovery).toEqual(listing);
   });
 });

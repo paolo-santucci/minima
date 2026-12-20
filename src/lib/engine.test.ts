@@ -643,3 +643,174 @@ describe('ReaderEngine pages left in the section', () => {
     expect(seen).toEqual([null]);
   });
 });
+
+describe('ReaderEngine end of book', () => {
+  type Frame = { doc: unknown; index?: number };
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer: Record<string, unknown> = { setAttribute: vi.fn(), setStyles: vi.fn(), atEnd: false, getContents: () => this.contents };
+    contents: Frame[] = [];
+    order: string[] = [];
+    close = vi.fn();
+    goTo = vi.fn(async () => undefined);
+    goLeft = vi.fn(async () => { this.order.push('left'); });
+    goRight = vi.fn(async () => { this.order.push('right'); });
+  }
+
+  function setup(book: Partial<Publication> = {}) {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const host = { replaceChildren: vi.fn() } as unknown as HTMLElement;
+    const pastEnd = vi.fn(() => { view.order.push('pastEnd'); });
+    const engine = new ReaderEngine(host, { sections: [{}, {}], ...book } as Publication, [], {
+      relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(), pastEnd,
+    });
+    const show = (index: number, atEnd: boolean) => {
+      view.contents = [{ doc: {}, index }];
+      view.renderer.atEnd = atEnd;
+    };
+    return { view, engine, pastEnd, show };
+  }
+
+  /** A loaded page document; `hidden` is the fixed-layout renderer's unshown half of a portrait spread. */
+  function page(selection = '') {
+    const doc = Object.assign(new EventTarget(), {
+      selection,
+      wrapper: { style: { display: 'block' } },
+      getSelection: () => ({ isCollapsed: !doc.selection, toString: () => doc.selection }),
+      defaultView: null as unknown,
+    });
+    doc.defaultView = { frameElement: { parentElement: doc.wrapper } };
+    return doc;
+  }
+
+  beforeEach(() => vi.stubGlobal('window', { innerWidth: 400, screenX: 0, visualViewport: { scale: 1 } }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  describe('atBookEnd', () => {
+    it('is true only where the renderer ends in a linear section', () => {
+      const { engine, show } = setup({ sections: [{}, {}, { linear: 'no' }] });
+      show(1, true);
+      expect(engine.atBookEnd()).toBe(true);
+      show(0, false); // a middle chapter end: the renderer still has a linear successor
+      expect(engine.atBookEnd()).toBe(false);
+      show(2, true); // a non-linear last section
+      expect(engine.atBookEnd()).toBe(false);
+    });
+
+    it('needs the bottom of a scrolled section, not the paginator page estimate', () => {
+      const { view, engine, show } = setup();
+      show(1, true);
+      Object.assign(view.renderer, { scrolled: true, viewSize: 3000, end: 2000 });
+      expect(engine.atBookEnd()).toBe(false);
+      view.renderer.end = 2999;
+      expect(engine.atBookEnd()).toBe(true);
+    });
+
+    it('is true in fixed layout only while the last section is on screen', () => {
+      const { view, engine } = setup({ rendition: { layout: 'pre-paginated' } });
+      const left = page();
+      const right = page();
+      view.dispatchEvent(new CustomEvent('load', { detail: { doc: left, index: 0 } }));
+      expect(engine.atBookEnd()).toBe(false);
+      view.dispatchEvent(new CustomEvent('load', { detail: { doc: right, index: 1 } }));
+      view.contents = [{ doc: left }, { doc: right }];
+      expect(engine.atBookEnd()).toBe(true);
+      right.wrapper.style.display = 'none'; // portrait, still on the first half of the spread
+      expect(engine.atBookEnd()).toBe(false);
+      right.wrapper.style.display = 'block';
+      view.contents = [{ doc: page() }]; // the last section was loaded once but is no longer shown
+      expect(engine.atBookEnd()).toBe(false);
+    });
+  });
+
+  describe('forward turn past the end', () => {
+    it('emits pastEnd once, before the turn', async () => {
+      const { view, engine, pastEnd, show } = setup();
+      show(1, true);
+      await engine.navigate(1);
+      expect(pastEnd).toHaveBeenCalledTimes(1);
+      expect(view.order).toEqual(['pastEnd', 'right']);
+    });
+
+    it('stays silent away from the end, turning backward and on goTo', async () => {
+      const { engine, pastEnd, show } = setup();
+      show(0, false);
+      await engine.navigate(1);
+      show(1, true);
+      await engine.navigate(-1);
+      await engine.goTo('epubcfi(/6/4)');
+      expect(pastEnd).not.toHaveBeenCalled();
+    });
+
+    it('takes the left turn as forward in a right-to-left book', async () => {
+      const { view, engine, pastEnd, show } = setup({ dir: 'rtl' });
+      show(1, true);
+      await engine.navigate(1);
+      expect(pastEnd).not.toHaveBeenCalled();
+      await engine.navigate(-1);
+      expect(view.order).toEqual(['right', 'pastEnd', 'left']);
+    });
+  });
+
+  describe('swipe', () => {
+    type Point = [number, number];
+    interface Gesture {
+      from?: Point; to?: Point; fingers?: number; selection?: string;
+      rtl?: boolean; atEnd?: boolean; scrolled?: boolean; zoom?: number; cancel?: boolean;
+    }
+    function swipe(g: Gesture) {
+      const { view, pastEnd, show } = setup(g.rtl ? { dir: 'rtl' } : {});
+      const doc = page(g.selection);
+      view.dispatchEvent(new CustomEvent('load', { detail: { doc, index: 1 } }));
+      show(1, g.atEnd ?? true);
+      if (g.scrolled) Object.assign(view.renderer, { scrolled: true, viewSize: 900, end: 900 });
+      vi.stubGlobal('window', { innerWidth: 400, screenX: 0, visualViewport: { scale: g.zoom ?? 1 } });
+      const send = (type: string, [screenX, screenY]: Point, down: number) => {
+        const touch = { screenX, screenY };
+        doc.dispatchEvent(Object.assign(new Event(type), { touches: Array(down).fill(touch), changedTouches: [touch] }));
+      };
+      const from = g.from ?? [300, 500];
+      const to = g.to ?? [200, 510];
+      const fingers = g.fingers ?? 1;
+      send('touchstart', from, fingers);
+      send('touchmove', to, fingers);
+      // The pinned paginator scrolls during the gesture, so the end is judged where it started.
+      view.renderer.atEnd = false;
+      send(g.cancel ? 'touchcancel' : 'touchend', to, 0);
+      return pastEnd.mock.calls.length;
+    }
+
+    it('emits once for one forward finger at the end, mirrored in right-to-left books', () => {
+      expect(swipe({})).toBe(1);
+      expect(swipe({ rtl: true, from: [100, 500], to: [200, 500] })).toBe(1);
+    });
+
+    it.each<[string, Gesture]>([
+      ['multi-touch or pinch', { fingers: 2 }],
+      ['a zoomed page', { zoom: 2 }],
+      ['a selection', { selection: 'words' }],
+      ['a mostly vertical move', { to: [220, 700] }],
+      ['a short move', { to: [270, 500] }],
+      ['a backward move', { from: [100, 500], to: [200, 500] }],
+      ['the unmirrored direction in a right-to-left book', { rtl: true }],
+      ['a start in the right gesture inset', { from: [390, 500] }],
+      ['a start in the left gesture inset', { rtl: true, from: [10, 500], to: [200, 500] }],
+      ['a start away from the end', { atEnd: false }],
+      ['scrolled flow', { scrolled: true }],
+      ['a cancelled touch', { cancel: true }],
+    ])('emits nothing for %s', (_name, gesture) => {
+      expect(swipe(gesture)).toBe(0);
+    });
+
+    it('emits nothing for scroll or wheel', () => {
+      const { view, pastEnd, show } = setup();
+      const doc = page();
+      view.dispatchEvent(new CustomEvent('load', { detail: { doc, index: 1 } }));
+      show(1, true);
+      doc.dispatchEvent(new Event('scroll'));
+      doc.dispatchEvent(Object.assign(new Event('wheel'), { deltaX: 500 }));
+      expect(pastEnd).not.toHaveBeenCalled();
+    });
+  });
+});

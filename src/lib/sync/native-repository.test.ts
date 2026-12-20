@@ -539,3 +539,43 @@ describe('legacy journal repository contracts', () => {
     assertSanitized(await rejection(repository.load()), 'storage-error');
   });
 });
+
+describe('native highlight clear adapter', () => {
+  const planned = {
+    bookId: BOOK, highlights: 1, notes: 1, revision: 7, expected: state,
+    document: JSON.stringify({ version: 1 }), tombstones: [headId(9)],
+  };
+  const clear = () => nativeJournalRepository()!.clearHighlights(planned, LEASE_ID);
+
+  it('sends exactly the contract arguments', async () => {
+    host.invoke.mockResolvedValueOnce({ outcome: 'applied', revision: 8 });
+    expect(await clear()).toBe(true);
+    expect(host.invoke.mock.calls).toStrictEqual([['clear_book_highlights', { input: {
+      leaseId: LEASE_ID, bookId: BOOK, revision: 7, expected: state,
+      document: planned.document, tombstones: planned.tombstones,
+    } }]]);
+  });
+
+  it.each(['stale-revision', 'local-divergence', 'contention'])('reports %s as nothing written', async reason => {
+    host.invoke.mockResolvedValueOnce({ outcome: 'deferred', reason });
+    expect(await clear()).toBe(false);
+  });
+
+  it.each([
+    null,
+    true,
+    { outcome: 'applied' },
+    { outcome: 'applied', revision: -1 },
+    { outcome: 'applied', revision: 1.5 },
+    { outcome: 'deferred', reason: SENTINEL },
+    { outcome: SENTINEL },
+  ])('rejects the malformed reply %#', async reply => {
+    host.invoke.mockResolvedValueOnce(reply);
+    await expect(clear()).rejects.toMatchObject({ code: 'storage-error', message: messageFor('storage-error') });
+  });
+
+  it('keeps a typed native rejection', async () => {
+    host.invoke.mockRejectedValueOnce({ code: 'stale-session', message: SENTINEL });
+    await expect(clear()).rejects.toMatchObject({ code: 'stale-session', message: messageFor('stale-session') });
+  });
+});

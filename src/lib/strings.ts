@@ -17,16 +17,36 @@ export interface LibraryStrings {
   booksInLibrary(count: number): string;
   /** A series position, which may be fractional, with the language's decimal separator. */
   bookNumber(position: number): string;
+  /** Accessible name of a progress bar; the percentage is never drawn. */
+  markRead(percent: number): string;
+  markFinished: string;
+  bookMenuFinish: string; bookMenuUnfinish: string; bookMenuClear: string;
+  /** Title of the confirmation; the notes part is left out when there are none. */
+  clearTitle(highlights: number, notes: number): string;
+  /** Body for a clear that reaches every device. */
+  clearBody(title: string, highlights: number): string;
+  /** Body for a clear without sync, as in the browser preview. */
+  clearBodyLocal(title: string, highlights: number): string;
+  clearConfirm: string;
+  actionBusy(title: string): string;
+  actionChanged(title: string): string;
+  actionFailed: string;
 }
 
-/** Counted book nouns. Only the `one` and `other` plural categories are reachable for library sizes. */
-function bookCounter(language: UiLanguage, one: string, other: string): (count: number) => string {
+/** Counted nouns. Only the `one` and `other` plural categories are reachable for library sizes. */
+function counter(language: UiLanguage, one: string, other: string): (count: number) => string {
   const rules = new Intl.PluralRules(language);
   return (count) => `${count} ${rules.select(count) === 'one' ? one : other}`;
 }
 
-const englishBooks = bookCounter('en', 'book', 'books');
-const italianBooks = bookCounter('it', 'libro', 'libri');
+const englishBooks = counter('en', 'book', 'books');
+const italianBooks = counter('it', 'libro', 'libri');
+const englishHighlights = counter('en', 'highlight', 'highlights');
+const italianHighlights = counter('it', 'evidenziazione', 'evidenziazioni');
+const englishNotes = counter('en', 'note', 'notes');
+const italianNotes = counter('it', 'nota', 'note');
+const englishRules = new Intl.PluralRules('en');
+const italianRules = new Intl.PluralRules('it');
 const englishPosition = new Intl.NumberFormat('en');
 const italianPosition = new Intl.NumberFormat('it');
 
@@ -41,6 +61,20 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     books: englishBooks,
     booksInLibrary: (count) => `${englishBooks(count)} in your library`,
     bookNumber: (position) => `Book ${englishPosition.format(position)}`,
+    markRead: (percent) => `${percent}% read`,
+    markFinished: 'finished',
+    bookMenuFinish: 'Mark as finished', bookMenuUnfinish: 'Mark as unfinished',
+    bookMenuClear: 'Clear highlights and notes',
+    clearTitle: (highlights, notes) =>
+      `Clear ${englishHighlights(highlights)}${notes === 0 ? '' : ` and ${englishNotes(notes)}`}?`,
+    clearBody: (title, highlights) =>
+      `${englishRules.select(highlights) === 'one' ? 'It is' : 'They are'} removed from “${title}” on all your devices. This can’t be undone. Your reading position stays.`,
+    clearBodyLocal: (title, highlights) =>
+      `${englishRules.select(highlights) === 'one' ? 'It is' : 'They are'} removed from “${title}”. This can’t be undone. Your reading position stays.`,
+    clearConfirm: 'Clear',
+    actionBusy: (title) => `“${title}” is in use. Try again in a moment.`,
+    actionChanged: (title) => `“${title}” changed. Nothing was changed. Try again.`,
+    actionFailed: 'That didn’t work. Nothing was changed.',
   },
   it: {
     view: 'Vista', close: 'Chiudi', back: 'Indietro', order: 'Ordine',
@@ -52,6 +86,20 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     books: italianBooks,
     booksInLibrary: (count) => `${italianBooks(count)} nella tua libreria`,
     bookNumber: (position) => `Libro ${italianPosition.format(position)}`,
+    markRead: (percent) => `Letto al ${percent}%`,
+    markFinished: 'letto',
+    bookMenuFinish: 'Segna come letto', bookMenuUnfinish: 'Segna come da leggere',
+    bookMenuClear: 'Cancella evidenziazioni e note',
+    clearTitle: (highlights, notes) =>
+      `Cancellare ${italianHighlights(highlights)}${notes === 0 ? '' : ` e ${italianNotes(notes)}`}?`,
+    clearBody: (title, highlights) =>
+      `${italianRules.select(highlights) === 'one' ? 'Viene rimossa' : 'Vengono rimosse'} da “${title}” su tutti i tuoi dispositivi. Non si può annullare. La posizione di lettura resta.`,
+    clearBodyLocal: (title, highlights) =>
+      `${italianRules.select(highlights) === 'one' ? 'Viene rimossa' : 'Vengono rimosse'} da “${title}”. Non si può annullare. La posizione di lettura resta.`,
+    clearConfirm: 'Cancella',
+    actionBusy: (title) => `“${title}” è in uso. Riprova tra poco.`,
+    actionChanged: (title) => `“${title}” è cambiato. Non è stato modificato nulla. Riprova.`,
+    actionFailed: 'Non è riuscito. Non è stato modificato nulla.',
   },
 };
 

@@ -607,3 +607,27 @@ describe('resume review module purity', () => {
     expect(PLATFORM_IMPORT.test('await fetch(url);')).toBe(true);
   });
 });
+
+describe('planResumeAdoption fraction', () => {
+  function adoptedState(headFraction: number | null | undefined) {
+    const journal = journalOf(reviewJournal().operations.map(operation =>
+      operation.id === uuid(11) && operation.kind === 'progress' && operation.value
+        ? { ...operation, value: { ...operation.value, fraction: headFraction } }
+        : operation));
+    const local = expected({ state: state({ fraction: 0.2 }) });
+    const result = planResumeAdoption(adoptionInput({
+      review: reviewOf(journal, local),
+      snapshot: adoptionSnapshot({ journal, expected: local }),
+    }));
+    if (result.kind !== 'adopt') throw new Error('expected an adoption');
+    return result.nextState;
+  }
+
+  it("takes the selected head's fraction", () => {
+    expect(adoptedState(0.7)).toEqual({ ...state(), cfi: remoteCfiA, fraction: 0.7 });
+  });
+
+  it.each([null, undefined])('drops the local fraction when the head has %s', headFraction => {
+    expect(adoptedState(headFraction)).toStrictEqual({ ...state(), cfi: remoteCfiA });
+  });
+});

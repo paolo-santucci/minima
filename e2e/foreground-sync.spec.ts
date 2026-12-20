@@ -151,6 +151,7 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
               case 'list_materialization_catalog':
                 // Nothing on this device to project after a converged run.
                 return { revision, pendingCapture: false, items: [] };
+              case 'list_reading_marks': return { items: [] };
               case 'list_library':
                 return [book];
               case 'supports_obsidian_file_export':

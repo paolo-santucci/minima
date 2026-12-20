@@ -149,6 +149,7 @@ async function installNativeMock(page: Page, options: NativeOptions) {
         invoke: async (command: string, args: Record<string, any> = {}) => {
           calls.push({ command, args });
           switch (command) {
+            case 'list_reading_marks': return { items: [] };
             case 'list_library': return library;
             case 'read_sync_settings': return settings;
             case 'supports_obsidian_file_export': {

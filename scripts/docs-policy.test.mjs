@@ -646,6 +646,28 @@ test('the specification states the adopted touch target and the current command 
   assert.doesNotMatch(requirement, /not yet covered/);
 });
 
+test('the documents record the reading marks and highlight clear increment', () => {
+  const architecture = read('docs/architecture.md');
+  for (const name of [
+    'reading_marks.rs',
+    'highlight_clear.rs',
+    'reading-marks.ts',
+    'book-actions.ts',
+    'list_reading_marks',
+    'clear_book_highlights',
+  ]) {
+    assert.ok(architecture.includes(name), `docs/architecture.md omits ${name}`);
+  }
+  assert.match(architecture, /\b51 registered commands\b/);
+  const sync = read('docs/sync.md');
+  assert.match(sync, /\bclear_book_highlights\b/, 'docs/sync.md names the guarded clear');
+  assert.match(sync, /\bsetFinished\b/, 'docs/sync.md names the direct finished append');
+  const development = read('DEVELOPMENT.md');
+  assert.match(development, /\blist_reading_marks\b/);
+  assert.match(development, /\bclear_book_highlights\b/);
+  assert.match(development, /\b51 since\b/);
+});
+
 test('docs/obsidian.md and docs/reading-core.md record the M5 outcomes', () => {
   const obsidian = read('docs/obsidian.md');
   assert.match(obsidian, /\bExportOutcome\b/, 'docs/obsidian.md names the typed export outcome');

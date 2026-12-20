@@ -189,8 +189,11 @@ impl SyncStore {
                     state.id != next.id
                         || state.cfi != next.cfi
                         || state.words_per_minute != next.words_per_minute
+                        || state.fraction != next.fraction
                 }
-                None => next.cfi.is_some() || next.words_per_minute != 225,
+                None => {
+                    next.cfi.is_some() || next.words_per_minute != 225 || next.fraction.is_some()
+                }
             }
         {
             return Err(invalid_request());
@@ -236,8 +239,7 @@ impl SyncStore {
         };
         match (current_payload, expected) {
             (Some(payload), Some(state)) => {
-                let persisted: ReadingState =
-                    serde_json::from_str(&payload).map_err(|_| storage_error())?;
+                let persisted = ReadingState::from_stored(&payload).map_err(|_| storage_error())?;
                 if &persisted != state {
                     return Ok(false);
                 }
@@ -1236,6 +1238,81 @@ mod tests {
             )
             .unwrap();
         assert!(store.read(true).unwrap().pending.is_some());
+    }
+
+    #[test]
+    fn highlight_application_pins_the_fraction() {
+        let mut store = store();
+        let initial = store.read(true).unwrap();
+        store
+            .commit(
+                initial.revision,
+                DOC,
+                Some(initial.pending.unwrap().sequence),
+            )
+            .unwrap();
+        let id = "c".repeat(64);
+        insert_present_book(&store.0, &id, "Title", "Author", "c.epub", &[0]);
+        let state = |fraction: serde_json::Value| -> ReadingState {
+            let mut value = serde_json::json!({
+                "id": id, "cfi": null, "highlights": [], "wordsPerMinute": 225
+            });
+            if !fraction.is_null() {
+                value["fraction"] = fraction;
+            }
+            serde_json::from_value(value).unwrap()
+        };
+        let expected = state(serde_json::json!(0.5));
+        store
+            .0
+            .execute(
+                "INSERT INTO reading_states VALUES (?1,?2)",
+                params![&id, encode(&expected).unwrap()],
+            )
+            .unwrap();
+        let base = serde_json::json!({"version":1,"deviceId":"device","journal":{"version":1,"operations":[]},"observed":{}}).to_string();
+        // One staged snapshot for the book, one for its state.
+        for _ in 0..2 {
+            let pending = store.read(true).unwrap();
+            assert!(store
+                .commit(
+                    pending.revision,
+                    &base,
+                    Some(pending.pending.unwrap().sequence)
+                )
+                .unwrap());
+        }
+        let mut proposed: serde_json::Value = serde_json::from_str(&base).unwrap();
+        proposed["observed"][format!("{}/highlight/h", id)] = serde_json::json!("remote-version");
+        let proposed = proposed.to_string();
+        let revision = store.read(true).unwrap().revision;
+        for next in [
+            state(serde_json::json!(0.6)),
+            state(serde_json::Value::Null),
+        ] {
+            assert!(store
+                .apply_highlights(revision, &proposed, Some(&expected), &next)
+                .is_err());
+        }
+        assert!(store
+            .apply_highlights(revision, &proposed, None, &expected)
+            .is_err());
+        let unchanged = store.read(true).unwrap();
+        assert_eq!(unchanged.revision, revision);
+        assert_eq!(unchanged.document.as_deref(), Some(base.as_str()));
+        assert!(unchanged.pending.is_none());
+        let payload: String = store
+            .0
+            .query_row(
+                "SELECT payload FROM reading_states WHERE book_id=?1",
+                [&id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(payload, encode(&expected).unwrap());
+        assert!(store
+            .apply_highlights(revision, &proposed, Some(&expected), &expected)
+            .unwrap());
     }
 
     #[test]

@@ -13,6 +13,7 @@ export interface Publication {
   metadata?: { title?: unknown; author?: unknown };
   dir?: string;
   toc?: TocItem[];
+  rendition?: { layout?: string };
   sections: { linear?: string; cfi?: string; createDocument?: () => Promise<Document>; unload?: () => void }[];
   resolveHref?: (href: string) => { index: number; anchor: (doc: Document) => Node | number | null } | null;
   resolveCFI?: (cfi: string) => { index: number; anchor: (doc: Document) => unknown } | null;
@@ -30,8 +31,16 @@ interface View extends HTMLElement {
   getCFI(index: number, range: Range): string;
   addAnnotation(annotation: { value: string }): Promise<unknown>;
   deleteAnnotation(annotation: { value: string }): Promise<unknown>;
-  /** `page` and `pages` count the paginator's pages, including one empty page at each end. */
-  renderer: HTMLElement & { setStyles?: (css: string) => void; page?: number; pages?: number };
+  /**
+   * `page` and `pages` count the paginator's pages, including one empty page at each end.
+   * `atEnd`, `scrolled`, `viewSize` and `end` exist on the paginator only; the fixed-layout renderer
+   * has none of them.
+   */
+  renderer: HTMLElement & {
+    setStyles?: (css: string) => void; page?: number; pages?: number;
+    atEnd?: boolean; scrolled?: boolean; viewSize?: number; end?: number;
+    getContents(): { doc: Document; index?: number }[];
+  };
 }
 export function metadataText(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -95,7 +104,16 @@ export interface EngineEvents {
   toggle: () => void;
   error: (error: unknown) => void;
   annotation: (cfi: string) => void;
+  /** A forward page turn was requested while the book's last page was shown; nothing turns. */
+  pastEnd?: () => void;
 }
+
+/** How far a finger must travel sideways, in CSS pixels, for a swipe to count as a turn. */
+const SWIPE_MIN_DISTANCE = 50;
+/** Swipes starting this close to a side edge of the window belong to the system (bible §9.2). */
+const SWIPE_GESTURE_INSET = 24;
+// <!-- CANON GAP: bible §9.2 gives no swipe distance and no gesture inset width. -->
+
 export class ReaderEngine {
   private view: View;
   private location: EngineLocation | undefined;
@@ -205,6 +223,53 @@ export class ReaderEngine {
       if (action === 'controls') this.events.toggle();
       else this.navigate(action === 'left' ? -1 : 1).catch(this.events.error);
     }, options);
+    this.bindSwipe(doc);
+  }
+  /**
+   * The renderers turn pages (or ignore the finger) without going through `navigate`, so a swipe
+   * past the end is recognized here. The end is read at touchstart, before the paginator scrolls,
+   * and positions are screen ones because the page frame moves under the finger.
+   */
+  private bindSwipe(doc: Document) {
+    const options = { signal: this.abort.signal, passive: true };
+    let start: { x: number; y: number } | null = null;
+    doc.addEventListener('touchstart', e => {
+      const touch = e.changedTouches[0];
+      const x = (touch?.screenX ?? 0) - window.screenX;
+      const counts = touch && e.touches.length === 1 && !doc.getSelection()?.toString().trim()
+        && x >= SWIPE_GESTURE_INSET && x <= window.innerWidth - SWIPE_GESTURE_INSET
+        && (window.visualViewport?.scale ?? 1) <= 1
+        && !this.view.renderer.scrolled && this.atBookEnd();
+      start = counts ? { x: touch.screenX, y: touch.screenY } : null;
+    }, options);
+    doc.addEventListener('touchmove', e => {
+      if (e.touches.length > 1) start = null;
+    }, options);
+    doc.addEventListener('touchcancel', () => { start = null; }, options);
+    doc.addEventListener('touchend', e => {
+      const from = start;
+      const touch = e.changedTouches[0];
+      start = null;
+      if (!from || !touch || doc.getSelection()?.toString().trim()) return;
+      const dx = touch.screenX - from.x;
+      const forward = this.book.dir === 'rtl' ? dx : -dx;
+      if (forward > SWIPE_MIN_DISTANCE && forward > Math.abs(touch.screenY - from.y)) this.events.pastEnd?.();
+    }, options);
+  }
+  /** Whether the book's last page is on screen, so a forward turn has nowhere to go. */
+  atBookEnd(): boolean {
+    const { renderer } = this.view;
+    if (this.book.rendition?.layout === 'pre-paginated') {
+      // A portrait spread hides one of its two frames, so loaded is not the same as shown.
+      const last = this.documents.get(this.book.sections.length - 1);
+      return renderer.getContents().some(({ doc }) => doc === last
+        && doc.defaultView?.frameElement?.parentElement?.style.display !== 'none');
+    }
+    if (!renderer.atEnd) return false;
+    const index = renderer.getContents()[0]?.index;
+    if (index === undefined || this.book.sections[index]?.linear === 'no') return false;
+    // Scrolled flow has no blank edge pages, so atEnd alone is true up to two screens early.
+    return !renderer.scrolled || (renderer.viewSize ?? 0) - (renderer.end ?? 0) <= 2;
   }
   async navigate(direction: number) {
     if (this.navigating || this.disposed) return;
@@ -212,6 +277,7 @@ export class ReaderEngine {
     this.navigated = true;
     this.forwardPageTurn = this.book.dir === 'rtl' ? direction < 0 : direction > 0;
     try {
+      if (this.forwardPageTurn && this.atBookEnd()) this.events.pastEnd?.();
       await (direction < 0 ? this.view.goLeft() : this.view.goRight());
     } finally {
       this.forwardPageTurn = false;

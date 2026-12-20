@@ -63,7 +63,9 @@
   import { BACKFILL_FAILED_MESSAGE } from './lib/catalog-backfill';
   import { libraryRefresh } from './lib/library-refresh';
   import { metadataOf } from './lib/library-repository';
-  import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver } from './lib/storage';
+  import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver, readingMarks, bookActions } from './lib/storage';
+  import { bookMenuRows, type BookActionOutcome, type BookMenuRow, type ClearPlan } from './lib/book-actions';
+  import { storedFraction, type BookMarks } from './lib/reading-marks';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
@@ -75,6 +77,7 @@
   import BookMap from './BookMap.svelte';
   import BookCover from './BookCover.svelte';
   import BookCard from './BookCard.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import LibraryGrid from './LibraryGrid.svelte';
   import { toLibraryBook } from './lib/library-entry';
   import { arrangeLibrary } from './lib/library-view';
@@ -110,6 +113,18 @@
 
   /** The shelf rows. Written only by the refresh owner's `publish` port. */
   let books = $state<LibraryEntry[]>([]);
+  /** The reading mark of each book. Loaded beside the shelf, which never waits for it. */
+  let marks = $state.raw<ReadonlyMap<string, BookMarks>>(new Map());
+  let marksSequence = 0;
+  /** Only the newest load applies; a failed one keeps the previous marks, which are peripheral. */
+  async function reloadMarks(): Promise<void> {
+    const sequence = ++marksSequence;
+    try {
+      const next = await readingMarks();
+      if (!destroyed && sequence === marksSequence) marks = next;
+    } catch (e) { console.error('Minima: reading marks unavailable', e); }
+  }
+  const NO_MARKS: BookMarks = { mark: { kind: 'none' }, annotated: false, finishedBasis: [] };
   /** The device's grouping and sort choice (FR-20). */
   let libraryView = $state(loadLibraryView());
   let viewOpen = $state(false);
@@ -216,6 +231,7 @@
   function publishShelf(entries: LibraryEntry[]): void {
     const menuBook = bookMenu;
     books = entries;
+    void reloadMarks();
     const listed = new Set(entries.map(book => book.id));
     const menuGone = menuBook !== null && !listed.has(menuBook);
     if (menuGone) bookMenu = null;
@@ -330,6 +346,8 @@
   const libraryRows: Record<string, HTMLElement | undefined> = {};
   /** The library book whose actions menu is open (bible §6.6). */
   let bookMenu = $state<string | null>(null);
+  /** The counted clear waiting for the reader's answer; the plan is raw because it is sent back as read. */
+  let pendingClear = $state.raw<{ plan: ClearPlan; title: string } | null>(null);
   let lastRead = $state<LastRead | null>(loadLastRead());
   const continueBook = $derived(lastRead ? books.find(book => book.id === lastRead?.id) ?? null : null);
 
@@ -529,7 +547,10 @@
     };
     const owner = new ForegroundSessionOwner(ports);
     foregroundOwner = owner;
-    foregroundUnsubscribe = owner.subscribe(snapshot => { foregroundState = snapshot; });
+    foregroundUnsubscribe = owner.subscribe(snapshot => {
+      foregroundState = snapshot;
+      if (snapshot.phase === 'finished') void reloadMarks();
+    });
   }
 
   /**
@@ -760,6 +781,12 @@
         relocate: location => {
           if (destroyed || readerSession !== session || !reading || reading.id !== book.id) return;
           reading.cfi = locator.storedLocator(location);
+          // While the resume fallback keeps the saved locator, it keeps its fraction too.
+          if (!locator.fallbackActive) {
+            const fraction = storedFraction(location.fraction);
+            if (fraction === undefined) delete reading.fraction;
+            else reading.fraction = fraction;
+          }
           pagesLeft = location.pagesLeft ?? null;
           chapterLabel = location.tocItem?.label ?? '';
           chapterHref = location.tocItem?.href ?? null;
@@ -784,6 +811,11 @@
         },
         select: value => { if (!destroyed && readerSession === session) { selection = value; if (value) resetPace(); } },
         toggle: () => { if (!destroyed && readerSession === session) toggle(); },
+        // A failure is reported in the library on return: the reading view shows no toast.
+        pastEnd: () => {
+          if (destroyed || readerSession !== session) return;
+          void bookActions.finishFromReader(book.id).then(outcome => reportMark(outcome, book.title));
+        },
         error: e => { if (!destroyed && readerSession === session) fail(e); },
         annotation: cfi => { if (!destroyed && readerSession === session) { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; } },
       });
@@ -962,6 +994,73 @@
     // Verify remote copy stays in the remote catalog (bible §6.6 lists no such row).
     const { evict, remove } = lifecycleRowActions(entry);
     return evict || remove ? { evict, remove } : null;
+  }
+
+  /** The book menu's rows. */
+  function menuRows(bookId: string): BookMenuRow[] {
+    const bookMarks = marks.get(bookId) ?? NO_MARKS;
+    return bookMenuRows({ marks: bookMarks, lifecycle: libraryActions(bookId) });
+  }
+
+  function runBookRow(row: Exclude<BookMenuRow, 'divider'>, book: LibraryEntry, trigger: HTMLElement): void {
+    if (row === 'evict' || row === 'remove') requestLibraryLifecycle(row, book.id, trigger);
+    else if (row === 'finish' || row === 'unfinish') void setFinished(book, row === 'finish');
+    else void requestClear(book);
+  }
+
+  /** Counts what would go and asks. Nothing is written until the reader confirms. */
+  async function requestClear(book: LibraryEntry): Promise<void> {
+    lifecycleMessage = '';
+    let plan: ClearPlan | null;
+    try { plan = await bookActions.planClear(book.id); }
+    catch {
+      lifecycleMessage = strings.actionFailed;
+      focusBook(book.id, { preventScroll: true });
+      return;
+    }
+    // A book opened while counting keeps the screen.
+    if (destroyed || current || openingReader) return;
+    if (plan) { pendingClear = { plan, title: book.title }; return; }
+    // Nothing is left to clear: the row goes with the next marks, without a question.
+    focusBook(book.id, { preventScroll: true });
+    await reloadMarks();
+  }
+
+  async function cancelClear(): Promise<void> {
+    const pending = pendingClear;
+    if (!pending) return;
+    pendingClear = null;
+    await tick();
+    focusBook(pending.plan.bookId, { preventScroll: true });
+  }
+
+  async function confirmClear(): Promise<void> {
+    const pending = pendingClear;
+    if (!pending) return;
+    // Taken before the write, so a second activation finds no question to answer.
+    pendingClear = null;
+    await tick();
+    focusBook(pending.plan.bookId, { preventScroll: true });
+    await reportMark(await bookActions.confirmClear(pending.plan), pending.title);
+  }
+
+  async function setFinished(book: LibraryEntry, finished: boolean): Promise<void> {
+    // Emptied first, so a repeated failure is announced again.
+    lifecycleMessage = '';
+    // The basis is what the card showed when the reader chose.
+    const outcome = finished
+      ? await bookActions.markFinished(book.id)
+      : await bookActions.markUnfinished(book.id, (marks.get(book.id) ?? NO_MARKS).finishedBasis);
+    await reportMark(outcome, book.title);
+  }
+
+  /** Redraws the marks, then says once in the library why nothing changed. Nothing is retried. */
+  async function reportMark(outcome: BookActionOutcome, title: string): Promise<void> {
+    await reloadMarks();
+    if (destroyed || outcome.kind === 'done') return;
+    lifecycleMessage = outcome.reason === 'busy' ? strings.actionBusy(title)
+      : outcome.reason === 'changed' ? strings.actionChanged(title)
+      : strings.actionFailed;
   }
 
   async function focusLifecyclePanel(): Promise<void> {
@@ -1224,6 +1323,8 @@
     const bookId = current?.id ?? '';
     try { await stopReader(); } catch (e) { fail(e); }
     finally { closingReader = false; }
+    // The session's saves have settled, so the card shows what was just read.
+    void reloadMarks();
     await tick();
     focusBook(bookId);
     // The lease is released, so the book that was open can be filled now.
@@ -1353,7 +1454,7 @@
 
   /** Closes the topmost layer over the library and says whether there was one (bible §9.3). */
   function escapeInner(): boolean {
-    if (bookMenu !== null && libraryActions(bookMenu)) {
+    if (bookMenu !== null) {
       const id = bookMenu;
       bookMenu = null;
       libraryRows[id]?.focus();
@@ -1390,13 +1491,15 @@
     entry={book}
     coverUrl={coverUrls[book.id] ?? undefined}
     {caption}
-    actions={libraryActions(book.id)}
+    mark={marks.get(book.id)?.mark ?? { kind: 'none' }}
+    {strings}
+    rows={menuRows(book.id)}
     disabled={busy || closingReader || resume !== null}
     actionsDisabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}
     menuOpen={bookMenu === book.id}
     onmenu={open => { bookMenu = open ? book.id : null; }}
     onopen={() => openExisting(book)}
-    onaction={(action, trigger) => requestLibraryLifecycle(action, book.id, trigger)}
+    onaction={(action, trigger) => runBookRow(action, book, trigger)}
     bind:element={() => libraryRows[book.id], value => { libraryRows[book.id] = value; }}
   />
 {/snippet}
@@ -1481,6 +1584,12 @@
       {#if openFolder}
         <SeriesFolder name={openFolder.name} books={openFolder.books} entries={entriesById} {strings} book={bookCard} onclose={closeSeriesFolder}
           {escapeInner} flows={libraryFlows} notices={appNotices} />
+      {/if}
+      {#if pendingClear}
+        {@const { plan, title } = pendingClear}
+        <ConfirmDialog title={strings.clearTitle(plan.highlights, plan.notes)}
+          body={isTauri() ? strings.clearBody(title, plan.highlights) : strings.clearBodyLocal(title, plan.highlights)}
+          cancelLabel="Cancel" confirmLabel={strings.clearConfirm} oncancel={cancelClear} onconfirm={confirmClear} />
       {/if}
       {#if viewOpen}
         <ViewSheet view={libraryView} {strings} onchange={changeView} onclose={closeView} notices={appNotices} />

@@ -75,6 +75,7 @@ async function installNativeMock(page: Page, backfill: BackfillScript = []): Pro
           invoke: async (command: string) => {
             commands.push(command);
             switch (command) {
+              case 'list_reading_marks': return { items: [] };
               case 'list_library':
                 return [native];
               case 'supports_obsidian_file_export':

@@ -85,6 +85,17 @@ describe('projectionCandidates', () => {
     expect(projectionCandidates(view([highlight(2, A)], { items: [item(A, true)] }))).toEqual([]);
   });
 
+  it('yields no candidate when the only new heads are finished', () => {
+    const finished = (n: number, finishedAt: string): Operation => ({
+      id: id(n), parents: [], kind: 'finished', bookId: A, value: { finishedAt },
+    });
+    const observed = { [A + '/book']: id(1) };
+    expect(projectionCandidates(view(
+      [book(1, A), finished(4, '2026-01-01T00:00:00Z'), finished(5, '2026-01-02T00:00:00Z')],
+      { observed },
+    ))).toEqual([]);
+  });
+
   it('reconsiders a removed publication when its book head changes', () => {
     expect(projectionCandidates(view([book(1, A)], { items: [item(A, true)] }))).toEqual([A]);
   });

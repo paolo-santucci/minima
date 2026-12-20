@@ -9,7 +9,7 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
-import { nativeStateRepository } from './native-state';
+import { nativeReadingMarks, nativeStateRepository } from './native-state';
 
 const BOOK = 'a'.repeat(64);
 const LEASE_ID = '11111111-1111-4111-8111-111111111111';
@@ -142,5 +142,61 @@ describe('native state repository adapter', () => {
     host.invoke.mockRejectedValueOnce(SENTINEL);
     assertSanitized(await rejection(repo.saveLeased(state, LEASE_ID)), 'storage-error');
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('native state repository fraction', () => {
+  it('passes fraction through read and write, reading a malformed one as absent', async () => {
+    const repo = repository();
+    const read = { ...state, fraction: 0.4 };
+
+    host.invoke.mockResolvedValueOnce(read);
+    expect(await repo.getV2(BOOK)).toEqual(read);
+    host.invoke.mockResolvedValueOnce({ saved: true });
+    await repo.saveLeased(read, LEASE_ID);
+    expect(host.invoke).toHaveBeenLastCalledWith('write_leased_reading_state', {
+      input: { leaseId: LEASE_ID, state: read },
+    });
+    host.invoke.mockResolvedValueOnce({ ...state, fraction: 'x' });
+    expect(await repo.getV2(BOOK)).toEqual(state);
+  });
+});
+
+describe('native reading marks adapter', () => {
+  const item = { bookId: BOOK, positioned: true, fraction: 0.4, highlights: 2 };
+
+  it('is unavailable in browser preview', () => {
+    host.isTauri.mockReturnValue(false);
+    expect(nativeReadingMarks()).toBeUndefined();
+    expect(host.invoke).not.toHaveBeenCalled();
+  });
+
+  it('lists through list_reading_marks without arguments', async () => {
+    host.invoke.mockResolvedValueOnce({ items: [item, { ...item, fraction: null, highlights: 0 }] });
+    expect(await nativeReadingMarks()!()).toEqual([item, { ...item, fraction: null, highlights: 0 }]);
+    expect(host.invoke.mock.calls).toEqual([['list_reading_marks', {}]]);
+  });
+
+  it.each([
+    null,
+    {},
+    { items: {} },
+    { items: [null] },
+    { items: [{ ...item, bookId: SENTINEL }] },
+    { items: [{ ...item, positioned: 1 }] },
+    { items: [{ ...item, fraction: 1.5 }] },
+    { items: [{ ...item, fraction: undefined }] },
+    { items: [{ ...item, highlights: -1 }] },
+    { items: [{ ...item, highlights: 0.5 }] },
+  ])('rejects the malformed reply %#', async reply => {
+    host.invoke.mockResolvedValueOnce(reply);
+    assertSanitized(await rejection(nativeReadingMarks()!()), 'storage-error');
+  });
+
+  it('keeps a typed native rejection and sanitizes any other', async () => {
+    host.invoke.mockRejectedValueOnce({ code: 'runtime-unavailable', message: SENTINEL });
+    assertSanitized(await rejection(nativeReadingMarks()!()), 'runtime-unavailable');
+    host.invoke.mockRejectedValueOnce(SENTINEL);
+    assertSanitized(await rejection(nativeReadingMarks()!()), 'storage-error');
   });
 });

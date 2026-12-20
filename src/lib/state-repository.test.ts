@@ -30,6 +30,11 @@ describe('reading state storage', () => {
     await service.save({ ...old, wordsPerMinute: 5000 });
     expect(store.save).toHaveBeenCalledWith({ ...old, wordsPerMinute: 225 });
   });
+  it('keeps the fraction while normalizing the speed', async () => {
+    const store = repository();
+    await new ReadingStateService(store).save({ ...old, fraction: 0.4, wordsPerMinute: 5000 });
+    expect(store.save).toHaveBeenCalledWith({ ...old, fraction: 0.4, wordsPerMinute: 225 });
+  });
   it('propagates repository failures', async () => {
     const store = repository();
     store.get.mockRejectedValue(new Error('disk error'));

@@ -1238,6 +1238,7 @@ function copyExpected(value: Expected): Expected {
           cfi: value.state.cfi,
           highlights: value.state.highlights.map(copyHighlight),
           wordsPerMinute: value.state.wordsPerMinute,
+          ...(value.state.fraction !== undefined && {fraction: value.state.fraction}),
         },
     content: value.content === null ? null : {...value.content},
     removed: value.removed,

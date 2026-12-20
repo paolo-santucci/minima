@@ -43,7 +43,12 @@ import {
 } from './materialization-contract';
 import { encodeBinary } from './native-http';
 import { MAX_PUBLICATION_BYTES } from './publications';
-import { PersistentJournalRepository, type PendingSnapshot, type StorageSnapshot } from './persistent';
+import {
+  PersistentJournalRepository,
+  type HighlightClearReply,
+  type PendingSnapshot,
+  type StorageSnapshot,
+} from './persistent';
 import { syncFailure, syncRejection } from './provider-session';
 
 /** Runtime decoder for one journal-store reply; `null` rejects the shape. */
@@ -88,6 +93,20 @@ function decodeSnapshot(value: unknown): StorageSnapshot | null {
   const snapshot = pending === null ? null : decodePending(pending);
   if (snapshot === null && pending !== null) return null;
   return { revision, document, pending: snapshot };
+}
+
+function decodeClearReply(value: unknown): HighlightClearReply | null {
+  if (!isRecord(value)) return null;
+  const { outcome, revision, reason } = value;
+  if (outcome === 'applied') {
+    return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
+      ? { outcome, revision }
+      : null;
+  }
+  if (outcome !== 'deferred') return null;
+  return reason === 'stale-revision' || reason === 'local-divergence' || reason === 'contention'
+    ? { outcome, reason }
+    : null;
 }
 
 /**
@@ -269,6 +288,9 @@ export function nativeJournalRepository(): PersistentJournalRepository | undefin
     applyHighlights: (revision,document,expected,next) => storeCommand('apply_sync_highlights',{
       revision,document,expected,next,
     },decodeBoolean),
+    clearHighlights: ({leaseId,bookId,revision,expected,document,tombstones}) => storeCommand('clear_book_highlights',{
+      input:{leaseId,bookId,revision,expected,document,tombstones},
+    },decodeClearReply),
     read: includePending => storeCommand('read_sync_snapshot',{includePending},decodeSnapshot),
     commit: (revision,document,acknowledge) => storeCommand('commit_sync_snapshot',{
       revision,document,acknowledge:acknowledge ?? null,

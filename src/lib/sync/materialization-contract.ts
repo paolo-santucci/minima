@@ -405,6 +405,12 @@ function parseHighlight(value: unknown, reject: Reject): Highlight {
   return { id, cfi, section, chapter, offset, text, note, createdAt };
 }
 
+/** A stored fraction that breaks the contract reads as unknown, never as a failed state. */
+function parseStoredFraction(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !(value >= 0 && value <= 1)) return undefined;
+  return Math.round(value * 1000) / 1000 === value ? value : undefined;
+}
+
 function parseReadingState(value: unknown, reject: Reject): ReadingState {
   const record = parseRecord(value, reject);
   const id = parseFingerprint(record.id, reject);
@@ -422,7 +428,10 @@ function parseReadingState(value: unknown, reject: Reject): ReadingState {
   if (typeof wpm !== 'number' || !Number.isSafeInteger(wpm) || wpm < 60 || wpm > 800) {
     return reject('structure');
   }
-  return { id, cfi, highlights, wordsPerMinute: wpm };
+  const state: ReadingState = { id, cfi, highlights, wordsPerMinute: wpm };
+  const fraction = parseStoredFraction(record.fraction);
+  if (fraction !== undefined) state.fraction = fraction;
+  return state;
 }
 
 function parseAvailability(value: unknown, reject: Reject): Availability {
@@ -743,6 +752,10 @@ function parseWriteLeasedStateRequest(value: unknown, reject: Reject): WriteLeas
   const record = parseRecord(value, reject);
   const leaseId = parseUuid(record.leaseId, reject);
   const state = parseReadingState(record.state, reject);
+  // Reads drop a malformed fraction; a write must not silently lose it.
+  if (parseRecord(record.state, reject).fraction !== undefined && state.fraction === undefined) {
+    return reject('structure');
+  }
   return { leaseId, state };
 }
 
@@ -1101,7 +1114,8 @@ export function sameReadingState(
   if (
     left.id !== right.id ||
     left.cfi !== right.cfi ||
-    left.wordsPerMinute !== right.wordsPerMinute
+    left.wordsPerMinute !== right.wordsPerMinute ||
+    left.fraction !== right.fraction
   ) {
     return false;
   }

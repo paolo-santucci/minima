@@ -153,6 +153,18 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .library-group h2 { margin: 0 0 .75rem; font: italic 400 .95rem/1.2 var(--page-serif); color: var(--page-ink-muted); overflow-wrap: anywhere; }
 .library-group ul, .series-folder ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1rem; row-gap: 1.25rem; }
 @media (min-width: 600px) { .library-group ul, .series-folder ul { grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); } }
+/* Reading progress (bible §6.6): the bar 6 px under the cover, 3 px high, so every slot keeps 9 px. */
+.cover-slot { display: block; position: relative; width: 100%; padding-bottom: 9px; font-style: normal; }
+.read-bar { position: absolute; inset-inline: 0; bottom: 0; height: 3px; border-radius: 1.5px; background: var(--page-rule); }
+.read-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--page-ink); }
+/* E-ink: a 1 px black line for the track and a 3 px black bar for the part read. */
+main[data-appearance="eink"] .read-bar { border-radius: 0; background: transparent; }
+main[data-appearance="eink"] .read-bar::before { content: ''; position: absolute; inset-inline: 0; top: 1px; height: 1px; background: var(--page-ink); }
+/* Finished: the 28 px signifier disc in the leading bottom corner of the cover. */
+/* CANON GAP: bible §6.6 gives no inset for the disc and no colour for its check; 6 px and
+   page.ink, from the library-grouped and series-folder mockups. */
+.read-disc { position: absolute; inset-inline-start: 6px; bottom: 15px; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--page-rule); border-radius: 50%; background: var(--page-card); color: var(--page-ink); }
+.read-disc svg { width: 16px; height: 16px; }
 /* Series folder card (bible §6.6): the first cover over two offset frames, inside one cover's box.
    The stack is phrasing content, as a button requires; the offsets are 4 px per frame. */
 .folder-stack { display: block; position: relative; width: 100%; aspect-ratio: 2 / 3; font-style: normal; }
@@ -216,6 +228,8 @@ main[data-appearance="eink"] .choices label:active input:checked { background-co
 .library-row .book-menu { display: flex; position: fixed; z-index: 5; top: 0; left: 0; width: min(14rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; flex-direction: column; background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-radius: 1rem; padding: .5rem; gap: .4rem; }
 main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge); }
 .library-row .book-menu button { text-align: left; }
+/* The divider before the destructive rows (bible §6.6). */
+.library-row .book-menu hr { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--page-rule); color: var(--page-ink); }
 .continue { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 1rem; align-items: center; width: 100%; margin-top: 1rem; padding: 14px; text-align: left; border: var(--page-edge); border-radius: 20px; background: var(--page-card); color: var(--page-ink); }
 .continue-text { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
 .continue-text strong { font: 600 1.25rem/1.25 var(--page-serif); }
@@ -227,6 +241,11 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 
 /* The confirmation of one explicit lifecycle action. It reuses the shared button
    rules, so the focus outline is the existing one. */
+/* The result of a book action stays in view over the shelf, on page.card (bible §6.7); in flow,
+   it would sit below the last group. The scroll padding keeps a focused cover clear of it.
+   CANON GAP: §6.7 gives no toast or banner anatomy for this result line. */
+.library > [data-lifecycle-status] { position: sticky; bottom: 0; z-index: 1; margin: 1rem 0 0; padding: .75rem 1rem; background: var(--page-card); border: var(--page-edge); border-radius: var(--radius-control); }
+.library:has(> [data-lifecycle-status]) { scroll-padding-bottom: 7rem; }
 .lifecycle-confirmation { margin-block: 1rem; display: grid; gap: .5rem; }
 .lifecycle-confirmation h3 { margin: 0; font-size: 1rem; }
 .lifecycle-confirmation p { margin: 0; }
@@ -273,3 +292,17 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 .page-extra { grid-area: 4 / 1; z-index: 2; align-self: center; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; padding: .35rem .75rem max(.5rem, env(safe-area-inset-bottom)); }
 .page-extra.clock { justify-self: start; }
 .page-extra.battery { justify-self: end; }
+/* The Dialog (bible §6.7), as drawn in the confirm-clear mockups: a centred card, no scrim. */
+.confirm-dialog { width: calc(100% - 3rem); max-width: 24rem; max-height: calc(100dvh - 3rem); overflow-y: auto; padding: 1.25rem; background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-radius: 1.5rem; }
+.confirm-dialog::backdrop { background: transparent; }
+.confirm-dialog h2 { margin: 0; font: 600 1.25rem/1.3 var(--page-serif); overflow-wrap: anywhere; }
+.confirm-dialog p { margin: .75rem 0 1.5rem; font-size: .875rem; line-height: 1.5; color: var(--page-ink-muted); overflow-wrap: anywhere; }
+.confirm-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.confirm-actions button { flex: 1 1 7rem; min-height: var(--minima-touch-target); border-radius: 1.5rem; font-weight: 600; }
+.confirm-cancel { border: 1px solid var(--page-rule); }
+/* The destructive action is filled in chrome.danger and named by its result. */
+.confirm-actions .confirm-destructive { background: var(--page-danger); color: var(--page-sheet); }
+.confirm-actions .confirm-destructive:active { background: var(--page-ink); }
+/* Danger is ink in E-ink, so a press inverts to show (§5). */
+main[data-appearance="eink"] .confirm-actions .confirm-destructive:active { background: var(--page-sheet); color: var(--page-ink); outline: var(--page-edge); outline-offset: -1.5px; }
+main[data-appearance="eink"] .confirm-dialog, main[data-appearance="eink"] .confirm-cancel { border: var(--page-edge); }

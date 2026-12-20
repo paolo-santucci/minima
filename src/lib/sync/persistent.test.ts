@@ -11,7 +11,7 @@ import {
   type SyncStorage,
 } from './persistent';
 import type { CycleControl } from './engine';
-import { appendChange, emptyJournal, encodeJournal, heads, withBookDefaults, withLinkedSource, type Change, type Journal } from './journal';
+import { appendChange, emptyJournal, encodeJournal, entityKey, heads, withBookDefaults, withLinkedSource, type Change, type Journal } from './journal';
 import {
   sameBookMetadata,
   sameExpected,
@@ -1039,5 +1039,226 @@ describe('persistent module purity', () => {
     const platform = /from\s+['"][^'"]*(?:svelte|@tauri-apps|sqlite|indexeddb|provider|webdav|dropbox)[^'"]*['"]|\b(?:fetch|invoke)\s*\(/i;
     expect(platform.test(source)).toBe(false);
     expect(platform.test("import { invoke } from '@tauri-apps/api/core';")).toBe(true);
+  });
+});
+
+describe('capture of the fraction read', () => {
+  const progressOf = async (storage: Storage) =>
+    (await new PersistentJournalRepository(storage).load()).operations.filter(op => op.kind === 'progress');
+  async function capture(storage: Storage, repo: PersistentJournalRepository, next: ReadingState) {
+    storage.sequence++;
+    storage.pending = {sequence:storage.sequence,kind:'state',bookId,payload:JSON.stringify(next),capturedAt:'2026-12-19T10:00:0'+storage.sequence+'Z'};
+    await repo.capture();
+  }
+
+  it('publishes a null-to-value fraction once and ignores later layout jitter', async () => {
+    const {storage,repository} = setup();
+    const repo = repository();
+    await capture(storage,repo,state([]));
+    await capture(storage,repo,{...state([]),fraction:0.4});
+    expect(await progressOf(storage)).toHaveLength(2);
+    await capture(storage,repo,{...state([]),fraction:0.5});
+    await capture(storage,repo,{...state([]),fraction:0.4});
+    await capture(storage,repo,state([]));
+    expect(await progressOf(storage)).toHaveLength(2);
+    await capture(storage,repo,{...state([]),cfi:'epubcfi(/6/8)',fraction:0.6});
+    const operations = await progressOf(storage);
+    expect(operations).toHaveLength(3);
+    expect(operations.map(op => (op.value as {fraction:number|null}).fraction).sort()).toEqual([0.4,0.6,null].sort());
+    expect((await repo.load()).operations.some(op => op.kind === 'finished')).toBe(false);
+  });
+
+  it('drops a malformed stored fraction instead of stalling capture', async () => {
+    const {storage,repository} = setup();
+    await capture(storage,repository(),{...state([]),fraction:'x' as unknown as number});
+    expect(storage.pending).toBeNull();
+    expect((await progressOf(storage))[0].value).toMatchObject({fraction:null});
+  });
+});
+
+describe('setFinished', () => {
+  const at = '2026-12-19T12:00:00Z';
+  const finishedKey = bookId + '/finished';
+  const change = (value: {finishedAt:string} | null): Change => ({kind:'finished',bookId,value});
+  /** Two concurrent heads: one finished, one unfinished. */
+  function twoHeads(): Journal {
+    const first = appendChange(emptyJournal(),change({finishedAt:at}),uuid(201),[]);
+    return appendChange(appendChange(first,change(null),uuid(202),[]),change({finishedAt:at}),uuid(203),[uuid(201)]);
+  }
+  const headsOf = async (repo: PersistentJournalRepository) => (heads(await repo.load()).get(finishedKey) ?? []);
+  function seeded(journal: Journal) {
+    const context = setup();
+    context.storage.document = documentFor(journal,{});
+    return {...context, repo:context.repository()};
+  }
+
+  it('creates a v2 document when none exists and reports a repeat as unchanged', async () => {
+    const {storage,repository} = setup();
+    const repo = repository();
+    expect(await repo.setFinished(bookId,true,null,at)).toBe('applied');
+    expect(JSON.parse(storage.document!).journal.version).toBe(2);
+    const commit = vi.spyOn(storage,'commit');
+    expect(await repo.setFinished(bookId,true,null,at)).toBe('unchanged');
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('rewrites a v1 journal as v2', async () => {
+    const {storage,repository} = setup();
+    storage.document = JSON.stringify({version:1,deviceId:uuid(999),journal:{version:1,operations:[]},observed:{}});
+    expect(await repository().setFinished(bookId,true,null,at)).toBe('applied');
+    expect(JSON.parse(storage.document!).journal.version).toBe(2);
+  });
+
+  it('parents a finish on every current head', async () => {
+    const two = appendChange(appendChange(emptyJournal(),change(null),uuid(201),[]),change(null),uuid(202),[]);
+    const {repo} = seeded(two);
+    expect(await repo.setFinished(bookId,true,null,at)).toBe('applied');
+    const [head, ...rest] = await headsOf(repo);
+    expect(rest).toEqual([]);
+    expect(head).toMatchObject({value:{finishedAt:at},parents:[uuid(201),uuid(202)]});
+  });
+
+  it('refuses an unfinish whose basis differs from the current heads', async () => {
+    const {storage,repo} = seeded(twoHeads());
+    const commit = vi.spyOn(storage,'commit');
+    expect(await repo.setFinished(bookId,false,[uuid(202)],at)).toBe('stale');
+    expect(await repo.setFinished(bookId,false,null,at)).toBe('stale');
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('supersedes every head of a matching basis with one tombstone', async () => {
+    const {repo} = seeded(twoHeads());
+    expect(await repo.setFinished(bookId,false,[uuid(203),uuid(202)],at)).toBe('applied');
+    const [head, ...rest] = await headsOf(repo);
+    expect(rest).toEqual([]);
+    expect(head).toMatchObject({value:null,parents:[uuid(202),uuid(203)]});
+    expect(await repo.setFinished(bookId,false,[head.id],at)).toBe('unchanged');
+  });
+
+  it('retries a revision conflict against the fresh document', async () => {
+    const {storage,repository} = setup();
+    const commit = vi.spyOn(storage,'commit').mockResolvedValueOnce(false);
+    expect(await repository().setFinished(bookId,true,null,at)).toBe('applied');
+    expect(commit).toHaveBeenCalledTimes(2);
+  });
+
+  it('throws after eight revision conflicts with nothing written', async () => {
+    const {storage,repository} = setup();
+    const commit = vi.spyOn(storage,'commit').mockResolvedValue(false);
+    await expect(repository().setFinished(bookId,true,null,at)).rejects.toThrow('contention');
+    expect(commit).toHaveBeenCalledTimes(8);
+    expect(storage.document).toBeNull();
+  });
+
+  it('throws before committing when the journal is at its operation limit', async () => {
+    const operations = Array.from({length:20000},(_,n) =>
+      ({kind:'finished' as const,bookId:n.toString(16).padStart(64,'0'),value:null,id:uuid(1000+n),parents:[]}));
+    const {storage,repo} = seeded({version:2,operations});
+    const commit = vi.spyOn(storage,'commit');
+    await expect(repo.setFinished(bookId,true,null,at)).rejects.toThrow('limit');
+    expect(commit).not.toHaveBeenCalled();
+  });
+});
+
+describe('highlight clear', () => {
+  const device = uuid(999);
+  const note = (id: string, text: string): Highlight => ({...highlight,id,note:text});
+  const local = note(uuid(100),'Original'), shared = note(uuid(101),''), remote = note(uuid(102),'Remote note'),
+    unsynced = note(uuid(103),'');
+  const keyOf = (id: string, book = bookId) => book + '/highlight/' + id;
+  const change = (id: string, value: Highlight | null, book = bookId): Change =>
+    ({kind:'highlight',bookId:book,highlightId:id,value});
+  const other = 'b'.repeat(64);
+  /** local: one live head; shared: a live head beside a tombstone; remote: known only to the
+   * journal; uuid(104): deleted everywhere; one highlight of another book. */
+  function journal(): Journal {
+    let next = appendChange(emptyJournal(),change(local.id,local),uuid(201),[]);
+    next = appendChange(next,change(shared.id,shared),uuid(202),[]);
+    next = appendChange(next,change(shared.id,null),uuid(203),[]);
+    next = appendChange(next,change(remote.id,remote),uuid(204),[]);
+    next = appendChange(next,change(uuid(104),null),uuid(205),[]);
+    return appendChange(next,change(local.id,local,other),uuid(206),[]);
+  }
+  const observed = {[keyOf(local.id)]:uuid(201),[keyOf(local.id,other)]:uuid(206)};
+  const current = state([local,shared,unsynced]);
+  function seeded(seed: Journal = journal(), seen: Record<string,string> = observed) {
+    const context = setup();
+    context.storage.document = documentFor(seed,seen,device);
+    return {...context, repo:context.repository()};
+  }
+
+  it('counts the union of local and live journal highlights once and tombstones every live key', async () => {
+    const {storage,repo} = seeded();
+    const commit = vi.spyOn(storage,'commit');
+    const plan = (await repo.planHighlightClear(bookId,current))!;
+    expect(plan).toMatchObject({bookId,highlights:4,notes:2,revision:0,expected:current});
+    expect(commit).not.toHaveBeenCalled();
+    const document = parseDocument(plan.document);
+    const added = document.journal.operations.filter(op => plan.tombstones.includes(op.id));
+    expect(added).toHaveLength(3);
+    expect(document.journal.operations).toHaveLength(journal().operations.length + 3);
+    const parents = Object.fromEntries(added.map(op => [entityKey(op),op.parents]));
+    expect(parents).toEqual({[keyOf(local.id)]:[uuid(201)],[keyOf(shared.id)]:[uuid(202),uuid(203)],[keyOf(remote.id)]:[uuid(204)]});
+    expect(added.every(op => op.value === null && op.kind === 'highlight')).toBe(true);
+    expect(document.observed).toEqual({...observed,...Object.fromEntries(added.map(op => [entityKey(op),op.id]))});
+    expect(document.deviceId).toBe(device);
+  });
+
+  it('counts a note from any live head when the local version has none', async () => {
+    const {repo} = seeded();
+    expect(await repo.planHighlightClear(bookId,state([{...local,note:''}]))).toMatchObject({highlights:3,notes:2});
+  });
+
+  it('plans journal-only highlights without a local state', async () => {
+    const {repo} = seeded();
+    expect(await repo.planHighlightClear(bookId,null)).toMatchObject({highlights:3,notes:2,expected:null});
+  });
+
+  it('counts never-captured local highlights without a tombstone', async () => {
+    const {repo} = seeded(emptyJournal(),{});
+    expect(await repo.planHighlightClear(bookId,current)).toMatchObject({highlights:3,notes:1,tombstones:[]});
+  });
+
+  it('returns null when nothing is known', async () => {
+    const {repo} = seeded(appendChange(emptyJournal(),change(uuid(104),null),uuid(205),[]),{});
+    expect(await repo.planHighlightClear(bookId,null)).toBeNull();
+    expect(await repo.planHighlightClear(bookId,state([]))).toBeNull();
+  });
+
+  it('rewrites an absent or v1 journal as v2 before planning', async () => {
+    const absent = setup();
+    expect(await absent.repository().planHighlightClear(bookId,current)).toMatchObject({highlights:3,revision:1});
+    expect(JSON.parse(absent.storage.document!).journal.version).toBe(2);
+    const old = setup();
+    old.storage.document = JSON.stringify({version:1,deviceId:device,journal:{version:1,operations:[]},observed:{}});
+    expect(await old.repository().planHighlightClear(bookId,current)).toMatchObject({revision:1});
+    expect(JSON.parse(old.storage.document!).journal.version).toBe(2);
+  });
+
+  it('refuses a state of another book', async () => {
+    const {repo} = seeded();
+    await expect(repo.planHighlightClear(other,current)).rejects.toThrow('identity');
+  });
+
+  it('matches the wire fixture the native command is tested against', async () => {
+    const {storage,repo} = seeded();
+    const fixture = JSON.parse(readFileSync('src-tauri/src/highlight_clear_fixture.json','utf8'));
+    const clearHighlights = vi.fn<NonNullable<SyncStorage['clearHighlights']>>(async () => ({outcome:'applied',revision:1}));
+    (storage as SyncStorage).clearHighlights = clearHighlights;
+    const plan = (await repo.planHighlightClear(bookId,current))!;
+    expect(await repo.clearHighlights(plan,uuid(700))).toBe(true);
+    expect(storage.document).toBe(fixture.stored);
+    expect(clearHighlights).toHaveBeenCalledWith(fixture.request);
+  });
+
+  it('reports a deferred reply, a missing port and an unexpected revision', async () => {
+    const {storage,repo} = seeded();
+    const plan = (await repo.planHighlightClear(bookId,current))!;
+    expect(await repo.clearHighlights(plan,uuid(700))).toBe(false);
+    const port = storage as SyncStorage;
+    port.clearHighlights = async () => ({outcome:'deferred',reason:'stale-revision'});
+    expect(await repo.clearHighlights(plan,uuid(700))).toBe(false);
+    port.clearHighlights = async () => ({outcome:'applied',revision:7});
+    await expect(repo.clearHighlights(plan,uuid(700))).rejects.toThrow('revision');
   });
 });

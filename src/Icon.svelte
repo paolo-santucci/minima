@@ -4,7 +4,7 @@
      icon is decoration: its control carries the visible label or accessible name, and the
      marks are drawn by CSS so they never enter the control's text. -->
 <script lang="ts">
-  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian' | 'settings' | 'sync' | 'close' | 'view' | 'back';
+  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian' | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'check';
   let { name }: { name: IconName } = $props();
 </script>
 
@@ -32,6 +32,8 @@
     {:else if name === 'view'}
       <!-- Three rising bars beside a down arrow (owner choice V1). -->
       <path d="M4 16v3M8 12v7M12 7v12M3 19h10" /><path d="M18 5v14M15 16l3 3 3-3" />
+    {:else if name === 'check'}
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
     {:else if name === 'back'}
       <path d="M15 5l-7 7 7 7" />
     {:else if name === 'sync'}

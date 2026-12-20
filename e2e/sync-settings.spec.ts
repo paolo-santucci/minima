@@ -150,6 +150,7 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
           invoke: async (command: string, args: Record<string, unknown> = {}) => {
             commands.push(command);
             switch (command) {
+              case 'list_reading_marks': return { items: [] };
               case 'list_library':
                 return [book];
               case 'supports_obsidian_file_export':

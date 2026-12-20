@@ -38,7 +38,7 @@ Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md
 
 ## Owner decisions (2026-12-17) — M5
 
-- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
+- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19, 50 since `list_reading_marks` of 2026-12-19, 51 since `clear_book_highlights` of 2026-12-19) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
 - Reader and library controls have a 48 CSS px minimum touch target on every platform.
 - The native app never reads, imports or deletes IndexedDB data. Books, highlights or notes that exist only there are no longer shown by the native app; the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded" instead of "Possible legacy copy". Browser preview is unchanged.
 - No installed-runtime, physical-device or live-provider evidence is claimed for these changes. Rubric v1 values are unchanged.
@@ -88,6 +88,16 @@ Merged in PR #45; see the [specification](docs/specs/archive/sp-20261219-library
 - Grouping by author, publication year or title and sorting with a direction from the View sheet, kept on the device under `minima.library-view.v1`; series folders; the existing book actions with three menu defects fixed; an English and Italian catalog for the new strings only (the app shows English).
 - Not built: reading progress and finished marks, remote discovery in the UI, the Settings page, export from the library, the book actions sheet, the Italian UI.
 - Not verified: no physical device, installed-runtime smoke or live provider run, and the real native `list_library` reply has not been exercised end to end. The `ui-designer` audit (Chromium screenshots, mocked native layer) and the final quality gates were run, and Playwright passed on Chromium and WebKit.
+- Rubric v1 values are unchanged.
+
+## Increment: library UI slice 2, progress and finished marks (2026-12-19)
+
+See the [specification](docs/specs/archive/sp-20261219-library-progress-marks-spec.md) and the [module map](docs/architecture.md#reading-marks-and-book-actions).
+
+- Covers show a progress bar or a finished check; the book menu gains `Mark as finished`, `Mark as unfinished` and `Clear highlights and notes`, and a forward turn past the last page marks the book finished.
+- Two new native commands, `list_reading_marks` and `clear_book_highlights` (51 in total), in `reading_marks.rs` and `highlight_clear.rs`; two new TypeScript modules, `reading-marks.ts` and `book-actions.ts`. No new network path.
+- Not built: remote discovery in the UI, the Settings page, export from the library, the full book actions sheet, the Italian UI.
+- Not verified: no physical device, installed-runtime smoke or live provider run.
 - Rubric v1 values are unchanged.
 
 ## Work remaining

@@ -596,6 +596,17 @@ describe('ReaderEngine highlight marks', () => {
     expect(overlay.underline).toHaveBeenCalledWith([], { color: '#000000', width: 2 });
   });
 
+  it('gives the book the raised ink of more contrast, also after the fonts load (bible §4.1)', async () => {
+    const { view, engine } = setup();
+    const renderer = view.renderer;
+    await engine.start(null, 'paper', undefined, true);
+    expect(renderer.setStyles).toHaveBeenLastCalledWith(expect.stringContaining('color: #000000'));
+    engine.setFontFaces('');
+    expect(renderer.setStyles).toHaveBeenLastCalledWith(expect.stringContaining('color: #000000'));
+    engine.setAppearance('paper', { margin: 10 } as never, false);
+    expect(renderer.setStyles).toHaveBeenLastCalledWith(expect.stringContaining('color: #23211D'));
+  });
+
   it('redraws the highlights when the appearance changes, and only then', async () => {
     const { view, engine } = setup();
     await engine.start(null, 'paper');

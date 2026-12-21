@@ -132,6 +132,8 @@ export class ReaderEngine {
   private appearance: AppearanceName = 'paper';
   private typography: Typography = DEFAULT_TYPOGRAPHY;
   private fontFaces = '';
+  /** `prefers-contrast: more`: the book's ink is raised like the chrome's (bible §4.1). */
+  private moreContrast = false;
   /** Which tap zones the page uses (bible §9.1); set by the reader from its preference. */
   tapPreset: TapPreset = 'edges';
   private documents = new Map<number, Document>();
@@ -191,11 +193,11 @@ export class ReaderEngine {
     tint.append(underline);
     return tint;
   }
-  async start(cfi: string | null, appearance: AppearanceName = 'paper', typography = DEFAULT_TYPOGRAPHY) {
+  async start(cfi: string | null, appearance: AppearanceName = 'paper', typography = DEFAULT_TYPOGRAPHY, moreContrast = false) {
     await this.view.open(this.book);
     this.view.renderer.setAttribute('flow', 'paginated');
     this.appearance = appearance;
-    this.setAppearance(appearance, typography);
+    this.setAppearance(appearance, typography, moreContrast);
     // The geometry is in pixels of the page's width, so it follows rotation and window resizes.
     if (typeof ResizeObserver === 'function') {
       this.resize = new ResizeObserver(() => { if (this.host.clientWidth !== this.width) this.applyGeometry(); });
@@ -347,11 +349,12 @@ export class ReaderEngine {
   setFontFaces(css: string) {
     this.fontFaces = css;
     // Before start() there is no renderer yet; start() applies the faces with the first styles.
-    this.view.renderer?.setStyles?.(readerCSS(this.appearance, this.typography, css));
+    this.view.renderer?.setStyles?.(readerCSS(this.appearance, this.typography, css, this.moreContrast));
   }
-  setAppearance(appearance: AppearanceName, typography: Typography) {
+  setAppearance(appearance: AppearanceName, typography: Typography, moreContrast = this.moreContrast) {
     this.typography = typography;
-    this.view.renderer.setStyles?.(readerCSS(appearance, typography, this.fontFaces));
+    this.moreContrast = moreContrast;
+    this.view.renderer.setStyles?.(readerCSS(appearance, typography, this.fontFaces, moreContrast));
     this.applyGeometry();
     if (appearance === this.appearance) return;
     this.appearance = appearance;

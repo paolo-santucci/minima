@@ -130,7 +130,7 @@ export function exportOutcomeMessage(outcome: ExportOutcome): { text: string; su
     case 'unchanged': return { text: 'Note already up to date.', success: true };
     case 'copy-made': return { text: 'A copy of the note was downloaded.', success: true };
     case 'cancelled': return { text: 'Export cancelled. Nothing was written.', success: false };
-    case 'denied': return { text: outcome.copy ? 'Minima is not allowed to write that file. You can download a copy instead.' : 'Minima is not allowed to access that file.', success: false };
+    case 'denied': return { text: outcome.copy ? 'minima is not allowed to write that file. You can download a copy instead.' : 'minima is not allowed to access that file.', success: false };
     case 'unavailable': return { text: outcome.copy ? 'Writing to a chosen file is not available here. You can download a copy instead.' : 'Writing to a chosen file is not available here.', success: false };
     case 'refused': return { text: refusalMessages[outcome.reason], success: false };
   }

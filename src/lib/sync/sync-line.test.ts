@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it } from 'vitest';
-import { librarySyncLine, readerSyncState, timeAgo } from './sync-line';
+import { librarySyncLine, readerSyncState, syncMark, timeAgo } from './sync-line';
 import type { JournalSuccessView, SyncDisplayState } from './foreground-status';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
@@ -40,6 +40,28 @@ describe('library sync line (bible §6.6)', () => {
   it('keeps the full label for states that need the reader', () => {
     expect(line('needs authorization', success(2))).toBe('Authorization required');
     expect(line('error')).toBe('Synchronization failed');
+  });
+});
+
+describe('mark of the header sync icon (bible §5, §6.6)', () => {
+  it('shows the state as a shape that the line under the header also says in words', () => {
+    expect(syncMark('disabled', null)).toBe('none');
+    expect(syncMark('idle', null)).toBe('none');
+    expect(syncMark('pending', success(1))).toBe('none');
+    expect(syncMark('idle', success(1))).toBe('synced');
+    expect(syncMark('synchronizing', success(1))).toBe('syncing');
+    expect(syncMark('authorizing', null)).toBe('syncing');
+    for (const state of ['offline', 'needs authorization', 'conflict', 'error'] as const) {
+      expect(syncMark(state, success(1))).toBe('attention');
+    }
+  });
+  it('agrees with the line: a check only where the line says Synced', () => {
+    const states: SyncDisplayState[] = ['disabled', 'authorizing', 'idle', 'pending', 'synchronizing', 'offline', 'needs authorization', 'conflict', 'error'];
+    for (const state of states) {
+      for (const last of [null, success(1)]) {
+        expect(syncMark(state, last) === 'synced').toBe(librarySyncLine(state, last, NOW)?.startsWith('Synced with') === true);
+      }
+    }
   });
 });
 

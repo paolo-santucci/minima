@@ -192,6 +192,11 @@ describe('exportOutcomeMessage', () => {
     expect(text).not.toMatch(/[\\/]/);
     expect(text).not.toContain('minima-');
     expect(text).not.toContain('secret text');
+    // The brand is lowercase, also at the start of a sentence (bible §3).
+    expect(text).not.toMatch(/Minima/);
+  });
+  it('names the brand in lowercase when it is not allowed to write', () => {
+    expect(exportOutcomeMessage({ kind: 'denied', copy: null }).text).toBe('minima is not allowed to access that file.');
   });
   it('gives distinct text for each refusal reason', () => {
     const texts = reasons.map(reason => exportOutcomeMessage({ kind: 'refused', reason }).text);

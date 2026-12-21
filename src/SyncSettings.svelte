@@ -210,6 +210,10 @@
       return;
     }
     if (result.status === 'unavailable') { preview = true; return; }
+    // The form opens on the provider that is set up, so the fields shown are the ones in use and not
+    // the first choice of an empty form. A later choice in the selector stays until the setup changes kind.
+    const configured = result.value.provider?.kind;
+    if (configured && configured !== snapshot?.provider?.kind) provider = configured;
     snapshot = result.value;
   }
 

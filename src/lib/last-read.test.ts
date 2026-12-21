@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadLastRead, normalizeLastRead, saveLastRead } from './last-read';
+import { loadLastRead, lastReadWhere, normalizeLastRead, saveLastRead } from './last-read';
 
 const ID = 'a'.repeat(64);
 beforeEach(() => {
@@ -11,16 +11,30 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('last read book', () => {
   it('keeps only a publication fingerprint and a bounded chapter title', () => {
-    expect(normalizeLastRead({ id: ID, chapter: 'Uno' })).toEqual({ id: ID, chapter: 'Uno' });
+    expect(normalizeLastRead({ id: ID, chapter: 'Uno' })).toEqual({ id: ID, chapter: 'Uno', minutes: null });
     expect(normalizeLastRead({ id: '../x', chapter: 'Uno' })).toBeNull();
-    expect(normalizeLastRead({ id: ID, chapter: 5 })).toEqual({ id: ID, chapter: '' });
+    expect(normalizeLastRead({ id: ID, chapter: 5 })).toEqual({ id: ID, chapter: '', minutes: null });
     expect(normalizeLastRead({ id: ID, chapter: 'x'.repeat(500) })?.chapter).toHaveLength(200);
   });
   it('round-trips through device storage and ignores a broken value', () => {
     expect(loadLastRead()).toBeNull();
-    saveLastRead({ id: ID, chapter: 'Two' });
-    expect(loadLastRead()).toEqual({ id: ID, chapter: 'Two' });
+    saveLastRead({ id: ID, chapter: 'Two', minutes: 12 });
+    expect(loadLastRead()).toEqual({ id: ID, chapter: 'Two', minutes: 12 });
     localStorage.setItem('minima.last-read.v1', '{');
     expect(loadLastRead()).toBeNull();
+  });
+  it('keeps the minutes only when they are a plausible whole count', () => {
+    for (const minutes of [-1, 1.5, Number.NaN, 'soon', 1e9, undefined]) {
+      expect(normalizeLastRead({ id: ID, chapter: '', minutes })?.minutes).toBeNull();
+    }
+    expect(normalizeLastRead({ id: ID, chapter: '', minutes: 0 })?.minutes).toBe(0);
+  });
+  it('says the chapter and the time left, and leaves out what it does not know (bible §6.6)', () => {
+    expect(lastReadWhere({ id: ID, chapter: 'Chapter 3', minutes: 12 })).toBe('Chapter 3 · 12 min left in chapter');
+    expect(lastReadWhere({ id: ID, chapter: 'Chapter 3', minutes: 80 })).toBe('Chapter 3 · 1 h 20 min left in chapter');
+    expect(lastReadWhere({ id: ID, chapter: 'Chapter 3', minutes: 0 })).toBe('Chapter 3 · End of chapter');
+    expect(lastReadWhere({ id: ID, chapter: 'Chapter 3', minutes: null })).toBe('Chapter 3');
+    expect(lastReadWhere({ id: ID, chapter: '', minutes: 5 })).toBe('5 min left in chapter');
+    expect(lastReadWhere({ id: ID, chapter: '', minutes: null })).toBe('');
   });
 });

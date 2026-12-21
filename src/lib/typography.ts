@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { PAGE_TOKENS, type AppearanceName } from './appearance';
+import { pageInk, type AppearanceName } from './appearance';
 /** Reading type (bible §4.3). `original` keeps the publisher's font; `left` is ragged right. */
 export interface Typography {
   font: 'serif' | 'sans' | 'original';
@@ -31,15 +31,16 @@ export function normalizeTypography(value: unknown): Typography {
  * The CSS injected into the publication. `fontFaces` carries the @font-face
  * rules for the bundled fonts, which the frame can only load from blob URLs.
  * Justified text is hyphenated; the WebView hyphenates by the book's language.
+ * `moreContrast` (`prefers-contrast: more`) gives the book the same raised ink as the chrome (bible §4.1).
  */
-export function readerCSS(appearance: AppearanceName, typography: Typography, fontFaces = ''): string {
+export function readerCSS(appearance: AppearanceName, typography: Typography, fontFaces = '', moreContrast = false): string {
   const t = normalizeTypography(typography);
   const family = t.font === 'original' ? '' : 'font-family: ' + FAMILIES[t.font] + ' !important; ';
   const align = t.align === 'justify'
     ? 'text-align: justify; hyphens: auto; -webkit-hyphens: auto;'
     : 'text-align: start; hyphens: manual; -webkit-hyphens: manual;';
   return fontFaces + 'html { font-size: ' + t.size + '% !important; } body { ' + family + 'line-height: ' + t.lineHeight + ' !important; color: ' +
-    PAGE_TOKENS[appearance].ink + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; ' + align + ' }';
+    pageInk(appearance, moreContrast) + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; ' + align + ' }';
 }
 const KEY = 'minima.typography.v1';
 export function loadTypography(): Typography {

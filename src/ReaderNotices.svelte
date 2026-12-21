@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<!-- Reader notices (bible §6.7): a failed save is a banner (role="alert") because data is at risk;
-     the saved line is quiet text inside the controls. They share the .notice surface and the text button. -->
+<!-- Reader notices (bible §6.7): a failed save is a banner (role="alert") because data is at risk, and
+     a lost position is a status banner. They share the .notice surface and the text button. The quiet
+     "Saved" line lives in the controls (SaveLine.svelte), not over the page. -->
 <script lang="ts">
   import type { SaveStatus } from './lib/reader-session';
 
@@ -9,15 +10,11 @@
     saveStatus: SaveStatus;
     /** True from a 'fallback' resume plan until the user dismisses the notice. */
     resumeFallback: boolean;
-    /** The saved/unsaved line renders only inside the temporary controls. */
-    controlsVisible: boolean;
     onretry: () => void;
     ondismissFallback: () => void;
   }
 
-  let { saveStatus, resumeFallback, controlsVisible, onretry, ondismissFallback }: Props = $props();
-
-  const SAVE_LINES = { idle: 'Not saved yet', saving: 'Saving…', saved: 'Saved' } as const;
+  let { saveStatus, resumeFallback, onretry, ondismissFallback }: Props = $props();
 </script>
 
 <!-- A pending data loss outranks the minimal view, so a failed save shows even with the
@@ -27,8 +24,6 @@
     <span>Reading position could not be saved.</span>
     <button class="text-button" type="button" onclick={onretry}>Retry</button>
   </div>
-{:else if controlsVisible}
-  <p class="save-line">{SAVE_LINES[saveStatus.kind]}</p>
 {/if}
 {#if resumeFallback}
   <div class="notice reader-notice" role="status">

@@ -385,6 +385,100 @@ test.describe('panel dismissal by keyboard', () => {
   });
 });
 
+test.describe('focus around the book map and the export sheet (bible §9.3, §11)', () => {
+  test('after Highlight selection the focus returns to the page, not to the status line', async ({ page }) => {
+    await openFixture(page);
+    await createHighlight(page);
+    await expect(page.locator('section.reader')).toBeFocused();
+  });
+
+  test('the map takes the focus, keeps Tab on itself while it is open and hands the focus back to its opener', async ({ page }) => {
+    await openFixture(page);
+    await revealControls(page);
+    await page.locator('[data-tab="toc"]').click();
+    const map = page.locator('aside.book-map');
+    await expect(map).toBeFocused();
+    // What the map covers is inert: the page, its focus-only buttons and the status line.
+    for (const covered of ['.publication', '.reveal', '.status']) {
+      expect(await page.locator(covered).evaluateAll(nodes => nodes.every(node => node.hasAttribute('inert'))), covered).toBe(true);
+    }
+    for (let step = 0; step < 12; step += 1) {
+      await page.keyboard.press('Tab');
+      const covered = await page.evaluate(() => document.activeElement?.closest('.publication, .reveal, .status, .reader-top, .reader-tools') !== null);
+      expect(covered, 'Tab must not reach what the map covers (step ' + step + ')').toBe(false);
+    }
+    await page.keyboard.press('Escape');
+    await expect(map).toHaveCount(0);
+    await expect(page.locator('[data-tab="toc"]')).toBeFocused();
+  });
+
+  test('the export sheet takes the focus, covers the map and returns the focus to Export when it closes', async ({ page }) => {
+    await openFixture(page);
+    await revealControls(page);
+    await page.locator('[data-tab="highlights"]').click();
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const sheet = page.locator('aside[aria-label="Export"]');
+    await expect(sheet).toBeFocused();
+    await expect(page.locator('aside.book-map')).toHaveAttribute('inert', '');
+    for (let step = 0; step < 6; step += 1) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => document.activeElement?.closest('.book-map, .publication') !== null)).toBe(false);
+    }
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(page.locator('aside.book-map')).not.toHaveAttribute('inert', /.*/);
+    await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeFocused();
+  });
+});
+
+/** The boxes of every element matching a selector, as plain rectangles. */
+const boxesOf = (page: Page, selector: string) => page.locator(selector).evaluateAll(nodes => nodes.map(node => {
+  const { left, top, right, bottom } = node.getBoundingClientRect();
+  return { left, top, right, bottom };
+}));
+type Box = { left: number; top: number; right: number; bottom: number };
+const overlap = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+const pairwiseOverlaps = (boxes: Box[]) => boxes.flatMap((a, i) => boxes.slice(i + 1).filter(b => overlap(a, b)).map(() => i));
+
+test.describe('200% text (WCAG 1.4.4, bible §11)', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('at twice the root text size labels do not overlap, titles and rows wrap whole and nothing leaves the screen', async ({ page }) => {
+    await openFixture(page);
+    // The OS text scale arrives as the root font size; the page's own size is separate and unchanged.
+    await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+    await revealControls(page);
+    const tabs = await boxesOf(page, '.reader-tools .tab');
+    expect(tabs).toHaveLength(3);
+    expect(pairwiseOverlaps(tabs), 'tab items overlap').toEqual([]);
+    // Every label sits inside its own item, so no word spills into the next.
+    expect(await page.locator('.reader-tools .tab').evaluateAll(items => items.every(item => {
+      const label = item.lastElementChild!.getBoundingClientRect(); const box = item.getBoundingClientRect();
+      return label.left >= box.left - 0.5 && label.right <= box.right + 0.5;
+    }))).toBe(true);
+    // The title and chapter wrap instead of being cut to one line, and the position row keeps both values.
+    expect(await page.locator('.reader-title span').evaluateAll(spans => spans.every(span => span.scrollHeight <= span.clientHeight + 1 && span.scrollWidth <= span.clientWidth + 1))).toBe(true);
+    expect(await page.locator('.position p:not(.save-line)').evaluate(row => row.scrollWidth <= row.clientWidth + 1)).toBe(true);
+    expect(await page.locator('.position .status').evaluate(status => status.scrollHeight <= status.clientHeight + 1)).toBe(true);
+    // An icon button keeps its 48 CSS px target instead of growing with the text.
+    expect((await boxesOf(page, '.reader-top .icon-button'))[0].right - (await boxesOf(page, '.reader-top .icon-button'))[0].left).toBe(48);
+
+    await page.locator('[data-tab="toc"]').click();
+    const pills = await boxesOf(page, '.book-map .filters button');
+    expect(pairwiseOverlaps(pills), 'filters overlap').toEqual([]);
+    expect(pills.every(pill => pill.right <= 390 && pill.left >= 0)).toBe(true);
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
+    const header = await boxesOf(page, '.library > header button');
+    expect(pairwiseOverlaps(header), 'header buttons overlap').toEqual([]);
+    expect(header.every(box => box.right <= 390 && box.left >= 0)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.locator('.library').evaluate(library => library.scrollWidth <= library.clientWidth + 1)).toBe(true);
+  });
+});
+
 test.describe('touch targets (48 CSS px adopted on every platform)', () => {
   test('every library and reader control is at least the computed --minima-touch-target', async ({ page }) => {
     const status = await openFixture(page);
@@ -620,6 +714,8 @@ test.describe('library (bible §6.6)', () => {
     await expect(page.getByRole('button', { name: 'Continue reading' })).toHaveCount(0);
     await page.locator('input[type=file]').setInputFiles({ name: 'a11y.epub', mimeType: 'application/epub+zip', buffer: fixture() });
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+    // The card keeps the estimate the status line showed (bible §6.6), so wait until there is one.
+    await expect(page.getByRole('button', { name: /(min left in chapter|End of chapter)/ })).toBeVisible();
     await revealControls(page);
     await page.getByRole('button', { name: 'Library', exact: true }).click();
 
@@ -627,7 +723,7 @@ test.describe('library (bible §6.6)', () => {
     await expect(shelf.getByRole('button', { name: /Accessible Fixture/ })).toHaveCount(1);
     await expect(shelf.locator('.cover')).toHaveCount(1);
     const card = page.getByRole('button', { name: 'Continue reading' });
-    await expect(card).toHaveAccessibleDescription(/Accessible Fixture.*Test Author.*Chapter 1/);
+    await expect(card).toHaveAccessibleDescription(/Accessible Fixture.*Test Author.*Chapter 1 · (\d+ min left in chapter|End of chapter)/);
     await card.click();
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
   });

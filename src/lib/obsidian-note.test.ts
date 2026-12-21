@@ -58,10 +58,10 @@ describe('managed Obsidian note', () => {
   });
   it('reports a stable code next to the unchanged conflict reason', async () => {
     const content = await created();
-    const invalidMarkers = 'Missing, duplicate or invalid Minima markers. Existing note was not changed.';
+    const invalidMarkers = 'Missing, duplicate or invalid minima markers. Existing note was not changed.';
     const cases: [string, string, string][] = [
-      [content.replace('Original quote', 'Edited quote'), 'managed-region-edited', 'The managed highlights were edited. Move manual changes outside the Minima markers before updating.'],
-      [content.replace(book.id + ':', 'b'.repeat(64) + ':'), 'foreign-publication', 'Note belongs to another book or has invalid Minima markers.'],
+      [content.replace('Original quote', 'Edited quote'), 'managed-region-edited', 'The managed highlights were edited. Move manual changes outside the minima markers before updating.'],
+      [content.replace(book.id + ':', 'b'.repeat(64) + ':'), 'foreign-publication', 'Note belongs to another book or has invalid minima markers.'],
       [content + content, 'invalid-markers', invalidMarkers],
       [content.replace('<!-- minima-end:v1 -->', ''), 'invalid-markers', invalidMarkers],
       ['# Legacy note', 'invalid-markers', invalidMarkers],

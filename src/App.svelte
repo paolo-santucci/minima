@@ -68,7 +68,7 @@
     type StatusReason,
   } from './lib/sync/foreground-status';
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
-  import { librarySyncLine, readerSyncState } from './lib/sync/sync-line';
+  import { librarySyncLine, readerSyncState, syncMark } from './lib/sync/sync-line';
   import { BACKFILL_FAILED_MESSAGE } from './lib/catalog-backfill';
   import { libraryRefresh, unreadTally } from './lib/library-refresh';
   import { shelfLoader } from './lib/shelf-loader';
@@ -86,6 +86,7 @@
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
   import ReaderNotices from './ReaderNotices.svelte';
+  import SaveLine from './SaveLine.svelte';
   import Icon from './Icon.svelte';
   import BookMap from './BookMap.svelte';
   import BookCover from './BookCover.svelte';
@@ -100,7 +101,7 @@
   import SeriesFolder from './SeriesFolder.svelte';
   import { strings } from './lib/strings';
   import { downloadAdmission } from './lib/sync/download-admission';
-  import { loadLastRead, saveLastRead, type LastRead } from './lib/last-read';
+  import { lastReadWhere, loadLastRead, saveLastRead, type LastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, DEFAULT_PAGE_EXTRAS, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
   import { chapterPosition, type MapFilter } from './lib/book-map';
@@ -498,6 +499,18 @@
   /** The counted clear waiting for the reader's answer; the plan is raw because it is sent back as read. */
   let pendingClear = $state.raw<{ plan: ClearPlan; title: string } | null>(null);
   let lastRead = $state<LastRead | null>(loadLastRead());
+  /**
+   * The chapter time is worked out after the relocation that saved the card, so the card takes the
+   * estimate when it arrives. Only the open book's card changes, and a book that has no estimate says none.
+   */
+  $effect(() => {
+    const left = minutes;
+    untrack(() => {
+      if (!lastRead || !current || lastRead.id !== current.id || lastRead.minutes === left) return;
+      lastRead = { ...lastRead, minutes: left };
+      try { saveLastRead(lastRead); } catch { /* the card is a convenience; reading goes on without it */ }
+    });
+  });
   const continueBook = $derived(lastRead ? books.find(book => book.id === lastRead?.id) ?? null : null);
 
   const foregroundRun = $derived.by<ForegroundRunView | null>(() => {
@@ -559,6 +572,8 @@
   const currentSuccess = $derived(currentJournalSuccess(foregroundLastSuccess, foregroundScope));
   /** Under the library header (bible §6.6); null while sync is off. */
   const syncLine = $derived(librarySyncLine(syncStatusView.state, currentSuccess, now));
+  /** The cloud's mark: the state in a shape, which the line under the header says in words. */
+  const syncIconMark = $derived(syncMark(syncStatusView.state, currentSuccess));
   /** The reader top bar's short state (bible §6.2). */
   const readerSync = $derived(readerSyncState(syncStatusView.state, currentSuccess));
 
@@ -613,7 +628,8 @@
   /** The open book follows the resolved appearance, whether the reader or the OS changed it. */
   $effect(() => {
     const next = appearance;
-    untrack(() => engine?.setAppearance(next, $state.snapshot(typography)));
+    const contrast = moreContrast;
+    untrack(() => engine?.setAppearance(next, $state.snapshot(typography), contrast));
   });
   function changeAppearance(next: AppearancePreference) {
     resetPace();
@@ -874,6 +890,9 @@
   /** The resting focus while reading is the page itself, so Space and Enter act on it (bible §9.3). */
   function focusPage() { readerSurface?.focus({ preventScroll: true }); }
   let libraryButton = $state<HTMLButtonElement | null>(null);
+  /** The export sheet over the book map; it takes the focus when it opens (bible §6.3.1). */
+  let exportSheet = $state<HTMLElement | null>(null);
+  $effect(() => { exportSheet?.focus({ preventScroll: true }); });
   let toolsNav = $state<HTMLElement | null>(null);
   /** The keyboard way in: focus moves into the controls so the next Tab reaches them. */
   async function revealControls() {
@@ -982,7 +1001,7 @@
           pagesLeft = location.pagesLeft ?? null;
           chapterLabel = location.tocItem?.label ?? '';
           chapterHref = location.tocItem?.href ?? null;
-          lastRead = { id: book.id, chapter: chapterLabel };
+          lastRead = { id: book.id, chapter: chapterLabel, minutes };
           if (exportView?.success) exportOutcome = null; // a toast ends with the next page turn (bible §6.7)
           cloudToast = '';
           try { saveLastRead(lastRead); } catch { /* the card is a convenience; reading goes on without it */ }
@@ -1017,7 +1036,7 @@
       });
       if (readingFonts) engine.setFontFaces(readingFonts.css);
       engine.tapPreset = extras.tapZones;
-      await engine.start(startLocator(plan), appearance, $state.snapshot(typography));
+      await engine.start(startLocator(plan), appearance, $state.snapshot(typography), moreContrast);
     } catch (e) {
       await stopReader();
       throw e;
@@ -1534,7 +1553,7 @@
   function changeTypography(change: Partial<Typography>) {
     resetPace();
     typography = normalizeTypography({...typography, ...change});
-    try { saveTypography($state.snapshot(typography)); engine?.setAppearance(appearance, $state.snapshot(typography)); } catch (e) { fail(e); }
+    try { saveTypography($state.snapshot(typography)); engine?.setAppearance(appearance, $state.snapshot(typography), moreContrast); } catch (e) { fail(e); }
   }
   async function exportNote(mode: 'snapshot' | 'native' | 'merge', file?: File) {
     if (!current || !reading || exportBusy) return;
@@ -1810,7 +1829,7 @@
       <!-- Header (bible §6.6): wordmark, sync (settings and full status behind it) and import. -->
       <header>
         <h1>minima</h1>
-        <button class="icon-button" aria-label="Synchronization" aria-describedby={syncLine ? 'sync-line' : undefined} aria-expanded={syncOpen} bind:this={syncTrigger} onclick={() => syncSettingsPanel?.toggle()}><Icon name="sync" /></button>
+        <button class="icon-button" aria-label="Synchronization" aria-describedby={syncLine ? 'sync-line' : undefined} aria-expanded={syncOpen} data-sync-mark={syncIconMark} bind:this={syncTrigger} onclick={() => syncSettingsPanel?.toggle()}><Icon name="sync" mark={syncIconMark} /></button>
         <button class="icon-button" aria-label="Import EPUB" bind:this={importButton} onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
       </header>
       {#if syncLine}<p class="sync-line" id="sync-line" aria-live="polite">{syncLine}</p>{/if}
@@ -1849,6 +1868,7 @@
       {/if}
       {#if continueBook}
         {@const book = continueBook}
+        {@const where = lastRead ? lastReadWhere(lastRead) : ''}
         <!-- Named "Continue reading" and described by the book, so the title names only its cover below. -->
         <button class="continue" bind:this={continueButton} aria-label="Continue reading" aria-describedby="continue-details" onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}>
           <span class="continue-cover"><BookCover title={book.title} author={book.author} src={coverUrls[book.id]} /></span>
@@ -1856,7 +1876,7 @@
             <span class="eyebrow">Continue reading</span>
             <strong lang={book.language ?? undefined}>{book.title}</strong>
             {#if book.author}<span class="muted" lang={book.language ?? undefined}>{book.author}</span>{/if}
-            {#if lastRead?.chapter}<span class="where">{lastRead.chapter}</span>{/if}
+            {#if where}<span class="where">{where}</span>{/if}
           </span>
         </button>
       {/if}
@@ -1882,27 +1902,28 @@
     </section>
   {:else}
     <section class="reader" class:has-toast={removal} aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
-      <div class="publication" bind:this={host}></div>
+      <!-- Under the book map the page, its keyboard ways and the status line are inert, so Tab and a
+           screen reader stay on the map (bible §9.3, §11). -->
+      <div class="publication" bind:this={host} inert={mapOpen}></div>
       <!-- Keyboard and screen reader ways to what taps and arrow keys do; drawn only while
            focused, so the page keeps only the book and the status line (P1, bible §6.2). -->
-      <button class="reveal" onclick={() => nav(-1)}>Previous page</button>
-      <button class="reveal" onclick={revealControls} aria-expanded={controls}>Reading controls</button>
+      <button class="reveal" inert={mapOpen} onclick={() => nav(-1)}>Previous page</button>
+      <button class="reveal" inert={mapOpen} onclick={revealControls} aria-expanded={controls}>Reading controls</button>
       <!-- A tap switches between the time and the pages left (bible §4.5); it no longer opens the controls. -->
       <!-- Hidden, not removed, while the controls show it in the position row: its row keeps its
            height, so the publication never resizes (bible §6.1). -->
-      <button class="status" class:concealed={controls && !mapOpen} aria-label={statusName} bind:this={statusButton} onclick={cycleStatus}>{statusLine}</button>
+      <button class="status" class:concealed={controls && !mapOpen} inert={mapOpen} aria-label={statusName} bind:this={statusButton} onclick={cycleStatus}>{statusLine}</button>
       <!-- Opt-in page extras (bible §6.5): decoration for sighted readers, so hidden from screen readers. -->
       {#if extras.runningHead && chapterLabel && !controls}<p class="running-head" aria-hidden="true">{chapterLabel}</p>{/if}
       {#if extras.clock}<span class="page-extra clock" aria-hidden="true">{clockText(now)}</span>{/if}
       {#if extras.battery && batteryText(batteryLevel)}<span class="page-extra battery" aria-hidden="true">{batteryText(batteryLevel)}</span>{/if}
-      <button class="reveal" onclick={() => nav(1)}>Next page</button>
+      <button class="reveal" inert={mapOpen} onclick={() => nav(1)}>Next page</button>
       <!-- Notices are toasts and banners (bible §6.7); the wrapper is out of the grid flow so the
            saved line cannot resize the publication. -->
       <div style="position:absolute;top:calc(env(safe-area-inset-top) + var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
         <ReaderNotices
           {saveStatus}
           {resumeFallback}
-          controlsVisible={controls}
           onretry={() => { readerSession?.retry(); }}
           ondismissFallback={() => { resumeFallback = false; }}
         />
@@ -1931,6 +1952,8 @@
             <!-- While the controls are open the status line moves into this row, so nothing
                  sits under the bar (bible §6.2, approved mockup). -->
             <p><span>{chapterPosition(toc, chapterHref) ?? chapterLabel}</span><button class="status" aria-label={statusName} onclick={cycleStatus}>{statusLine}</button></p>
+            <!-- On the controls' own surface, so it never lies over the book's text (bible §6.7). -->
+            <SaveLine {saveStatus} />
           </div>
           <nav aria-label="Reading controls" bind:this={toolsNav}>
             {#each [['toc', 'contents'], ['highlights', 'highlights'], ['appearance', 'appearance']] as const as [id, icon] (id)}
@@ -1945,12 +1968,13 @@
       {#if mapOpen && current && reading}
         <BookMap title={current.title} author={current.author} {toc} highlights={shownHighlights}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
-          remaining={statusLine} activeCfi={activeAnnotation} paged={appearance === 'eink'}
+          remaining={statusLine} activeCfi={activeAnnotation} paged={appearance === 'eink'} covered={exportOpen}
           onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} onexport={() => { exportOpen = true; }} />
       {/if}
       {#if exportOpen && mapOpen}
         <!-- The export sheet opens over the book map from its header (bible §6.3, §6.3.1). -->
-        <aside class="panel over-map" aria-label="Export">
+        <!-- Takes the focus when it opens, and the map under it is inert while it is the topmost layer. -->
+        <aside class="panel over-map" aria-label="Export" tabindex="-1" bind:this={exportSheet}>
           <header><h2>Export</h2><button class="icon-button" aria-label="Close" onclick={closeExport}><Icon name="close" /></button></header>
             <div class="export-actions">
               <!-- The copy actions deliver by browser download, which the native WebView ignores. -->

@@ -488,6 +488,9 @@ test.describe('foreground synchronization session', () => {
     await expect(settings.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Synchronization', exact: true })).toBeFocused();
     await expect(page.locator('#sync-line')).toHaveText('Syncing…');
+    // The icon says the same in a shape, not in colour alone (bible §1, §5).
+    await expect(page.getByRole('button', { name: 'Synchronization', exact: true })).toHaveAttribute('data-sync-mark', 'syncing');
+    await expect(page.getByRole('button', { name: 'Synchronization', exact: true }).locator('path')).toHaveCount(2);
     await openSyncPanel(page);
     await expect(region).toHaveAttribute('data-sync-state', 'synchronizing');
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
@@ -497,6 +500,7 @@ test.describe('foreground synchronization session', () => {
       (window as unknown as { __minimaReleaseProvider: () => void }).__minimaReleaseProvider(),
     );
     await expect(region).toHaveAttribute('data-sync-state', 'idle');
+    await expect(page.getByRole('button', { name: 'Synchronization', exact: true })).toHaveAttribute('data-sync-mark', 'synced');
     await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
     await expect(page.locator('[data-sync-outcome="content"]')).toHaveText(
       'New references verified only (0 objects)',

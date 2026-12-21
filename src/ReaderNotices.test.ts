@@ -3,50 +3,51 @@ import { readFileSync } from 'node:fs';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import ReaderNotices from './ReaderNotices.svelte';
+import SaveLine from './SaveLine.svelte';
 import type { SaveStatus } from './lib/reader-session';
 
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
 const noop = () => {};
 
-function html(saveStatus: SaveStatus, resumeFallback: boolean, controlsVisible: boolean): string {
+function html(saveStatus: SaveStatus, resumeFallback: boolean): string {
   return render(ReaderNotices, {
-    props: { saveStatus, resumeFallback, controlsVisible, onretry: noop, ondismissFallback: noop },
+    props: { saveStatus, resumeFallback, onretry: noop, ondismissFallback: noop },
   }).body;
 }
+const line = (saveStatus: SaveStatus): string => render(SaveLine, { props: { saveStatus } }).body;
 
 describe('ReaderNotices markup', () => {
   it('shows a role=alert notice with Retry for a failed save, even with hidden controls', () => {
-    const out = html({ kind: 'failed', reason: 'storage-error' }, false, false);
+    const out = html({ kind: 'failed', reason: 'storage-error' }, false);
     expect(out).toContain('role="alert"');
     expect(out).toMatch(/<button[^>]*>\s*Retry\s*<\/button>/);
   });
 
-  it('shows no retry control and the saved text only when controls are visible', () => {
-    const hidden = html({ kind: 'saved' }, false, false);
-    expect(hidden).not.toContain('Retry');
-    expect(hidden).not.toContain('role="alert"');
-    expect(hidden).not.toContain('Saved');
-    const visible = html({ kind: 'saved' }, false, true);
-    expect(visible).toContain('Saved');
-    expect(visible).not.toContain('Retry');
-  });
-
-  it('renders idle and saving lines only inside the temporary controls', () => {
-    for (const kind of ['idle', 'saving'] as const) {
-      expect(html({ kind }, false, false).replace(/<!--.*?-->/g, '').trim()).toBe('');
-      expect(html({ kind }, false, true)).toContain('save-line');
+  it('draws no saved line of its own: that line sits in the controls, never over the page', () => {
+    for (const kind of ['idle', 'saving', 'saved'] as const) {
+      const out = html({ kind }, false);
+      expect(out).not.toContain('save-line');
+      expect(out).not.toContain('Retry');
+      expect(out).not.toContain('role="alert"');
     }
   });
 
+  it('says the state of the save as one quiet line, and leaves a failure to the banner', () => {
+    expect(line({ kind: 'saved' })).toContain('>Saved<');
+    expect(line({ kind: 'saving' })).toContain('Saving…');
+    expect(line({ kind: 'idle' })).toContain('Not saved yet');
+    expect(line({ kind: 'failed', reason: 'unavailable' }).replace(/<!--.*?-->/g, '').trim()).toBe('');
+  });
+
   it('renders a dismissible role=status fallback notice, independent of the controls', () => {
-    const out = html({ kind: 'saved' }, true, false);
+    const out = html({ kind: 'saved' }, true);
     expect(out).toContain('role="status"');
     expect(out).toMatch(/<button[^>]*>\s*Dismiss\s*<\/button>/);
-    expect(html({ kind: 'saved' }, false, false)).not.toContain('role="status"');
+    expect(html({ kind: 'saved' }, false)).not.toContain('role="status"');
   });
 
   it('never moves focus on its own', () => {
-    const out = html({ kind: 'failed', reason: 'unavailable' }, true, true);
+    const out = html({ kind: 'failed', reason: 'unavailable' }, true);
     expect(out).not.toContain('autofocus');
     expect(out).not.toMatch(/tabindex="-?\d+"/);
   });

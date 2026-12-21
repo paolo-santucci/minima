@@ -34,13 +34,15 @@ button:disabled { color: var(--page-ink-muted); cursor: default; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 /* Library header (bible §6.6): the wordmark pushes the two icons to the end. */
 .library > header h1 { margin-right: auto; font-size: 2.25rem; line-height: 1; }
-.library > header { gap: 0; }
+.library > header { gap: 0; flex-wrap: wrap; }
 .sync-line { margin: -.25rem 0 .75rem; font-size: .75rem; color: var(--page-ink-muted); }
 h1 { font: 2.4rem var(--page-serif); margin: 0; }
+/* A long word in a heading wraps instead of running off the screen at 200% text. */
+h2, h3 { overflow-wrap: anywhere; }
 .empty { color: var(--page-ink-muted); margin-top: 3rem; }
 .book { display: flex; flex-direction: column; text-align: left; width: 100%; border: 0; padding: 0; gap: .3rem; background: transparent; }
 /* A file name used as a title has no space to break at, so it may break anywhere (bible §6.6). */
-.book strong { overflow-wrap: anywhere; font: 600 13px/1.25 var(--page-serif); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.book strong { overflow-wrap: anywhere; font: 600 .8125rem/1.25 var(--page-serif); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .book span:not(.cover):not(.cover *) { font-size: .75rem; color: var(--page-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Header, panel, toolbar and chapter time are rows, so a panel ends where the toolbar begins
    however often it wraps. The publication spans the first three rows: it does not resize when
@@ -52,13 +54,15 @@ h1 { font: 2.4rem var(--page-serif); margin: 0; }
 .reader-top, .reader-tools, .panel, .selection, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
 /* Bible §6.2: a quiet top bar, a position row and four tab items; no bordered boxes. */
 .reader-top, .reader-tools { border: 0; }
-.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: .25rem .5rem; padding-top: max(.25rem, env(safe-area-inset-top)); display: grid; grid-template-columns: 3rem minmax(0,1fr) 3rem; align-items: center; }
+.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: .25rem .5rem; padding-top: max(.25rem, env(safe-area-inset-top)); display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
 /* A 48 px button: the chapter and sync state opens the sync detail (bible §6.2). */
 .reader-title { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: var(--minima-touch-target); padding: 0 .25rem; border: 0; background: transparent; color: inherit; }
-.reader-title span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title and the chapter wrap and stop at a few lines, so they stay whole at 200% text (WCAG 1.4.4); the top bar grows with them. */
+.reader-title span { max-width: 100%; overflow: hidden; overflow-wrap: anywhere; text-align: center; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
 .reader-title .book-title { font-family: var(--page-serif); font-weight: 600; }
-.reader-title .chapter { font-size: .8rem; color: var(--page-ink-muted); }
-.icon-button { display: inline-grid; place-items: center; width: 3rem; height: 3rem; padding: 0; border: 0; border-radius: 1.5rem; background: transparent; color: var(--page-ink); }
+.reader-title .chapter { font-size: .8rem; color: var(--page-ink-muted); -webkit-line-clamp: 3; line-clamp: 3; }
+/* The target is a size in CSS px, not in rem: it stays 48 px at 200% text, where a 24 px icon would sit lost in a 96 px circle. */
+.icon-button { display: inline-grid; place-items: center; width: var(--minima-touch-target); height: var(--minima-touch-target); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--page-ink); }
 /* The cap keeps the controls within a short screen; further rows scroll. */
 /* Spans the status row too: with the controls open the status line lives in the position row, so the bar reaches the bottom edge. */
 .reader-tools { grid-row: 3 / 5; grid-column: 1; position: static; max-height: 50dvh; overflow-y: auto; padding: .75rem .5rem max(.75rem, env(safe-area-inset-bottom)); border-top: var(--page-rule-width) solid var(--page-rule); }
@@ -69,12 +73,14 @@ h1 { font: 2.4rem var(--page-serif); margin: 0; }
 /* E-ink (bible §6.6, §8.2): the rule is black, so the track is a 1 px outline and the part read a 3 px bar. */
 main[data-appearance="eink"] .position .track { height: 5px; background: transparent; border: 1px solid var(--page-ink); }
 main[data-appearance="eink"] .position .track span { height: 3px; border-radius: 0; }
-.position p { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .25rem 0 0; font-size: .75rem; color: var(--page-ink-muted); font-variant-numeric: tabular-nums; }
-.position p span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.position p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 1rem; margin: .25rem 0 0; font-size: .75rem; color: var(--page-ink-muted); font-variant-numeric: tabular-nums; }
+/* Wraps rather than truncates: the page's own status line stays on one line, this copy has room (§6.2). */
+.position p span { overflow-wrap: anywhere; }
 .status.concealed { visibility: hidden; }
-.position .status { grid-area: auto; width: auto; min-width: 0; padding: 0 0 0 .5rem; background: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reader-tools nav { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
-.tab { display: flex; flex-direction: column; align-items: center; gap: .2rem; min-height: 3.5rem; padding: .25rem 0; border: 0; background: transparent; color: var(--page-ink-muted); font-size: .75rem; }
+.position .status { grid-area: auto; width: auto; min-width: 0; padding: 0 0 0 .5rem; background: transparent; overflow: visible; text-overflow: clip; white-space: normal; text-align: right; overflow-wrap: anywhere; }
+/* Three equal items; at 200% text a label's longest word no longer fits a third, so the row wraps rather than overlap. */
+.reader-tools nav { display: flex; flex-wrap: wrap; }
+.tab { flex: 1 1 0; min-width: min-content; display: flex; flex-direction: column; align-items: center; gap: .2rem; min-height: 3.5rem; padding: .25rem 0; border: 0; background: transparent; color: var(--page-ink-muted); font-size: .75rem; text-align: center; }
 .tab-icon { display: inline-grid; place-items: center; width: 3.5rem; height: 2rem; border-radius: 1rem; color: var(--page-ink); }
 /* The open sheet's item: a page.rule pill behind the icon and a semibold accent label; E-ink inverts the pill (§5.1). */
 .tab[aria-pressed="true"] { color: var(--page-accent); font-weight: 600; }
@@ -102,12 +108,14 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .error { border-color: var(--page-danger); display: flex; justify-content: space-between; gap: 1rem; }
 .reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 /* The first notice is one target high plus its padding, border and top offset. */
-.reader:focus { outline: none; }
+/* Containers that take the focus programmatically (the page, the map, the export sheet) draw no ring: the ring belongs to controls. */
+.reader:focus, .book-map:focus, .panel.over-map:focus { outline: none; }
 .removal-toast { top: calc(max(.5rem, env(safe-area-inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
 /* The map makes room, so the toast covers neither its header nor its filters. */
 .has-toast .book-map { padding-top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2rem); }
 .reader-notice + .reader-notice { top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2.6rem); }
-.save-line { margin: 0; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
+/* Inside the controls' position row, on their opaque surface: never over the page's text (bible §6.7). */
+.save-line { margin: .25rem 0 0; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
 
 /* Native controls drawn in the appearance's own inks, so E-ink stays black and white (bible §8.2).
    :where keeps the specificity low, so the sheets' own radios still win. */
@@ -195,7 +203,8 @@ main[data-appearance="eink"] .appearance-panel .size button[aria-disabled=true] 
 /* The shelf stacks the groups; each group lays its covers in the grid (bible §6.6). */
 .shelf { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 1.5rem; }
 .library-group h2 { margin: 0 0 .75rem; font: italic 400 .95rem/1.2 var(--page-serif); color: var(--page-ink-muted); overflow-wrap: anywhere; }
-.library-group ul, .series-folder ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1rem; row-gap: 1.25rem; }
+/* Three covers across (bible §6.6); at large text the columns narrow no further than 4.5rem and the row drops to two or one. */
+.library-group ul, .series-folder ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(max(4.5rem, calc((100% - 2rem) / 3 - 1px)), 1fr)); column-gap: 1rem; row-gap: 1.25rem; }
 @media (min-width: 600px) { .library-group ul, .series-folder ul { grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); } }
 /* Reading progress (bible §6.6): the bar 6 px under the cover, 3 px high, so every slot keeps 9 px. */
 .cover-slot { display: block; position: relative; width: 100%; padding-bottom: 9px; font-style: normal; }
@@ -300,7 +309,7 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 .continue-text strong { font: 600 1.25rem/1.25 var(--page-serif); }
 .continue-text .eyebrow { font: italic 400 .875rem/1.2 var(--page-serif); color: var(--page-ink-muted); }
 .continue-text .where { font-size: .8125rem; color: var(--page-ink); margin-top: .25rem; }
-.continue-text .muted { font-size: .875rem; color: var(--page-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continue-text .muted { font-size: .875rem; color: var(--page-ink-muted); overflow-wrap: anywhere; }
 .lifecycle-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .lifecycle-actions button { font-size: .85rem; padding: .35rem .5rem; }
 
@@ -318,14 +327,14 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 
 /* Book map (bible §6.3): full screen over the reader, a rail down the leading edge. */
 .book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: max(.5rem, env(safe-area-inset-top)) 1rem max(.5rem, env(safe-area-inset-bottom)); }
-.book-map header { display: grid; grid-template-columns: 3rem minmax(0,1fr) 3rem; column-gap: .5rem; align-items: center; }
+.book-map header { display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); column-gap: .5rem; align-items: center; }
 .book-map header .icon-button { grid-row: 1 / 4; align-self: start; }
 .book-map header .icon-button.trailing { grid-column: 3; }
 .book-map header h2, .book-map header p { grid-column: 2; }
 .book-map h2 { margin: .25rem 0 0; font: 600 1.5rem/1.2 var(--page-serif); }
 .book-map .author { margin: .1rem 0 0; }
 .book-map .summary { margin: .25rem 0 0; font-size: .8rem; color: var(--page-ink-muted); }
-.book-map .filters { display: flex; gap: .5rem; margin: 1rem 0 .5rem; }
+.book-map .filters { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 .5rem; }
 .book-map .filters button { border: 1px solid var(--page-rule); border-radius: 1.5rem; padding: .25rem 1rem; }
 .book-map .filters button[aria-pressed="true"] { background: var(--page-ink); color: var(--page-sheet); border-color: var(--page-ink); }
 .book-map .rail { list-style: none; margin: 0; padding: 0 0 0 1.75rem; flex: 1 0 auto; position: relative; }
@@ -353,7 +362,7 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 .book-map .pager span { font-size: .85rem; }
 
 /* Opt-in page extras (bible §6.5): muted, small, out of the text's way and never tappable. */
-.running-head { grid-area: 1 / 1; z-index: 2; margin: 0; padding: max(.35rem, env(safe-area-inset-top)) 3rem 0; text-align: center; font-family: var(--page-serif); text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.running-head { grid-area: 1 / 1; z-index: 2; margin: 0; padding: max(.35rem, env(safe-area-inset-top)) var(--minima-touch-target) 0; text-align: center; font-family: var(--page-serif); text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-extra { grid-area: 4 / 1; z-index: 2; align-self: center; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; padding: .35rem .75rem max(.5rem, env(safe-area-inset-bottom)); }
 .page-extra.clock { justify-self: start; }
 .page-extra.battery { justify-self: end; }

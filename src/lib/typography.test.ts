@@ -18,6 +18,11 @@ describe('typography preferences', () => {
     expect(readerCSS('paper', DEFAULT_TYPOGRAPHY)).toContain('color: #23211D');
     expect(readerCSS('eink', DEFAULT_TYPOGRAPHY)).toContain('color: #000000');
   });
+  it('raises the book ink of Paper to black with more contrast and leaves Night and E-ink alone (bible §4.1)', () => {
+    expect(readerCSS('paper', DEFAULT_TYPOGRAPHY, '', true)).toContain('color: #000000');
+    expect(readerCSS('night', DEFAULT_TYPOGRAPHY, '', true)).toContain('color: #DDD5C4');
+    expect(readerCSS('eink', DEFAULT_TYPOGRAPHY, '', true)).toContain('color: #000000');
+  });
   it('sets the bundled serif by default and leaves the publisher font alone with Original (bible §4.3)', () => {
     expect(DEFAULT_TYPOGRAPHY.font).toBe('serif');
     expect(readerCSS('paper', DEFAULT_TYPOGRAPHY)).toContain("font-family: 'minima Literata', Georgia, serif !important");

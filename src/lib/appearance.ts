@@ -66,6 +66,14 @@ export function highlightFill(name: AppearanceName): string | null {
 }
 
 /**
+ * The ink of the page and the chrome. With `moreContrast` (`prefers-contrast: more`,
+ * bible §4.1) Paper's ink becomes pure black; Night and E-ink keep theirs.
+ */
+export function pageInk(name: AppearanceName, moreContrast = false): string {
+  return moreContrast && name === 'paper' ? '#000000' : PAGE_TOKENS[name].ink;
+}
+
+/**
  * The custom properties the app's stylesheet reads (`var(--page-…)`). With
  * `moreContrast` (`prefers-contrast: more`, bible §4.1) muted ink becomes full
  * ink and Paper's ink becomes pure black.
@@ -77,7 +85,7 @@ export function highlightFill(name: AppearanceName): string | null {
  */
 export function cssVariables(name: AppearanceName, moreContrast = false): Record<string, string> {
   const t = PAGE_TOKENS[name];
-  const ink = moreContrast && name === 'paper' ? '#000000' : t.ink;
+  const ink = pageInk(name, moreContrast);
   const eink = name === 'eink';
   return {
     '--page-sheet': t.sheet, '--page-ink': ink, '--page-ink-muted': moreContrast ? ink : t.inkMuted, '--page-accent': t.accent,

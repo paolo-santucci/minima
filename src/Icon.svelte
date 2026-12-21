@@ -39,9 +39,11 @@
       <path d="M15 5l-7 7 7 7" />
     {:else if name === 'sync'}
       <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5z" />
+      <!-- Three marks that differ in shape, not in colour (bible §1, rule 5), so each still reads at 24 px
+           in E-ink: a check, two opposed arrows, and an exclamation mark with a long bar. -->
       {#if mark === 'synced'}<path d="M9.2 14l2.2 2.2 3.8-4.2" />
-      {:else if mark === 'syncing'}<path d="M9 14.5h.01M12 14.5h.01M15 14.5h.01" stroke-width="2.5" />
-      {:else if mark === 'attention'}<path d="M12 11.2v3.1M12 16.6h.01" stroke-width="2" />{/if}
+      {:else if mark === 'syncing'}<path d="M9 16.5V11M7.2 12.8L9 11l1.8 1.8M15 11v5.5M13.2 14.7L15 16.5l1.8-1.8" />
+      {:else if mark === 'attention'}<path d="M12 10.2v3.6M12 16.4h.01" stroke-width="2.4" />{/if}
     {:else}
       <path d="M7 7l10 10M17 7L7 17" />
     {/if}
@@ -49,9 +51,12 @@
 {/if}
 
 <style>
-  svg { stroke-width: var(--icon-stroke, 1.5); display: block; }
-  .glyph { display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center;
-    font: 400 21px/1 var(--page-serif); }
+  /* 24 px at the default text size; it grows with the OS text size, but never past three quarters of
+     the 48 px touch target, which stays a size in CSS px (bible §2, §5). */
+  svg, .glyph { --size: min(1.5rem, calc(var(--minima-touch-target) * .75)); }
+  svg { stroke-width: var(--icon-stroke, 1.5); display: block; width: var(--size); height: var(--size); }
+  .glyph { display: inline-flex; width: var(--size); height: var(--size); align-items: center; justify-content: center;
+    font: 400 calc(var(--size) * .875)/1 var(--page-serif); }
   [data-mark]::before { content: attr(data-mark); }
-  .quotes { font-size: 24px; padding-top: 9px; box-sizing: border-box; }
+  .quotes { font-size: var(--size); padding-top: calc(var(--size) * .375); box-sizing: border-box; }
 </style>

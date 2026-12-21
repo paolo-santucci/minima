@@ -105,7 +105,7 @@
                 <i class="cover-slot">
                   <i class="folder-stack" aria-hidden="true">
                     <i class="folder-frame"></i><i class="folder-frame"></i>
-                    <BookCover title={first?.title ?? card.name} author={first?.authors[0]?.name ?? ''} src={coverUrls[card.books[0].id]} />
+                    <BookCover title={first?.title ?? card.name} author={first?.authors[0]?.name ?? ''} {language} src={coverUrls[card.books[0].id]} />
                   </i>
                 </i>
                 <strong lang={language}>{card.name}</strong><span>{strings.books(card.books.length)}</span>

@@ -29,6 +29,20 @@ export function statusText(mode: StatusMode, minutes: number | null, pagesLeft: 
 }
 
 /**
+ * The short form of the status line, for `You are here · 12 min left` on the book map (bible §6.3):
+ * the same value without "in chapter", since the row already sits under the chapter. Empty where
+ * the value is unknown, so the map says only "You are here" rather than guessing.
+ */
+export function statusShort(mode: StatusMode, minutes: number | null, pagesLeft: number | null): string {
+  if (mode === 'pages' && pagesLeft !== null) {
+    if (pagesLeft === 0) return 'Last page';
+    return pagesLeft === 1 ? '1 page left' : pagesLeft + ' pages left';
+  }
+  if (minutes === null) return '';
+  return minutes === 0 ? 'End of chapter' : formatMinutes(minutes) + ' left';
+}
+
+/**
  * The accessible name of the status line: its visible text first (WCAG 2.5.3, label in
  * name), then the action a tap does (bible §11), for example
  * `12 min left in chapter. Show pages left`.

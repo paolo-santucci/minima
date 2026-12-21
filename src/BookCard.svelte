@@ -179,7 +179,7 @@
     {disabled}>
     <!-- The slot keeps the bar's 9 px under every cover, so titles stay aligned across a row. -->
     <i class="cover-slot">
-      <BookCover title={entry.title} author={entry.author} src={coverUrl} />
+      <BookCover title={entry.title} author={entry.author} language={entry.language} src={coverUrl} />
       {#if mark.kind === 'progress'}
         <i class="read-bar" aria-hidden="true"><i style:width={mark.fraction * 100 + '%'}></i></i>
       {:else if mark.kind === 'finished'}

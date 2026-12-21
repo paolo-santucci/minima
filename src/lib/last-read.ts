@@ -32,6 +32,16 @@ export function lastReadWhere(value: LastRead): string {
   return [value.chapter, time].filter(Boolean).join(' · ');
 }
 
+/**
+ * The card after a relocation, before its new estimate is known. In the same chapter the last
+ * estimate stays, so the card does not lose its time on every page; in another chapter, or another
+ * book, it describes the wrong place and is dropped.
+ */
+export function relocatedLastRead(previous: LastRead | null, id: string, chapter: string): LastRead {
+  const samePlace = previous?.id === id && previous.chapter === chapter.slice(0, 200);
+  return { id, chapter, minutes: samePlace ? previous.minutes : null };
+}
+
 const KEY = 'minima.last-read.v1';
 export function loadLastRead(): LastRead | null {
   try { return normalizeLastRead(JSON.parse(localStorage.getItem(KEY) ?? 'null')); }

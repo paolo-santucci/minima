@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
   import { isTauri } from '@tauri-apps/api/core';
   import RemoteCatalog, { lifecycleRowActions, type AnnotationFlow, type LifecycleRequest } from './RemoteCatalog.svelte';
   import ResumeReview from './ResumeReview.svelte';
@@ -101,14 +103,15 @@
   import SeriesFolder from './SeriesFolder.svelte';
   import { strings } from './lib/strings';
   import { downloadAdmission } from './lib/sync/download-admission';
-  import { lastReadWhere, loadLastRead, saveLastRead, type LastRead } from './lib/last-read';
+  import { lastReadWhere, loadLastRead, saveLastRead, type LastRead, relocatedLastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, DEFAULT_PAGE_EXTRAS, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
   import { chapterPosition, type MapFilter } from './lib/book-map';
   import { keyAction } from './lib/page-keys';
   import { followBackButton } from './lib/back-button';
   import { onBackButtonPress } from '@tauri-apps/api/app';
-  import { loadStatusMode, nextStatusMode, saveStatusMode, statusLabel, statusText, type StatusMode } from './lib/status-line';
+  import { loadStatusMode, nextStatusMode, saveStatusMode, statusLabel, statusShort, statusText, type StatusMode } from './lib/status-line';
+  import { motionFor, motionVariables } from './lib/motion';
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
   import { importSelection, type ImportPorts, type ImportRefusal } from './lib/publication-import';
@@ -256,12 +259,16 @@
   /** Battery is offered only where the WebView reports a level (Chromium-based WebViews do). */
   const batterySupported = typeof navigator !== 'undefined' && 'getBattery' in navigator;
   const statusLine = $derived(statusText(statusMode, minutes, pagesLeft));
+  /** The book map's short form, `12 min left` (bible §6.3). */
+  const statusBrief = $derived(statusShort(statusMode, minutes, pagesLeft));
   /** Value and action, so a screen reader hears what a tap does (bible §11). */
   const statusName = $derived(statusLabel(statusMode, minutes, pagesLeft));
   let appearancePreference = $state<AppearancePreference>(loadAppearance());
   let systemDark = $state(false);
   /** `prefers-contrast: more` raises muted ink to full ink (bible §4.1). */
   let moreContrast = $state(false);
+  /** `prefers-reduced-motion: reduce` removes all motion (bible §2, §7). */
+  let reducedMotion = $state(false);
   const appearance = $derived(resolveAppearance(appearancePreference, systemDark));
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
   let locationVersion = 0;
@@ -600,15 +607,25 @@
   $effect(() => {
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     const contrast = matchMedia('(prefers-contrast: more)');
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     systemDark = scheme.matches;
     moreContrast = contrast.matches;
+    reducedMotion = reduced.matches;
     const changeScheme = (event: MediaQueryListEvent) => { systemDark = event.matches; };
     const changeContrast = (event: MediaQueryListEvent) => { moreContrast = event.matches; };
+    const changeReduced = (event: MediaQueryListEvent) => { reducedMotion = event.matches; };
     scheme.addEventListener('change', changeScheme);
     contrast.addEventListener('change', changeContrast);
-    return () => { scheme.removeEventListener('change', changeScheme); contrast.removeEventListener('change', changeContrast); };
+    reduced.addEventListener('change', changeReduced);
+    return () => {
+      scheme.removeEventListener('change', changeScheme);
+      contrast.removeEventListener('change', changeContrast);
+      reduced.removeEventListener('change', changeReduced);
+    };
   });
-  const pageVariables = $derived(cssVariables(appearance, moreContrast));
+  /** Fades and the page-turn slide (bible §7): none in E-ink or under reduced motion. */
+  const motion = $derived(motionFor(appearance, reducedMotion));
+  const pageVariables = $derived({ ...cssVariables(appearance, moreContrast), ...motionVariables(motion) });
   /** The root carries the tokens too, so the document behind `main` follows the appearance. */
   $effect(() => {
     const root = document.documentElement;
@@ -626,6 +643,11 @@
     if (!cloudToast) return;
     const timer = setTimeout(() => { cloudToast = ''; }, 6000);
     return () => clearTimeout(timer);
+  });
+  /** The page-turn slide follows the same choice, in an open book as in the next one. */
+  $effect(() => {
+    const slide = motion.pageTurn;
+    untrack(() => engine?.setPageTurnMotion(slide));
   });
   /** The open book follows the resolved appearance, whether the reader or the OS changed it. */
   $effect(() => {
@@ -1004,8 +1026,8 @@
           chapterLabel = location.tocItem?.label ?? '';
           chapterHref = location.tocItem?.href ?? null;
           relocated = true;
-          // The estimate of this location arrives below; until then the card keeps the last one it had for this book.
-          lastRead = { id: book.id, chapter: chapterLabel, minutes: lastRead?.id === book.id ? lastRead.minutes : null };
+          // The estimate of this location arrives below; until then the card keeps the last one of this chapter.
+          lastRead = relocatedLastRead(lastRead, book.id, chapterLabel);
           if (exportView?.success) exportOutcome = null; // a toast ends with the next page turn (bible §6.7)
           cloudToast = '';
           try { saveLastRead(lastRead); } catch { /* the card is a convenience; reading goes on without it */ }
@@ -1023,6 +1045,12 @@
               });
             }
           } catch { pace.reset(); minutes = null; }
+          // An estimate equal to the previous chapter's does not change `minutes`, so the effect that
+          // updates the card would not run for it.
+          if (lastRead.minutes === null && minutes !== null) {
+            lastRead = { ...lastRead, minutes };
+            try { saveLastRead(lastRead); } catch { /* as above */ }
+          }
           persist();
         },
         select: value => { if (!destroyed && readerSession === session) { selection = value; if (value) resetPace(); } },
@@ -1040,6 +1068,7 @@
       });
       if (readingFonts) engine.setFontFaces(readingFonts.css);
       engine.tapPreset = extras.tapZones;
+      engine.setPageTurnMotion(motion.pageTurn);
       await engine.start(startLocator(plan), appearance, $state.snapshot(typography), moreContrast);
     } catch (e) {
       await stopReader();
@@ -1875,7 +1904,7 @@
         {@const where = lastRead ? lastReadWhere(lastRead) : ''}
         <!-- Named "Continue reading" and described by the book, so the title names only its cover below. -->
         <button class="continue" bind:this={continueButton} aria-label="Continue reading" aria-describedby="continue-details" onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}>
-          <span class="continue-cover"><BookCover title={book.title} author={book.author} src={coverUrls[book.id]} /></span>
+          <span class="continue-cover"><BookCover title={book.title} author={book.author} language={book.language} src={coverUrls[book.id]} /></span>
           <span class="continue-text" id="continue-details">
             <span class="eyebrow">Continue reading</span>
             <strong lang={book.language ?? undefined}>{book.title}</strong>
@@ -1905,7 +1934,7 @@
       {#if !openFolder}{@render libraryFlows()}{/if}
     </section>
   {:else}
-    <section class="reader" class:has-toast={removal} aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
+    <section class="reader" class:has-toast={removal} class:has-running-head={extras.runningHead} aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
       <!-- Under the book map the page, its keyboard ways and the status line are inert, so Tab and a
            screen reader stay on the map (bible §9.3, §11). -->
       <div class="publication" bind:this={host} inert={mapOpen}></div>
@@ -1934,7 +1963,7 @@
       </div>
       <!-- Outside the notices wrapper, whose stacking context would put it under the book map. -->
       {#if removal}
-        <div class="notice reader-notice removal-toast" role="status" bind:this={toast}
+        <div class="notice reader-notice removal-toast" role="status" bind:this={toast} out:fade={{ duration: motion.toast, easing: cubicOut }}
           style:--banners={(saveStatus.kind === 'failed' ? 1 : 0) + (resumeFallback ? 1 : 0)}
           onpointerenter={() => { toastHovered = true; }} onpointerleave={() => { toastHovered = false; }}
           onfocusin={e => { toastFocused = (e.target as Element).matches(':focus-visible'); }} onfocusout={() => { toastFocused = false; }}>
@@ -1944,13 +1973,13 @@
         </div>
       {/if}
       {#if controls && !mapOpen}
-        <header class="reader-top">
+        <header class="reader-top" out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
           <button class="icon-button" aria-label="Library" bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
           <!-- The chapter and sync state is a 48 px button that opens the sync detail (bible §6.2). -->
           <button class="reader-title" aria-label={current.title + '. ' + (chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync) + '. Show synchronization status'} aria-expanded={panel === 'sync'} onclick={() => { panel = panel === 'sync' ? null : 'sync'; }}><span class="book-title">{current.title}</span><span class="chapter">{chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync}</span></button>
           <span class="icon-spacer"></span>
         </header>
-        <div class="reader-tools">
+        <div class="reader-tools" out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
           <div class="position">
             <div class="track" aria-hidden="true"><span style:width={Math.round(bookFraction * 1000) / 10 + '%'}></span></div>
             <!-- While the controls are open the status line moves into this row, so nothing
@@ -1972,13 +2001,13 @@
       {#if mapOpen && current && reading}
         <BookMap title={current.title} author={current.author} {toc} highlights={shownHighlights}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
-          remaining={statusLine} activeCfi={activeAnnotation} paged={appearance === 'eink'} covered={exportOpen}
+          remaining={statusBrief} activeCfi={activeAnnotation} paged={appearance === 'eink'} covered={exportOpen} fadeOut={motion.controlsOut}
           onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} onexport={() => { exportOpen = true; }} />
       {/if}
       {#if exportOpen && mapOpen}
         <!-- The export sheet opens over the book map from its header (bible §6.3, §6.3.1). -->
         <!-- Takes the focus when it opens, and the map under it is inert while it is the topmost layer. -->
-        <aside class="panel over-map" aria-label="Export" tabindex="-1" bind:this={exportSheet}>
+        <aside class="panel over-map" aria-label="Export" tabindex="-1" bind:this={exportSheet} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
           <header><h2>Export</h2><button class="icon-button" aria-label="Close" onclick={closeExport}><Icon name="close" /></button></header>
             <div class="export-actions">
               <!-- The copy actions deliver by browser download, which the native WebView ignores. -->
@@ -1993,7 +2022,7 @@
         </aside>
       {/if}
       {#if panel === 'sync'}
-        <aside class="panel" aria-label={PANEL_TITLES[panel]}>
+        <aside class="panel" aria-label={PANEL_TITLES[panel]} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
           <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
             <!-- The same status the library's sync icon opens (bible §6.2). -->
             {#if !isTauri() || syncSnapshotReady}
@@ -2014,7 +2043,7 @@
             {/if}
         </aside>
       {:else if panel === 'appearance'}
-        <AppearancePanel {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported}
+        <AppearancePanel fadeOut={motion.controlsOut} {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported}
           onappearance={name => changeAppearance(chooseAppearance(name))}
           onfollow={on => changeAppearance(setFollowSystem(appearancePreference, on))}
           ontypography={changeTypography} onextras={changeExtras} onstatus={changeStatusMode}

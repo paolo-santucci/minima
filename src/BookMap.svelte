@@ -5,6 +5,8 @@
      of chapters and highlights, with the current chapter marked aria-current. -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
   import Icon from './Icon.svelte';
   import { bookMapRows, mapPages, mapSummary, type MapFilter } from './lib/book-map';
   import type { Highlight, TocItem } from './lib/model';
@@ -17,7 +19,7 @@
     filter: MapFilter;
     currentHref: string | null;
     fraction: number;
-    /** Shown under the current chapter, after "You are here". */
+    /** Shown under the current chapter, after "You are here": the short form, `12 min left`; empty when unknown. */
     remaining: string;
     activeCfi: string | null;
     paged: boolean;
@@ -30,9 +32,11 @@
     onexport: () => void;
     /** Another layer (the export sheet) is on top of the map: it is inert until that closes. */
     covered?: boolean;
+    /** `motion.controls` fade-out in ms (bible §7); 0 in E-ink and under reduced motion. */
+    fadeOut?: number;
   }
   let { title, author, toc, highlights, filter, currentHref, fraction, remaining, activeCfi, paged,
-    onfilter, ongo, onnote, ondelete, onclose, onexport, covered = false }: Props = $props();
+    onfilter, ongo, onnote, ondelete, onclose, onexport, covered = false, fadeOut = 0 }: Props = $props();
 
   const FILTERS: { id: MapFilter; label: string }[] = [
     { id: 'everything', label: 'Everything' }, { id: 'chapters', label: 'Chapters' }, { id: 'highlights', label: 'Highlights' },
@@ -83,7 +87,7 @@
   });
 </script>
 
-<aside class="book-map" class:paged inert={covered} tabindex="-1" bind:this={element} aria-label={filter === 'highlights' ? 'Highlights' : 'Contents'}>
+<aside class="book-map" class:paged inert={covered} tabindex="-1" bind:this={element} aria-label={filter === 'highlights' ? 'Highlights' : 'Contents'} out:fade|global={{ duration: fadeOut, easing: cubicOut }}>
   <header>
     <button class="icon-button" aria-label="Close" onclick={onclose}><Icon name="close" /></button>
     <h2>{title}</h2>
@@ -104,11 +108,11 @@
           <span class="node" aria-hidden="true"></span>
           {#if row.href !== null}
             {@const href = row.href}
-            <button class="toc" style:padding-left={row.depth * 16 + 'px'} aria-current={row.state === 'current' ? 'location' : undefined} onclick={() => ongo(href)}>{row.label}</button>
+            <button class="toc" style:padding-left={row.depth + 'rem'} aria-current={row.state === 'current' ? 'location' : undefined} onclick={() => ongo(href)}>{row.label}</button>
           {:else}
             <p class="toc">{row.label}</p>
           {/if}
-          {#if row.state === 'current'}<p class="here">You are here · {remaining}</p>{/if}
+          {#if row.state === 'current'}<p class="here">You are here{remaining ? ' · ' + remaining : ''}</p>{/if}
         {:else}
           {@const item = row.highlight}
           <span class="node" aria-hidden="true">“</span>

@@ -9,7 +9,7 @@ context-priority: high
 ```
 
 **Date**: 2026-12-21
-**Status**: draft, waiting for owner approval
+**Status**: approved by the owner, 2026-12-21
 **Plan**: [re-plan](../plans/lp-20261221-app-owned-storage-replan-plan.md), step R0
 **Amends**: [MIN-SPEC-001](../Minima-Specification.md) (edited in the same change), the [library, export and settings delta](sp-20261218-library-export-settings-spec.md)
 **Code baseline**: `f01257b` (main after PR #54)
@@ -27,7 +27,7 @@ context-priority: high
 | OD-4 | If minima's object is missing at the provider, the download fails with the existing notice. No listing and no repair pass. | 2026-12-21 |
 | OD-5 | Closed as not applicable: "force full listing" and "weak or missing WebDAV ETag falls back to date and size". Both concerned listed files only: the journal still requires a strong ETag (DAV-002). | 2026-12-21 |
 
-### 1.1 Questions for the owner before R1
+### 1.1 Questions for the owner before R1 (all four recommendations accepted by the owner, 2026-12-21)
 
 | ID | Question | Recommendation |
 |---|---|---|
@@ -174,7 +174,7 @@ Run the suites one at a time (CLAUDE.md).
 
 | Step | Done when |
 |---|---|
-| R1 frontend | No TypeScript or Svelte code calls a removed command; disclosure version 4 in TypeScript and Rust (Rust constants move in R1 so the two never disagree); `check`, Vitest, Playwright and tooling green; `ui-designer` run on the library and sync screens |
+| R1 frontend | No TypeScript or Svelte code calls a removed command; disclosure version 4 in TypeScript and Rust (Rust constants move in R1 so the two never disagree); the tolerant native book decode of §5.2 moves to R1 too, because R1 stops writing `sources` and today's native decoder would refuse such a journal; `check`, Vitest, Playwright and tooling green; `ui-designer` run on the library and sync screens |
 | R2 native | The 11 commands and their modules are gone; version 10 and its migration test; tolerant book decode; Cargo tests and all suites green |
 | R3 covers | LIB-016 and AC-37 pass with mocked providers in Vitest, Cargo and Playwright |
 | R4 documents | `docs/architecture.md`, `docs/sync.md`, bible §6.6, §6.8 and §10, `AGENTS.md`, `CLAUDE.md`, `DEVELOPMENT.md`; `docs/remote-discovery-live-checklist.md` replaced by a two-device checklist; `scripts/docs-policy.test.mjs` updated; tooling and evidence checks green |

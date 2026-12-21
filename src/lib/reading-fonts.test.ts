@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BUNDLED_FACES, fontFaceCSS, loadReadingFonts } from './reading-fonts';
 
@@ -37,4 +38,30 @@ describe('bundled reading fonts', () => {
     await expect(loadReadingFonts(fetchFont)).rejects.toThrow('Reading font unavailable');
     expect(revoke).toHaveBeenCalledTimes(2);
   });
+});
+
+/** The OFL asks that every copy of the fonts keeps its licence: Vite copies `public/` into the build as it is. */
+describe('font licences', () => {
+  const root = new URL('../../', import.meta.url);
+  const SHIPPED = [
+    { file: 'public/licenses/Literata-OFL.txt', package: 'literata', holder: 'The Literata Project Authors' },
+    { file: 'public/licenses/Atkinson-Hyperlegible-Next-OFL.txt', package: 'atkinson-hyperlegible-next', holder: 'The Atkinson Hyperlegible Next Project Authors' },
+  ] as const;
+
+  for (const { file, package: name, holder } of SHIPPED) {
+    it(file + ' carries the copyright holder and the full OFL 1.1', () => {
+      const text = readFileSync(new URL(file, root), 'utf8');
+      expect(text).toContain(holder);
+      expect(text).toContain('SIL OPEN FONT LICENSE Version 1.1');
+      expect(text).toContain('PERMISSION & CONDITIONS');
+      expect(text).toContain('DISCLAIMER');
+    });
+
+    it(file + ' is the licence of the installed font package, unedited', () => {
+      const installed = new URL('node_modules/@fontsource/' + name + '/LICENSE', root);
+      // The packages are devDependencies of the build: without them there is nothing to compare with.
+      if (!existsSync(installed)) return;
+      expect(readFileSync(new URL(file, root), 'utf8')).toBe(readFileSync(installed, 'utf8'));
+    });
+  }
 });

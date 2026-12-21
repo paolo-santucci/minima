@@ -5,7 +5,8 @@
      marks are drawn by CSS so they never enter the control's text. -->
 <script lang="ts">
   export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian' | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'check';
-  let { name }: { name: IconName } = $props();
+  /** Only the sync cloud has a mark: its state, drawn as a shape inside it (bible §5). */
+  let { name, mark = 'none' }: { name: IconName; mark?: 'none' | 'synced' | 'syncing' | 'attention' } = $props();
 </script>
 
 {#if name === 'contents'}
@@ -38,6 +39,9 @@
       <path d="M15 5l-7 7 7 7" />
     {:else if name === 'sync'}
       <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5z" />
+      {#if mark === 'synced'}<path d="M9.2 14l2.2 2.2 3.8-4.2" />
+      {:else if mark === 'syncing'}<path d="M9 14.5h.01M12 14.5h.01M15 14.5h.01" stroke-width="2.5" />
+      {:else if mark === 'attention'}<path d="M12 11.2v3.1M12 16.6h.01" stroke-width="2" />{/if}
     {:else}
       <path d="M7 7l10 10M17 7L7 17" />
     {/if}

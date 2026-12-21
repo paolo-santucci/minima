@@ -620,6 +620,33 @@ test.describe('synchronization retained rows', () => {
   });
 });
 
+test.describe('synchronization connected form', () => {
+  for (const [kind, shown, hidden] of [
+    ['webdav', 'WebDAV folder', 'Dropbox app key'],
+    ['dropbox', 'Dropbox app key', 'WebDAV folder'],
+  ] as const) {
+    test(`with ${kind} connected the form shows the fields of ${kind} only (bible §6.8)`, async ({ page }) => {
+      await installNativeSyncMock(page, {
+        provider: {
+          kind,
+          destination: kind === 'webdav' ? DESTINATION : '/',
+          verification: 'verified',
+          active: true,
+          appKey: kind === 'dropbox' ? 'demo-app-key' : null,
+          webdavAuthMode: kind === 'webdav' ? 'basic' : null,
+          credentialPresent: true,
+        },
+      });
+      await page.goto('/');
+      await trigger(page).click();
+      await expect(panel(page).getByRole('status')).toContainText('(active)');
+      await expect(panel(page).getByLabel('Provider', { exact: true })).toHaveValue(kind);
+      await expect(panel(page).getByLabel(shown, { exact: true })).toBeVisible();
+      await expect(panel(page).getByLabel(hidden, { exact: true })).toHaveCount(0);
+    });
+  }
+});
+
 test.describe('synchronization switch', () => {
   test('the switch discloses the new destination and the exact categories; declining writes nothing and confirming disconnects before a consented connect', async ({ page }) => {
     await installNativeSyncMock(page, {

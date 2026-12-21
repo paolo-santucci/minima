@@ -28,9 +28,11 @@
     onclose: () => void;
     /** Opens the export sheet over the map (bible §6.3). */
     onexport: () => void;
+    /** Another layer (the export sheet) is on top of the map: it is inert until that closes. */
+    covered?: boolean;
   }
   let { title, author, toc, highlights, filter, currentHref, fraction, remaining, activeCfi, paged,
-    onfilter, ongo, onnote, ondelete, onclose, onexport }: Props = $props();
+    onfilter, ongo, onnote, ondelete, onclose, onexport, covered = false }: Props = $props();
 
   const FILTERS: { id: MapFilter; label: string }[] = [
     { id: 'everything', label: 'Everything' }, { id: 'chapters', label: 'Chapters' }, { id: 'highlights', label: 'Highlights' },
@@ -41,6 +43,13 @@
   const anchor = $derived(Math.max(0, rows.findIndex(row => row.kind === 'highlight'
     ? row.highlight.cfi === activeCfi : activeCfi === null && row.state === 'current')));
 
+  let element = $state<HTMLElement>();
+  /**
+   * The control that opened the map is gone once the map covers the bar, so the focus moves to the
+   * map itself, which is named by its label; the next Tab reaches Close (bible §6.3, §9.3). The owner
+   * returns it to the opener when the map closes.
+   */
+  $effect(() => { element?.focus({ preventScroll: true }); });
   let list = $state<HTMLOListElement>();
   let starts = $state([0]);
   let page = $state(0);
@@ -74,7 +83,7 @@
   });
 </script>
 
-<aside class="book-map" class:paged aria-label={filter === 'highlights' ? 'Highlights' : 'Contents'}>
+<aside class="book-map" class:paged inert={covered} tabindex="-1" bind:this={element} aria-label={filter === 'highlights' ? 'Highlights' : 'Contents'}>
   <header>
     <button class="icon-button" aria-label="Close" onclick={onclose}><Icon name="close" /></button>
     <h2>{title}</h2>

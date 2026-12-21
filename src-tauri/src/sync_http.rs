@@ -262,7 +262,7 @@ impl SyncErrorCode {
                 "Synchronization is unavailable on this system; no provider request was sent."
             }
             Self::LibraryTooLarge => {
-                "The remote folder holds more books than Minima lists; discovery stopped early."
+                "The remote folder holds more books than minima lists; discovery stopped early."
             }
             Self::RangeUnsupported => "The provider does not support partial reads of this file.",
             Self::RevisionChanged => "The remote file changed after it was listed.",

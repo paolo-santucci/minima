@@ -112,7 +112,9 @@ flatpak_manifest_section() {
 }
 
 flatpak_manifest_has_arg() {
-  printf '%s\n' "$1" | grep -Fq -- "- $2"
+  # A here-string, not a pipe: with pipefail, grep -q exiting on an early match would make the
+  # writer die of SIGPIPE and turn a found argument into a failure, at random.
+  grep -Fq -- "- $2" <<<"$1"
 }
 
 # Returns 0 for the tracked manifest policy, 1 for a policy violation and 2 for

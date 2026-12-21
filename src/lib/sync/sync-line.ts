@@ -35,6 +35,20 @@ export function librarySyncLine(state: SyncDisplayState, lastSuccess: JournalSuc
   return `Synced with ${PROVIDERS[lastSuccess.scope.kind]} ${ago}`;
 }
 
+/**
+ * The mark drawn inside the library header's cloud (bible §5, §6.6). It is a shape, never a colour,
+ * and it says what the line under the header says: nothing while sync is off or idle before the
+ * first run, a check once synced, dots while a run or an authorization is under way, and an
+ * exclamation mark for the states that need the reader.
+ */
+export type SyncMark = 'none' | 'synced' | 'syncing' | 'attention';
+
+export function syncMark(state: SyncDisplayState, lastSuccess: JournalSuccessView | null): SyncMark {
+  if (state === 'synchronizing' || state === 'authorizing') return 'syncing';
+  if (NEEDS_READER.has(state)) return 'attention';
+  return state === 'idle' && lastSuccess ? 'synced' : 'none';
+}
+
 /** The reader top bar's sync state: `Synced`, `Not synced yet`, `Syncing…` or `Sync off`. */
 export function readerSyncState(state: SyncDisplayState, lastSuccess: JournalSuccessView | null): string {
   if (state === 'disabled') return 'Sync off';

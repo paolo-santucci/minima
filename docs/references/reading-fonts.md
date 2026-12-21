@@ -32,5 +32,10 @@ whether to use *Atkinson Hyperlegible Next* (2025) instead.
   Hyperlegible) and **Original** (the publisher's fonts, as the book defines
   them).
 - Bundle the fonts with the app and ship each `OFL.txt` next to the font
-  files; do not load fonts from the network (P2, P4).
+  files; do not load fonts from the network (P2, P4). *Done:* the faces come
+  from the pinned Fontsource packages (`@fontsource/literata`,
+  `@fontsource/atkinson-hyperlegible-next`), whose `LICENSE` files are the OFL
+  1.1 text with the copyright lines. They are copied unedited to
+  `public/licenses/`, which Vite copies to `licenses/` in the build, and a unit
+  test checks they stay identical to the installed packages' files.
 - Georgia is not bundled; it stays only as a system fallback.

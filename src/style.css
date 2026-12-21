@@ -58,7 +58,7 @@ h2, h3 { overflow-wrap: anywhere; }
 /* A 48 px button: the chapter and sync state opens the sync detail (bible §6.2). */
 .reader-title { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: var(--minima-touch-target); padding: 0 .25rem; border: 0; background: transparent; color: inherit; }
 /* The title and the chapter wrap and stop at a few lines, so they stay whole at 200% text (WCAG 1.4.4); the top bar grows with them. */
-.reader-title span { max-width: 100%; overflow: hidden; overflow-wrap: anywhere; text-align: center; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
+.reader-title span { max-width: 100%; overflow: hidden; overflow-wrap: break-word; text-align: center; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
 .reader-title .book-title { font-family: var(--page-serif); font-weight: 600; }
 .reader-title .chapter { font-size: .8rem; color: var(--page-ink-muted); -webkit-line-clamp: 3; line-clamp: 3; }
 /* The target is a size in CSS px, not in rem: it stays 48 px at 200% text, where a 24 px icon would sit lost in a 96 px circle. */
@@ -115,7 +115,7 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; backg
 .has-toast .book-map { padding-top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2rem); }
 .reader-notice + .reader-notice { top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2.6rem); }
 /* Inside the controls' position row, on their opaque surface: never over the page's text (bible §6.7). */
-.save-line { margin: .25rem 0 0; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
+.position .save-line { margin: .25rem 0 0; display: block; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
 
 /* Native controls drawn in the appearance's own inks, so E-ink stays black and white (bible §8.2).
    :where keeps the specificity low, so the sheets' own radios still win. */
@@ -306,7 +306,7 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 .library-row .book-menu hr { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--page-rule); color: var(--page-ink); }
 .continue { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 1rem; align-items: center; width: 100%; margin-top: 1rem; padding: 14px; text-align: left; border: var(--page-edge); border-radius: 20px; background: var(--page-card); color: var(--page-ink); }
 .continue-text { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
-.continue-text strong { font: 600 1.25rem/1.25 var(--page-serif); }
+.continue-text strong { font: 600 1.25rem/1.25 var(--page-serif); overflow-wrap: anywhere; }
 .continue-text .eyebrow { font: italic 400 .875rem/1.2 var(--page-serif); color: var(--page-ink-muted); }
 .continue-text .where { font-size: .8125rem; color: var(--page-ink); margin-top: .25rem; }
 .continue-text .muted { font-size: .875rem; color: var(--page-ink-muted); overflow-wrap: anywhere; }

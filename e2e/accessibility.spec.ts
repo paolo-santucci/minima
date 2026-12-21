@@ -710,6 +710,13 @@ test.describe('book map (bible §6.3)', () => {
 
 test.describe('library (bible §6.6)', () => {
   test('books show as covers, and the last book read gets a Continue reading card that opens it', async ({ page }) => {
+    // Records every write of the card, to see that reopening a book never blanks its saved estimate.
+    await page.addInitScript(() => {
+      const writes: string[] = [];
+      (window as unknown as { __lastReadWrites: string[] }).__lastReadWrites = writes;
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) { if (key === 'minima.last-read.v1') writes.push(value); return set.call(this, key, value); };
+    });
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Continue reading' })).toHaveCount(0);
     await page.locator('input[type=file]').setInputFiles({ name: 'a11y.epub', mimeType: 'application/epub+zip', buffer: fixture() });
@@ -724,8 +731,26 @@ test.describe('library (bible §6.6)', () => {
     await expect(shelf.locator('.cover')).toHaveCount(1);
     const card = page.getByRole('button', { name: 'Continue reading' });
     await expect(card).toHaveAccessibleDescription(/Accessible Fixture.*Test Author.*Chapter 1 · (\d+ min left in chapter|End of chapter)/);
+    // At 200% text and 360 px the title wraps inside the card instead of running past its edge.
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+    expect(await page.locator('.continue-text strong').evaluate(title => title.scrollWidth <= title.clientWidth + 1)).toBe(true);
+    expect(await page.locator('.continue').evaluate(box => box.scrollWidth <= box.clientWidth + 1)).toBe(true);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await page.evaluate(() => { (window as unknown as { __lastReadWrites: string[] }).__lastReadWrites.length = 0; });
     await card.click();
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+    await expect(page.getByRole('button', { name: /(min left in chapter|End of chapter)/ })).toBeVisible();
+    const writes = await page.evaluate(() => (window as unknown as { __lastReadWrites: string[] }).__lastReadWrites);
+    expect(writes.length, 'reopening writes the card').toBeGreaterThan(0);
+    expect(writes.filter(value => JSON.parse(value).minutes === null)).toEqual([]);
+  });
+
+  test('the Saved line is centred in the controls', async ({ page }) => {
+    await openFixture(page);
+    await revealControls(page);
+    await expect(page.locator('.save-line')).toHaveText('Saved');
+    expect(await page.locator('.save-line').evaluate(line => getComputedStyle(line).textAlign + ' ' + getComputedStyle(line).display)).toBe('center block');
   });
 });
 

@@ -499,6 +499,8 @@
   /** The counted clear waiting for the reader's answer; the plan is raw because it is sent back as read. */
   let pendingClear = $state.raw<{ plan: ClearPlan; title: string } | null>(null);
   let lastRead = $state<LastRead | null>(loadLastRead());
+  /** False from opening a book until its first relocation: the minutes reset to null then, which must not overwrite the card's saved estimate. */
+  let relocated = false;
   /**
    * The chapter time is worked out after the relocation that saved the card, so the card takes the
    * estimate when it arrives. Only the open book's card changes, and a book that has no estimate says none.
@@ -506,7 +508,7 @@
   $effect(() => {
     const left = minutes;
     untrack(() => {
-      if (!lastRead || !current || lastRead.id !== current.id || lastRead.minutes === left) return;
+      if (!relocated || !lastRead || !current || lastRead.id !== current.id || lastRead.minutes === left) return;
       lastRead = { ...lastRead, minutes: left };
       try { saveLastRead(lastRead); } catch { /* the card is a convenience; reading goes on without it */ }
     });
@@ -968,7 +970,7 @@
       current = metadataOf(book);
       reading = state;
       pace = new ReadingPace(state.wordsPerMinute);
-      selection = null; controls = false; panel = null; minutes = null; bookMenu = null; viewOpen = false; openSeries = null;
+      selection = null; controls = false; panel = null; minutes = null; relocated = false; bookMenu = null; viewOpen = false; openSeries = null;
       await tick();
       if (destroyed) return;
       const bytes = await session.readBook();
@@ -1001,7 +1003,9 @@
           pagesLeft = location.pagesLeft ?? null;
           chapterLabel = location.tocItem?.label ?? '';
           chapterHref = location.tocItem?.href ?? null;
-          lastRead = { id: book.id, chapter: chapterLabel, minutes };
+          relocated = true;
+          // The estimate of this location arrives below; until then the card keeps the last one it had for this book.
+          lastRead = { id: book.id, chapter: chapterLabel, minutes: lastRead?.id === book.id ? lastRead.minutes : null };
           if (exportView?.success) exportOutcome = null; // a toast ends with the next page turn (bible §6.7)
           cloudToast = '';
           try { saveLastRead(lastRead); } catch { /* the card is a convenience; reading goes on without it */ }

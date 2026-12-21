@@ -100,11 +100,17 @@ main[data-appearance="eink"] .tab[aria-pressed="true"] .tab-icon { background: v
 .highlight { border-bottom: 1px solid var(--page-rule); padding: .8rem 0; }
 .highlight.active { border-left: 3px solid var(--page-highlight-mark); }
 .quote { font-family: var(--page-serif); line-height: 1.5; }
-textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; background: transparent; border: 1px solid var(--page-ink-muted); }
+/* A text field is a form field like the inputs: a 1 px page.ink-muted edge and radius.control (bible §5). */
+textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; padding: .5rem .75rem; background: transparent; border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); }
 .selection { bottom: 7rem; left: 50%; transform: translateX(-50%); padding: .3rem; border-radius: .5rem; white-space: nowrap; z-index: 4; }
 /* Notices keep to the content width on wide screens (bible §6.7). */
 /* E-ink has no second paper tone, so its edges are 1.5 px (bible §8.2), as the separators are. */
-.notice { border-width: var(--page-rule-width); position: fixed; top: max(.5rem, env(safe-area-inset-top)); left: .5rem; right: .5rem; z-index: 6; padding: .8rem; max-width: 46rem; margin-inline: auto; }
+.notice { border-width: var(--page-rule-width); border-radius: 16px; position: fixed; top: max(.5rem, env(safe-area-inset-top)); left: .5rem; right: .5rem; z-index: 6; padding: .8rem; max-width: 46rem; margin-inline: auto; }
+/* Motion (bible §7): chrome that appears fades in. The durations are 0ms in E-ink and under reduced
+   motion, which makes the animation a no-op; the fades out are Svelte transitions in App.svelte. */
+@keyframes chrome-fade-in { from { opacity: 0; } }
+.reader-top, .reader-tools, .panel, .book-map { animation: chrome-fade-in var(--motion-controls-in, 0ms) ease-out; }
+.notice { animation: chrome-fade-in var(--motion-toast, 0ms) ease-out; }
 .error { border-color: var(--page-danger); display: flex; justify-content: space-between; gap: 1rem; }
 .reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 /* The first notice is one target high plus its padding, border and top offset. */
@@ -283,8 +289,9 @@ main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0
 .choices input { appearance: none; flex: none; width: 1.25rem; height: 1.25rem; margin: 0; padding: .1875rem; border: 1.5px solid var(--page-ink); border-radius: 50%; background: transparent; }
 .choices input:checked { background: var(--page-ink); background-clip: content-box; }
 .choices label:has(:checked), .direction label:has(:checked) { font-weight: 600; }
-/* The direction pair: pills as the book map filters, the chosen one filled. The radio covers its
-   pill, so it takes the click and draws the focus ring; its 1 px edge is the form field's (§5). */
+/* The direction pair: radios drawn as pills, the chosen one filled. The radio covers its pill, so it
+   takes the click and draws the focus ring; unlike a filter button it is a form field, so it keeps
+   the form field's 1 px edge (§5). */
 .sheet .direction { display: flex; flex-wrap: wrap; gap: .5rem; padding-top: .5rem; }
 .direction label { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0 1.5rem; border-radius: 1.5rem; }
 .direction input { appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; background: transparent; border: 1px solid var(--page-ink-muted); border-radius: inherit; }
@@ -335,15 +342,16 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 .book-map .author { margin: .1rem 0 0; }
 .book-map .summary { margin: .25rem 0 0; font-size: .8rem; color: var(--page-ink-muted); }
 .book-map .filters { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 .5rem; }
-.book-map .filters button { border: 1px solid var(--page-rule); border-radius: 1.5rem; padding: .25rem 1rem; }
-.book-map .filters button[aria-pressed="true"] { background: var(--page-ink); color: var(--page-sheet); border-color: var(--page-ink); }
+/* Pills carry selection by fill, not by line: bordered pill buttons are not part of the system (bible §5.1). */
+.book-map .filters button { border: 0; border-radius: 1.5rem; padding: .25rem 1rem; }
+.book-map .filters button[aria-pressed="true"] { background: var(--page-ink); color: var(--page-sheet); }
 .book-map .rail { list-style: none; margin: 0; padding: 0 0 0 1.75rem; flex: 1 0 auto; position: relative; }
 .book-map .rail li { position: relative; padding: .1rem 0; }
 .book-map .rail li::before { content: ''; position: absolute; left: -1.05rem; top: 0; bottom: 0; width: 1.5px; background: var(--page-rule); }
 .book-map .rail li.read::before, .book-map .rail li.current::before { background: var(--page-ink); }
-.book-map .node { position: absolute; left: -1.5rem; top: 1.1rem; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--page-ink); background: var(--page-sheet); z-index: 1; }
+.book-map .node { position: absolute; left: -1.5rem; top: 1.1rem; width: .625rem; height: .625rem; border-radius: 50%; border: 1.5px solid var(--page-ink); background: var(--page-sheet); z-index: 1; }
 .book-map .read .node { background: var(--page-ink); }
-.book-map .current .node { left: -1.7rem; top: .85rem; width: 18px; height: 18px; border: 2px solid var(--page-accent); }
+.book-map .current .node { left: -1.7rem; top: .85rem; width: 1.125rem; height: 1.125rem; border: 2px solid var(--page-accent); }
 .book-map .quote-row .node { border: 0; background: var(--page-sheet); color: var(--page-highlight-mark); font: 1.25rem/1 var(--page-serif); width: auto; height: auto; top: .9rem; left: -1.45rem; }
 .book-map .toc { font-family: var(--page-serif); font-size: 1.05rem; margin: 0; padding-top: .75rem; padding-bottom: .75rem; }
 .book-map .here { margin: -.4rem 0 .4rem; font-size: .8rem; color: var(--page-accent); }
@@ -362,7 +370,11 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 .book-map .pager span { font-size: .85rem; }
 
 /* Opt-in page extras (bible §6.5): muted, small, out of the text's way and never tappable. */
-.running-head { grid-area: 1 / 1; z-index: 2; margin: 0; padding: max(.35rem, env(safe-area-inset-top)) var(--minima-touch-target) 0; text-align: center; font-family: var(--page-serif); text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The running head owns a line of the page: with it on, the publication starts below it, so text never
+   sits under it and the page does not jump when the controls come and go (bible §6.1, §6.5). */
+.reader.has-running-head .publication { margin-top: calc(env(safe-area-inset-top) + var(--running-head-height)); }
+.reader { --running-head-height: 1.75rem; }
+.running-head { grid-area: 1 / 1; z-index: 2; margin: 0; padding: max(.35rem, env(safe-area-inset-top)) var(--minima-touch-target) 0; line-height: 1.25; text-align: center; font-family: var(--page-serif); text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-extra { grid-area: 4 / 1; z-index: 2; align-self: center; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; padding: .35rem .75rem max(.5rem, env(safe-area-inset-bottom)); }
 .page-extra.clock { justify-self: start; }
 .page-extra.battery { justify-self: end; }

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
-import { formatMinutes, nextStatusMode, normalizeStatusMode, statusText, statusLabel } from './status-line';
+import { formatMinutes, nextStatusMode, normalizeStatusMode, statusShort, statusText, statusLabel } from './status-line';
 
 describe('status line (bible §4.5)', () => {
   it('shows hours and minutes past an hour', () => {
@@ -52,5 +52,20 @@ describe('statusLabel', () => {
     expect(statusLabel('pages', 12, 8)).toBe('8 pages left in chapter. Show time left');
     expect(statusLabel('pages', 12, 0)).toBe('Last page of chapter. Show time left');
     expect(statusLabel('pages', 12, null)).toBe('12 min left in chapter. Show pages left');
+  });
+
+  it('has a short form for the book map, without "in chapter" (bible §6.3)', () => {
+    expect(statusShort('time', 12, 8)).toBe('12 min left');
+    expect(statusShort('time', 80, 8)).toBe('1 h 20 min left');
+    expect(statusShort('time', 0, 0)).toBe('End of chapter');
+    expect(statusShort('pages', 12, 8)).toBe('8 pages left');
+    expect(statusShort('pages', 12, 1)).toBe('1 page left');
+    expect(statusShort('pages', 12, 0)).toBe('Last page');
+  });
+
+  it('has no short form where the value is unknown, instead of guessing', () => {
+    expect(statusShort('time', null, 8)).toBe('');
+    expect(statusShort('pages', null, null)).toBe('');
+    expect(statusShort('pages', 12, null)).toBe('12 min left');
   });
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadLastRead, lastReadWhere, normalizeLastRead, saveLastRead } from './last-read';
+import { loadLastRead, lastReadWhere, normalizeLastRead, saveLastRead, relocatedLastRead } from './last-read';
 
 const ID = 'a'.repeat(64);
 beforeEach(() => {
@@ -36,5 +36,17 @@ describe('last read book', () => {
     expect(lastReadWhere({ id: ID, chapter: 'Chapter 3', minutes: null })).toBe('Chapter 3');
     expect(lastReadWhere({ id: ID, chapter: '', minutes: 5 })).toBe('5 min left in chapter');
     expect(lastReadWhere({ id: ID, chapter: '', minutes: null })).toBe('');
+  });
+});
+
+describe('the card after a relocation', () => {
+  const id = 'a'.repeat(64);
+  it('keeps the estimate within a chapter', () => {
+    expect(relocatedLastRead({ id, chapter: 'One', minutes: 12 }, id, 'One')).toEqual({ id, chapter: 'One', minutes: 12 });
+  });
+  it('drops the estimate of another chapter or another book', () => {
+    expect(relocatedLastRead({ id, chapter: 'One', minutes: 12 }, id, 'Two').minutes).toBeNull();
+    expect(relocatedLastRead({ id: 'b'.repeat(64), chapter: 'One', minutes: 12 }, id, 'One').minutes).toBeNull();
+    expect(relocatedLastRead(null, id, 'One').minutes).toBeNull();
   });
 });

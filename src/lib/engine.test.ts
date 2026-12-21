@@ -825,3 +825,131 @@ describe('ReaderEngine end of book', () => {
     });
   });
 });
+
+describe('ReaderEngine page-turn motion (bible §7)', () => {
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer: Record<string, unknown> | undefined;
+    open = vi.fn(async () => { this.renderer = { setAttribute: vi.fn(), setStyles: vi.fn(), toggleAttribute: vi.fn() }; });
+    init = vi.fn(async () => undefined);
+    close = vi.fn();
+  }
+  function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const host = { replaceChildren: vi.fn() } as unknown as HTMLElement;
+    const engine = new ReaderEngine(host, { sections: [] } as Publication, [], {
+      relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(),
+    });
+    return { view, engine };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('turns pages instantly unless the slide is asked for', async () => {
+    const { view, engine } = setup();
+    await engine.start(null);
+    expect(view.renderer?.setAttribute).not.toHaveBeenCalledWith('animated', expect.anything());
+  });
+
+  it('applies a slide chosen before the book opens with the first attributes', async () => {
+    const { view, engine } = setup();
+    expect(() => engine.setPageTurnMotion(true)).not.toThrow();
+    await engine.start(null);
+    expect(view.renderer?.setAttribute).toHaveBeenCalledWith('animated', '');
+  });
+
+  it('adds and removes the paginator\'s animated attribute while the book is open', async () => {
+    const { view, engine } = setup();
+    await engine.start(null);
+    engine.setPageTurnMotion(true);
+    expect(view.renderer?.toggleAttribute).toHaveBeenLastCalledWith('animated', true);
+    engine.setPageTurnMotion(false);
+    expect(view.renderer?.toggleAttribute).toHaveBeenLastCalledWith('animated', false);
+  });
+});
+
+describe('ReaderEngine system gesture inset (bible §9.2)', () => {
+  type Point = [number, number];
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer: Record<string, unknown> = { setAttribute: vi.fn(), setStyles: vi.fn(), atEnd: false, getContents: () => [] };
+    close = vi.fn();
+  }
+  function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    vi.stubGlobal('window', { innerWidth: 400, screenX: 0, visualViewport: { scale: 1 } });
+    const host = { replaceChildren: vi.fn() } as unknown as HTMLElement;
+    new ReaderEngine(host, { sections: [{}] } as Publication, [], {
+      relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(),
+    });
+    const doc = Object.assign(new EventTarget(), { getSelection: () => null });
+    view.dispatchEvent(new CustomEvent('load', { detail: { doc, index: 0 } }));
+    return { view, doc };
+  }
+  /** What a later listener, like the paginator's own, sees on `target`; `send` plays one finger. */
+  function paginator(target: EventTarget) {
+    const seen: string[] = [];
+    const prevented: boolean[] = [];
+    for (const type of ['touchstart', 'touchmove', 'touchend']) {
+      target.addEventListener(type, event => { seen.push(type); prevented.push(event.defaultPrevented); });
+    }
+    const send = (type: string, [screenX, screenY]: Point, down: number) => {
+      const touch = { screenX, screenY };
+      const event = Object.assign(new Event(type, { cancelable: true }), { touches: Array(down).fill(touch), changedTouches: [touch] });
+      target.dispatchEvent(event);
+      return event;
+    };
+    const finger = (from: Point, to: Point) => {
+      send('touchstart', from, 1);
+      const move = send('touchmove', to, 1);
+      send('touchend', to, 0);
+      return move.defaultPrevented;
+    };
+    return { seen, send, finger, prevented };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each<[string, Point]>([
+    ['leading', [10, 300]],
+    ['trailing', [390, 300]],
+  ])('keeps a touch that starts in the %s inset from the paginator', (_edge, from) => {
+    const { doc } = setup();
+    const page = paginator(doc);
+    expect(page.finger(from, [200, 300])).toBe(true);
+    expect(page.seen).toEqual([]);
+  });
+
+  it('keeps those touches from the margins beside the page frames too', () => {
+    const { view } = setup();
+    const margin = paginator(view);
+    margin.finger([5, 300], [200, 300]);
+    expect(margin.seen).toEqual([]);
+  });
+
+  it('lets a touch that starts outside the inset through untouched', () => {
+    const { doc } = setup();
+    const page = paginator(doc);
+    expect(page.finger([300, 300], [100, 300])).toBe(false);
+    expect(page.seen).toEqual(['touchstart', 'touchmove', 'touchend']);
+  });
+
+  it('judges each gesture on its own start', () => {
+    const { doc } = setup();
+    const page = paginator(doc);
+    page.finger([10, 300], [200, 300]);
+    page.finger([300, 300], [100, 300]);
+    expect(page.seen).toEqual(['touchstart', 'touchmove', 'touchend']);
+  });
+
+  it('keeps a gesture that began in the inset owned when a second finger joins', () => {
+    const { doc } = setup();
+    const page = paginator(doc);
+    page.send('touchstart', [10, 300], 1);
+    page.send('touchstart', [250, 300], 2);
+    page.send('touchmove', [200, 300], 2);
+    page.send('touchend', [200, 300], 1);
+    page.send('touchend', [200, 300], 0);
+    expect(page.seen).toEqual([]);
+  });
+});

@@ -783,6 +783,168 @@ test.describe('page extras and tap zones (bible §6.5 and §9.1)', () => {
   });
 });
 
+test.describe('motion (bible §7)', () => {
+  test.use({ reducedMotion: 'no-preference' });
+
+  const slides = (page: Page) => page.evaluate(() => (document.querySelector('foliate-view') as unknown as { renderer: Element }).renderer.hasAttribute('animated'));
+  const fadeIn = (page: Page) => page.evaluate(() => ({
+    token: getComputedStyle(document.querySelector('main')!).getPropertyValue('--motion-controls-in').trim(),
+    animation: getComputedStyle(document.querySelector('.reader-tools')!).animationDuration,
+  }));
+
+  test('Paper fades the controls in over 120 ms and out over 80 ms, and slides the page', async ({ page }) => {
+    await openFixture(page);
+    expect(await slides(page)).toBe(true);
+    await revealControls(page);
+    expect(await fadeIn(page)).toEqual({ token: '120ms', animation: '0.12s' });
+    // Let the fade in finish, then close the controls and read the running fade out in the first frame.
+    await page.evaluate(() => Promise.all(document.querySelector('.reader-tools')!.getAnimations().map(animation => animation.finished)));
+    const durations = await page.evaluate(async () => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return document.querySelector('.reader-tools')?.getAnimations().map(animation => animation.effect?.getTiming().duration) ?? null;
+    });
+    expect(durations).toEqual([80]);
+    await expect(page.locator('.reader-tools')).toHaveCount(0);
+  });
+
+  test('E-ink has no fade and no slide', async ({ page }) => {
+    await openFixture(page);
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.getByRole('radio', { name: 'E-ink' }).check();
+    await expect(page.locator('main')).toHaveAttribute('data-appearance', 'eink');
+    expect(await slides(page)).toBe(false);
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await revealControls(page);
+    expect(await fadeIn(page)).toEqual({ token: '0ms', animation: '0s' });
+  });
+
+  test('reduced motion removes the slide and the fades, also when it changes while a book is open', async ({ page }) => {
+    await openFixture(page);
+    expect(await slides(page)).toBe(true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(() => slides(page)).toBe(false);
+    await revealControls(page);
+    expect(await fadeIn(page)).toEqual({ token: '0ms', animation: '0s' });
+  });
+});
+
+test.describe('system gesture inset (bible §9.2)', () => {
+  test('a touch that starts in the inset neither drags nor turns the page; one from the middle drags it', async ({ page }) => {
+    // Two sections, so the first page has a next page to be dragged towards.
+    await page.goto('/');
+    await page.locator('input[type=file]').setInputFiles({ name: 'two.epub', mimeType: 'application/epub+zip', buffer: chaptersFixture(['Chapter 1', 'Chapter 2']) });
+    await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+    const frame = await publicationFrame(page, 'Chapter 1');
+    const start = () => page.evaluate(() => (document.querySelector('foliate-view') as unknown as { renderer: { start: number } }).renderer.start);
+    const width = await page.evaluate(() => window.innerWidth);
+    const before = await start();
+    /** One finger down at `from` and moved to `to`, in window coordinates, inside the page on screen. */
+    const drag = async (from: number, to: number) => {
+      await frame.evaluate(async ({ from, to }) => {
+        const send = (type: string, x: number) => {
+          const touch = { screenX: window.parent.screenX + x, screenY: 300, clientX: x, clientY: 300 };
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperties(event, { touches: { value: [touch] }, changedTouches: { value: [touch] } });
+          document.body.dispatchEvent(event);
+        };
+        send('touchstart', from);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        send('touchmove', to);
+      }, { from, to });
+      return start();
+    };
+    // Fingers move towards the leading edge, which drags the next page in.
+    expect(await drag(10, -140), 'a start in the leading inset').toBe(before);
+    expect(await drag(width - 10, width - 160), 'a start in the trailing inset').toBe(before);
+    expect(await drag(width / 2, width / 2 - 150), 'a start away from the edges').toBeGreaterThan(before);
+  });
+});
+
+test.describe('text scale and component specs (bible §2, §5, §6)', () => {
+  test('cover text and icons follow the OS text size, while the touch target stays 48 CSS px', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFixture(page);
+    await revealControls(page);
+    const glyph = () => page.locator('.reader-tools .tab-icon .glyph').first().evaluate(node => node.getBoundingClientRect().width);
+    expect(await glyph()).toBe(24);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+    // Three quarters of the target at most: the mark grows with the text but never fills its 48 px circle.
+    expect(await glyph()).toBe(36);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
+    const sizes = () => page.evaluate(() => ({
+      title: parseFloat(getComputedStyle(document.querySelector('.cover .title')!).fontSize),
+      author: parseFloat(getComputedStyle(document.querySelector('.cover .author')!).fontSize),
+      icon: document.querySelector('.library > header svg')!.getBoundingClientRect().width,
+      target: document.querySelector('.library > header .icon-button')!.getBoundingClientRect().width,
+    }));
+    expect(await sizes()).toEqual({ title: 13, author: 9, icon: 24, target: 48 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+    const large = await sizes();
+    expect(large).toMatchObject({ icon: 36, target: 48 });
+    // Cover text grows with the text size, but only as far as its frame holds it.
+    expect(large.title).toBeGreaterThan(13);
+    expect(large.title).toBeLessThanOrEqual(26);
+    expect(large.author).toBeGreaterThan(9);
+    // Every typographic cover, the Continue reading one included, shows whole lines inside its frame.
+    const clipped = await page.locator('.cover .typographic').evaluateAll(covers => covers.filter(cover => {
+      const title = cover.querySelector<HTMLElement>('.title')!;
+      const lines = title.clientHeight / parseFloat(getComputedStyle(title).lineHeight);
+      return cover.scrollHeight > cover.clientHeight + 1 || Math.abs(lines - Math.round(lines)) > .1;
+    }).length);
+    expect(await page.locator('.cover .typographic').count()).toBeGreaterThan(1);
+    expect(clipped).toBe(0);
+    expect(await page.locator('.library').evaluate(library => library.scrollWidth <= library.clientWidth + 1)).toBe(true);
+  });
+
+  test('filter pills have no border, the note field and notices are rounded, and "You are here" is short', async ({ page }) => {
+    await openFixture(page);
+    await createHighlight(page);
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    const map = page.locator('aside.book-map');
+    await expect(map.getByText(/^You are here · .+ left$/)).toBeVisible();
+    await expect(map.getByText('You are here', { exact: false })).not.toContainText('in chapter');
+    for (const pill of await map.locator('.filters button').all()) await expect(pill).toHaveCSS('border-top-width', '0px');
+    await map.getByRole('button', { name: 'Highlights', exact: true }).click();
+    const note = map.getByRole('textbox', { name: 'Personal note' });
+    await expect(note).toHaveCSS('border-top-width', '1px');
+    await expect(note).toHaveCSS('border-top-left-radius', '14px');
+    await map.getByRole('button', { name: 'Delete' }).click();
+    const toast = page.locator('.notice.removal-toast');
+    await expect(toast).toBeVisible();
+    await expect(toast).toHaveCSS('border-top-left-radius', '16px');
+  });
+
+  test('the running head has a line of its own: the text starts below it and never moves with the controls', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('input[type=file]').setInputFiles({ name: 'long.epub', mimeType: 'application/epub+zip', buffer: chaptersFixture(['Chapter 1', 'Chapter 2']) });
+    await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+    const publication = page.locator('.publication');
+    const plain = await boxOf(publication);
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.locator('summary', { hasText: 'More' }).click();
+    await page.getByRole('checkbox', { name: 'Show chapter title' }).check();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.keyboard.press('Escape');
+    const head = page.locator('.running-head');
+    await expect(head).toHaveText('Chapter 1');
+    await expect(page.locator('.reader-top')).toHaveCount(0);
+    const withHead = await boxOf(publication);
+    const headBox = await boxOf(head);
+    expect(withHead.y).toBeGreaterThanOrEqual(headBox.y + headBox.height - 0.5);
+    expect(withHead.y).toBeGreaterThan(plain.y);
+    // The controls come and go over the page without resizing it, so the text does not jump.
+    await revealControls(page);
+    expect(await boxOf(publication)).toEqual(withHead);
+  });
+});
+
 test.describe('appearances (bible §4.1 and §8)', () => {
   test('E-ink paints the chrome in pure black and white only, and is remembered', async ({ page }) => {
     await openFixture(page);

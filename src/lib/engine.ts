@@ -128,6 +128,7 @@ export class ReaderEngine {
   private forwardPageTurn = false;
   private navigated = false;
   private navigating = false;
+  private pageTurnMotion = false;
   private annotations: Highlight[];
   private appearance: AppearanceName = 'paper';
   private typography: Typography = DEFAULT_TYPOGRAPHY;
@@ -165,7 +166,9 @@ export class ReaderEngine {
     });
     this.on('load', event => this.bindDocument(event.detail.doc, event.detail.index));
     this.on('pointerdown', () => this.notePress());
-    // The margins beside the measure are outside the book's frame; its own clicks never get here.
+    // The margins beside the measure are outside the page frames; their touches pass through the view.
+    this.guardGestureInset(this.view);
+    // Its own clicks never get here.
     this.on('click', event => {
       const { clientX, clientY } = event as unknown as MouseEvent;
       this.tap(clientX, clientY);
@@ -196,6 +199,7 @@ export class ReaderEngine {
   async start(cfi: string | null, appearance: AppearanceName = 'paper', typography = DEFAULT_TYPOGRAPHY, moreContrast = false) {
     await this.view.open(this.book);
     this.view.renderer.setAttribute('flow', 'paginated');
+    if (this.pageTurnMotion) this.view.renderer.setAttribute('animated', '');
     this.appearance = appearance;
     this.setAppearance(appearance, typography, moreContrast);
     // The geometry is in pixels of the page's width, so it follows rotation and window resizes.
@@ -235,6 +239,7 @@ export class ReaderEngine {
     doc.addEventListener('selectionchange', selection, options);
     doc.addEventListener('pointerdown', () => this.notePress(), options);
     doc.addEventListener('keydown', e => this.events.key?.(e), options);
+    this.guardGestureInset(doc);
     doc.addEventListener('click', e => {
       if (doc.getSelection()?.toString().trim() || (e.target as Element | null)?.closest?.('a')) return;
       // A tap on a highlight belongs to the highlight and never turns a page.
@@ -275,9 +280,8 @@ export class ReaderEngine {
     let start: { x: number; y: number } | null = null;
     doc.addEventListener('touchstart', e => {
       const touch = e.changedTouches[0];
-      const x = (touch?.screenX ?? 0) - window.screenX;
+      // A start in the system gesture inset never gets here: guardGestureInset stops it first.
       const counts = touch && e.touches.length === 1 && !doc.getSelection()?.toString().trim()
-        && x >= SWIPE_GESTURE_INSET && x <= window.innerWidth - SWIPE_GESTURE_INSET
         && (window.visualViewport?.scale ?? 1) <= 1
         && !this.view.renderer.scrolled && this.atBookEnd();
       start = counts ? { x: touch.screenX, y: touch.screenY } : null;
@@ -295,6 +299,29 @@ export class ReaderEngine {
       const forward = this.book.dir === 'rtl' ? dx : -dx;
       if (forward > SWIPE_MIN_DISTANCE && forward > Math.abs(touch.screenY - from.y)) this.events.pastEnd?.();
     }, options);
+  }
+  /**
+   * Touches that start within the system gesture inset belong to the OS (bible §9.2): neither a
+   * page turn nor a mark may come of them. Their events stop in the capture phase of `target`,
+   * ahead of the paginator's own touch handlers (which would drag and snap the page) and of the
+   * swipe recogniser below. The gesture is tracked from its first finger to its last, so a later
+   * finger cannot hand a gesture that began in the inset back to the paginator.
+   */
+  private guardGestureInset(target: EventTarget) {
+    let owned = false;
+    const options = { signal: this.abort.signal, capture: true, passive: false };
+    const guard = (event: Event) => {
+      const touch = event as TouchEvent;
+      if (event.type === 'touchstart' && touch.touches.length === 1) {
+        const x = (touch.changedTouches[0]?.screenX ?? 0) - window.screenX;
+        owned = x < SWIPE_GESTURE_INSET || x > window.innerWidth - SWIPE_GESTURE_INSET;
+      }
+      if (!owned) return;
+      event.stopImmediatePropagation();
+      if (event.type === 'touchmove' && event.cancelable) event.preventDefault();
+      if (event.type !== 'touchstart' && event.type !== 'touchmove' && touch.touches.length === 0) owned = false;
+    };
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) target.addEventListener(type, guard, options);
   }
   /** Whether the book's last page is on screen, so a forward turn has nowhere to go. */
   atBookEnd(): boolean {
@@ -360,6 +387,15 @@ export class ReaderEngine {
     this.appearance = appearance;
     // addAnnotation replaces an existing mark, so drawn highlights take the new style.
     for (const h of this.annotations) this.draw(h);
+  }
+  /**
+   * `motion.page-turn` (bible §7): the paginator's short horizontal slide on a page turn. Off for
+   * reduced motion and E-ink, where a turn is one frame. Remembered, so it holds from the first page.
+   */
+  setPageTurnMotion(on: boolean) {
+    this.pageTurnMotion = on;
+    // Before start() there is no renderer; start() applies the choice with the first attributes.
+    this.view.renderer?.toggleAttribute('animated', on);
   }
   /** Margins, measure and column count for the current page width (bible §4.4). */
   private applyGeometry() {

@@ -2,13 +2,15 @@
 <!-- The Appearance panel of bible §6.5: the three common choices, then one More group. It only
      draws the choices and reports them; the application applies and keeps them. -->
 <script lang="ts">
+  import { fade } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
   import Icon from './Icon.svelte';
   import { APPEARANCES, type AppearanceName, type AppearancePreference } from './lib/appearance';
   import type { PageExtras } from './lib/page-extras';
   import type { StatusMode } from './lib/status-line';
   import type { Typography } from './lib/typography';
 
-  let { appearance, preference, typography, extras, statusMode, batterySupported,
+  let { appearance, preference, typography, extras, statusMode, batterySupported, fadeOut = 0,
     onappearance, onfollow, ontypography, onextras, onstatus, onreset, onclose }: {
     appearance: AppearanceName;
     preference: AppearancePreference;
@@ -16,6 +18,8 @@
     extras: PageExtras;
     statusMode: StatusMode;
     batterySupported: boolean;
+    /** `motion.controls` fade-out in ms (bible §7); 0 in E-ink and under reduced motion. */
+    fadeOut?: number;
     onappearance: (name: AppearanceName) => void;
     onfollow: (on: boolean) => void;
     ontypography: (change: Partial<Typography>) => void;
@@ -35,7 +39,7 @@
   <label><input type="radio" {name} {checked} onchange={pick} />{label}</label>
 {/snippet}
 
-<aside class="panel appearance-panel" aria-label="Appearance">
+<aside class="panel appearance-panel" aria-label="Appearance" out:fade|global={{ duration: fadeOut, easing: cubicOut }}>
   <span class="grab-handle" aria-hidden="true"></span>
   <header><h2>Appearance</h2><button class="icon-button" aria-label="Close" onclick={onclose}><Icon name="close" /></button></header>
   <fieldset>

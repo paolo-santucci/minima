@@ -236,8 +236,12 @@ test('three failed captures then retry persists the final captured position', as
 
   await nextPage(page);
   await savedMoveFrom(page, start);
-  // Chapter 2 is rendered, so its relocates have all been captured before the next move.
   await publicationFrame(page, 'Another quiet page.');
+  // Rendering the frame does not mean its relocate was captured yet. Wait for a capture in a
+  // different spine item than the start (the part of the CFI before "!"), or "second" can still
+  // be chapter 1 and the jump back would then produce no new capture.
+  const spineOf = (cfi: string | null | undefined) => cfi?.split('!')[0] ?? null;
+  await expect.poll(async () => spineOf((await saves(page)).at(-1)?.cfi), { timeout: SECTION_RENDER_MS }).not.toBe(spineOf(start));
   const second = (await saves(page)).at(-1)?.cfi ?? null;
   // The table of contents jumps back deterministically in both engines.
   await openControls(page);

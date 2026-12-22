@@ -12,7 +12,6 @@
     groups,
     groupBy,
     count,
-    unread,
     entries,
     strings,
     book,
@@ -29,8 +28,6 @@
     groupBy: GroupBy;
     /** Books, not cards. */
     count: number;
-    /** Found files whose title is not read yet; no line at zero. */
-    unread: number;
     /** The shelf entry of every arranged book, by shelf key. */
     entries: ReadonlyMap<ShelfKey, ShelfEntry>;
     strings: LibraryStrings;
@@ -80,10 +77,7 @@
 
 <!-- The list is named "Library"; the count is for sighted readers. -->
 <div class="shelf-header">
-  <div class="shelf-title">
-    <p class="shelf-heading" aria-hidden="true">{strings.libraryHeading(count)}</p>
-    {#if unread > 0}<p class="catalogue-line">{strings.stillToCatalogue(unread)}</p>{/if}
-  </div>
+  <p class="shelf-heading" aria-hidden="true">{strings.libraryHeading(count)}</p>
   <button class="view-button" bind:this={viewButton} onclick={onview} disabled={viewDisabled}><Icon name="view" />{strings.view}</button>
 </div>
 <ul class="shelf" aria-label="Library">

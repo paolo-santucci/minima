@@ -706,8 +706,6 @@ test('docs/sync.md records the remote library cycle, its two exceptions and cons
   assert.match(text, /\btransfer slot\b/i, 'docs/sync.md names the transfer slot');
   assert.match(text, /\bdisclosure version 3\b/i, 'docs/sync.md states disclosure version 3');
   assert.doesNotMatch(text, /connect carries disclosure version 2/i);
-  const sentence = read('src/lib/strings.ts').match(/disclosureReupload: '([^']+)'/)?.[1];
-  assert.ok(sentence && text.includes(sentence), 'docs/sync.md quotes the disclosure sentence the app shows');
   assert.doesNotMatch(text, /nothing lists the folder|not yet reachable/i);
 });
 

@@ -1,19 +1,36 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * What the journal and this device say about one publication before a discovered file is
- * installed for it: the `review` port of `discovered-download`.
+ * What the journal and this device say about one publication before the book downloaded for
+ * its cloud card is installed.
  *
  * One job: read and classify. Nothing is written or observed here. The install plan is
  * advisory; the guarded native transaction rechecks the revision, rows and lease and owns
  * every refusal, so no eligibility rule is repeated here.
  */
 import type { ReadingState } from '../model';
-import type { DiscoveredBookReview } from './discovered-download';
-import { heads } from './journal';
+import { heads, type BookValue } from './journal';
 import type { NativeMaterializationIpc } from './native-repository';
 import type { PersistentJournalRepository } from './persistent';
 import { syncFailure } from './provider-session';
-import type { TransferFlowControl } from './selected-book';
+import type { SelectedBookTransferConfirmation, TransferFlowControl } from './selected-book';
+
+/** What the journal says about the downloaded SHA-256. */
+export type BookReview =
+  /** No journal entry has this id: the card the download started from is stale. */
+  | { kind: 'unknown' }
+  | {
+      kind: 'known';
+      /** The current head's value. */
+      value: BookValue;
+      /** The reviewed transfer, or `null` when the bytes are already on this device. */
+      install: SelectedBookTransferConfirmation | null;
+    }
+  /** The book was removed here or in the journal. */
+  | { kind: 'removed' }
+  /** The journal holds concurrent versions that the user has not resolved. */
+  | { kind: 'conflicted' }
+  /** Local edits are not captured yet, so the journal cannot answer. */
+  | { kind: 'capture-pending' };
 
 export interface JournalReviewPorts {
   journal: Pick<PersistentJournalRepository, 'loadObserved'>;
@@ -29,7 +46,7 @@ export interface JournalReviewPorts {
  * Rejects with `journal-contention` when the journal and the native rows belong to
  * different revisions, and with the underlying error of a failed read.
  */
-export function journalReview(ports: JournalReviewPorts): (sha256: string) => Promise<DiscoveredBookReview> {
+export function journalReview(ports: JournalReviewPorts): (sha256: string) => Promise<BookReview> {
   return async (sha256) => {
     const local = await ports.journal.loadObserved();
     const catalog = await ports.catalog.listMaterializationCatalog();
@@ -46,7 +63,7 @@ export function journalReview(ports: JournalReviewPorts): (sha256: string) => Pr
     const [head] = versions;
     if (versions.length > 1 || head.value === null) return { kind: 'conflicted' };
 
-    const known = { kind: 'known' as const, value: head.value, heads: [head.id] };
+    const known = { kind: 'known' as const, value: head.value };
     if (item?.content.kind === 'present') return { ...known, install: null };
     return {
       ...known,

@@ -51,11 +51,9 @@
     const live = entry.local === 'native' && !entry.removed && !entry.pendingCapture && entry.status === 'live';
     const present = live && entry.content.kind === 'present';
     return {
-      // A listed source is not evidence that a removed copy can come back (FR-22).
-      evict: present && !(entry.listedSource && entry.recoverability.kind !== 'verified'),
+      evict: present,
       remove: live,
-      // A listed source backs the book without a minima copy: there is none to report missing (FR-23).
-      verify: present && !entry.listedSource && entry.recoverability.kind !== 'verified',
+      verify: present && entry.recoverability.kind !== 'verified',
     };
   }
 </script>
@@ -333,10 +331,6 @@
             <!-- The lifecycle controls are siblings of the row: none of them is nested
                  inside the opening control of the row. -->
             <div class="lifecycle-actions">
-              {#if row.transfer}
-                {@const transfer = row.transfer}
-                <button class="text-button" onclick={event => ask(transfer.kind, entry, event.currentTarget)} disabled={busy || disabled}>{transfer.label}</button>
-              {/if}
               {#if actions.evict}
                 <button class="text-button" onclick={event => ask('evict', entry, event.currentTarget)} disabled={busy || disabled}>Remove downloaded copy</button>
               {/if}

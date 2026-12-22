@@ -15,7 +15,7 @@ import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { finishedOf, storedFraction } from '../reading-marks';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { appendChange, bookMetadataOf, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, normalizeChange, withBookDefaults, type BookValue, type Change, type Journal, type Operation } from './journal';
+import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, normalizeChange, withBookDefaults, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -266,33 +266,6 @@ export class PersistentJournalRepository implements JournalRepository {
     throw new Error('Local sync contention; finished mark not changed');
   }
 
-  /** Record a book's new remote source on exactly the reviewed heads, in one
-   * revision-checked journal append that stages no outbox entry. `unchanged` when every
-   * head already records the change's sources. `stale` when the heads differ from
-   * `parents`, the book is unknown or the revision moved: nothing is written and the
-   * caller reviews again. The observed version advances only if this device had seen the
-   * single parent. Throws on a change that records no source. */
-  async appendBookSource(change: Extract<Change, { kind: 'book' }>, parents: string[]):
-    Promise<'appended' | 'stale' | 'unchanged'> {
-    const sources = change.value?.sources;
-    if (!sources?.length) throw new Error('Book change records no source');
-    const snapshot = await this.storage.read(false);
-    const doc = decode(snapshot.document,this.createId);
-    const key = entityKey(change);
-    const current = heads(doc.journal).get(key) ?? [];
-    if (!current.length) return 'stale';
-    const recorded = current.every(head => head.kind === 'book' && sources.every(source =>
-      head.value?.sources?.some(s => s.path === source.path && s.revision === source.revision)));
-    if (recorded) return 'unchanged';
-    if (current.map(op => op.id).sort().join() !== [...parents].sort().join()) return 'stale';
-    const id = this.createId();
-    const journal = appendChange(doc.journal,change,id,parents);
-    const observed = parents.length === 1 && doc.observed[key] === parents[0]
-      ? {...doc.observed,[key]:id}
-      : doc.observed;
-    return await this.storage.commit(snapshot.revision,encode({...doc,journal,observed})) ? 'appended' : 'stale';
-  }
-
   /** Count and tombstone every highlight of the book this device knows of: the union by
    * id of the local ones and the live journal heads. Each key with a live head gets one
    * tombstone parented on all its heads; highlights never captured have none and vanish
@@ -501,28 +474,6 @@ export class PersistentJournalRepository implements JournalRepository {
     await verifyPublication(bookId,bytes);
     const document = encode({...doc,observed:{...doc.observed,[bookId+'/book']:projection.observedOperation}});
     return await this.storage.insertBook(snapshot.revision,document,projection.book,bytes) ? projection : null;
-  }
-
-  /** Author the first operation of a book the journal has never seen and install
-   * its bytes in one native transaction. The caller verifies the bytes and holds
-   * the mutation lease. False means nothing was written: a capture is pending,
-   * the journal already knows the book, the stored document still holds a v1
-   * journal (native compares it with the proposed one, so it must be rewritten
-   * first), the flow was dismissed, or native rejected a concurrent change. */
-  async createBook(bookId: string, value: BookValue, bytes: ArrayBuffer,
-    isCurrent: () => boolean = () => true): Promise<boolean> {
-    if (!this.storage.insertBook) return false;
-    const snapshot = await this.storage.read(true);
-    if (snapshot.pending) return false;
-    if (snapshot.document !== null && (JSON.parse(snapshot.document) as Document).journal.version !== 2) return false;
-    const doc = decode(snapshot.document,this.createId);
-    const key = bookId + '/book';
-    if (doc.observed[key] !== undefined || doc.journal.operations.some(op => entityKey(op) === key)) return false;
-    const id = this.createId();
-    const journal = appendChange(doc.journal,{kind:'book',bookId,value},id,[]);
-    const document = encode({...doc,journal,observed:{...doc.observed,[key]:id}});
-    if (!isCurrent()) return false;
-    return this.storage.insertBook(snapshot.revision,document,bookMetadataOf(bookId,value),bytes);
   }
 
   /** Read-only plan: pending local snapshots must be captured first. A future

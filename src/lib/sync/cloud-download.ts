@@ -1,29 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * The one tapped download (spec section 5.1, FR-13 to FR-20): admission, the order in
- * which a book's copies are tried, the card state with real progress, cancel, the notice
- * of each outcome, the source append and the open that follows.
+ * The one tapped download (spec section 5.1, FR-13 to FR-20): admission, the download of
+ * minima's own copy of the book, the card state with real progress, cancel, the notice of
+ * each outcome and the open that follows.
  *
  * One download at a time, with no queue. Every effect is a port, so this module knows
  * neither Tauri, the journal repository nor Svelte. The admission ticket is released in
  * the `finally` of the run that acquired it; book leases belong to the install ports.
  *
  * A cancel makes the flow stale, so bytes that arrive later are never installed. A book
- * that was nevertheless installed (the cancel lost the race) still gets its source
- * recorded and appears on the shelf, but does not open.
+ * that was nevertheless installed (the cancel lost the race) appears on the shelf, but
+ * does not open.
  */
 import type { ShelfEntry, ShelfKey } from '../shelf';
-import type { DiscoveredDownloadResult } from './discovered-download';
-import type { Change } from './journal';
 import type { DeferredReason, RefusedReason } from './materialization-contract';
 import type { ProviderSession, SyncErrorCode } from './provider-session';
-import type {
-  DownloadOptions,
-  RemoteFileKey,
-  RemoteLibraryPort,
-  TransferId,
-  TransferProgress,
-} from './remote-library';
+import type { RemoteLibraryPort, TransferId, TransferProgress } from './remote-library';
 import type { SelectedTransferResult, TransferFlowControl } from './selected-book';
 
 export type CloudCardState =
@@ -44,41 +36,23 @@ export type CloudNotice =
 export interface CloudDownloadPorts {
   /** The returned ticket is released by this module on every path. */
   admit(signal: AbortSignal): Promise<{ session: ProviderSession; release(): Promise<void> } | 'sync-off' | 'admission-busy'>;
-  remote(session: ProviderSession): Pick<RemoteLibraryPort, 'download' | 'downloadObject' | 'cancelDownload' | 'recordObject'>;
-  /** `options` must reach the file read, or the download has no progress and cannot be cancelled. */
-  openDiscovered(
-    session: ProviderSession,
-    file: RemoteFileKey,
-    flow: TransferFlowControl,
-    expected: string | undefined,
-    options: DownloadOptions,
-  ): Promise<DiscoveredDownloadResult>;
+  remote(session: ProviderSession): Pick<RemoteLibraryPort, 'downloadObject' | 'cancelDownload'>;
   installObject(bookId: string, bytes: ArrayBuffer, flow: TransferFlowControl): Promise<SelectedTransferResult>;
-  appendSource(change: Change, parents: string[]): Promise<'appended' | 'stale' | 'unchanged'>;
   canOpen(): boolean;
   openBook(bookId: string): void;
   reloadShelf(): Promise<void>;
   notify(notice: CloudNotice): void;
 }
 
-type CloudEntry = Extract<ShelfEntry, { origin: 'journal' | 'found' }>;
+type CloudEntry = Extract<ShelfEntry, { origin: 'journal' }>;
 type Remote = ReturnType<CloudDownloadPorts['remote']>;
 
-const MAX_STALE_RETRIES = 3;
-
-/** How one run ended. `installed` carries no id when the flow did not report one. */
+/** How one run ended. */
 type End =
-  | { kind: 'installed'; bookId?: string; locked?: true }
+  | { kind: 'installed'; bookId: string; locked?: true }
   | { kind: 'notice'; notice: CloudNotice }
   | { kind: 'failed' }
   | { kind: 'cancelled' };
-
-/** A listed row that cannot serve the book; another copy may. */
-type RowMiss = { kind: 'row-miss' };
-
-/** Read failures that belong to one listed file; any other rejection ends the whole tap. */
-const ONE_FILE_FAILURES: ReadonlySet<unknown> = new Set<SyncErrorCode>(
-  ['provider-request-failed', 'timed-out', 'invalid-request', 'invalid-remote-path']);
 
 const CANCELLED: End = { kind: 'cancelled' };
 const FAILED: End = { kind: 'failed' };
@@ -137,7 +111,6 @@ export class CloudDownloads {
   tap(entry: CloudEntry): void {
     if (this.disposed) return;
     if (this.active?.key === entry.key) return this.cancelActive();
-    if (entry.origin === 'found' && entry.unsupported) return this.ports.notify('unsupported');
     if (this.active) return this.ports.notify('another-downloading');
     const tap = new Tap(entry.key);
     this.active = tap;
@@ -196,71 +169,11 @@ export class CloudDownloads {
     if (ticket === 'admission-busy') return notice('admission-busy');
     try {
       if (tap.signal.aborted) return CANCELLED;
-      return await this.resolve(tap, ticket.session, entry);
+      return await this.fromObject(tap, this.ports.remote(ticket.session), entry.bookId);
     } finally {
       // A failed release must not undo a finished download; a ticket left held answers
       // the next tap with `admission-busy`.
       await ticket.release().catch(() => undefined);
-    }
-  }
-
-  /** A found file is its only copy. A journal book tries each listed row, then the minima copy. */
-  private async resolve(tap: Tap, session: ProviderSession, entry: CloudEntry): Promise<End> {
-    const remote = this.ports.remote(session);
-    if (entry.origin === 'found') {
-      const { path, revision } = entry.file;
-      const end = await this.fromRow(tap, session, remote, { path, revision }, undefined);
-      return end.kind === 'row-miss' ? FAILED : end;
-    }
-    let failed = false;
-    for (const row of entry.rows) {
-      try {
-        const end = await this.fromRow(tap, session, remote, row, entry.bookId);
-        if (end.kind !== 'row-miss') return end;
-      } catch (error) {
-        if (!ONE_FILE_FAILURES.has((error as { code?: unknown }).code)) throw error;
-        failed = true;
-      }
-      if (tap.signal.aborted) return CANCELLED;
-    }
-    const end = await this.fromObject(tap, remote, entry.bookId);
-    // "Can't be downloaded yet" would be wrong while a listed copy only failed this time.
-    return failed && end.kind === 'notice' && end.notice === 'cannot-download-yet' ? FAILED : end;
-  }
-
-  private async fromRow(
-    tap: Tap,
-    session: ProviderSession,
-    remote: Remote,
-    row: RemoteFileKey,
-    expected: string | undefined,
-  ): Promise<End | RowMiss> {
-    const open = () => {
-      const { id, onProgress } = this.startTransfer(tap, remote);
-      return this.ports.openDiscovered(session, row, tap.flow, expected, { purpose: 'open', transfer: id, onProgress });
-    };
-    const result = await open();
-    switch (result.kind) {
-      case 'opened':
-        await this.recordSource(tap, result, open);
-        return { kind: 'installed', bookId: result.bookId, ...(result.leaseReleaseFailed ? { locked: true as const } : {}) };
-      case 'installed-unlinked':
-        return { kind: 'installed', bookId: result.bookId };
-      // Both follow a committed install; only a journal book's id is known here.
-      case 'link-refused':
-      case 'source-refused':
-        return { kind: 'installed', bookId: expected };
-      case 'revision-changed':
-      case 'remote-file-gone':
-      case 'verification-failed':
-        return { kind: 'row-miss' };
-      case 'offline':
-        return this.offline(tap);
-      case 'deferred':
-        if (result.reason === 'download-busy') return notice('another-downloading');
-        return notice({ deferred: result.reason === 'capture-pending' ? 'pending-capture' : result.reason });
-      case 'refused':
-        return result.reason === 'conflicted' ? FAILED : this.refused(tap, result.reason);
     }
   }
 
@@ -278,9 +191,6 @@ export class CloudDownloads {
       if (outcome.kind === 'deferred') return notice({ deferred: outcome.reason });
       if (outcome.kind === 'refused') return this.refused(tap, outcome.reason);
     }
-    // The object is verified and its book is here: without this record the next synchronization
-    // would send the whole file again. Losing it costs only that, so the download stands.
-    await remote.recordObject(bookId).catch(() => undefined);
     if (installed.status === 'already-local') return { kind: 'installed', bookId };
     return { kind: 'installed', bookId, ...(installed.leaseReleaseFailed ? { locked: true as const } : {}) };
   }
@@ -314,35 +224,10 @@ export class CloudDownloads {
     return FAILED;
   }
 
-  /**
-   * Appends the source link with exactly the reviewed parents. The review lives in
-   * `openDiscovered`, so a stale append opens the row again for fresh parents. The book is
-   * installed by now: if the link cannot be recorded, it stays a local book.
-   */
-  private async recordSource(
-    tap: Tap,
-    first: Extract<DiscoveredDownloadResult, { kind: 'opened' }>,
-    reopen: () => Promise<DiscoveredDownloadResult>,
-  ): Promise<void> {
-    let current = first;
-    try {
-      for (let retry = 0; current.change !== null; retry += 1) {
-        const appended = await this.ports.appendSource(current.change, current.parents);
-        if (appended !== 'stale' || retry === MAX_STALE_RETRIES || tap.signal.aborted) return;
-        const next = await reopen();
-        if (next.kind !== 'opened') return;
-        current = next;
-      }
-    } catch {
-      // See above: the installed book is kept.
-    }
-  }
-
   /** Publishes the end on the card, unless the tap was cancelled, which already did. */
   private async finish(tap: Tap, end: End): Promise<void> {
-    const shelfChanged = end.kind === 'installed' || end.kind === 'failed' ||
-      // The file's hash is known now, so the shelf can drop a removed book's card.
-      (end.kind === 'notice' && (end.notice === 'cannot-download-yet' || end.notice === 'removed-book'));
+    // A removed book's card goes once the shelf is read again.
+    const shelfChanged = end.kind === 'installed' || (end.kind === 'notice' && end.notice === 'removed-book');
     // A shelf that cannot be read now is read again by the next reload.
     if (shelfChanged) await this.ports.reloadShelf().catch(() => undefined);
     if (this.active !== tap) return;
@@ -350,7 +235,7 @@ export class CloudDownloads {
     if (end.kind === 'failed') this.failed.add(tap.key);
     this.emit();
     if (end.kind === 'notice') this.ports.notify(end.notice);
-    if (end.kind !== 'installed' || end.bookId === undefined) return;
+    if (end.kind !== 'installed') return;
     if (end.locked) this.ports.notify({ deferred: 'contention' });
     else if (this.ports.canOpen()) this.ports.openBook(end.bookId);
   }

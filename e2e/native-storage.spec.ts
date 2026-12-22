@@ -111,32 +111,10 @@ async function installNativeMock(page: Page, backfill: BackfillScript = []): Pro
                 if (next === 'fail') throw { code: 'storage-error', message: 'native detail that must not be shown' };
                 return next ?? { updated: 0, remaining: 0, failed: 0 };
               }
-              // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
-              case 'discover_remote_files':
-                return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
-              case 'list_remote_files':
-                return [];
-              case 'read_remote_range':
-                return { status: 'whole-body' };
-              case 'download_remote_file':
-                throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
-              case 'link_remote_file':
-                return { status: 'no-catalog-book' };
-              case 'record_remote_metadata':
-                return null;
-              // Shelf, object transfer and cancel commands: empty or not-current answers.
-              case 'list_remote_shelf':
-                return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
-              case 'read_remote_thumbnail':
-              case 'record_remote_object':
-                return null;
-              case 'match_listed_sources':
-                return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
-                  ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+              // Object transfer and its cancel: nothing is on the remote in this spec.
               case 'download_remote_object':
                 throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
               case 'cancel_remote_download':
-              case 'cancel_remote_discovery':
                 return { status: 'not-running' };
               default:
                 throw new Error('Unexpected native command: ' + command);

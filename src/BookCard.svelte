@@ -32,7 +32,7 @@
      * Why the book cannot be read from this device; absent for one that is here. Such a card
      * has no book menu (temporary, bible §6.6) and is never disabled.
      */
-    availability?: 'not-on-device' | 'unsupported';
+    availability?: 'not-on-device';
     /** The tapped download of a book that is not on this device; its value, never motion, changes. */
     download?: CloudCardState;
     coverUrl: string | undefined;
@@ -71,8 +71,7 @@
   /** Whole percent received; null while the total is unknown (EC-34). The epsilon absorbs 0.29 * 100. */
   const percent = $derived(downloading === null || downloading.fraction === null ? null
     : Math.floor(downloading.fraction * 100 + 1e-9));
-  const statePhrase = $derived(availability === 'unsupported' ? strings.stateUnsupported
-    : availability !== 'not-on-device' ? null
+  const statePhrase = $derived(availability !== 'not-on-device' ? null
     : downloading ? strings.stateDownloading(percent)
     : download?.kind === 'failed' ? strings.stateDownloadFailed
     : strings.stateNotOnDevice);
@@ -206,8 +205,6 @@
             {/if}
           </svg>
         {/if}
-      {:else if availability === 'unsupported'}
-        <i class="unsupported-label" aria-hidden="true">{strings.unsupportedLabel}</i>
       {/if}
     </i>
     <strong id={availability ? undefined : 'book-title-' + entry.id} lang={language}>{entry.title}</strong>{#if caption === null}<span lang={language}>{entry.author}</span>{:else if caption}<span>{caption}</span>{/if}

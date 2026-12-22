@@ -1,13 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Known behaviour (BUG-003, accepted): concurrent book heads that are equal apart from `sources` are
- * merged by an operation whose id derives from the heads it merges. Two devices that merge in
- * different orders (incrementally versus all at once) write different merge operations; both
- * converge to the same sources once journals are exchanged, but extra merge operations can
- * accumulate until a compaction exists. Heads that differ in anything else are never merged.
+ * Known behaviour (BUG-003, accepted): identical concurrent book heads are merged by an operation
+ * whose id derives from the heads it merges. Two devices that merge in different orders
+ * (incrementally versus all at once) write different merge operations, which converge to the same
+ * value but can accumulate extra merge operations until a compaction exists. Heads that differ in
+ * anything else are never merged.
  */
 import type { BookMetadata, Highlight } from '../model';
-import { isSafeRemotePath } from '../safe-path';
 
 /** Catalog metadata a v2 book value carries beyond title, author and filename (spec section 6.1). */
 export interface BookEnrichment {
@@ -24,8 +23,6 @@ export interface BookEnrichment {
   isbn13: string | null;
   subjects: string[];
   pages: number | null;
-  /** Remote paths and revisions whose bytes hash to this book (LIB-002 linking). */
-  sources: { path: string; revision: string; size: number }[];
 }
 
 /**
@@ -89,7 +86,7 @@ function calendarValue(s: unknown): s is string {
 const ISBN10 = /^\d{9}[\dX]$/;
 const ISBN13 = /^\d{13}$/;
 function validBook(v: Record<string, unknown>): boolean {
-  const { authors, subjects, sources } = v;
+  const { authors, subjects } = v;
   const small = (s: unknown): s is string => bytes(s, 1024);
   // Deliberate legacy exception: title, author, titleSort, subtitle and the authors' name and
   // sort keep the v1 bound of 4096 UTF-16 code units so existing v1 titles keep upgrading.
@@ -104,10 +101,7 @@ function validBook(v: Record<string, unknown>): boolean {
     nullable(v.isbn13, (s): s is string => typeof s === 'string' && ISBN13.test(s)) &&
     nullable(v.seriesIndex, (n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1e6) &&
     nullable(v.pages, (n): n is number => integer(n) && n <= 1e7);
-  const lists = Array.isArray(subjects) && subjects.length <= 32 && subjects.every(small) &&
-    Array.isArray(sources) && sources.length <= 16 &&
-    sources.every(s => object(s) && exactKeys(s,['path','revision','size']) && typeof s.path === 'string' &&
-      isSafeRemotePath(s.path) && small(s.path) && small(s.revision) && s.revision !== '' && integer(s.size));
+  const lists = Array.isArray(subjects) && subjects.length <= 32 && subjects.every(small);
   return strings && people && optional && lists;
 }
 
@@ -135,12 +129,25 @@ function validValue(op: Record<string, unknown>): boolean {
 }
 
 const BOOK_KEYS = ['title','author','filename','subtitle','titleSort','authors','published','series','seriesIndex',
-  'publisher','language','isbn10','isbn13','subjects','pages','sources'];
+  'publisher','language','isbn10','isbn13','subjects','pages'];
 
 function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value,key));
 }
-function validateOperation(value: unknown): Operation {
+/**
+ * Drops the `sources` key a development build wrote into a book value (spec OD-2). It is ignored,
+ * not validated, so a journal with or without it reads the same, and it never reaches the merge,
+ * the canonical form or a write.
+ */
+function withoutSources(operation: Record<string, unknown>): Record<string, unknown> {
+  const { value } = operation;
+  if (operation.kind !== 'book' || !object(value) || !Object.hasOwn(value, 'sources')) return operation;
+  const { sources: _ignored, ...book } = value;
+  return { ...operation, value: book };
+}
+
+function validateOperation(raw: unknown): Operation {
+  const value = object(raw) ? withoutSources(raw) : raw;
   if (!object(value) || !isUuid(value.id) || typeof value.bookId !== 'string' || !fingerprint.test(value.bookId) ||
       !Array.isArray(value.parents) || value.parents.length > 128 ||
       !value.parents.every(isUuid) || new Set(value.parents).size !== value.parents.length || !validValue(value)) {
@@ -206,7 +213,7 @@ export function mergeJournals(...journals: Journal[]): Journal {
   }
   const operations = [...byId.values()].sort((a,b) => a.id.localeCompare(b.id));
   checkGraph(operations);
-  return { version: 2, operations: withSourceMerges(operations) };
+  return { version: 2, operations: withIdenticalHeadMerges(operations) };
 }
 export function encodeJournal(journal: Journal): string {
   const result = canonical(mergeJournals(journal));
@@ -223,7 +230,7 @@ export function withBookDefaults(value: BookValue): Required<BookValue> {
   return {
     subtitle: null, titleSort: value.title, authors: value.author === '' ? [] : [{ name: value.author, sort: value.author }],
     published: null, series: null, seriesIndex: null, publisher: null, language: null, isbn10: null, isbn13: null,
-    subjects: [], pages: null, sources: [], ...value,
+    subjects: [], pages: null, ...value,
   };
 }
 
@@ -286,51 +293,6 @@ export function heads(journal: Journal): Map<string,Operation[]> {
   return result;
 }
 
-export type SourceLink = BookEnrichment['sources'][number];
-const MAX_SOURCES = 16;
-const sourceKey = (s: SourceLink) => s.path + '\0' + s.revision;
-
-/**
- * Deterministic form of a source list: one entry per path and revision (the largest recorded
- * size wins a tie, independent of input order), ordered by path then revision, truncated to
- * the 16 the format allows. Only a union merge of concurrent heads can reach the truncation;
- * a link never does (see {@link withLinkedSource}).
- */
-function boundedSources(sources: SourceLink[]): SourceLink[] {
-  const byKey = new Map<string, SourceLink>();
-  for (const s of sources) {
-    const known = byKey.get(sourceKey(s));
-    if (!known || s.size > known.size) byKey.set(sourceKey(s), s);
-  }
-  const ordered = [...byKey.values()].sort((a, b) =>
-    a.path < b.path ? -1 : a.path > b.path ? 1 : a.revision < b.revision ? -1 : a.revision > b.revision ? 1 : 0);
-  return ordered.slice(0, MAX_SOURCES);
-}
-
-/** Outcome of recording a remote copy on a book value; the caller reports the two refusals. */
-export type LinkedSourceResult =
-  | { kind: 'linked'; value: BookValue }
-  | { kind: 'invalid-link' }
-  | { kind: 'sources-full' };
-
-/**
- * Records one remote copy in `sources` (LIB-002 linking) after the same checks an operation
- * must pass (safe path, non-empty revision, 1024-byte bounds, non-negative integer size).
- * Pure. A path and revision that is already recorded leaves the value unchanged. A link that
- * would exceed the 16-source cap is refused as `sources-full` instead of evicting an entry, so
- * a truncation is never mistaken for a deliberate removal by the union merge. The caller owns
- * appending the change (parents, journal CAS).
- */
-export function withLinkedSource(value: BookValue, link: SourceLink): LinkedSourceResult {
-  const valid = isSafeRemotePath(link.path) && bytes(link.path, 1024) && bytes(link.revision, 1024) &&
-    link.revision !== '' && integer(link.size);
-  if (!valid) return { kind: 'invalid-link' };
-  const current = value.sources ?? [];
-  if (current.some(s => sourceKey(s) === sourceKey(link))) return { kind: 'linked', value };
-  if (current.length >= MAX_SOURCES) return { kind: 'sources-full' };
-  return { kind: 'linked', value: { ...value, sources: boundedSources([...current, { path: link.path, revision: link.revision, size: link.size }]) } };
-}
-
 /** A synchronous 128-bit mix (cyrb128 family) of a string; not cryptographic, only a stable name. */
 function hash128(input: string): string {
   let [h1, h2, h3, h4] = [1779033703, 3144134277, 1013904242, 2773480762];
@@ -350,69 +312,30 @@ function mergeOperationId(parents: string[]): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-type LiveBook = Operation & { kind: 'book'; value: BookValue & Required<Pick<BookValue, 'sources'>> };
-const liveBook = (op: Operation | undefined): op is LiveBook => op?.kind === 'book' && op.value !== null;
+type LiveBook = Operation & { kind: 'book'; value: BookValue };
+const liveBook = (op: Operation): op is LiveBook => op.kind === 'book' && op.value !== null;
 
 /**
- * Union merge of `sources` across concurrent book heads (spec 6.1). A source survives when some
- * head introduced it (no parent of that head carried it) or when no head observed it in an
- * ancestor and then dropped it; so a removal wins only against heads that merely inherited the
- * source it saw. Pure in the head set and the graph, hence order-independent.
+ * Appends one merge operation for every book entity whose concurrent heads are identical, so they
+ * never surface as a book conflict. Tombstone heads are not merged.
+ * The operation id is derived from the sorted head ids and the value is the heads' own, hence two
+ * devices that merge the same heads write byte-identical operations; a merge over a union that
+ * already merged is a no-op (a single head remains). Heads that differ in anything stay for the
+ * user to resolve.
  */
-function mergeHeadSources(heads: LiveBook[], byId: Map<string, Operation>): SourceLink[] {
-  const has = (op: Operation | undefined, key: string) =>
-    liveBook(op) && op.value.sources.some(s => sourceKey(s) === key);
-  const observedAncestor = (op: Operation, key: string): boolean => {
-    const seen = new Set<string>();
-    const pending = [...op.parents];
-    for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const ancestor = byId.get(id)!;
-      if (has(ancestor, key)) return true;
-      pending.push(...ancestor.parents);
-    }
-    return false;
-  };
-  const all = new Map<string, SourceLink>();
-  // The same path and revision with different sizes: the maximum wins, independent of head order.
-  for (const head of heads) for (const s of head.value.sources) {
-    const known = all.get(sourceKey(s));
-    if (!known || s.size > known.size) all.set(sourceKey(s), s);
-  }
-  const kept: SourceLink[] = [];
-  for (const [key, source] of all) {
-    const introduced = heads.some(h => has(h, key) && !h.parents.some(p => has(byId.get(p), key)));
-    const dropped = heads.some(h => !has(h, key) && observedAncestor(h, key));
-    if (introduced || !dropped) kept.push(source);
-  }
-  return boundedSources(kept);
-}
-
-/**
- * Appends one merge operation for every book entity whose concurrent heads are equal apart
- * from `sources` (identical heads included, so two devices recording the same source agree),
- * so they never surface as a book conflict. Tombstone heads are not merged.
- * The operation id is derived from the sorted head ids and the value from the graph alone, hence
- * two devices that merge the same heads write byte-identical operations; a merge over a union that
- * already merged is a no-op (a single head remains). Heads that differ in anything else stay
- * for the user to resolve.
- */
-function withSourceMerges(operations: Operation[]): Operation[] {
-  const byId = new Map(operations.map(op => [op.id, op]));
+function withIdenticalHeadMerges(operations: Operation[]): Operation[] {
   const merges: Operation[] = [];
   for (const group of heads({ version: 2, operations }).values()) {
-    // Heads that agree on every field but sources form a partition; the others stay for the user.
-    const partitions = new Map<string, LiveBook[]>();
+    const identical = new Map<string, LiveBook[]>();
     for (const op of group.filter(liveBook)) {
-      const rest = canonical({ ...op.value, sources: null });
-      partitions.set(rest, [...(partitions.get(rest) ?? []), op]);
+      const key = canonical(op.value);
+      identical.set(key, [...(identical.get(key) ?? []), op]);
     }
-    for (const partition of partitions.values()) {
+    for (const partition of identical.values()) {
       if (partition.length < 2) continue;
       const parents = partition.map(op => op.id).sort();
       merges.push({ kind: 'book', bookId: partition[0].bookId, id: mergeOperationId(parents), parents,
-        value: { ...partition[0].value, sources: mergeHeadSources(partition, byId) } });
+        value: partition[0].value });
     }
   }
   if (merges.length === 0) return operations;

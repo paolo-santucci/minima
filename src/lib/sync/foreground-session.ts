@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { CaptureControl, CaptureProgress, SyncCycle } from './coordinator';
-import type { DiscoveryStage } from './discovery-cycle';
 import type { SyncResult } from './engine';
 import type { MaterializationReport } from './materialization-contract';
 import type { ProviderSession } from './provider-session';
@@ -67,7 +66,7 @@ export interface ForegroundFinalization {
 
 /** The bounded cycle this owner drives; the coordinator exposes exactly this shape. */
 export interface ForegroundCycle {
-  run(control: CaptureControl): Promise<SyncCycle & { readonly discovery?: DiscoveryStage }>;
+  run(control: CaptureControl): Promise<SyncCycle>;
 }
 
 /** Builds the cycle for an acquired non-secret provider session, with no traffic. */
@@ -118,8 +117,6 @@ export interface ForegroundOutcome {
   readonly lastSuccess: JournalSuccessView | null;
   /** Additive M4 report of the projection stage. */
   readonly materialization?: MaterializationReport;
-  /** Result of the folder listing, when the cycle made one; it never changes the other fields. */
-  readonly discovery?: DiscoveryStage;
 }
 
 /** Lifecycle phase displayed between explicit actions. */
@@ -410,8 +407,7 @@ export class ForegroundSessionOwner implements ForegroundSession {
       const result = await cycle.run(this.control);
       // Cancellation requested before finalization wins over a completion dispatch.
       this.checkpoint();
-      const outcome = await this.finalizeCycle(result);
-      return result.discovery ? { ...outcome, discovery: result.discovery } : outcome;
+      return await this.finalizeCycle(result);
     } catch (error) {
       return error === this.cancellation ? this.cancelRun() : this.failCycle(error);
     }

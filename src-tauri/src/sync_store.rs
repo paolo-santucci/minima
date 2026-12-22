@@ -4,6 +4,7 @@ use crate::content_store::{
     self, ContentAvailability, ContentOrigin, ContentWriteError, Recoverability,
 };
 use crate::library_store::{BookMetadata, MAX_BOOK_BYTES};
+use crate::materialization_store::{is_v1_book_value, is_v2_book_value};
 use crate::reader_lease::WindowId;
 use crate::reading_store::{encode, ReadingState};
 use crate::sync_http::{SyncError, SyncErrorCode};
@@ -906,16 +907,15 @@ fn authors_only_root(
 
 /// Whether a journal book value carries exactly this catalog record.
 ///
-/// A v1 value has the three catalog keys; a v2 value carries the sixteen keys
-/// of the enriched record, of which only title, author and filename belong to
-/// the catalog row. Any other key count is a malformed value.
+/// A v1 value has the three catalog keys; a v2 value carries the fifteen keys
+/// of the enriched record (and may still carry the ignored `sources`), of which
+/// only title, author and filename belong to the catalog row. Any other key set
+/// is a malformed value. The key rule is the one the journal decoder applies.
 fn book_value_matches(value: &serde_json::Value, record: &BookMetadata) -> bool {
-    const V1_KEYS: usize = 3;
-    const V2_KEYS: usize = 16;
     let Some(object) = value.as_object() else {
         return false;
     };
-    matches!(object.len(), V1_KEYS | V2_KEYS)
+    (is_v1_book_value(object) || is_v2_book_value(object))
         && object.get("title").and_then(|v| v.as_str()) == Some(record.title.as_str())
         && object.get("author").and_then(|v| v.as_str()) == Some(record.author.as_str())
         && object.get("filename").and_then(|v| v.as_str()) == Some(record.filename.as_str())
@@ -3000,5 +3000,32 @@ mod tests {
             .query_row("SELECT title FROM books WHERE id=?1", [&id], |r| r.get(0))
             .unwrap();
         assert_eq!(title, "Remote");
+    }
+
+    #[test]
+    fn book_value_matches_accepts_a_v2_value_with_or_without_sources_only() {
+        let record = BookMetadata {
+            id: "c".repeat(64),
+            title: "Title".into(),
+            author: "Author".into(),
+            filename: "a.epub".into(),
+        };
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("journal_v2_fixture.json")).unwrap();
+        let mut value =
+            serde_json::from_str::<serde_json::Value>(fixture["encoded"].as_str().unwrap())
+                .unwrap()["operations"][0]["value"]
+                .clone();
+        value["title"] = serde_json::json!("Title");
+        value["author"] = serde_json::json!("Author");
+        value["filename"] = serde_json::json!("a.epub");
+        assert!(book_value_matches(&value, &record), "without sources");
+        value["sources"] = serde_json::json!([]);
+        assert!(book_value_matches(&value, &record), "with sources");
+        value["extra"] = serde_json::json!(1);
+        assert!(!book_value_matches(&value, &record), "unknown key");
+        value.as_object_mut().unwrap().remove("extra");
+        value.as_object_mut().unwrap().remove("pages");
+        assert!(!book_value_matches(&value, &record), "missing key");
     }
 }

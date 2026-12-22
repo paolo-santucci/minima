@@ -109,8 +109,8 @@ async function installNativeMock(page: Page, options: MockOptions) {
                 appKey: null, webdavAuthMode: 'basic', credentialPresent: true,
               },
               consent: {
-                destination, disclosureVersion: 3,
-                categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'remote-library-discovery'],
+                destination, disclosureVersion: 4,
+                categories: ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'book-covers'],
               },
               lastSuccess: null,
               admissionWatermark: '0',
@@ -236,32 +236,10 @@ async function installNativeMock(page: Page, options: MockOptions) {
           case 'write_obsidian_note':
             if ((args as unknown as { token: string }).token === 'expired') throw { code: 'expired' };
             return null;
-          // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
-          case 'discover_remote_files':
-            return { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 };
-          case 'list_remote_files':
-            return [];
-          case 'read_remote_range':
-            return { status: 'whole-body' };
-          case 'download_remote_file':
-            throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
-          case 'link_remote_file':
-            return { status: 'no-catalog-book' };
-          case 'record_remote_metadata':
-            return null;
-          // Shelf, object transfer and cancel commands: empty or not-current answers.
-          case 'list_remote_shelf':
-            return { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
-          case 'read_remote_thumbnail':
-          case 'record_remote_object':
-            return null;
-          case 'match_listed_sources':
-            return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
-              ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
+          // Object transfer and its cancel: nothing is on the remote in this spec.
           case 'download_remote_object':
             throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
           case 'cancel_remote_download':
-          case 'cancel_remote_discovery':
             return { status: 'not-running' };
           default:
             throw new Error('Unexpected native command: ' + command);

@@ -315,15 +315,6 @@ describe('shelf facts', () => {
     expect(selectCatalogConflict(result,'conflict',HEAD)).not.toBeNull();
   });
 
-  it('marks books backed by a listed source', () => {
-    const result = applyShelfFacts(
-      {revision:7,entries:[remoteOnly('listed'),remoteOnly('other')]},
-      {listedSourceIds:new Set(['listed'])},
-    );
-    expect(result.entries.map(value => value.listedSource === true)).toEqual([true,false]);
-    expect(result.entries.every(value => value.canRequestDownload)).toBe(true);
-  });
-
   it('changes nothing when no shelf facts are given', () => {
     const catalog = {revision:7,entries:[remoteOnly('remote'),makeEntry({bookId:'present'})]};
     expect(applyShelfFacts(catalog,{})).toStrictEqual(catalog);

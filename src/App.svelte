@@ -50,11 +50,7 @@
     ForegroundSessionOwner,
     type ForegroundStateSnapshot,
   } from './lib/sync/foreground-session';
-  import { nativeCataloguePorts, nativeCloudDownloadParts, nativeForegroundPorts } from './lib/sync/native-coordinator';
-  import { CatalogueRun, type CataloguePhase } from './lib/sync/catalogue-run';
-  import type { DiscoveryStage } from './lib/sync/discovery-cycle';
-  import { syncNow, type SyncNow } from './lib/sync/sync-now';
-  import { listedSourceTally } from './lib/listed-sources';
+  import { nativeCloudDownloadParts, nativeForegroundPorts } from './lib/sync/native-coordinator';
   import { CloudDownloads, type CloudCardState, type CloudDownloadPorts, type CloudNotice } from './lib/sync/cloud-download';
   import { REASON_MESSAGES } from './lib/sync/materialization-contract';
   import { projectForeground, type ProjectionControl } from './lib/sync/foreground-projection';
@@ -72,11 +68,10 @@
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
   import { librarySyncLine, readerSyncState, syncMark } from './lib/sync/sync-line';
   import { BACKFILL_FAILED_MESSAGE } from './lib/catalog-backfill';
-  import { libraryRefresh, unreadTally } from './lib/library-refresh';
+  import { libraryRefresh } from './lib/library-refresh';
   import { shelfLoader } from './lib/shelf-loader';
   import type { ShelfEntry, ShelfKey } from './lib/shelf';
   import { emptyJournal } from './lib/sync/journal';
-  import { nativeRemoteShelf, type RemoteFileKey } from './lib/sync/remote-library';
   import { metadataOf } from './lib/library-repository';
   import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver, readingMarks, bookActions } from './lib/storage';
   import { bookMenuRows, type BookActionOutcome, type BookMenuRow, type ClearPlan } from './lib/book-actions';
@@ -93,7 +88,6 @@
   import BookMap from './BookMap.svelte';
   import BookCover from './BookCover.svelte';
   import BookCard from './BookCard.svelte';
-  import { CoverShelf, listedThumbnail } from './lib/cover-thumbnails';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import LibraryGrid from './LibraryGrid.svelte';
   import { arrangeLibrary } from './lib/library-view';
@@ -132,17 +126,13 @@
     type ExportOutcome,
   } from './lib/obsidian-export';
 
-  /** The one shelf. Written only by the refresh owner's `publish` port, with its unread count. */
+  /** The one shelf. Written only by the refresh owner's `publish` port. */
   let shelfEntries = $state.raw<ShelfEntry[]>([]);
-  let unread = $state(0);
   /** The books on this device, which alone can be read, changed or removed. */
   const books = $derived(shelfEntries.flatMap(item => item.origin === 'local' ? [item.entry] : []));
-  /** The books with a source file listed now, published with the shelf. */
-  let listedSources = $state.raw<ReadonlySet<string>>(new Set());
   /** What the catalog section and the book menu need to know about the shelf (FR-22, FR-23). */
   const shelfFacts = $derived<ShelfFacts>({
-    shelfIds: new Set(shelfEntries.flatMap(item => item.origin === 'found' ? [] : [item.bookId])),
-    listedSourceIds: listedSources,
+    shelfIds: new Set(shelfEntries.map(item => item.bookId)),
   });
   /** The reading mark of each book. Loaded beside the shelf, which never waits for it. */
   let marks = $state.raw<ReadonlyMap<string, BookMarks>>(new Map());
@@ -185,50 +175,25 @@
   // Device-local cover thumbnails (LIB-003): object URLs owned by the shelf, by shelf key.
   // A book without one shows its typographic cover.
   const covers = coverShelf();
-  /** Covers read with the folder listing; its ids name one immutable file revision. */
-  const listedCovers = new CoverShelf({
-    read: async id => {
-      const [path, revision] = JSON.parse(id) as [string, string];
-      const reply = await remoteShelf()?.thumbnail({ path, revision });
-      // Thrown so that a refused read is asked again instead of remembered as no cover.
-      if (!reply?.ok) throw new Error('Listed cover unavailable');
-      return reply.value ? new Blob([reply.value.bytes.slice()], { type: reply.value.mime }) : undefined;
-    },
-    write: async () => {},
-  });
   let coverUrls = $state<Record<string, string | null>>({});
-  /** The device thumbnail first, which an evicted book keeps; else the listed one. */
-  async function loadCover(key: ShelfKey, listed?: RemoteFileKey): Promise<void> {
-    const own = key.startsWith('file:') ? null : await covers.url(key);
-    const url = own ?? (listed ? await listedCovers.url(JSON.stringify([listed.path, listed.revision])) : null);
+  /** The device thumbnail of a book on this shelf; an evicted book keeps it, a cloud card has none. */
+  async function loadCover(key: ShelfKey): Promise<void> {
+    const url = await covers.url(key);
     if (destroyed) return;
-    // A listed cover that could not be read is asked again with the next shelf.
-    if (url === null && listed) askedCovers.delete(JSON.stringify([key, listed]));
-    // A downloaded book has no thumbnail of its own until opened: it keeps the listed one.
     coverUrls = { ...coverUrls, [key]: url ?? coverUrls[key] ?? null };
   }
   const askedCovers = new Set<string>();
   $effect(() => {
     for (const item of shelfEntries) {
-      const listed = item.origin === 'local' ? undefined : item.thumbnail;
-      const asked = JSON.stringify([item.key, listed]);
-      if (askedCovers.has(asked)) continue;
-      askedCovers.add(asked);
-      void untrack(() => loadCover(item.key, listed));
+      if (askedCovers.has(item.key)) continue;
+      askedCovers.add(item.key);
+      void untrack(() => loadCover(item.key));
     }
   });
-  /** The local reads of the configured provider; native code withholds another folder's listing. */
-  function remoteShelf() {
-    const provider = syncSnapshot?.provider;
-    return provider ? nativeRemoteShelf(provider.kind) : undefined;
-  }
-  const tally = unreadTally();
-  const sourceTally = listedSourceTally();
   const loadShelf = shelfLoader({
     list: listBooks,
     // The preview has no journal: its shelf is the books it holds.
     journal: nativeJournalRepository() ?? { loadObserved: async () => ({ revision: 0, journal: emptyJournal(), observed: {}, pending: false }) },
-    remoteShelf: () => sourceTally.watch(tally.watch(remoteShelf())),
   });
   let busy = $state(false);
   let error = $state('');
@@ -295,8 +260,6 @@
   let cloudRevision = $state(0);
   /** A download's toast (bible §6.6, §6.7); one at a time. */
   let cloudToast = $state('');
-  /** The path of the found file tapped last, to say why it turned unsupported (EC-11). */
-  let tappedFile: string | null = null;
   const admitDownload = downloadAdmission({
     isAvailable: () => !!syncSnapshot?.provider?.active && !syncTransition && navigator.onLine,
     nextRequestId: nextAdmissionRequestId,
@@ -336,8 +299,6 @@
       reloadShelf: async () => {
         await shelfRefresh.reload();
         void shelfRefresh.requestFill();
-        const refused = shelfEntries.some(item => item.origin === 'found' && item.unsupported && item.file.path === tappedFile);
-        if (refused) { tappedFile = null; cloudNotice('unsupported'); }
       },
       notify: cloudNotice,
     });
@@ -347,10 +308,7 @@
 
   function tapCloudBook(item: Exclude<ShelfEntry, { origin: 'local' }>): void {
     cloudToast = '';
-    const downloads = cloudDownloads();
-    downloads.tap(item);
-    // Only a tap that started a download moves the watch.
-    if (item.origin === 'found' && downloads.state(item.key).kind === 'downloading') tappedFile = item.file.path;
+    cloudDownloads().tap(item);
   }
 
   function downloadState(key: ShelfKey): CloudCardState | undefined {
@@ -378,8 +336,6 @@
   function publishShelf(entries: ShelfEntry[]): void {
     const menuBook = bookMenu;
     shelfEntries = entries;
-    unread = tally.count();
-    listedSources = sourceTally.ids();
     void reloadMarks();
     const listed = new Set(entries.map(item => item.key));
     // Only a book on this device has a menu.
@@ -466,11 +422,6 @@
   let preparationComposed = $state(false);
   let foregroundOwner: ForegroundSessionOwner | null = null;
   let foregroundUnsubscribe: (() => void) | null = null;
-  /** "Synchronize now" of the current owner: its run, then the reading of titles and covers. */
-  let syncAction: SyncNow | null = null;
-  let cataloguePhase = $state.raw<CataloguePhase>({ kind: 'idle' });
-  /** The listing whose Banner was closed; a later listing shows its own. */
-  let dismissedListing = $state.raw<DiscoveryStage | undefined>(undefined);
 
   // The M4 content lifecycle. The application owns the materialization session: the
   // catalog surface raises a request, the confirmation is consumed here, and the
@@ -690,14 +641,13 @@
       readingFonts?.dispose();
       readingFonts = null;
       covers.dispose();
-      listedCovers.dispose();
       // Opening may still be in flight; its finally block owns cleanup.
       if (!openingReader) void stopReader().catch(fail);
       foregroundUnsubscribe?.();
       foregroundUnsubscribe = null;
       // Disposal invalidates the observers, requests cancellation and awaits the
       // settlement of the admitted run.
-      void syncAction?.dispose();
+      void foregroundOwner?.dispose();
       void cloud?.dispose();
       materialization?.dismiss();
       resume?.flow.cancel();
@@ -730,7 +680,7 @@
     }
     syncSnapshot = result.value;
     syncSnapshotReady = true;
-    // Which folder's listing the shelf may show depends on this snapshot.
+    // The cloud cards come from this provider's journal, so a change of provider or destination reloads the shelf.
     const provider = result.value.provider;
     const listing = provider ? JSON.stringify([provider.kind, provider.destination, provider.active, provider.verification]) : '';
     if (listing !== shelfListing) {
@@ -757,18 +707,11 @@
     };
     const owner = new ForegroundSessionOwner(ports);
     foregroundOwner = owner;
-    syncAction = syncNow({
-      session: owner,
-      catalogue: new CatalogueRun(
-        nativeCataloguePorts(async () => { await shelfRefresh.reload(); }, listedThumbnail()),
-        phase => { cataloguePhase = phase; },
-      ),
-    });
     foregroundUnsubscribe = owner.subscribe(snapshot => {
       foregroundState = snapshot;
       if (snapshot.phase !== 'finished') return;
       void reloadMarks();
-      // A run that failed or was cancelled may still have committed a folder listing.
+      // A run that failed or was cancelled may still have changed the journal the shelf shows.
       void shelfRefresh.reload().catch(fail);
     });
   }
@@ -784,11 +727,11 @@
 
   /** Starts the one explicit foreground action; a duplicate start coalesces. */
   function startForegroundSync(): void {
-    const action = syncAction;
+    const action = foregroundOwner;
     // A lifecycle transition gates the action: an acquisition now would race
-    // the revocation of the configuration that is changing. A second tap while the run or the
-    // reading goes on starts nothing and keeps the report on screen (FR-03).
-    if (!action || action.busy || syncTransition || lifecycleBusy || lifecyclePlan) return;
+    // the revocation of the configuration that is changing. A second tap while the run
+    // goes on starts nothing and keeps the report on screen (FR-03).
+    if (!action || foregroundState?.phase === 'admitted' || syncTransition || lifecycleBusy || lifecyclePlan) return;
     // The status region shows the latest report: this run replaces any earlier one.
     lifecycleReport = null;
     void action.start().catch((reason: unknown) => {
@@ -874,14 +817,13 @@
     cloudRevision += 1;
     await downloads?.dispose();
     if (lifecyclePlan && !lifecycleBusy) await closeLifecyclePanel();
-    const action = syncAction;
+    const owner = foregroundOwner;
     foregroundUnsubscribe?.();
     foregroundUnsubscribe = null;
     foregroundOwner = null;
-    syncAction = null;
     foregroundState = null;
-    // Disposes the session and stops the reading before the configuration changes.
-    await action?.dispose();
+    // Disposes the session before the configuration changes.
+    await owner?.dispose();
     if (lifecycleSettled) await lifecycleSettled;
   }
 
@@ -988,7 +930,7 @@
       });
       const state = await session.readState();
       if (destroyed) return;
-      // A listed row carries more than the four fields the reader and export write.
+      // A catalog row carries more than the four fields the reader and export write.
       current = metadataOf(book);
       reading = state;
       pace = new ReadingPace(state.wordsPerMinute);
@@ -1814,7 +1756,7 @@
   {@const book = item.origin === 'local' ? item.entry : null}
   <BookCard
     entry={book ?? { id: item.key, title: item.book.title, author: item.book.authors.map(person => person.name).join(', ') }}
-    availability={item.origin === 'local' ? undefined : item.origin === 'found' && item.unsupported ? 'unsupported' : 'not-on-device'}
+    availability={item.origin === 'local' ? undefined : 'not-on-device'}
     download={item.origin === 'local' ? undefined : downloadState(item.key)}
     coverUrl={coverUrls[item.key] ?? undefined}
     {caption}
@@ -1885,10 +1827,6 @@
           running={foregroundState?.phase === 'admitted'}
           disabledReason={syncDisabledReason}
           materialization={lifecycleReport}
-          discovery={foregroundState?.outcome?.discovery}
-          reading={cataloguePhase}
-          bannerDismissed={dismissedListing !== undefined && dismissedListing === foregroundState?.outcome?.discovery}
-          ondismissbanner={() => { dismissedListing = foregroundState?.outcome?.discovery; }}
           onstart={startForegroundSync}
           oncancel={cancelForegroundSync}
         />
@@ -1897,7 +1835,6 @@
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if shelfEntries.length === 0}
         <p class="empty">Nothing but the book. Import an EPUB to begin.</p>
-        {#if unread > 0}<p class="catalogue-line">{strings.stillToCatalogue(unread)}</p>{/if}
       {/if}
       {#if continueBook}
         {@const book = continueBook}
@@ -1914,7 +1851,7 @@
         </button>
       {/if}
       {#if shelfEntries.length}
-        <LibraryGrid groups={arranged} groupBy={libraryView.groupBy} count={shelfEntries.length} {unread} entries={entriesByKey} {strings} book={bookCard}
+        <LibraryGrid groups={arranged} groupBy={libraryView.groupBy} count={shelfEntries.length} entries={entriesByKey} {strings} book={bookCard}
           onview={openView} viewDisabled={resume !== null || lifecyclePlan !== null} bind:viewButton
           {coverUrls} {folderCards} onfolder={openSeriesFolder} folderDisabled={busy || closingReader || resume !== null} />
       {/if}
@@ -2033,10 +1970,6 @@
                 running={foregroundState?.phase === 'admitted'}
                 disabledReason={syncDisabledReason}
                 materialization={lifecycleReport}
-                discovery={foregroundState?.outcome?.discovery}
-                reading={cataloguePhase}
-                bannerDismissed={dismissedListing !== undefined && dismissedListing === foregroundState?.outcome?.discovery}
-                ondismissbanner={() => { dismissedListing = foregroundState?.outcome?.discovery; }}
                 onstart={startForegroundSync}
                 oncancel={cancelForegroundSync}
               />

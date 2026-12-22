@@ -37,25 +37,6 @@ const fixture = () =>
     }),
   );
 
-/** A listed publication with a declared PNG cover, which the catalogue run has to shrink. */
-const remoteFixture = () =>
-  Buffer.from(
-    zipSync({
-      mimetype: [strToU8('application/epub+zip'), { level: 0 }],
-      'META-INF/container.xml': strToU8(
-        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
-      ),
-      'book.opf': strToU8(
-        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-found</dc:identifier><dc:title>Found Fixture</dc:title><dc:language>en</dc:language></metadata><manifest><item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>',
-      ),
-      'cover.png': Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-        'base64',
-      ),
-      'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p>Found.</p></body></html>'),
-    }),
-  );
-
 const DESTINATION = 'https://dav.example.test/books';
 const CONFIGURATION_ID = 'configuration-1';
 const BOOK = { id: 'a'.repeat(64), title: 'Minima Fixture', author: 'Test Author', filename: 'fixture.epub' };
@@ -64,7 +45,7 @@ const CATEGORIES = [
   'highlights-and-notes',
   'per-device-progress',
   'referenced-epub-files',
-  'remote-library-discovery',
+  'book-covers',
 ];
 
 type MockOptions = {
@@ -83,12 +64,6 @@ type MockOptions = {
   provider?: Record<string, unknown> | null;
   /** The recorded destination consent. */
   consent?: Record<string, unknown> | null;
-  /** The answer of the folder listing; absent means a complete listing. */
-  listing?: 'offline' | 'bound';
-  /** EPUB files the listing leaves waiting for their title and cover. */
-  remoteFiles?: number;
-  /** The first read of a listed file is held until the test releases it. */
-  gateRead?: boolean;
 };
 
 /**
@@ -98,7 +73,7 @@ type MockOptions = {
  */
 async function installNativeForegroundMock(page: Page, options: MockOptions = {}) {
   await page.addInitScript(
-    ({ options, fixtureBase64, remoteBase64, book, destination, configurationId, categories }) => {
+    ({ options, fixtureBase64, book, destination, configurationId, categories }) => {
       const commands: string[] = [];
       (window as unknown as { __minimaCommands: string[] }).__minimaCommands = commands;
 
@@ -124,7 +99,7 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
           : options.provider;
       const consent =
         options.consent === undefined
-          ? { destination, disclosureVersion: 3, categories }
+          ? { destination, disclosureVersion: 4, categories }
           : options.consent;
 
       let revision = 1;
@@ -142,14 +117,7 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
       let importRelease: (() => void) | null = null;
       let readerLease: string | null = null;
       let readingState: unknown = null;
-      let listed = false;
       let currentProvider = provider;
-      let readReleased = false;
-      let readRelease: (() => void) | null = null;
-      /** What the catalogue run recorded, which is what the shelf then lists. */
-      const recorded: { path: string; revision: string; metadata: unknown; thumbnail: { mime: string } | null }[] = [];
-      (window as unknown as { __minimaRecorded: typeof recorded }).__minimaRecorded = recorded;
-      const remoteSize = remoteBase64 ? atob(remoteBase64).length : 0;
 
       const providerGate = async () => {
         if (!options.gateProvider || providerReleased) return;
@@ -177,11 +145,6 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
           importRelease = null;
         },
         isTauri: true,
-        __minimaReleaseRead: () => {
-          readReleased = true;
-          readRelease?.();
-          readRelease = null;
-        },
         __TAURI_INTERNALS__: {
           transformCallback: () => 0,
           invoke: async (command: string, args: Record<string, unknown> = {}) => {
@@ -347,63 +310,15 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
               case 'write_obsidian_note':
                 if ((args as unknown as { token: string }).token === 'expired') throw { code: 'expired' };
                 return null;
-              // Remote library (LIB-008, LIB-009): inert answers; nothing calls these commands yet.
-              case 'discover_remote_files':
-                if (options.listing === 'offline') throw { code: 'offline', message: 'offline' };
-                listed = true;
-                return {
-                  status: options.listing === 'bound' ? 'bound-reached' : 'complete',
-                  added: options.remoteFiles ?? 0, changed: 0, removed: 0,
-                  pendingExtraction: options.remoteFiles ?? 0,
-                };
-              case 'list_remote_files':
-                return args.status === 'pending'
-                  ? Array.from({ length: options.remoteFiles ?? 0 }, (_, index) => ({
-                      path: `found-${index}.epub`, revision: `r${index}`, size: remoteSize, status: 'pending',
-                    }))
-                  : [];
-              case 'read_remote_range':
-                return { status: 'whole-body' };
-              case 'download_remote_file':
-                if (options.gateRead && !readReleased) {
-                  await new Promise<void>(resolve => { readRelease = resolve; });
-                }
-                return { size: remoteSize, sha256: '0'.repeat(64), bytes: remoteBase64 };
-              case 'link_remote_file':
-                return { status: 'no-catalog-book' };
-              case 'record_remote_metadata': {
-                recorded.push(args as unknown as (typeof recorded)[number]);
-                return null;
-              }
-              case 'list_remote_shelf':
-                return {
-                  scope: listed && currentProvider?.active ? 'current' : 'not-current',
-                  rows: listed && currentProvider?.active
-                    ? recorded.map(row => ({
-                        path: row.path, revision: row.revision, size: remoteSize, status: 'ready',
-                        metadata: row.metadata, thumbnail: row.thumbnail !== null,
-                      }))
-                    : [],
-                  unread: listed ? (options.remoteFiles ?? 0) - recorded.length : 0,
-                  listingComplete: listed,
-                };
-              case 'read_remote_thumbnail':
-                return recorded.find(row => row.path === args.path)?.thumbnail ?? null;
               case 'disconnect_sync_provider':
                 currentProvider = { ...currentProvider, active: false, credentialPresent: false, webdavAuthMode: null };
                 return {
                   secureStorage: 'available', provider: currentProvider, consent: null,
                   lastSuccess: null, admissionWatermark: watermark,
                 };
-              case 'record_remote_object':
-                return null;
-              case 'match_listed_sources':
-                return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
-                  ({ bookId, presence: 'unknown', rows: [], objectConfirmed: false }));
               case 'download_remote_object':
                 throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
               case 'cancel_remote_download':
-              case 'cancel_remote_discovery':
                 return { status: 'not-running' };
               default:
                 throw new Error('Unexpected native command: ' + command);
@@ -415,7 +330,6 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
     {
       options,
       fixtureBase64: fixture().toString('base64'),
-      remoteBase64: options.remoteFiles ? remoteFixture().toString('base64') : '',
       book: BOOK,
       destination: DESTINATION,
       configurationId: CONFIGURATION_ID,
@@ -726,110 +640,24 @@ test.describe('foreground synchronization session', () => {
   });
 });
 
-test.describe('folder listing and titles', () => {
-  const REMOTE_READS = ['discover_remote_files', 'list_remote_files', 'read_remote_range', 'download_remote_file'];
-  const synchronize = (page: Page) => page.getByRole('button', { name: 'Synchronize now', exact: true });
-  const folderStatus = (page: Page) => page.locator('[data-sync-folder]');
-  const readingRow = (page: Page) => page.locator('[data-sync-folder-row="reading"]');
-  const releaseRead = (page: Page) =>
-    page.evaluate(() => (window as unknown as { __minimaReleaseRead: () => void }).__minimaReleaseRead());
+test.describe('Synchronize now', () => {
+  const REMOVED_COMMANDS = [
+    'discover_remote_files', 'list_remote_files', 'read_remote_range', 'download_remote_file',
+    'record_remote_metadata', 'link_remote_file', 'list_remote_shelf', 'read_remote_thumbnail',
+    'match_listed_sources', 'record_remote_object', 'cancel_remote_discovery',
+  ];
 
-  test('Synchronize now lists, publishes and then reads; starting and browsing do none of it', async ({ page }) => {
-    await installNativeForegroundMock(page, { remoteFiles: 1 });
+  test('is the foreground run alone: it lists no folder and shows no folder or catalogue rows', async ({ page }) => {
+    await installNativeForegroundMock(page);
     await page.goto('/');
     await expect(bookEntry(page)).toBeVisible();
-    await page.getByRole('button', { name: 'View', exact: true }).click();
-    await page.keyboard.press('Escape');
     await openSyncPanel(page);
-    await expect(synchronize(page)).toBeEnabled();
-    for (const command of REMOTE_READS) expect(await commandCount(page, command)).toBe(0);
-
-    await synchronize(page).click();
-    await expect(folderStatus(page)).toContainText('Sync folder');
-    await expect(folderStatus(page)).toContainText('Checked');
-    // The shelf is reloaded per recorded file, so the found book appears with its cover.
-    const found = page.locator('.library-row .book').filter({ hasText: 'Found Fixture' });
-    await expect(found).toBeVisible();
-    await expect(found.locator('img')).toBeVisible();
-    await expect(readingRow(page)).toHaveCount(0);
-
-    const commands = await nativeCommands(page);
-    const order = ['discover_remote_files', 'finish_sync_run', 'download_remote_file', 'record_remote_metadata']
-      .map(command => commands.indexOf(command));
-    expect(order.every(index => index >= 0)).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-    const mime = await page.evaluate(() =>
-      (window as unknown as { __minimaRecorded: { thumbnail: { mime: string } | null }[] }).__minimaRecorded[0].thumbnail?.mime,
-    );
-    expect(mime).toBe('image/jpeg');
-  });
-
-  test('the reading phase is text in a live region and a second tap starts no second run', async ({ page }) => {
-    await installNativeForegroundMock(page, { remoteFiles: 2, gateRead: true });
-    await page.goto('/');
-    await openSyncPanel(page);
-    await synchronize(page).click();
-    await expect(readingRow(page)).toHaveText(/Titles and covers\s*Reading titles and covers: 0 of 2/);
-    await expect(folderStatus(page)).toHaveAttribute('aria-live', 'polite');
-    await expect(page.locator('section[aria-label="Synchronization status"]').locator('progress, [role="progressbar"]')).toHaveCount(0);
-
-    await synchronize(page).click();
-    await releaseRead(page);
-    await expect(readingRow(page)).toHaveCount(0);
-    expect(await commandCount(page, 'discover_remote_files')).toBe(1);
-    expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
-    expect(await commandCount(page, 'record_remote_metadata')).toBe(2);
-  });
-
-  test('a listing that fails offline leaves the sync outcomes and says to synchronize again', async ({ page }) => {
-    await installNativeForegroundMock(page, { listing: 'offline' });
-    await page.goto('/');
-    await openSyncPanel(page);
-    await synchronize(page).click();
+    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
-    await expect(folderStatus(page)).toContainText(
-      'The folder couldn’t be listed while offline. Check the connection and synchronize again.',
-    );
-    expect(await commandCount(page, 'list_remote_files')).toBe(0);
-  });
-
-  test('a listing over its bound is a dismissible Banner that stays dismissed', async ({ page }) => {
-    await installNativeForegroundMock(page, { listing: 'bound' });
-    await page.goto('/');
-    await openSyncPanel(page);
-    await synchronize(page).click();
-    const banner = page.locator('[data-sync-banner]');
-    await expect(banner).toHaveRole('status');
-    await expect(banner).toContainText('The sync folder holds more books than minima lists; some were left out.');
-    const dismiss = banner.getByRole('button', { name: 'Dismiss', exact: true });
-    expect((await dismiss.boundingBox())?.height).toBeGreaterThanOrEqual(48);
-    await dismiss.click();
-    await expect(banner).toHaveCount(0);
-    await expect(synchronize(page)).toBeFocused();
-
-    const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
-    await trigger.click();
-    await openSyncPanel(page);
-    await expect(synchronize(page)).toBeVisible();
-    await expect(banner).toHaveCount(0);
-  });
-
-  test('disconnecting while titles are read ends the phase without an error', async ({ page }) => {
-    await installNativeForegroundMock(page, { remoteFiles: 2, gateRead: true });
-    await page.goto('/');
-    await openSyncPanel(page);
-    await synchronize(page).click();
-    await expect(readingRow(page)).toHaveCount(1);
-
-    await page.locator('section[aria-label="Synchronization settings"]')
-      .getByRole('button', { name: 'Disconnect', exact: true }).click();
-    await releaseRead(page);
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(readingRow(page)).toHaveCount(0);
-    await expect(page.getByRole('alert')).toHaveCount(0);
-    // The file in flight is let finish; nothing after it is read.
-    expect(await commandCount(page, 'download_remote_file')).toBe(1);
-    expect(await commandCount(page, 'disconnect_sync_provider')).toBe(1);
+    await expect(page.locator('[data-sync-folder], [data-sync-banner]')).toHaveCount(0);
+    await expect(page.locator('.catalogue-line')).toHaveCount(0);
+    const commands = await nativeCommands(page);
+    for (const command of REMOVED_COMMANDS) expect(commands).not.toContain(command);
   });
 });
 

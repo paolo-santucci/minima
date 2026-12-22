@@ -8,7 +8,6 @@
 
 import type { BackfillReport } from './catalog-backfill';
 import type { ShelfEntry } from './shelf';
-import type { RemoteShelfPort } from './sync/remote-library';
 
 export interface LibraryRefreshPorts {
   list(): Promise<ShelfEntry[]>;
@@ -123,35 +122,4 @@ export function libraryRefresh(ports: LibraryRefreshPorts): LibraryRefresh {
   }
 
   return { reload, requestFill };
-}
-
-type ShelfReads = Pick<RemoteShelfPort, 'shelf' | 'matchSources'>;
-
-/**
- * Keeps the number of files still to catalogue (FR-06), which the shelf reads carry on their
- * first page and the loader's entries do not. `watch` wraps the reads of one load: a refused
- * read keeps the last count, an older load never replaces a newer one, and no provider (no
- * reads) means nothing is left to catalogue.
- */
-export function unreadTally(): { count(): number; watch(reads: ShelfReads | undefined): ShelfReads | undefined } {
-  let count = 0;
-  let newest = 0;
-  return {
-    count: () => count,
-    watch(reads) {
-      const mine = ++newest;
-      if (!reads) {
-        count = 0;
-        return undefined;
-      }
-      return {
-        matchSources: books => reads.matchSources(books),
-        shelf: async after => {
-          const reply = await reads.shelf(after);
-          if (!after && reply.ok && mine === newest) count = reply.value.unread;
-          return reply;
-        },
-      };
-    },
-  };
 }

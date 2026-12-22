@@ -23,7 +23,6 @@
   } from './lib/sync/provider-session';
   import { foregroundReasonMessage, type StatusReason } from './lib/sync/foreground-status';
   import { messageFor, validateWebdavCredential, validateWebdavDestination } from './lib/sync/settings';
-  import { strings } from './lib/strings';
 
   interface Props {
     /**
@@ -59,21 +58,13 @@
    */
   const DROPBOX_ROOT = '/';
 
-  /** The category that is read and kept on this device, never sent: disclosed in its own sentence. */
-  const DISCOVERY_CATEGORY = 'remote-library-discovery';
-  const DISCOVERY_SENTENCE =
-    'It also looks through your sync folder to find EPUB files and keeps their titles and covers on this device.';
-
   /** Human label of every category that may be sent; the identifier stays the contract. */
-  const SENT_CATEGORIES = DISCLOSURE_CATEGORIES.filter(
-    (category): category is Exclude<DisclosureCategories[number], typeof DISCOVERY_CATEGORY> =>
-      category !== DISCOVERY_CATEGORY,
-  );
-  const CATEGORY_LABELS: Record<(typeof SENT_CATEGORIES)[number], string> = {
+  const CATEGORY_LABELS: Record<DisclosureCategories[number], string> = {
     'library-metadata': 'Library metadata',
     'highlights-and-notes': 'Highlights and notes',
     'per-device-progress': 'Per-device reading progress',
     'referenced-epub-files': 'Referenced EPUB files',
+    'book-covers': 'Cover images of your books',
   };
 
   /** One setup input or the sanitized reason why it cannot be built. */
@@ -479,12 +470,10 @@
             {/if}
           </p>
           <ul class="categories">
-            {#each SENT_CATEGORIES as category}
+            {#each DISCLOSURE_CATEGORIES as category}
               <li data-disclosure-category={category}>{CATEGORY_LABELS[category]}</li>
             {/each}
           </ul>
-          <p data-disclosure-category={DISCOVERY_CATEGORY}>{DISCOVERY_SENTENCE}</p>
-          <p data-disclosure-reupload>{strings.disclosureReupload}</p>
         </div>
       {/if}
       {#if switching}
@@ -494,12 +483,10 @@
             The next synchronization to <span data-switch-destination>{pendingDestination}</span> may send:
           </p>
           <ul class="categories">
-            {#each SENT_CATEGORIES as category}
+            {#each DISCLOSURE_CATEGORIES as category}
               <li data-disclosure-category={category}>{CATEGORY_LABELS[category]}</li>
             {/each}
           </ul>
-          <p data-disclosure-category={DISCOVERY_CATEGORY}>{DISCOVERY_SENTENCE}</p>
-          <p data-disclosure-reupload>{strings.disclosureReupload}</p>
           <p>The former setup is disconnected first, and nothing is sent before you confirm.</p>
           <div class="actions">
             <button class="text-button" onclick={confirmSwitch} disabled={busy}>Confirm switch</button>

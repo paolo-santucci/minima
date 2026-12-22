@@ -383,18 +383,13 @@ test('real tree: build.rs, handler list, capability, permission files and fronte
   assert.deepEqual(checkCommandAllowlist(readCommandAllowlist(ROOT)), []);
 });
 
-// The shelf, object transfer and cancel commands are reached through a local
+// The object transfer and cancel commands are reached through a local
 // wrapper in remote-library.ts, so the frontend scan above cannot see them.
-test('real tree: the shelf, object transfer and cancel commands are registered', () => {
+test('real tree: the object transfer and cancel commands are registered', () => {
   const { commands } = readCommandAllowlist(ROOT);
   const missing = [
-    'list_remote_shelf',
-    'read_remote_thumbnail',
-    'match_listed_sources',
-    'record_remote_object',
     'download_remote_object',
     'cancel_remote_download',
-    'cancel_remote_discovery',
   ].filter((name) => !commands.includes(name));
   assert.deepEqual(missing, [], `build.rs COMMANDS: missing ${missing.join(', ')}`);
 });

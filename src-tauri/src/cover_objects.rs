@@ -54,7 +54,7 @@ pub(crate) enum CoverDownload {
     Held,
     /// The catalog does not list the book.
     NotProjected,
-    /// The folder was found without the object less than a week ago.
+    /// The folder was found without the object less than a day ago.
     NotDue,
     /// The folder holds no cover object for the book.
     Missing,
@@ -176,7 +176,7 @@ pub(crate) async fn upload_cover<P: CoverPort>(
 ///
 /// The order is the contract's: a malformed id, then the three answers that need no
 /// network (a thumbnail held, a book the catalog does not list, a `missing` answer
-/// under a week old), then the bounded read. A 404 (or a Dropbox `path/not_found`) is
+/// under a day old), then the bounded read. A 404 (or a Dropbox `path/not_found`) is
 /// recorded `missing`. A body that is not an image of a thumbnail's kind, or is over
 /// 256 KiB, is `invalid`: nothing is stored or recorded. A valid one is inserted only
 /// if absent, never replacing a thumbnail the device made.
@@ -240,7 +240,7 @@ pub(crate) async fn download_cover<P: CoverPort>(
 }
 
 /// An object that is not a usable image is recorded like a missing one, so it is not
-/// fetched again on every run: `not-due` for a week. The state column has no third
+/// fetched again on every run: `not-due` for a day. The state column has no third
 /// value, and the reply stays `invalid`.
 fn record_invalid(
     store: &ManagedCoverObjects,
@@ -699,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_cover_is_recorded_and_not_asked_again_for_a_week() {
+    fn a_missing_cover_is_recorded_and_not_asked_again_for_a_day() {
         for (kind, status, body) in [
             (Webdav, 404, ReadBody::Skipped),
             (Dropbox, 404, ReadBody::Skipped),
@@ -717,7 +717,7 @@ mod tests {
             );
             assert_eq!(port.calls(), [format!("read {ID}")]);
             assert_eq!(state(&store, kind), Some(CoverState::Missing));
-            // Recorded now, so a second call within the week is not due.
+            // Recorded now, so a second call within the day is not due.
             let silent = Scripted::silent();
             assert_eq!(
                 down(&silent, &store, kind, ID).unwrap(),
@@ -728,19 +728,38 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_answer_older_than_a_week_is_asked_again() {
+    fn a_missing_answer_just_over_a_day_old_is_asked_again_and_just_under_is_not() {
+        let age = |store: &ManagedCoverObjects, modifiers: &str| -> String {
+            store
+                .lock()
+                .unwrap()
+                .connection()
+                .query_row(
+                    &format!("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now',{modifiers})"),
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let record = |store: &ManagedCoverObjects, at: &str| {
+            store
+                .lock()
+                .unwrap()
+                .record(Webdav, SCOPE, ID, CoverState::Missing, at)
+                .unwrap();
+        };
+        // Just under a day old: not due, and the provider is not asked.
         let store = open();
-        store
-            .lock()
-            .unwrap()
-            .record(
-                Webdav,
-                SCOPE,
-                ID,
-                CoverState::Missing,
-                "2000-01-01T00:00:00.000Z",
-            )
-            .unwrap();
+        record(&store, &age(&store, "'-23 hours','-59 minutes'"));
+        let silent = Scripted::silent();
+        assert_eq!(
+            down(&silent, &store, Webdav, ID).unwrap(),
+            CoverDownload::NotDue
+        );
+        assert!(silent.calls().is_empty());
+        // Just over a day old: asked again.
+        let store = open();
+        record(&store, &age(&store, "'-1 day','-1 minute'"));
         let port = Scripted::reading(200, ReadBody::Read(JPEG.to_vec()));
         assert_eq!(
             down(&port, &store, Webdav, ID).unwrap(),
@@ -781,7 +800,7 @@ mod tests {
             );
             assert_eq!(store.lock().unwrap().thumbnail(ID).unwrap(), None);
             assert_eq!(state(&store, Webdav), Some(CoverState::Missing));
-            // Not fetched again on the next run, for a week.
+            // Not fetched again on the next run, for a day.
             let silent = Scripted::silent();
             assert_eq!(
                 down(&silent, &store, Webdav, ID).unwrap(),

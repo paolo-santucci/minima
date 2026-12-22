@@ -3,7 +3,7 @@
 //!
 //! `cover_objects` says, per destination scope, whether the cover object of a book
 //! is known to be at the provider (`present`) or was asked for and not found
-//! (`missing`, with the time, so the provider is asked again at most once a week).
+//! (`missing`, with the time, so the provider is asked again at most once a day).
 //! It is never synced, no outbox trigger watches it, and a disconnect or a switch of
 //! provider or destination clears the rows of the old scope (see [`clear_scope`] and
 //! [`retain_scope`], which run inside the provider transactions).
@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// How long a `missing` answer holds before the provider is asked again.
-const MISSING_RECHECK: &str = "-7 days";
+const MISSING_RECHECK: &str = "-1 day";
 
 /// What the provider is known to hold for one book.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub(crate) enum DownloadGate {
     Held,
     /// The catalog does not list the book (never seen, or removed).
     NotProjected,
-    /// The provider answered `missing` less than a week ago.
+    /// The provider answered `missing` less than a day ago.
     NotDue,
     /// Ask the provider.
     Proceed,
@@ -142,7 +142,7 @@ impl CoverObjectStore {
 
     /// Whether a download needs the provider, in the order the contract names the
     /// reasons: a thumbnail already held, a book the catalog does not list, a
-    /// `missing` answer younger than a week.
+    /// `missing` answer younger than a day.
     pub(crate) fn download_gate(
         &self,
         kind: ProviderKind,
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_answer_is_not_due_for_a_week_and_only_for_that_scope() {
+    fn a_missing_answer_is_not_due_for_a_day_and_only_for_that_scope() {
         let store = store();
         store
             .record(
@@ -369,13 +369,19 @@ mod tests {
                 SCOPE,
                 ID,
                 CoverState::Missing,
-                "2026-12-15T10:00:01.000Z",
+                "2026-12-21T10:00:01.000Z",
             )
             .unwrap();
         let gate = |kind, scope, now| store.download_gate(kind, scope, ID, now).unwrap();
+        // NOW is one second under a day after the answer: not due.
         assert_eq!(gate(Webdav, SCOPE, NOW), DownloadGate::NotDue);
+        // One second later the answer is exactly a day old: asked again.
         assert_eq!(
             gate(Webdav, SCOPE, "2026-12-22T10:00:01.000Z"),
+            DownloadGate::Proceed
+        );
+        assert_eq!(
+            gate(Webdav, SCOPE, "2026-12-22T10:00:02.000Z"),
             DownloadGate::Proceed
         );
         assert_eq!(gate(Webdav, "/other", NOW), DownloadGate::Proceed);

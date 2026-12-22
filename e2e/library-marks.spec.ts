@@ -87,7 +87,7 @@ async function install(page: Page, options: { held?: boolean; state?: { cfi: str
           return { saved: true };
         // Object transfer and its cancel: nothing is on the remote in this spec.
         case 'download_remote_object':
-          throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+          return { status: 'missing' };
         case 'cancel_remote_download':
           return { status: 'not-running' };
         default:

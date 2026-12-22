@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-//! Catalog schema versions 3 to 9: richer book metadata, device-local tables and
+//! Catalog schema versions 3 to 10: richer book metadata, device-local tables and
 //! the metadata-backfill marker and parser generation.
 //!
 //! Adds nullable metadata columns to `books` (subtitle, sort keys, authors,
@@ -7,7 +7,8 @@
 //! the device-local tables `remote_files`, `discovery_state`, `settings` and
 //! `note_destinations`. None of them is synchronized: the outbox triggers keep
 //! staging only the four fields they staged before, so this migration neither
-//! creates echo nor changes what a sync cycle captures.
+//! creates echo nor changes what a sync cycle captures. Version 10 drops the tables
+//! of remote discovery again (see below); `settings` and `note_destinations` stay.
 //!
 //! Each migration runs after [`crate::content_store::migrate`] in its own
 //! `IMMEDIATE` transaction and is recorded in `sync_migrations`. New columns stay
@@ -47,6 +48,14 @@
 //! run of the bound scope is known to have listed everything; NULL or 0 means it is
 //! not) and the device-local `remote_object_confirmations` table (see
 //! `catalog_schema_v9.sql`).
+//!
+//! Version 10 withdraws remote discovery (the sync folder is minima's own storage,
+//! which minima never lists): it drops the `remote_thumbnails` triggers and the
+//! tables `remote_thumbnails`, `remote_object_confirmations`, `discovery_state` and
+//! `remote_files`, and creates the device-local `cover_objects` table of cover
+//! objects (see `catalog_schema_v10.sql`). Versions 6 to 9 are still applied first
+//! on a database that has not reached them, so the shape each of them left is what
+//! version 10 drops.
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -57,6 +66,7 @@ const SCHEMA_VERSION_6: i64 = 6;
 const SCHEMA_VERSION_7: i64 = 7;
 const SCHEMA_VERSION_8: i64 = 8;
 const SCHEMA_VERSION_9: i64 = 9;
+const SCHEMA_VERSION_10: i64 = 10;
 
 /// Catalog columns appended to `books`. All are nullable: a book imported
 /// before this version, or whose EPUB declares nothing, simply has no value.
@@ -104,10 +114,10 @@ const DISCOVERY_COLUMNS_V9: [(&str, &str); 1] = [(
     "INTEGER NULL CHECK(listing_complete IN (0,1))",
 )];
 
-/// Bring the shared database to catalog schema version 9.
+/// Bring the shared database to catalog schema version 10.
 ///
 /// Requires the content schema v2 tables, so call it after
-/// [`crate::content_store::migrate`]. A database already at version 6 is not
+/// [`crate::content_store::migrate`]. A database already at version 10 is not
 /// modified. Each version commits on its own: an error rolls that version back
 /// and a later run retries it, leaving the earlier one in place.
 ///
@@ -122,7 +132,8 @@ pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     migrate_v6(connection)?;
     migrate_v7(connection)?;
     migrate_v8(connection)?;
-    migrate_v9(connection)
+    migrate_v9(connection)?;
+    migrate_v10(connection)
 }
 
 fn migrate_v3(connection: &mut Connection) -> rusqlite::Result<()> {
@@ -213,9 +224,9 @@ fn migrate_v7(connection: &mut Connection) -> rusqlite::Result<()> {
 }
 
 /// Version 8: `remote_files.downloaded_sha256`, the hash native computed over the
-/// bytes it downloaded for that revision. Only it can attest a link (see
-/// `remote_files_store::link_fingerprint`); NULL means never downloaded. Device-local
-/// like the rest of the table. Added only if absent, so a retry converges.
+/// bytes it downloaded for that revision; NULL means never downloaded. Device-local
+/// like the rest of the table (dropped again by version 10). Added only if absent,
+/// so a retry converges.
 fn migrate_v8(connection: &mut Connection) -> rusqlite::Result<()> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if is_recorded(&transaction, SCHEMA_VERSION_8)? {
@@ -249,6 +260,23 @@ fn migrate_v9(connection: &mut Connection) -> rusqlite::Result<()> {
     transaction.execute(
         "INSERT INTO sync_migrations(version) VALUES (?1)",
         [SCHEMA_VERSION_9],
+    )?;
+    transaction.commit()
+}
+
+/// Version 10: drop the remote-discovery tables, create `cover_objects`. Every
+/// statement is idempotent, so a retry converges; the whole version is one
+/// transaction, so a failure leaves version 9 as it was.
+fn migrate_v10(connection: &mut Connection) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if is_recorded(&transaction, SCHEMA_VERSION_10)? {
+        transaction.commit()?;
+        return Ok(());
+    }
+    transaction.execute_batch(include_str!("catalog_schema_v10.sql"))?;
+    transaction.execute(
+        "INSERT INTO sync_migrations(version) VALUES (?1)",
+        [SCHEMA_VERSION_10],
     )?;
     transaction.commit()
 }
@@ -302,6 +330,25 @@ mod tests {
         conn
     }
 
+    /// Every version before the one that withdrew remote discovery: the shape a
+    /// database has when it reaches version 10.
+    fn migrate_through_v9(conn: &mut Connection) -> rusqlite::Result<()> {
+        migrate_v3(conn)?;
+        migrate_v4(conn)?;
+        migrate_v5(conn)?;
+        migrate_v6(conn)?;
+        migrate_v7(conn)?;
+        migrate_v8(conn)?;
+        migrate_v9(conn)
+    }
+
+    fn migrated_through_v9() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        content_store::migrate(&mut conn).unwrap();
+        migrate_through_v9(&mut conn).unwrap();
+        conn
+    }
+
     fn names(conn: &Connection, sql: &str) -> Vec<String> {
         let mut statement = conn.prepare(sql).unwrap();
         let rows = statement.query_map([], |row| row.get(0)).unwrap();
@@ -327,9 +374,9 @@ mod tests {
     }
 
     #[test]
-    fn adds_nullable_columns_and_device_local_tables_and_records_versions_3_to_7() {
+    fn adds_nullable_columns_and_the_device_local_tables_that_stay_and_records_versions_3_to_10() {
         let conn = migrated();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
         let columns = names(&conn, "SELECT name FROM pragma_table_info('books')");
         assert_eq!(
             columns,
@@ -355,13 +402,7 @@ mod tests {
                 "metadata_parser_version"
             ]
         );
-        for table in [
-            "remote_files",
-            "discovery_state",
-            "settings",
-            "note_destinations",
-            "remote_thumbnails",
-        ] {
+        for table in ["settings", "note_destinations", "cover_objects"] {
             let found = names(
                 &conn,
                 &format!("SELECT name FROM sqlite_master WHERE type='table' AND name='{table}'"),
@@ -398,7 +439,7 @@ mod tests {
 
     #[test]
     fn new_tables_stage_nothing_and_book_triggers_keep_their_four_fields() {
-        let conn = migrated();
+        let conn = migrated_through_v9();
         conn.execute_batch(
             "INSERT INTO settings(key,value) VALUES ('quote.folder','\"Quotes\"');
              INSERT INTO note_destinations(book_id,kind,path) VALUES ('b','note','Books/T.md');
@@ -425,7 +466,7 @@ mod tests {
 
     #[test]
     fn constraints_reject_bad_values() {
-        let conn = migrated();
+        let conn = migrated_through_v9();
         let bad = [
             "INSERT INTO settings(key,value) VALUES ('k','not json')",
             "INSERT INTO settings(key,value) VALUES ('','1')",
@@ -449,7 +490,7 @@ mod tests {
         conn.execute("INSERT INTO settings(key,value) VALUES ('k','1')", [])
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
         let mut failing = Connection::open_in_memory().unwrap();
         content_store::migrate(&mut failing).unwrap();
@@ -472,7 +513,7 @@ mod tests {
             .execute_batch("DROP TRIGGER inject_v3_failure")
             .unwrap();
         migrate(&mut failing).unwrap();
-        assert_eq!(versions(&failing), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(versions(&failing), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }
 
     #[test]
@@ -497,7 +538,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v4_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }
 
     #[test]
@@ -565,7 +606,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v5_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }
 
     #[test]
@@ -652,7 +693,7 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v6_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }
 
     #[test]
@@ -717,8 +758,8 @@ mod tests {
         let old = snapshot(&conn);
         assert_eq!(old.len(), 3);
 
-        migrate(&mut conn).unwrap();
-        migrate(&mut conn).unwrap();
+        migrate_through_v9(&mut conn).unwrap();
+        migrate_through_v9(&mut conn).unwrap();
 
         assert_eq!(snapshot(&conn), old, "every column of every row survives");
         let all = snapshot(&conn);
@@ -810,7 +851,7 @@ mod tests {
             .unwrap();
         migrate(&mut conn).unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }
 
     #[test]
@@ -827,7 +868,9 @@ mod tests {
         .unwrap();
         migrate_v8(&mut conn).unwrap();
         let held: Option<String> = conn
-            .query_row("SELECT downloaded_sha256 FROM remote_files", [], |r| r.get(0))
+            .query_row("SELECT downloaded_sha256 FROM remote_files", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(held, None, "existing rows have never been downloaded");
         assert!(conn
@@ -861,8 +904,8 @@ mod tests {
         .unwrap();
         let before = outbox(&conn);
 
-        migrate(&mut conn).unwrap();
-        migrate(&mut conn).unwrap();
+        migrate_through_v9(&mut conn).unwrap();
+        migrate_through_v9(&mut conn).unwrap();
 
         let row: (String, String, Option<i64>) = conn
             .query_row(
@@ -891,7 +934,7 @@ mod tests {
 
     #[test]
     fn a_thumbnail_follows_its_remote_row_and_is_never_staged() {
-        let conn = migrated();
+        let conn = migrated_through_v9();
         conn.execute_batch(
             "INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
              VALUES ('dropbox','A/b.epub','r1',10,'ready','t1'),
@@ -957,8 +1000,8 @@ mod tests {
         .unwrap();
         let before = outbox(&conn);
 
-        migrate(&mut conn).unwrap();
-        migrate(&mut conn).unwrap();
+        migrate_through_v9(&mut conn).unwrap();
+        migrate_through_v9(&mut conn).unwrap();
 
         assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
         let row: (String, String, Option<i64>) = conn
@@ -1012,6 +1055,226 @@ mod tests {
         conn.execute_batch("DROP TRIGGER inject_v9_failure")
             .unwrap();
         migrate(&mut conn).unwrap();
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    }
+
+    /// A version 9 database as a development build left it: every kind of row the
+    /// migration must keep, and a row in each table it drops.
+    fn populated_v9() -> Connection {
+        let conn = migrated_through_v9();
+        let (first, second) = ("a".repeat(64), "b".repeat(64));
+        conn.execute_batch(include_str!("cover_thumbnail_schema.sql"))
+            .unwrap();
+        for id in [&first, &second] {
+            conn.execute(
+                "INSERT INTO books(id,title,author,filename,series,pages)
+                 VALUES (?1,'T','A','t.epub','S',9)",
+                [id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO publication_content(book_id,generation,status,origin,byte_length,data)
+                 VALUES (?1,1,'present','import',3,x'504B03')",
+                [id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO cover_thumbnails(book_id,mime,bytes) VALUES (?1,'image/png',x'89504E47')",
+                [id],
+            )
+            .unwrap();
+        }
+        let state = serde_json::json!({
+            "position": { "cfi": "epubcfi(/6/4!/4/2)", "progress": 0.25 },
+            "highlights": [{ "id": "h1", "cfi": "epubcfi(/6/4!/4/2,/1:0,/1:5)", "text": "kept" }]
+        });
+        conn.execute(
+            "INSERT INTO reading_states(book_id,payload) VALUES (?1,?2)",
+            [&first, &state.to_string()],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO settings(key,value) VALUES ('quote.folder','\"Quotes\"');
+             INSERT INTO note_destinations(book_id,kind,path) VALUES ('b','note','Books/T.md');
+             INSERT INTO remote_files(provider,path,revision,size,status,seen_at)
+             VALUES ('dropbox','A/b.epub','r1',10,'ready','t1');
+             INSERT INTO discovery_state(provider,scope,dropbox_cursor) VALUES ('dropbox','s','cur');
+             INSERT INTO remote_thumbnails(provider,path,revision,mime,bytes)
+             VALUES ('dropbox','A/b.epub','r1','image/jpeg',x'FFD8FF');",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO remote_object_confirmations VALUES ('dropbox', ?1, ?2, 't')",
+            [&"c".repeat(64), &first],
+        )
+        .unwrap();
+        // Leave a non-empty outbox, as an unsynchronized library does.
+        assert!(!outbox(&conn).is_empty());
+        conn
+    }
+
+    const DROPPED_TABLES: [&str; 4] = [
+        "remote_thumbnails",
+        "remote_object_confirmations",
+        "discovery_state",
+        "remote_files",
+    ];
+
+    /// Every row of every table that version 10 keeps, as SQLite values, in rowid
+    /// order. Equality is byte equality of each value.
+    fn kept_rows(conn: &Connection) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
+        let tables = names(
+            conn,
+            "SELECT name FROM sqlite_master WHERE type = 'table'
+             AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        );
+        tables
+            .into_iter()
+            // The version record is asserted on its own; it is what the migration writes.
+            .filter(|table| {
+                !DROPPED_TABLES.contains(&table.as_str())
+                    && table != "cover_objects"
+                    && table != "sync_migrations"
+            })
+            .map(|table| {
+                let mut statement = conn
+                    .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
+                    .unwrap();
+                let width = statement.column_count();
+                let rows = statement
+                    .query_map([], |row| (0..width).map(|index| row.get(index)).collect())
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap();
+                (table, rows)
+            })
+            .collect()
+    }
+
+    fn kept_triggers(conn: &Connection) -> Vec<String> {
+        names(
+            conn,
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
+        )
+    }
+
+    #[test]
+    fn version_10_drops_the_discovery_tables_keeps_every_other_row_and_stages_nothing() {
+        let mut conn = populated_v9();
         assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let (rows_before, outbox_before) = (kept_rows(&conn), outbox(&conn));
+        let triggers_before = kept_triggers(&conn);
+        assert!(triggers_before.contains(&"remote_thumbnails_row_deleted".to_owned()));
+        assert!(triggers_before.contains(&"remote_thumbnails_row_retired".to_owned()));
+
+        migrate(&mut conn).unwrap();
+
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(
+            kept_rows(&conn),
+            rows_before,
+            "every other row is byte-identical"
+        );
+        assert_eq!(outbox(&conn), outbox_before, "the outbox is unchanged");
+        let gone = names(
+            &conn,
+            "SELECT name FROM sqlite_master WHERE name LIKE 'remote\\_%' ESCAPE '\\'
+                OR name = 'discovery_state'",
+        );
+        assert!(gone.is_empty(), "{gone:?} survived version 10");
+        let triggers_after = kept_triggers(&conn);
+        let expected: Vec<String> = triggers_before
+            .into_iter()
+            .filter(|name| !name.starts_with("remote_thumbnails_row_"))
+            .collect();
+        assert_eq!(triggers_after, expected, "only the two triggers are gone");
+
+        // A second run changes nothing.
+        migrate(&mut conn).unwrap();
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(kept_rows(&conn), rows_before);
+        assert_eq!(outbox(&conn), outbox_before);
+    }
+
+    #[test]
+    fn cover_objects_hold_one_state_per_book_and_scope_and_stage_nothing() {
+        let conn = migrated();
+        let columns = names(&conn, "SELECT name FROM pragma_table_info('cover_objects')");
+        assert_eq!(
+            columns,
+            ["provider", "scope", "book_id", "state", "checked_at"]
+        );
+        let primary_key = names(
+            &conn,
+            "SELECT name FROM pragma_table_info('cover_objects') WHERE pk > 0 ORDER BY pk",
+        );
+        assert_eq!(primary_key, ["provider", "scope", "book_id"]);
+        let book = "a".repeat(64);
+        for state in ["present", "missing"] {
+            conn.execute(
+                "INSERT OR REPLACE INTO cover_objects VALUES ('webdav', 'scope-1', ?1, ?2, 't')",
+                [&book, state],
+            )
+            .unwrap();
+        }
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM cover_objects", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "one row per provider, scope and book");
+        for bad in [
+            "INSERT INTO cover_objects VALUES ('webdav','scope-1','short','present','t')",
+            "INSERT INTO cover_objects VALUES ('webdav','','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','present','t')",
+            "INSERT INTO cover_objects VALUES ('webdav','scope-2','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','gone','t')",
+        ] {
+            assert!(conn.execute(bad, []).is_err(), "accepted: {bad}");
+        }
+        assert!(outbox(&conn).is_empty(), "no trigger watches the table");
+    }
+
+    #[test]
+    fn a_failing_version_10_leaves_version_9_intact_then_retries() {
+        let mut conn = populated_v9();
+        let rows_before = kept_rows(&conn);
+        let outbox_before = outbox(&conn);
+        let dropped_before: Vec<_> = DROPPED_TABLES
+            .iter()
+            .map(|table| {
+                let count: i64 = conn
+                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap();
+                (table.to_string(), count)
+            })
+            .collect();
+        conn.execute_batch(
+            "CREATE TRIGGER inject_v10_failure BEFORE INSERT ON sync_migrations
+             WHEN NEW.version = 10
+             BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
+        )
+        .unwrap();
+
+        assert!(migrate(&mut conn).is_err());
+
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(kept_rows(&conn), rows_before);
+        assert_eq!(outbox(&conn), outbox_before);
+        for (table, count) in &dropped_before {
+            let now: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap_or_else(|error| panic!("{table} was lost with the rollback: {error}"));
+            assert_eq!(now, *count, "{table} rows");
+        }
+        assert!(kept_triggers(&conn).contains(&"remote_thumbnails_row_retired".to_owned()));
+        let created = names(
+            &conn,
+            "SELECT name FROM sqlite_master WHERE name = 'cover_objects'",
+        );
+        assert!(created.is_empty(), "cover_objects survived the rollback");
+
+        conn.execute_batch("DROP TRIGGER inject_v10_failure")
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(versions(&conn), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(kept_rows(&conn), rows_before);
+        assert_eq!(outbox(&conn), outbox_before);
     }
 }

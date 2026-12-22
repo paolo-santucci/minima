@@ -50,12 +50,6 @@ const MESSAGES: Record<SyncErrorCode, string> = {
   'storage-error': 'The local settings store reported a failure; retry the operation.',
   'runtime-unavailable':
     'Synchronization is unavailable on this system; no provider request was sent.',
-  'library-too-large':
-    'The sync folder holds more books than minima lists; some were left out.',
-  'range-unsupported': 'The provider does not support reading part of this file.',
-  'revision-changed': 'The file changed on the provider after it was listed.',
-  'remote-file-gone': 'The file is no longer on the provider.',
-  'invalid-remote-path': 'The provider reported a file path minima does not accept.',
 };
 
 /**

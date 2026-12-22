@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! A small, bounded reader for untrusted XML, shared by the EPUB package reader
-//! ([`crate::epub_metadata`]) and the WebDAV multistatus reader
-//! ([`crate::remote_discovery`]).
+//! A small, bounded reader for untrusted XML, used by the EPUB package reader
+//! ([`crate::epub_metadata`]).
 //!
 //! The reader is deliberately small. It refuses every `<!` construct other than
 //! comments and CDATA, so there is no DTD, no entity definition and no external

@@ -683,7 +683,13 @@ test('docs/obsidian.md and docs/reading-core.md record the M5 outcomes', () => {
 });
 
 test('an installed or live sentence pairing with a pass needs a negation, in every engineering document', () => {
-  const documents = ['docs/architecture.md', 'docs/obsidian.md', 'docs/reading-core.md', 'docs/development.md'];
+  const documents = [
+    'docs/architecture.md',
+    'docs/obsidian.md',
+    'docs/reading-core.md',
+    'docs/development.md',
+    'docs/two-device-sync-checklist.md',
+  ];
   for (const document of documents) {
     for (const sentence of read(document).split(/(?<=[.!?])\s+/)) {
       const subject = /\b(?:installed|live|device|Flatpak)\b/i.test(sentence);
@@ -698,28 +704,75 @@ test('an installed or live sentence pairing with a pass needs a negation, in eve
   }
 });
 
-test('docs/sync.md records the remote library cycle, its two exceptions and consent version 3', () => {
+test('docs/sync.md records the app-owned folder, exception B alone and consent version 4', () => {
+  // D18: the sync folder is minima's own storage. The listed-source exception,
+  // the source fallback and the version 3 sentence about a disappearing file are
+  // withdrawn, so their names must not come back as current behaviour.
   const text = read('docs/sync.md');
-  assert.match(text, /\bexception A\b/i, 'docs/sync.md names the listed-source exception');
+  assert.match(text, /minima's own storage/i, "docs/sync.md states that the folder is minima's own storage");
   assert.match(text, /\bexception B\b/i, 'docs/sync.md names the no-reachable-copy exception');
-  assert.match(text, /\bsource fallback\b/i, 'docs/sync.md names the source fallback');
+  assert.doesNotMatch(text, /\bexception A\b/i, 'docs/sync.md still names the withdrawn listed-source exception');
+  assert.doesNotMatch(text, /\bsource fallback\b/i, 'docs/sync.md still describes the withdrawn source fallback');
   assert.match(text, /\btransfer slot\b/i, 'docs/sync.md names the transfer slot');
-  assert.match(text, /\bdisclosure version 3\b/i, 'docs/sync.md states disclosure version 3');
-  assert.doesNotMatch(text, /connect carries disclosure version 2/i);
-  assert.doesNotMatch(text, /nothing lists the folder|not yet reachable/i);
+  assert.match(text, /\bdisclosure version 4\b/i, 'docs/sync.md states disclosure version 4');
+  assert.match(text, /\bbook-covers\b/, 'docs/sync.md names the book-covers category');
+  assert.match(text, /version 1, 2 or 3 row reads as no consent/i, 'docs/sync.md refuses a version 3 consent');
+  assert.doesNotMatch(text, /connect carries disclosure version [23]\b/i);
+  assert.doesNotMatch(text, /If a book file you put in the folder disappears/i, 'docs/sync.md keeps the withdrawn sentence');
+  assert.match(text, /\bOD-3\b/, 'docs/sync.md records that removal deletes no remote object');
+  assert.match(text, /\bOD-4\b/, 'docs/sync.md records the missing-object rule');
+  assert.doesNotMatch(text, /not yet reachable/i);
 });
 
-test('docs/architecture.md maps the remote library modules', () => {
+test('docs/architecture.md maps the cloud shelf without the withdrawn discovery modules', () => {
   const text = read('docs/architecture.md');
-  for (const name of ['remote_shelf', 'remote_transfer', 'shelf.ts', 'cloud-download']) {
+  for (const name of ['remote_transfer', 'shelf.ts', 'cloud-download', 'download_remote_object']) {
     assert.ok(text.includes(name), `docs/architecture.md omits ${name}`);
   }
-  assert.doesNotMatch(text, /disclosure version 2\b|discovery stays unwired/i);
+  // Frontend modules deleted in R1 must not be mapped as present.
+  for (const removed of [
+    'discovery-cycle.ts',
+    'source-fallback.ts',
+    'remote-extraction.ts',
+    'discovered-download.ts',
+    'listed-sources.ts',
+    'catalogue-run.ts',
+  ]) {
+    assert.ok(!text.includes(removed), `docs/architecture.md still maps the removed ${removed}`);
+  }
+  assert.doesNotMatch(text, /disclosure version [23]\b|discovery stays unwired/i);
 });
 
-test('the agent invariants name disclosure version 3 and both publication exceptions', () => {
+test('the agent invariants name disclosure version 4 and exception B alone', () => {
   const text = read('AGENTS.md');
-  assert.match(text, /sync disclosure is version 3\b/i);
-  assert.match(text, /\bexception A\b/i);
+  assert.match(text, /sync disclosure is version 4\b/i);
+  assert.doesNotMatch(text, /sync disclosure is version 3\b/i);
+  assert.match(text, /version 3 consent authorizes nothing until/i);
+  assert.match(text, /minima's own storage/i);
   assert.match(text, /\bexception B\b/i);
+  assert.doesNotMatch(text, /\bexception A\b/i, 'AGENTS.md still names the withdrawn listed-source exception');
+});
+
+test('the two-device checklist replaces the discovery checklist and claims no run', () => {
+  const checklist = 'docs/two-device-sync-checklist.md';
+  assert.ok(existsSync(path.join(ROOT, checklist)), 'the two-device checklist exists');
+  assert.ok(
+    !existsSync(path.join(ROOT, 'docs/remote-discovery-live-checklist.md')),
+    'the withdrawn discovery checklist is gone',
+  );
+  const text = read(checklist);
+  assert.match(text, /^Status: not run$/m, 'the checklist is marked as not run');
+  assert.match(text, /\bUT-1\b/, 'the checklist names the pause it serves');
+  assert.match(text, /new, empty test folder/i, 'the checklist starts from an empty folder (Q3)');
+  for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+    if (!/\b(?:passed|passes|verified|validated)\b/i.test(sentence)) continue;
+    assert.match(sentence, /\b(?:no|not|never|unverified|pending)\b/i, `the checklist claims a pass: ${sentence.trim()}`);
+  }
+  for (const document of ['AGENTS.md', 'DEVELOPMENT.md', 'docs/sync.md', 'docs/architecture.md']) {
+    assert.ok(
+      !read(document).includes('remote-discovery-live-checklist'),
+      `${document} still links the withdrawn checklist`,
+    );
+  }
+  assert.ok(read('AGENTS.md').includes(checklist), 'AGENTS.md names the two-device checklist');
 });

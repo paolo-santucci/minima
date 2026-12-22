@@ -61,7 +61,7 @@ Follow-ups:
 ## Owner decision (2026-12-18) — remote library, canvas and quote export, Settings
 
 - Approved and consolidated into the [specification](docs/Minima-Specification.md) and the UI design bible; delta kept active for the implementation plan at [`docs/specs/sp-20261218-library-export-settings-spec.md`](docs/specs/sp-20261218-library-export-settings-spec.md). All of it is MVP, Mandatory.
-- Library: EPUBs placed anywhere under the sync folder (`Apps/minima` on Dropbox, app-folder access) are discovered recursively; metadata and cover come from range reads; a provisional path + revision identity is linked to SHA-256 on first download; grouping (author, year, title letter) and sorting (date, author, title) are the user's choice; series fold into folders from two books; opening downloads. Minima never changes user files in the folder. Journal format v2 adds metadata and `sources` (LIB-008 to LIB-012, §10.3.1).
+- Library: EPUBs placed anywhere under the sync folder (`Apps/minima` on Dropbox, app-folder access) are discovered recursively; metadata and cover come from range reads; a provisional path + revision identity is linked to SHA-256 on first download; grouping (author, year, title letter) and sorting (date, author, title) are the user's choice; series fold into folders from two books; opening downloads. Minima never changes user files in the folder. Journal format v2 adds metadata and `sources` (LIB-008 to LIB-012, §10.3.1). Discovery, range reads, linking and `sources` were withdrawn on 2026-12-21 (D18, see the 2026-12-22 entry below); grouping, sorting and series folders stay.
 - Export: vault folder granted once on the device, destinations relative to it; title and note templates with placeholders; notes found by `minima_id`; cover export; book map as a JSON Canvas mind map with edit-preserving re-export; single-quote export (folder on Linux, share sheet on mobile) (OBS-009 to OBS-015).
 - Settings: gear in the library header; device-local; provider setup moves there, the sync icon keeps status and Synchronize now (UX-017 to UX-019).
 - Documentation only; nothing implemented. Rubric v1 values are unchanged.
@@ -69,7 +69,7 @@ Follow-ups:
 ## Owner decision (2026-12-18) — export placement and library book actions
 
 - Export is a book-level action, so it leaves the reading bar (three items: Contents, Highlights, Appearance). One Export button in the book map header opens the export sheet; `Export…` in the library book actions opens the same sheet. Export quote stays on the selection bar (spec UX-005, §9.5.4; bible §6.2, §6.3).
-- Library book actions (LIB-013; bible §6.6): long press, right-click or menu key opens a sheet with `Export…`, `Remove downloaded copy`, `Clear highlights and notes` and `Remove from library`. The last two confirm. `Remove from library` removes the book on every device with a book tombstone and never deletes a file the user placed in the sync folder; `Removed books` in Settings restores.
+- Library book actions (LIB-013; bible §6.6): long press, right-click or menu key opens a sheet with `Export…`, `Remove downloaded copy`, `Clear highlights and notes` and `Remove from library`. The last two confirm. `Remove from library` removes the book on every device with a book tombstone and never deletes a file the user placed in the sync folder; `Removed books` in Settings restores. Since D18 (2026-12-21) the folder holds no user files, and removal deletes no remote object (OD-3).
 - Chosen icons: View (V1), Highlight (H2), Add note (Q1), Export quote (E1).
 - The owner approved this design and its two assumptions the same day: removal asks for confirmation rather than offering Undo, and Settings lists `Removed books` with `Restore`.
 - Documentation and mockups only; nothing implemented.
@@ -102,7 +102,7 @@ See the [specification](docs/specs/archive/sp-20261219-library-progress-marks-sp
 
 ## Increment: remote library in the app (2026-12-20)
 
-Branch `feature/library-remote-discovery`, not merged. See the [specification](docs/specs/archive/sp-20261220-library-remote-discovery-spec.md) and the [module map](docs/architecture.md#remote-library-and-cloud-shelf).
+Branch `feature/library-remote-discovery`, later merged in PR #48. Withdrawn on 2026-12-21 by owner decision D18 and removed from the frontend in R1 (see the 2026-12-22 entry below); the entry is kept as history. See the [specification](docs/specs/archive/sp-20261220-library-remote-discovery-spec.md) and the [module map](docs/architecture.md#remote-library-and-cloud-shelf).
 
 - "Synchronize now" lists the sync folder, publishes the journal with two publication exceptions, uploads the copy of held books whose source files are gone (at most 50 per synchronization) and reads titles and covers (at most 200 files).
 - One shelf holds local, journal-only and found books; a cloud card downloads on tap, with progress and cancel.
@@ -111,6 +111,19 @@ Branch `feature/library-remote-discovery`, not merged. See the [specification](d
 - The `ui-designer` audit of this increment ran (Chromium and WebKit, mocked native layer), and its layout findings were fixed.
 - Not verified: no physical device, installed-runtime smoke or live provider run. Automated coverage uses fakes, injected transports and mocked IPC.
 - Rubric v1 values are unchanged.
+
+## Owner decision and increment: app-owned sync storage, R0 and R1 (2026-12-22)
+
+See the [specification](docs/specs/sp-20261221-app-owned-storage-spec.md) and the [re-plan](docs/plans/lp-20261221-app-owned-storage-replan-plan.md).
+
+- Owner decision D18 (2026-12-21): the sync folder is minima's own storage. Only minima writes there, the user does not add, rename or delete files in it, and minima never lists it or reads a file it did not write. Books enter by import only.
+- The owner also decided OD-1 (a book's cover travels as an object of its own, step R3), OD-2 (a journal `sources` key is ignored on read and never written; the journal stays version 2), OD-3 (`Remove from library` publishes a tombstone and deletes no remote object), OD-4 (a missing object fails the download with the existing notice, with no listing and no repair) and OD-5 (the forced full listing and the date-and-size fallback for weak or missing WebDAV ETags are closed as not applicable), and accepted the four recommendations Q1 to Q4.
+- R0 (PR #55) amended the specification, the delta and the plan. Documentation only.
+- R1 (PR #56) removed discovery from the frontend: no listing, no found or `Unsupported` cards, no title reading, no uploads of copies for vanished files, and publication keeps exception B only. Cloud cards for journal books not on this device stay, with tap to download, progress and cancel. Sync disclosure is version 4 (five categories ending in `book-covers`) in TypeScript and Rust, and a version 3 consent authorizes nothing until reconnect. Book values are read with or without `sources` in both runtimes.
+- Still registered: the native discovery modules and their 11 commands, which no frontend code calls; step R2 removes them. Covers as objects (R3) are not built.
+- The two-device checklist for UT-1 is [docs/two-device-sync-checklist.md](docs/two-device-sync-checklist.md); it replaces the remote discovery live checklist and has not been run.
+- Not verified: no physical device, installed-runtime smoke or live provider run. Automated coverage uses fakes, injected transports and mocked IPC.
+- Rubric v1 values are unchanged: a removal does not raise them.
 
 ## Work remaining
 

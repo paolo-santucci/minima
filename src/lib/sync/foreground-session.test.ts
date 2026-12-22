@@ -16,6 +16,7 @@ import {
   type AcquiredRun,
   type ForegroundAcquisition,
   type ForegroundCancellation,
+  type ForegroundCovers,
   type ForegroundCycle,
   type ForegroundCycleFactory,
   type ForegroundFinalization,
@@ -79,6 +80,7 @@ interface SetupOptions {
   readonly run?: ForegroundCycle['run'];
   readonly nextRequestId?: () => string;
   readonly projection?: ForegroundProjection;
+  readonly covers?: ForegroundCovers;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -116,6 +118,7 @@ function setup(options: SetupOptions = {}) {
     cycle,
     nextRequestId,
     projection: options.projection,
+    covers: options.covers,
   });
   return { owner, acquisition, cancellation, finalization, cycle, nextRequestId, sessions };
 }
@@ -640,6 +643,58 @@ describe('projection stage', () => {
     gate.resolve();
     await disposal;
     expect(cancelledAfter).toBe(true);
+  });
+
+  it('runs the cover stage after the projection with the acquired provider and leaves the outcome alone', async () => {
+    const projection = vi.fn<ForegroundProjection>(async () => REPORT);
+    const covers = vi.fn<ForegroundCovers>(async () => undefined);
+    const { owner } = setup({ projection, covers });
+
+    const outcome = await owner.start();
+
+    expect(covers).toHaveBeenCalledTimes(1);
+    expect(covers.mock.calls[0][0]).toEqual(TICKET.provider);
+    expect(projection.mock.invocationCallOrder[0]).toBeLessThan(covers.mock.invocationCallOrder[0]);
+    expect(outcome).toMatchObject({ terminal: 'reconciled', journal: 'converged', materialization: REPORT });
+  });
+
+  it('runs the cover stage without a projection, and not for a run that did not converge', async () => {
+    const covers = vi.fn<ForegroundCovers>(async () => undefined);
+    await setup({ covers }).owner.start();
+    expect(covers).toHaveBeenCalledTimes(1);
+
+    const skipped = vi.fn<ForegroundCovers>(async () => undefined);
+    await setup({ covers: skipped, run: async () => ({ status: 'deferred', captured: 0 }) }).owner.start();
+    await setup({ covers: skipped, run: async () => { throw new JournalContentionError(); } }).owner.start();
+    expect(skipped).not.toHaveBeenCalled();
+  });
+
+  it('keeps the outcome and the materialization report when the cover stage rejects', async () => {
+    const { owner } = setup({
+      projection: async () => REPORT,
+      covers: async () => { throw new Error('cover'); },
+    });
+    expect(await owner.start()).toMatchObject({ terminal: 'reconciled', journal: 'converged', materialization: REPORT });
+  });
+
+  it('tells the cover stage when the run is cancelled', async () => {
+    let seen: boolean | undefined;
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    const { owner } = setup({
+      covers: async (_provider, control) => {
+        entered.resolve();
+        await gate.promise;
+        seen = control.cancelled();
+      },
+    });
+    const run = owner.start();
+    await entered.promise;
+    owner.cancel();
+    gate.resolve();
+    const outcome = await run;
+    expect(seen).toBe(true);
+    expect(outcome.terminal).toBe('reconciled');
   });
 
   it('keeps the journal outcome when the projection rejects', async () => {

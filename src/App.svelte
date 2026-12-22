@@ -18,6 +18,7 @@
     admissionRequestIds,
     syncForeground,
     syncSettings,
+    type ProviderSession,
     type SyncSettingsSnapshot,
   } from './lib/sync/provider-session';
   import {
@@ -50,7 +51,7 @@
     ForegroundSessionOwner,
     type ForegroundStateSnapshot,
   } from './lib/sync/foreground-session';
-  import { nativeCloudDownloadParts, nativeForegroundPorts } from './lib/sync/native-coordinator';
+  import { nativeCloudDownloadParts, nativeCoverPass, nativeForegroundPorts } from './lib/sync/native-coordinator';
   import { CloudDownloads, type CloudCardState, type CloudDownloadPorts, type CloudNotice } from './lib/sync/cloud-download';
   import { REASON_MESSAGES } from './lib/sync/materialization-contract';
   import { projectForeground, type ProjectionControl } from './lib/sync/foreground-projection';
@@ -704,6 +705,7 @@
       ...nativeForegroundPorts(admissionWatermark),
       nextRequestId: nextAdmissionRequestId,
       projection: projectSynchronized,
+      covers: transferCovers,
     };
     const owner = new ForegroundSessionOwner(ports);
     foregroundOwner = owner;
@@ -739,6 +741,29 @@
       // the session was disposed, so the surface keeps its last snapshot.
       console.error('Minima:', reason);
     });
+  }
+
+  /**
+   * The cover stage of the user-started run (LIB-016): upload held thumbnails, fetch the covers of
+   * cloud cards. The shelf rereads the covers it lacks once, when something was stored. A failure
+   * is counted by the pass and never reaches the run's outcome.
+   */
+  async function transferCovers(provider: ProviderSession, control: { cancelled(): boolean }): Promise<void> {
+    const pass = nativeCoverPass();
+    if (!pass) return;
+    const report = await pass(provider, control);
+    if (destroyed || report.stored === 0) return;
+    // Only books this device does not hold can have gained a cover. All are read first and
+    // assigned once, so the shelf changes in a single update.
+    const lacking = shelfEntries.filter(item => item.origin === 'journal' && !coverUrls[item.key]);
+    const urls = await Promise.all(lacking.map(item => {
+      covers.forget(item.key);
+      return covers.url(item.key);
+    }));
+    if (destroyed) return;
+    const next = { ...coverUrls };
+    lacking.forEach((item, index) => { next[item.key] = urls[index] ?? next[item.key] ?? null; });
+    coverUrls = next;
   }
 
   /**

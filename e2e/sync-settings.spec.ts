@@ -329,6 +329,10 @@ async function installNativeSyncMock(page: Page, options: SyncMockOptions = {}) 
                 if ((args as unknown as { token: string }).token === 'expired') throw { code: 'expired' };
                 return null;
               // Object transfer and its cancel: nothing is on the remote in this spec.
+              case 'upload_cover_object':
+                return { status: 'no-thumbnail' };
+              case 'download_cover_object':
+                return { status: 'held' };
               case 'download_remote_object':
                 return { status: 'missing' };
               case 'cancel_remote_download':

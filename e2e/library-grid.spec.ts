@@ -80,6 +80,8 @@ interface Cloud {
   journal?: { id: string; value: Record<string, unknown>; fraction?: number; finished?: boolean }[];
   /** The provider is set up but not active: synchronization is off. */
   inactive?: boolean;
+  /** The provider holds the cover of every journal book (LIB-016): a run stores them. */
+  covers?: boolean;
 }
 
 const LEASE = '00000000-0000-4000-8000-0000000000ee';
@@ -108,6 +110,9 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
     const waiting = new Map<string, { release(): void; reject(code?: string): void }[]>();
     const script = [...(options.backfill ?? [])];
     const leases = new Set<string>();
+    // A 2 x 3 opaque PNG, the thumbnail a downloaded cover leaves in the store.
+    const COVER_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAFElEQVR4nGNU8UplYGBgYmBgQFAAD7wA2SjTgH4AAAAASUVORK5CYII=';
+    const storedCovers = new Set<string>();
     let backfills = 0;
     let revision = 7;
     const localCfi = 'epubcfi(/6/2!/4/4/1:0)';
@@ -222,7 +227,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
             recoverability: { kind: 'verified', evidenceId: lease },
           })),
         };
-        case 'read_cover_thumbnail': return null;
+        case 'read_cover_thumbnail': return storedCovers.has(args.bookId) ? { mime: 'image/png', encoded: COVER_PNG } : null;
         case 'write_cover_thumbnail': return null;
         case 'read_reading_state_v2':
           return options.resume ? { id: args.bookId ?? args.input?.bookId ?? books[0].id, cfi: localCfi, wordsPerMinute: 225, highlights: [] } : null;
@@ -256,7 +261,8 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
         case 'sync_provider_request': return {
           status: 200,
           headers: { etag: '"1"' },
-          body: JSON.stringify({ version: 1, operations }),
+          // A connected cloud library holds its version 2 journal remotely too.
+          body: JSON.stringify(cloud ? JSON.parse(journalDocument).journal : { version: 1, operations }),
         };
         case 'sync_provider_binary': return { status: 200, encoded: fixtureBase64 };
         case 'finish_sync_run':
@@ -269,6 +275,13 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
           bringRemote();
           return { kind: 'applied', revision: revision + 1 };
         // Shelf, object transfer and cancel commands: empty or not-current answers.
+        case 'upload_cover_object':
+          return { status: 'no-thumbnail' };
+        // With `cloud.covers`, the provider holds the cover of every book this device lacks.
+        case 'download_cover_object':
+          if (!options.cloud?.covers || books.some(book => book.id === args.bookId)) return { status: 'held' };
+          storedCovers.add(args.bookId);
+          return { status: 'stored' };
         case 'download_remote_object':
           if (args.bookId === remoteBook.id) return download();
           throw { code: 'provider-request-failed', message: 'The request failed.' };
@@ -1939,7 +1952,7 @@ test('grouping, sorting, folder use and the fill stay local and write nothing', 
 });
 
 /** Every command that would reach the provider. */
-const PROVIDER_COMMANDS = ['acquire_sync_session', 'sync_provider_request', 'sync_provider_binary', 'download_remote_object'];
+const PROVIDER_COMMANDS = ['acquire_sync_session', 'sync_provider_request', 'sync_provider_binary', 'download_remote_object', 'upload_cover_object', 'download_cover_object'];
 
 const cloudValue = (title: string, extra: Record<string, unknown> = {}) =>
   ({ title, author: 'Test Author', filename: title + '.epub', published: '2003', ...extra });
@@ -2218,5 +2231,41 @@ test.describe('toast states against the bible', () => {
     // Chromium rounds a computed 1.5 px down, so a wider value shows that the edge follows the token.
     await sentence.evaluate(element => (element as HTMLElement).style.setProperty('--page-rule-width', '3px'));
     await expect(sentence).toHaveCSS('border-top-width', '3px');
+  });
+});
+
+test.describe('cloud card covers', () => {
+  for (const appearance of ['paper', 'eink']) {
+    test(`in ${appearance} a run brings the cover of a book not on this device`, async ({ page }) => {
+      await seedAppearance(page, appearance);
+      // An empty device: the run has no local publication to upload first.
+      await openShelf(page, { ...CLOUD, covers: true }, []);
+      await expect(card(page, 'Cloud Book').locator('.typographic')).toBeVisible();
+      expect(await invoked(page, 'download_cover_object')).toBe(0);
+
+      await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+      await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
+
+      for (const title of ['Cloud Book', 'Done Book']) {
+        const image = card(page, title).locator('img');
+        await expect(image).toBeVisible();
+        await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(2);
+        await expect(card(page, title).locator('.typographic')).toHaveCount(0);
+        // The card is still a cloud card: the cover changes nothing else.
+        await expect(card(page, title).locator('.cloud-disc')).toHaveCount(1);
+      }
+      // Once per book not held. The mock's reconciled run brings the one remote book, which is then held.
+      expect(await invoked(page, 'download_cover_object')).toBe(2);
+      expect(await invoked(page, 'upload_cover_object')).toBe(1);
+    });
+  }
+
+  test('a run whose provider has no cover keeps the typographic cover', async ({ page }) => {
+    await openShelf(page, CLOUD, []);
+    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
+    await expect.poll(() => invoked(page, 'download_cover_object')).toBe(2);
+    await expect(card(page, 'Cloud Book').locator('.typographic')).toBeVisible();
+    await expect(card(page, 'Cloud Book').locator('img')).toHaveCount(0);
   });
 });

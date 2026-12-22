@@ -344,6 +344,10 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
                 return null;
               // Object transfer and its cancel: nothing is on the remote in this spec.
               // The minima copy of the fixture book; a held one ends only when it is cancelled.
+              case 'upload_cover_object':
+                return { status: 'no-thumbnail' };
+              case 'download_cover_object':
+                return { status: 'held' };
               case 'download_remote_object':
                 if (args.bookId !== fingerprint) throw { code: 'provider-request-failed', message: 'The request failed.' };
                 if (options.holdObject) return new Promise((_resolve, reject) => { rejectObject = reject; });

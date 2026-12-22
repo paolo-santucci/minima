@@ -84,7 +84,18 @@ export interface ForegroundSessionPorts {
   readonly nextRequestId: () => string;
   /** Applies the converged journal to this device; absent where nothing can. */
   readonly projection?: ForegroundProjection;
+  /** Best-effort cover transfer after the projection (LIB-016); absent where nothing can. */
+  readonly covers?: ForegroundCovers;
 }
+
+/**
+ * Cover stage of a converged run. It must stop before the next book once `cancelled()` is
+ * true, and it reports its own failures: nothing it does changes the run's outcome.
+ */
+export type ForegroundCovers = (
+  provider: ProviderSession,
+  control: { cancelled(): boolean },
+) => Promise<void>;
 
 /**
  * Projection stage of a converged run. It must stop between publications once
@@ -309,22 +320,34 @@ export class ForegroundSessionOwner implements ForegroundSession {
   }
 
   /**
-   * Runs the projection only after a converged, finalized run. The native
-   * ticket is already retired, so a later cancel is local intent only, and no
-   * projection result can revoke the recorded journal outcome.
+   * Runs the projection, then the cover stage, only after a converged, finalized
+   * run. The native ticket is already retired, so a later cancel is local intent
+   * only, and no stage result can revoke the recorded journal outcome.
    */
   private async project(outcome: ForegroundOutcome): Promise<ForegroundOutcome> {
-    const projection = this.ports.projection;
-    if (outcome.terminal !== 'reconciled' || !projection || this.disposed) return outcome;
+    const { projection, covers } = this.ports;
+    const provider = this.ticket?.provider;
+    if (outcome.terminal !== 'reconciled' || this.disposed || !(projection || covers)) return outcome;
     this.ticket = null;
     this.requestId = null;
-    try {
-      const materialization = await projection({ cancelled: () => this.cancelRequested });
-      return materialization ? { ...outcome, materialization } : outcome;
-    } catch {
-      // The port reports its own failures; the journal result stays as recorded.
-      return outcome;
+    const control = { cancelled: () => this.cancelRequested };
+    let result = outcome;
+    if (projection) {
+      try {
+        const materialization = await projection(control);
+        if (materialization) result = { ...outcome, materialization };
+      } catch {
+        // The port reports its own failures; the journal result stays as recorded.
+      }
     }
+    if (covers && provider && !this.disposed) {
+      try {
+        await covers(provider, control);
+      } catch {
+        // Covers are best effort: the stage counts its own failures.
+      }
+    }
+    return result;
   }
 
   private async attempt(): Promise<ForegroundOutcome> {

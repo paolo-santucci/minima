@@ -86,6 +86,10 @@ async function installNativeCatalogMock(page: Page, reject: boolean, remote = fa
           // The provider-scoped seam removed `sync_http_request`/`sync_binary_request`;
           // an unknown or stale command must fail loudly instead of silently succeeding.
           // Object transfer and its cancel: nothing is on the remote in this spec.
+          case 'upload_cover_object':
+            return { status: 'no-thumbnail' };
+          case 'download_cover_object':
+            return { status: 'held' };
           case 'download_remote_object':
             return { status: 'missing' };
           case 'cancel_remote_download':

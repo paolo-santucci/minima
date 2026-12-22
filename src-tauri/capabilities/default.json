@@ -49,6 +49,8 @@
     "allow-list-reading-marks",
     "allow-clear-book-highlights",
     "allow-download-remote-object",
-    "allow-cancel-remote-download"
+    "allow-cancel-remote-download",
+    "allow-upload-cover-object",
+    "allow-download-cover-object"
   ]
 }

@@ -37,7 +37,7 @@ pub(crate) enum ProviderKind {
 }
 
 impl ProviderKind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Dropbox => "dropbox",
             Self::Webdav => "webdav",
@@ -812,6 +812,9 @@ impl SyncProviderStore {
         if row.is_none() {
             return Ok(None);
         }
+        // A new configuration keeps the cover-object rows of its own scope and no
+        // other: a switch of provider or destination leaves none of the old one.
+        crate::cover_object_store::retain_scope(&tx, kind, destination)?;
         tx.commit()?;
         Ok(row)
     }
@@ -1190,6 +1193,7 @@ impl SyncProviderStore {
         if row.is_none() {
             return Ok(None);
         }
+        crate::cover_object_store::clear_scope(&tx, expected.kind, &expected.destination)?;
         tx.commit()?;
         Ok(row)
     }
@@ -1345,6 +1349,9 @@ impl SyncProviderStore {
             .optional()?;
         if row.is_none() {
             return Ok(None);
+        }
+        if clear_authority {
+            crate::cover_object_store::clear_scope(&tx, expected.kind, &expected.destination)?;
         }
         tx.commit()?;
         Ok(row)
@@ -8094,5 +8101,214 @@ mod tests {
         }
         assert!(production.contains("fn content_scope_admits_evidence"));
         assert!(production.contains("content_verification_epoch"));
+    }
+
+    // ------------------------------------------------------------------
+    // Cover objects follow the configuration they were found in (LIB-016)
+    // ------------------------------------------------------------------
+
+    const COVER_BOOK: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// A provider store on a database the catalog migration has already run on, as in
+    /// production.
+    fn store_on_migrated_catalog() -> SyncProviderStore {
+        let mut connection = Connection::open_in_memory().unwrap();
+        crate::content_store::migrate(&mut connection).unwrap();
+        crate::catalog_schema::migrate(&mut connection).unwrap();
+        SyncProviderStore::initialize(connection).unwrap()
+    }
+
+    /// One cover row for each of three scopes. An approval keeps the rows of its own
+    /// scope only, so a test seeds them after the approval it starts from.
+    fn seed_cover_rows(store: &SyncProviderStore) {
+        for (provider, scope) in [
+            ("webdav", DAV),
+            ("webdav", "https://other.example.test/b"),
+            ("dropbox", "/Books"),
+        ] {
+            store
+                .0
+                .execute(
+                    "INSERT INTO cover_objects VALUES (?1, ?2, ?3, 'present', 't')",
+                    params![provider, scope, COVER_BOOK],
+                )
+                .unwrap();
+        }
+    }
+
+    fn cover_scopes(store: &SyncProviderStore) -> Vec<(String, String)> {
+        let mut statement = store
+            .0
+            .prepare("SELECT provider, scope FROM cover_objects ORDER BY provider, scope")
+            .unwrap();
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn scope(provider: &str, scope: &str) -> (String, String) {
+        (provider.to_owned(), scope.to_owned())
+    }
+
+    #[test]
+    fn every_revocation_clears_the_cover_rows_of_the_revoked_scope_only() {
+        for transition in 0..3 {
+            let mut store = store_on_migrated_catalog();
+            let active = consented_active(&mut store);
+            seed_cover_rows(&store);
+            match transition {
+                0 => assert!(store.revoke_owned(&active).unwrap().is_some()),
+                1 => assert!(store.revoke_unpublished_owned(&active).unwrap().is_some()),
+                _ => assert!(store.disconnect(&active).unwrap()),
+            }
+            assert_eq!(
+                cover_scopes(&store),
+                [
+                    scope("dropbox", "/Books"),
+                    scope("webdav", "https://other.example.test/b")
+                ],
+                "transition {transition}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_revocation_that_lost_its_compare_and_swap_clears_nothing() {
+        let mut store = store_on_migrated_catalog();
+        let active = consented_active(&mut store);
+        seed_cover_rows(&store);
+        let mut stale = active.clone();
+        stale.attempt_revision += 5;
+        assert!(store.revoke_owned(&stale).unwrap().is_none());
+        assert_eq!(cover_scopes(&store).len(), 3);
+    }
+
+    #[test]
+    fn reauthorizing_keeps_the_cover_rows_of_its_scope() {
+        let mut store = store_on_migrated_catalog();
+        let active = consented_active(&mut store);
+        seed_cover_rows(&store);
+        let deactivated = store
+            .deactivate_owned(&active)
+            .unwrap()
+            .expect("deactivated");
+        let grant = store.allocate_grant_id().unwrap();
+        store
+            .activate_replacement_owned(&deactivated, &grant)
+            .unwrap()
+            .expect("replaced");
+        assert_eq!(cover_scopes(&store).len(), 3);
+    }
+
+    #[test]
+    fn approving_a_new_destination_or_provider_clears_every_other_scope() {
+        let consent = expected_consent(DAV);
+        // The same scope approved again keeps its rows and drops the others.
+        let mut store = store_on_migrated_catalog();
+        let active = consented_active(&mut store);
+        seed_cover_rows(&store);
+        let grant = store.allocate_grant_id().unwrap();
+        store
+            .approve_grant_disclosed_owned(
+                ProviderKind::Webdav,
+                DAV,
+                None,
+                &grant,
+                Some(&consent),
+                Some(&active),
+            )
+            .unwrap()
+            .expect("approved");
+        assert_eq!(cover_scopes(&store), [scope("webdav", DAV)]);
+
+        // Another destination of the same provider leaves no row of the old one.
+        let mut store = store_on_migrated_catalog();
+        let active = consented_active(&mut store);
+        seed_cover_rows(&store);
+        let grant = store.allocate_grant_id().unwrap();
+        let next = "https://other.example.test/b";
+        store
+            .approve_grant_disclosed_owned(
+                ProviderKind::Webdav,
+                next,
+                None,
+                &grant,
+                Some(&expected_consent(next)),
+                Some(&active),
+            )
+            .unwrap()
+            .expect("approved");
+        assert_eq!(cover_scopes(&store), [scope("webdav", next)]);
+
+        // Another provider leaves none of the first one's.
+        let mut store = store_on_migrated_catalog();
+        seed_cover_rows(&store);
+        let grant = store.allocate_grant_id().unwrap();
+        store
+            .approve_grant_disclosed_owned(
+                ProviderKind::Dropbox,
+                "/Books",
+                Some("app-key"),
+                &grant,
+                Some(&expected_consent("/Books")),
+                None,
+            )
+            .unwrap()
+            .expect("approved");
+        assert_eq!(cover_scopes(&store), [scope("dropbox", "/Books")]);
+    }
+
+    #[test]
+    fn a_failed_approval_keeps_the_cover_rows() {
+        let mut store = store_on_migrated_catalog();
+        let active = consented_active(&mut store);
+        seed_cover_rows(&store);
+        let mut stale = active.clone();
+        stale.attempt_revision += 5;
+        let grant = store.allocate_grant_id().unwrap();
+        let next = "https://other.example.test/b";
+        assert!(store
+            .approve_grant_disclosed_owned(
+                ProviderKind::Webdav,
+                next,
+                None,
+                &grant,
+                Some(&expected_consent(next)),
+                Some(&stale),
+            )
+            .unwrap()
+            .is_none());
+        assert_eq!(cover_scopes(&store).len(), 3);
+    }
+
+    #[test]
+    fn a_disconnect_through_the_lifecycle_clears_its_scope_and_a_bare_database_still_works() {
+        let (setup, _backend) = fake::plain(
+            "disconnect-covers",
+            fake::ScriptedProbes::new(fake::webdav_connect_script()),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        fake::block(
+            setup
+                .lifecycle
+                .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
+        )
+        .expect("disclosed connect");
+        {
+            let mut connection = Connection::open(&setup.path).unwrap();
+            crate::content_store::migrate(&mut connection).unwrap();
+            crate::catalog_schema::migrate(&mut connection).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO cover_objects VALUES ('webdav', ?1, ?2, 'present', 't')",
+                    params![DAV, COVER_BOOK],
+                )
+                .unwrap();
+        }
+        fake::block(setup.lifecycle.disconnect(ProviderKind::Webdav)).expect("disconnect");
+        let store = SyncProviderStore::open(&setup.path).expect("provider store");
+        assert!(cover_scopes(&store).is_empty());
     }
 }

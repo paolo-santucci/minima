@@ -658,7 +658,7 @@ test('the documents record the reading marks and highlight clear increment', () 
   ]) {
     assert.ok(architecture.includes(name), `docs/architecture.md omits ${name}`);
   }
-  assert.match(architecture, /\b47 registered commands\b/);
+  assert.match(architecture, /\b49 registered commands\b/);
   const sync = read('docs/sync.md');
   assert.match(sync, /\bclear_book_highlights\b/, 'docs/sync.md names the guarded clear');
   assert.match(sync, /\bsetFinished\b/, 'docs/sync.md names the direct finished append');
@@ -722,6 +722,12 @@ test('docs/sync.md records the app-owned folder, exception B alone and consent v
   assert.match(text, /\bOD-3\b/, 'docs/sync.md records that removal deletes no remote object');
   assert.match(text, /\bOD-4\b/, 'docs/sync.md records the missing-object rule');
   assert.doesNotMatch(text, /not yet reachable/i);
+  // LIB-016: cover objects, named and gated, and the R2 removal in the past tense.
+  for (const name of ['minima-cover-v1-', 'upload_cover_object', 'download_cover_object', 'cover_objects']) {
+    assert.ok(text.includes(name), `docs/sync.md omits ${name}`);
+  }
+  assert.match(text, /\binsert(?:ed)?[^\n]{0,80}only if no row exists\b/i, 'docs/sync.md says a downloaded cover never replaces a thumbnail');
+  assert.doesNotMatch(text, /\buntil step R2\b|\bstep R2 removes\b/i, 'docs/sync.md still describes R2 as pending');
 });
 
 test('docs/architecture.md maps the cloud shelf without the withdrawn discovery modules', () => {
@@ -741,6 +747,10 @@ test('docs/architecture.md maps the cloud shelf without the withdrawn discovery 
     assert.ok(!text.includes(removed), `docs/architecture.md still maps the removed ${removed}`);
   }
   assert.doesNotMatch(text, /disclosure version [23]\b|discovery stays unwired/i);
+  for (const name of ['object_download.rs', 'upload_cover_object', 'download_cover_object', 'catalog_schema_v10.sql']) {
+    assert.ok(text.includes(name), `docs/architecture.md omits ${name}`);
+  }
+  assert.doesNotMatch(text, /\bremoved by step R2\b|\bstep R2 (?:removes|drops)\b|provider_setup_commands\.rs —/, 'docs/architecture.md still describes R2 as pending');
 });
 
 test('the agent invariants name disclosure version 4 and exception B alone', () => {
@@ -775,4 +785,5 @@ test('the two-device checklist replaces the discovery checklist and claims no ru
     );
   }
   assert.ok(read('AGENTS.md').includes(checklist), 'AGENTS.md names the two-device checklist');
+  assert.ok(text.includes('minima-cover-v1-'), 'the checklist names the cover object');
 });

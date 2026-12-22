@@ -54,6 +54,8 @@ const COMMANDS: &[&str] = &[
     "clear_book_highlights",
     "download_remote_object",
     "cancel_remote_download",
+    "upload_cover_object",
+    "download_cover_object",
 ];
 
 fn main() {

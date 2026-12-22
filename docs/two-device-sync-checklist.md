@@ -14,7 +14,7 @@ The sync folder is minima's own storage (owner decision D18): only minima writes
 - Use three DRM-free test EPUBs under 50 MiB, one of them close to that size so that a download lasts long enough to cancel. Keep the originals outside the test folder and note their SHA-256 (`sha256sum *.epub`).
 - Nothing synchronizes by itself. Every step that says "synchronize" means choosing "Synchronize now" behind the sync icon.
 
-The only files that should ever appear in the folder are `minima-journal-v2.json`, `minima-book-v1-<sha256>.epub` (one per imported book) and, briefly during setup, a `minima-probe-...` object. Treat anything else as a finding. Cover objects (`minima-cover-v1-<sha256>`) arrive with step R3; on a build without R3 they must not appear.
+The only files that should ever appear in the folder are `minima-journal-v2.json`, `minima-book-v1-<sha256>.epub` (one per imported book), `minima-cover-v1-<sha256>` (one per book that has a cover, no extension) and, briefly during setup, a `minima-probe-...` object. Treat anything else as a finding.
 
 ## Case 1: connect with consent version 4
 
@@ -83,6 +83,18 @@ Result:
 3. On device B, synchronize and tap that book's cloud card.
 
 Expected: the download fails with "This book can’t be downloaded yet. Synchronize on a device that has it." No other file in the folder is read, listed or changed, and the other books still download (owner decision OD-4). Note whether a later sync on A uploads the object again, and report what you see: no repair pass is specified.
+
+Result:
+
+## Case 8: covers
+
+1. Use a build with cover objects (R3). On device A, open each of the three books once, so that each has its cover thumbnail, then synchronize. If one of your EPUBs declares no cover, note which.
+2. Look at the folder.
+3. On device B, synchronize and look at the cloud cards before downloading anything.
+4. With the provider's own tools, delete the `minima-cover-v1-<sha256>` of one book that B has not downloaded. Import a fifth EPUB on device A, open it, synchronize on A, then synchronize on B.
+5. On device B, download one book and open it, so that B has a thumbnail it made itself. Synchronize on A, then twice on B.
+
+Expected: after step 1 the folder holds one `minima-cover-v1-<sha256>` per book with a cover, named after the book's SHA-256. On B the cloud cards show the same covers as A after one synchronization; a book without a cover keeps the typographic cover. After step 4 the fifth book's cover appears on B; nothing replaces the deleted cover, no error is shown and the card keeps the cover it already had (or the typographic one if it had none). In step 5 the book's cover stays as it was, with no flicker or change: a synchronization never overwrites a thumbnail the device already has, whether it made it or downloaded it. Record whether a cover appears on B only after a second synchronization: a book must be in B's catalog before its cover is stored. A deleted or unreadable cover is asked for again only after 7 days, so it does not come back within this run of the checklist.
 
 Result:
 

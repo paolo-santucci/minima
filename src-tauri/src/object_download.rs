@@ -65,7 +65,7 @@ async fn describe_off_thread(bytes: Vec<u8>) -> Result<DownloadedFile, SyncError
 /// Whether a Dropbox `409` body says the path was not found:
 /// `{"error":{".tag":"path","path":{".tag":"not_found"}}}`. Any other conflict is
 /// not evidence that the object is missing.
-fn dropbox_path_not_found(detail: &[u8]) -> bool {
+pub(crate) fn dropbox_path_not_found(detail: &[u8]) -> bool {
     let Ok(Value::Object(reply)) = serde_json::from_slice::<Value>(detail) else {
         return false;
     };

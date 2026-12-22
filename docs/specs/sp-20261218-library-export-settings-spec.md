@@ -20,6 +20,8 @@ This document is a **delta**: it lists what changes in `docs/Minima-Specificatio
 
 ---
 
+> **Amended 2026-12-21 (owner decision D18).** The sync folder is minima's own storage. Remote discovery (D1 second half, D2, A3, A4, LIB-008, LIB-009, DAV-005, provisional identity and `sources`, the "No remote copy" state, AC-17, AC-18) is withdrawn, `Remove from library` deletes no remote object, and covers travel as objects of their own (LIB-016). See [sp-20261221-app-owned-storage-spec.md](sp-20261221-app-owned-storage-spec.md). The text below is kept as approved on 2026-12-18.
+
 ## 1. Owner decisions (2026-12-18)
 
 The owner answered the clarification questions in the project thread. These answers are binding for this delta.

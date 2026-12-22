@@ -7,7 +7,6 @@ export interface CatalogPresentation {
   availability: string;
   versions: readonly CatalogVersion[];
   canOpen: boolean;
-  transfer: { kind: 'download' | 'redownload'; label: string } | null;
   reason: string | null;
   removed: boolean;
 }
@@ -27,9 +26,6 @@ export function presentCatalogEntry(entry: CatalogAvailabilityEntry): CatalogPre
   if (entry.content.kind === 'present') availability = 'On this device';
   else if (entry.content.kind === 'absent') availability = 'Not downloaded';
   else availability = 'Availability unknown';
-  const transfer = entry.transfer.kind === 'none'
-    ? null
-    : {kind:entry.transfer.kind,label:entry.transfer.kind === 'download' ? 'Download' : 'Redownload'};
   const reason = entry.transfer.kind === 'none' ? entry.transfer.message : null;
   const versions = entry.versions.map(version => ({
     operationId:version.operationId,
@@ -45,7 +41,6 @@ export function presentCatalogEntry(entry: CatalogAvailabilityEntry): CatalogPre
     availability,
     versions,
     canOpen:entry.canOpen,
-    transfer,
     reason,
     removed:entry.removed,
   };

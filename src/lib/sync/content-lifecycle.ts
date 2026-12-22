@@ -47,17 +47,17 @@ export const LIFECYCLE_COPY: Readonly<Record<LifecycleAction, {
   },
   evict: {
     title: 'Remove the downloaded copy?',
-    consequence: 'Remove the book file from this device? Your highlights, notes and reading position stay, and the copy in your sync folder is not deleted.',
+    consequence: 'Remove the book file from this device? Your highlights, notes and reading position stay, and minima’s copy in the sync folder is not deleted.',
     confirmLabel: 'Confirm eviction',
   },
   remove: {
     title: 'Remove this book from the library?',
-    consequence: 'Remove this book from the library on all devices? Your file in the sync folder is not deleted. Your highlights and notes are kept, but minima cannot bring them back yet.',
+    consequence: 'Remove this book from the library on all devices? Your highlights and notes are kept, but minima cannot bring them back yet.',
     confirmLabel: 'Confirm removal',
   },
   'verify-copy': {
     title: 'Verify the remote copy?',
-    consequence: 'Check that the copy in your sync folder is intact? Nothing is downloaded or deleted, and your library is not synchronized.',
+    consequence: 'Check that minima’s copy in the sync folder is intact? Nothing is downloaded or deleted, and your library is not synchronized.',
     confirmLabel: 'Confirm verification',
   },
 };
@@ -284,8 +284,6 @@ function planVerification(input: LifecycleInput): LifecycleDecision {
   if (entry.content.kind !== 'present') {
     return refused(entry.content.kind === 'absent' ? 'content-absent' : 'unavailable');
   }
-  // A listed source backs the book without a minima copy: checking for one would report it missing.
-  if (entry.listedSource) return refused('unavailable');
   const version = entry.versions.length === 1 ? entry.versions[0] : undefined;
   if (!version || version.metadata === null) return refused('unavailable');
   const request: LifecycleRequestPlan = {

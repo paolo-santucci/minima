@@ -31,29 +31,18 @@ export interface LibraryStrings {
   actionBusy(title: string): string;
   actionChanged(title: string): string;
   actionFailed: string;
-  /** Found files whose title is not read yet; the line is not drawn when the count is zero. */
-  stillToCatalogue(count: number): string;
-  /** Visible label on a cover that cannot be opened. */
-  unsupportedLabel: string;
   /** Lowercase fragments appended to a cover's accessible name. */
   stateNotOnDevice: string;
   /** `percent` is a whole number; null while the size of the file is unknown. */
   stateDownloading(percent: number | null): string;
-  stateDownloadFailed: string; stateUnsupported: string;
+  stateDownloadFailed: string;
+
   /** The percentage E-ink draws in place of the progress ring. */
   downloadPercent(percent: number): string;
   downloadCancelled: string; anotherDownloading: string; offlineNotOnDevice: string;
   cannotDownloadYet: string; cannotOpen: string; removedBook: string;
   /** A cover tap refused admission; the English is the existing contention sentence. */
   storageBusy: string;
-  /** Sync disclosure: when a source file in the folder disappears. */
-  disclosureReupload: string;
-  /** Sync panel: the folder listing row. */
-  listingLabel: string; listingListed: string; listingFailed: string; listingOffline: string;
-  listingIncomplete: string; listingTooLarge: string;
-  /** Sync panel: the row for the reading phase. */
-  readingLabel: string;
-  readingProgress(recorded: number, total: number): string;
 }
 
 /** Counted nouns. Only the `one` and `other` plural categories are reachable for library sizes. */
@@ -70,8 +59,6 @@ const englishNotes = counter('en', 'note', 'notes');
 const italianNotes = counter('it', 'nota', 'note');
 const englishRules = new Intl.PluralRules('en');
 const italianRules = new Intl.PluralRules('it');
-const englishPending = counter('en', 'book still to catalogue', 'books still to catalogue');
-const italianPending = counter('it', 'libro ancora da catalogare', 'libri ancora da catalogare');
 const englishPosition = new Intl.NumberFormat('en');
 const italianPosition = new Intl.NumberFormat('it');
 
@@ -100,10 +87,10 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     actionBusy: (title) => `“${title}” is in use. Try again in a moment.`,
     actionChanged: (title) => `“${title}” changed. Nothing was changed. Try again.`,
     actionFailed: 'That didn’t work. Nothing was changed.',
-    stillToCatalogue: englishPending,
-    unsupportedLabel: 'Unsupported', stateNotOnDevice: 'not on this device',
+
+    stateNotOnDevice: 'not on this device',
     stateDownloading: (percent) => percent === null ? 'downloading' : `downloading, ${percent}%`,
-    stateDownloadFailed: 'download failed', stateUnsupported: 'unsupported',
+    stateDownloadFailed: 'download failed',
     downloadPercent: (percent) => `${percent}%`,
     downloadCancelled: 'Download cancelled',
     anotherDownloading: 'Another book is downloading. Try again when it finishes.',
@@ -112,14 +99,6 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     cannotOpen: 'This book can’t be opened. It’s protected or damaged.',
     removedBook: 'You removed this book, so it’s no longer shown.',
     storageBusy: 'Storage is busy. Start a fresh action.',
-    disclosureReupload: 'If a book file you put in the folder disappears, a device that has the book uploads its own copy.',
-    listingLabel: 'Sync folder', listingListed: 'Checked',
-    listingFailed: 'The folder couldn’t be listed. Synchronize again.',
-    listingOffline: 'The folder couldn’t be listed while offline. Check the connection and synchronize again.',
-    listingIncomplete: 'Only part of the folder was listed. Synchronize again.',
-    listingTooLarge: 'The sync folder holds more books than minima lists; some were left out.',
-    readingLabel: 'Titles and covers',
-    readingProgress: (recorded, total) => `Reading titles and covers: ${recorded} of ${total}`,
   },
   it: {
     view: 'Vista', close: 'Chiudi', back: 'Indietro', order: 'Ordine',
@@ -145,10 +124,10 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     actionBusy: (title) => `“${title}” è in uso. Riprova tra poco.`,
     actionChanged: (title) => `“${title}” è cambiato. Non è stato modificato nulla. Riprova.`,
     actionFailed: 'Non è riuscito. Non è stato modificato nulla.',
-    stillToCatalogue: italianPending,
-    unsupportedLabel: 'Non supportato', stateNotOnDevice: 'non su questo dispositivo',
+
+    stateNotOnDevice: 'non su questo dispositivo',
     stateDownloading: (percent) => percent === null ? 'download in corso' : `download in corso, ${percent}%`,
-    stateDownloadFailed: 'download non riuscito', stateUnsupported: 'non supportato',
+    stateDownloadFailed: 'download non riuscito',
     downloadPercent: (percent) => `${percent}%`,
     downloadCancelled: 'Download annullato',
     anotherDownloading: 'È in corso il download di un altro libro. Riprova quando è finito.',
@@ -157,14 +136,6 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     cannotOpen: 'Questo libro non si può aprire. È protetto o danneggiato.',
     removedBook: 'Hai rimosso questo libro, quindi non viene più mostrato.',
     storageBusy: 'L’archivio è occupato. Ripeti l’azione.',
-    disclosureReupload: 'Se il file di un libro che hai messo nella cartella scompare, un dispositivo che ha il libro carica la propria copia.',
-    listingLabel: 'Cartella di sincronizzazione', listingListed: 'Controllata',
-    listingFailed: 'Non è stato possibile elencare la cartella. Sincronizza di nuovo.',
-    listingOffline: 'Non è stato possibile elencare la cartella senza connessione. Controlla la connessione e sincronizza di nuovo.',
-    listingIncomplete: 'È stata elencata solo una parte della cartella. Sincronizza di nuovo.',
-    listingTooLarge: 'La cartella di sincronizzazione contiene più libri di quanti minima ne elenchi; alcuni sono stati esclusi.',
-    readingLabel: 'Titoli e copertine',
-    readingProgress: (recorded, total) => `Lettura di titoli e copertine: ${recorded} di ${total}`,
   },
 };
 

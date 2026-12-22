@@ -70,8 +70,6 @@ export interface CatalogAvailabilityEntry extends RemoteCatalogEntry {
   canRequestDownload: boolean;
   transfer: CatalogTransferEligibility;
   onShelf?: boolean;
-  /** A source file of the book is currently listed, so no minima copy is expected to verify. */
-  listedSource?: boolean;
 }
 
 export interface CatalogAvailability {
@@ -186,10 +184,9 @@ export async function listCatalogAvailability(
   };
 }
 
-/** What the shelf and the last listing know, by book id. An absent set changes nothing. */
+/** What the shelf knows, by book id. An absent set changes nothing. */
 export interface ShelfFacts {
   shelfIds?: ReadonlySet<string>;
-  listedSourceIds?: ReadonlySet<string>;
 }
 
 /** Mark a loaded catalog with shelf facts and derive eligibility again. Pure:
@@ -201,7 +198,6 @@ export function applyShelfFacts(catalog: CatalogAvailability, facts: ShelfFacts)
       const marked: CatalogAvailabilityEntry = {
         ...entry,
         ...(facts.shelfIds?.has(entry.bookId) ? {onShelf:true} : {}),
-        ...(facts.listedSourceIds?.has(entry.bookId) ? {listedSource:true} : {}),
       };
       const eligibility = catalogEntryEligibility(marked);
       return {...marked,...eligibility,canRequestDownload:eligibility.transfer.kind !== 'none'};

@@ -28,7 +28,6 @@ const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
 const MAX_HEAD_SET: usize = 128;
 const MAX_CFI_BYTES: usize = 8192;
 const MAX_SAFE_REVISION: i64 = (1_i64 << 53) - 1;
-const MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 const MAX_ENCODED_BOOK_BYTES: usize = MAX_BOOK_BYTES.div_ceil(3) * 4;
 
 /// Explicit content availability independent of metadata and causal status.
@@ -762,17 +761,13 @@ fn parse_book_payload(value: &Value, book_id: &str) -> Result<Option<BookMetadat
         return Ok(None);
     }
     let object = value.as_object().ok_or(())?;
-    // Journal v1 stores exactly three keys; journal v2 stores the sixteen keys
+    // Journal v1 stores exactly three keys; journal v2 stores the fifteen keys
     // of BOOK_V2_KEYS. `parse_document` ties the shape to the journal version.
     // Either way only the four-field catalog record is materialized: the native
     // contract is not widened by the v2 enrichment.
-    let v1_shape = object.len() == 3
-        && ["title", "author", "filename"]
-            .iter()
-            .all(|key| object.contains_key(*key));
-    let v2_shape = object.len() == BOOK_V2_KEYS.len()
-        && BOOK_V2_KEYS.iter().all(|key| object.contains_key(*key));
-    if !v1_shape && !(v2_shape && validate_book_enrichment(object)) {
+    let v1_shape = is_v1_book_value(object);
+    let v2_shape = is_v2_book_value(object);
+    if !v1_shape && !(v2_shape && validate_catalog_fields(object)) {
         return Err(());
     }
     let metadata = BookMetadata {
@@ -797,7 +792,29 @@ fn parse_book_payload(value: &Value, book_id: &str) -> Result<Option<BookMetadat
     Ok(Some(metadata))
 }
 
-const BOOK_V2_KEYS: [&str; 16] = [
+/// Whether a book value has the journal v1 shape: exactly title, author and
+/// filename. The one place that tells v1 from v2, independent of `sources`.
+pub(crate) fn is_v1_book_value(object: &Map<String, Value>) -> bool {
+    object.len() == 3
+        && ["title", "author", "filename"]
+            .iter()
+            .all(|key| object.contains_key(*key))
+}
+
+/// Whether a book value has the journal v2 key set: every key of
+/// [`BOOK_V2_KEYS`] and nothing else, except that a development build also wrote
+/// `sources`. That key is ignored, so it may be present or absent. Key shape
+/// only: the field bounds are `validate_catalog_fields`.
+pub(crate) fn is_v2_book_value(object: &Map<String, Value>) -> bool {
+    object
+        .keys()
+        .all(|key| key == "sources" || BOOK_V2_KEYS.contains(&key.as_str()))
+        && BOOK_V2_KEYS.iter().all(|key| object.contains_key(*key))
+}
+
+/// The keys every journal v2 book value must carry. `sources`, which a
+/// development build wrote, is tolerated but neither required nor read.
+const BOOK_V2_KEYS: [&str; 15] = [
     "title",
     "author",
     "filename",
@@ -813,7 +830,6 @@ const BOOK_V2_KEYS: [&str; 16] = [
     "isbn13",
     "subjects",
     "pages",
-    "sources",
 ];
 
 /// Bounds of a v2 book value, mirroring `validBook` in `src/lib/sync/journal.ts`.
@@ -822,39 +838,12 @@ const MAX_V2_TEXT_UNITS: usize = 4096;
 const MAX_V2_SMALL_BYTES: usize = 1024;
 const MAX_V2_AUTHORS: usize = 32;
 const MAX_V2_SUBJECTS: usize = 32;
-const MAX_V2_SOURCES: usize = 16;
 const MAX_V2_SERIES_INDEX: f64 = 1e6;
 const MAX_V2_PAGES: u64 = 10_000_000;
 
-/// Whether the thirteen enrichment fields of a v2 book value have the shapes
-/// `validBook` accepts. Title, author and filename are checked by the catalog
-/// metadata validation that follows, exactly as for v1.
-fn validate_book_enrichment(object: &Map<String, Value>) -> bool {
-    let sources_ok = object
-        .get("sources")
-        .and_then(Value::as_array)
-        .is_some_and(|sources| {
-            sources.len() <= MAX_V2_SOURCES
-                && sources.iter().all(|source| {
-                    source.as_object().is_some_and(|s| {
-                        s.len() == 3
-                            && s.get("path").and_then(Value::as_str).is_some_and(|path| {
-                                path.len() <= MAX_V2_SMALL_BYTES && is_safe_remote_path(path)
-                            })
-                            && s.get("revision")
-                                .is_some_and(|r| is_small_text(r) && r.as_str() != Some(""))
-                            && s.get("size")
-                                .and_then(Value::as_u64)
-                                .is_some_and(|size| size <= MAX_SAFE_INTEGER)
-                    })
-                })
-        });
-    validate_catalog_fields(object) && sources_ok
-}
-
 /// Whether a catalog metadata object of a discovered file is acceptable to store:
-/// exactly the fourteen keys of a v2 book value without `filename` and
-/// `sources` (the file is named by its remote path, and linking happens at
+/// exactly the fourteen keys of a v2 book value without `filename`
+/// (the file is named by its remote path, and linking happens at
 /// download), with the same bounds as the journal's. The one place that holds
 /// the rule for both a materialized book and a remote file's extracted metadata.
 pub(crate) fn validate_remote_catalog_metadata(object: &Map<String, Value>) -> bool {
@@ -886,7 +875,7 @@ pub(crate) fn validate_remote_catalog_metadata(object: &Map<String, Value>) -> b
 }
 
 /// The shapes of the enrichment fields that every v2 book value and every
-/// discovered file's metadata share (everything of `validBook` but its sources).
+/// discovered file's metadata share (everything of `validBook` but `filename`).
 fn validate_catalog_fields(object: &Map<String, Value>) -> bool {
     let text = |value: &Value| {
         value
@@ -957,18 +946,6 @@ fn is_partial_date(raw: &str) -> bool {
             .iter()
             .zip([4usize, 2, 2])
             .all(|(part, width)| part.len() == width && part.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// A provider-relative path: no leading slash, backslash or control character,
-/// no empty, "." or ".." segment. Mirrors `isSafeRemotePath` in `safe-path.ts`.
-fn is_safe_remote_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains('\\')
-        && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
 fn parse_highlight_payload(value: &Value, highlight_id: &str) -> Result<Option<Value>, ()> {
@@ -1175,10 +1152,9 @@ pub(crate) fn parse_document(
             StoredKind::Book => {
                 if let Some(value) = &value {
                     parse_book_payload(value, &book_id).map_err(|_| DocumentParseError::Corrupt)?;
-                    // v1 documents carry only v1 values and v2 documents only v2.
-                    let is_v2_value = value
-                        .as_object()
-                        .is_some_and(|o| o.len() == BOOK_V2_KEYS.len());
+                    // v1 documents carry only v1 values and v2 documents only v2;
+                    // parse_book_payload accepted the value, so it is one or the other.
+                    let is_v2_value = value.as_object().is_some_and(|o| !is_v1_book_value(o));
                     if is_v2_value != (journal_version == 2) {
                         return Err(DocumentParseError::Corrupt);
                     }
@@ -9861,7 +9837,7 @@ mod tests {
                     "filename": case.meta.filename, "subtitle": null, "titleSort": "",
                     "authors": [], "published": null, "series": null, "seriesIndex": null,
                     "publisher": null, "language": null, "isbn10": null, "isbn13": null,
-                    "subjects": [], "pages": null, "sources": []
+                    "subjects": [], "pages": null
                 });
             }
         }
@@ -10457,7 +10433,7 @@ mod tests {
     #[test]
     fn journal_v2_with_sources_and_a_merge_operation_decodes_and_reencodes_unchanged() {
         let fixture: Value = serde_json::from_str(JOURNAL_V2_FIXTURE).unwrap();
-        let encoded = fixture["merged"].as_str().unwrap();
+        let encoded = fixture["withSources"].as_str().unwrap();
         let journal: Value = serde_json::from_str(encoded).unwrap();
         assert_eq!(serde_json::to_string(&journal).unwrap(), encoded);
         let operations = journal["operations"].as_array().unwrap();
@@ -10467,6 +10443,13 @@ mod tests {
             .collect();
         assert_eq!(merges.len(), 1);
         assert_eq!(merges[0]["value"]["sources"].as_array().unwrap().len(), 3);
+        assert!(
+            operations
+                .iter()
+                .filter(|op| op["kind"] == "book")
+                .all(|op| op["value"].get("sources").is_some()),
+            "every book value of this fixture still carries sources"
+        );
 
         let Ok(parsed) = parse_document(Some(&v2_stored_document(&journal))) else {
             panic!("a merged v2 journal must parse");
@@ -10478,6 +10461,37 @@ mod tests {
             1,
             "the merge is the only book head"
         );
+        // The key is ignored: the materialized record is the four catalog fields.
+        let head = &parsed.heads[&format!("{id}/book")][0];
+        let book = parse_book_payload(parsed.operations[*head].value.as_ref().unwrap(), id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(book.title, "Il nome della rosa");
+        assert_eq!(book.filename, "rosa.epub");
+    }
+
+    #[test]
+    fn a_v2_book_value_with_or_without_sources_is_the_same_v2_shape() {
+        let (id, journal) = v2_fixture();
+        let without = &journal["operations"][0]["value"];
+        assert!(
+            without.get("sources").is_none(),
+            "the fixture omits sources"
+        );
+        let mut with = without.clone();
+        with["sources"] = json!([{"path": "a.epub", "revision": "r", "size": 1}]);
+        assert_eq!(
+            parse_book_payload(without, &id).unwrap(),
+            parse_book_payload(&with, &id).unwrap()
+        );
+        // Either form is refused in a v1 journal, and v1's three keys in a v2 one.
+        for value in [without, &with] {
+            let mut v1 = journal.clone();
+            v1["version"] = json!(1);
+            v1["operations"] = json!([{ "kind": "book", "value": value, "bookId": id,
+                "id": uuid(1), "parents": [] }]);
+            assert!(is_corrupt(&v1), "v2 value in a v1 journal");
+        }
     }
 
     #[test]
@@ -10653,43 +10667,6 @@ mod tests {
                 }),
             ),
             (
-                "sources count",
-                Box::new(|j| {
-                    op_value(j, 0)["sources"] =
-                        Value::Array(vec![json!({"path":"a","revision":"r","size":1}); 17]);
-                }),
-            ),
-            (
-                "source parent path",
-                Box::new(|j| {
-                    op_value(j, 0)["sources"] = json!([{"path":"../a","revision":"r","size":1}]);
-                }),
-            ),
-            (
-                "source absolute path",
-                Box::new(|j| {
-                    op_value(j, 0)["sources"] = json!([{"path":"/a","revision":"r","size":1}]);
-                }),
-            ),
-            (
-                "source empty revision",
-                Box::new(|j| {
-                    op_value(j, 0)["sources"] = json!([{"path":"a","revision":"","size":1}]);
-                }),
-            ),
-            (
-                "source negative size",
-                Box::new(|j| {
-                    op_value(j, 0)["sources"] = json!([{"path":"a","revision":"r","size":-1}]);
-                }),
-            ),
-            (
-                "source extra key",
-                Box::new(|j| {
-                    op_value(j, 0)["sources"] = json!([{"path":"a","revision":"r","size":1,"x":1}]);
-                }),
-            ),
-            (
                 "book value not an object",
                 Box::new(|j| {
                     j["operations"][0]["value"] = json!("x");
@@ -10855,7 +10832,29 @@ mod tests {
                     }
                     op_value(j, 0)["authors"] = json!([]);
                     op_value(j, 0)["subjects"] = json!([]);
-                    op_value(j, 0)["sources"] = json!([]);
+                }),
+            ),
+            // `sources` is ignored when present: a development build wrote it,
+            // nothing writes it now, and its contents are never validated.
+            (
+                "sources key with an empty list",
+                Box::new(|j| {
+                    op_value(j, 0).insert("sources".into(), json!([]));
+                }),
+            ),
+            (
+                "sources key with entries a validator would refuse",
+                Box::new(|j| {
+                    op_value(j, 0).insert(
+                        "sources".into(),
+                        json!([{"path":"../a","revision":"","size":-1,"x":1}]),
+                    );
+                }),
+            ),
+            (
+                "sources key of any type",
+                Box::new(|j| {
+                    op_value(j, 0).insert("sources".into(), json!("not a list"));
                 }),
             ),
         ];

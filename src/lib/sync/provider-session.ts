@@ -27,15 +27,15 @@ export const DISCLOSURE_CATEGORIES = [
   'highlights-and-notes',
   'per-device-progress',
   'referenced-epub-files',
-  'remote-library-discovery',
+  'book-covers',
 ] as const;
 
 /**
  * The disclosure contract version native records and re-validates; rows of an earlier version read
- * as no consent. Version 3 keeps the version 2 tuple and adds that a device holding a book uploads
- * its own copy when the book's source file disappears from the folder.
+ * as no consent. Version 4 names the cover images of the user's books as a category of their own and
+ * drops the discovery category, because minima never lists the folder.
  */
-export const DISCLOSURE_VERSION = 3 as const;
+export const DISCLOSURE_VERSION = 4 as const;
 
 /** The ordered disclosure tuple native records and re-validates on read. */
 export type DisclosureCategories = typeof DISCLOSURE_CATEGORIES;

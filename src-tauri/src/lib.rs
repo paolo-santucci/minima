@@ -633,13 +633,13 @@ mod tests {
         );
         let disclosure: DisclosureInput = serde_json::from_value(serde_json::json!({
             "destination": DAV,
-            "disclosureVersion": 3,
+            "disclosureVersion": 4,
             "categories": [
                 "library-metadata",
                 "highlights-and-notes",
                 "per-device-progress",
                 "referenced-epub-files",
-                "remote-library-discovery"
+                "book-covers"
             ]
         }))
         .expect("disclosure shape");
@@ -1230,13 +1230,13 @@ mod tests {
             .expect("webview");
         let disclosure: DisclosureInput = serde_json::from_value(serde_json::json!({
             "destination": DAV,
-            "disclosureVersion": 3,
+            "disclosureVersion": 4,
             "categories": [
                 "library-metadata",
                 "highlights-and-notes",
                 "per-device-progress",
                 "referenced-epub-files",
-                "remote-library-discovery"
+                "book-covers"
             ]
         }))
         .expect("disclosure shape");

@@ -2,9 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackfillReport } from './catalog-backfill';
 import { toLibraryBook } from './library-entry';
-import { libraryRefresh, unreadTally, type LibraryRefreshPorts } from './library-refresh';
+import { libraryRefresh, type LibraryRefreshPorts } from './library-refresh';
 import type { ShelfEntry } from './shelf';
-import type { RemoteShelfPort, ShelfPage } from './sync/remote-library';
 
 interface Held<T> {
   promise: Promise<T>;
@@ -27,7 +26,7 @@ async function flush(): Promise<void> {
   for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
 }
 
-const shelf = (key: string): ShelfEntry[] => [{ origin: 'journal', key, bookId: key, book: toLibraryBook({ id: key, title: key, author: '' }), rows: [] }];
+const shelf = (key: string): ShelfEntry[] => [{ origin: 'journal', key, bookId: key, book: toLibraryBook({ id: key, title: key, author: '' }) }];
 const report = (updated: number): BackfillReport => ({ updated, remaining: 0, failed: 0 });
 
 /** Ports whose list and fill replies are resolved by hand, in call order. */
@@ -261,42 +260,5 @@ describe('libraryRefresh requestFill', () => {
     await refresh.requestFill();
 
     expect(ports.fill).not.toHaveBeenCalled();
-  });
-});
-
-describe('unreadTally', () => {
-  const page = (unread: number) => ({ ok: true as const, value: { scope: 'current', rows: [], unread, listingComplete: true } as ShelfPage });
-  function reads(shelfReply: RemoteShelfPort['shelf']) {
-    return { shelf: shelfReply, matchSources: vi.fn<RemoteShelfPort['matchSources']>() };
-  }
-
-  it('counts the unread files of the first page only', async () => {
-    const tally = unreadTally();
-    const port = tally.watch(reads(async after => page(after ? 0 : 3)))!;
-    await port.shelf();
-    await port.shelf({ path: 'a.epub', revision: 'r' });
-
-    expect(tally.count()).toBe(3);
-  });
-
-  it('keeps the count when the read is refused and drops it with the provider', async () => {
-    const tally = unreadTally();
-    await tally.watch(reads(async () => page(2)))!.shelf();
-    await tally.watch(reads(async () => ({ ok: false, code: 'storage-error' })))!.shelf();
-    expect(tally.count()).toBe(2);
-
-    expect(tally.watch(undefined)).toBeUndefined();
-    expect(tally.count()).toBe(0);
-  });
-
-  it('ignores an older read that answers after a newer one', async () => {
-    const tally = unreadTally();
-    const slow = held<ReturnType<typeof page>>();
-    const older = tally.watch(reads(() => slow.promise))!.shelf();
-    await tally.watch(reads(async () => page(1)))!.shelf();
-    slow.resolve(page(9));
-    await older;
-
-    expect(tally.count()).toBe(1);
   });
 });

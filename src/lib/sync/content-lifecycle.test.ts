@@ -268,28 +268,6 @@ describe('recoverability evidence precedence', () => {
   });
 });
 
-describe('source-backed books', () => {
-  const listed = (overrides: FactsInput = {}): CatalogAvailabilityEntry =>
-    ({...makeEntry(overrides),listedSource:true});
-
-  it('plans no verification, so no missing copy is reported, without a minima copy', () => {
-    const decision = planLifecycleConfirmation('verify-copy',
-      inputFor(listed({recoverability:{kind:'missing'}})));
-    expect(decision).toMatchObject({kind:'refused',reason:'unavailable'});
-    expect(decision).not.toHaveProperty('plan');
-  });
-
-  it('still requires verified copy evidence to evict', () => {
-    expect(planLifecycleConfirmation('evict',
-      inputFor(listed({recoverability:{kind:'missing'}}),{origin:'import'}))).toMatchObject({
-      kind:'refused',reason:'only-known-copy',
-    });
-    expect(planLifecycleConfirmation('evict',inputFor(listed()))).toMatchObject({
-      kind:'confirm',plan:{request:{command:'evict_sync_content',evidenceId:EVIDENCE}},
-    });
-  });
-});
-
 describe('lifecycle refusals and deferrals', () => {
   it('refuses or defers ineligible states without producing a confirmation plan', () => {
     const present = makeEntry();

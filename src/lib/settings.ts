@@ -10,7 +10,7 @@
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { validateTemplate, type TemplateKind, type TemplateRole } from './export-template';
-import { MAX_REMOTE_PATH_BYTES, parseVaultPath } from './safe-path';
+import { MAX_FOLDER_PATH_BYTES, parseVaultPath } from './safe-path';
 
 export const SETTING_KEYS = [
   'obsidian.notesFolder',
@@ -150,7 +150,7 @@ export function validateSetting(key: SettingKey, value: string): string | null {
   if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SETTING_BYTES) return 'This value is too long.';
   const rule = TEMPLATE_RULES[key];
   if (rule) return validateTemplate(value, rule.kind, rule.role);
-  if (new TextEncoder().encode(value).length > MAX_REMOTE_PATH_BYTES || FOLDER_CONTROL.test(value) || parseVaultPath(value) === null) {
+  if (new TextEncoder().encode(value).length > MAX_FOLDER_PATH_BYTES || FOLDER_CONTROL.test(value) || parseVaultPath(value) === null) {
     return 'Enter a folder inside the vault, such as Books/Notes, or leave it empty.';
   }
   return null;

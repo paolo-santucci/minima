@@ -52,11 +52,10 @@ describe('journal review', () => {
     expect(await review({ journal: emptyJournal() })).toEqual({ kind: 'unknown' });
   });
 
-  it('answers known with its head and a download bound to the revision', async () => {
+  it('answers known with its value and a download bound to the revision', async () => {
     expect(await review()).toMatchObject({
       kind: 'known',
       value: { title: 'Book' },
-      heads: [HEAD],
       install: {
         selection: { bookId: id, revision: 7, operationId: HEAD, kind: 'download' },
         expected: { metadata: null, state: null, content: null, removed: false },

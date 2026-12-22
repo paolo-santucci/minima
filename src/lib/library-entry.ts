@@ -6,8 +6,8 @@ import type { LibraryEntry } from './model';
 const NO_DATE_YEAR = '0101';
 
 /**
- * What a book is arranged by: a listed book, or one that is not on this device, whose
- * journal value or remote metadata may lack any of the enrichment.
+ * What a book is arranged by: a book on this device, or one known only from the journal,
+ * whose value may lack any of the enrichment.
  */
 export type ArrangeableBook = Pick<LibraryEntry, 'id' | 'title' | 'author'> &
   Partial<Pick<LibraryEntry, 'titleSort' | 'authors' | 'published' | 'series' | 'seriesIndex'>>;

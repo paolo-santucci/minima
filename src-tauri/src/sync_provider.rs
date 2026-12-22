@@ -238,25 +238,27 @@ pub(crate) fn content_scope_admits_evidence(
 
 /// The only disclosure version this build can record.
 ///
-/// Version 3 keeps the five categories of version 2 and changes what the panel
-/// tells the operator about them, so earlier approval does not carry over. There
-/// is no migration: a row recorded under an earlier version reads as no consent,
-/// and the next connect records this one. A version 2 table accepts it as is.
-pub(crate) const DISCLOSURE_VERSION: u8 = 3;
+/// Version 4 replaces the fifth category of version 3, `remote-library-discovery`,
+/// with `book-covers`: the folder is minima's own storage and is no longer
+/// listed, but a book's cover thumbnail is now uploaded beside its journal entry.
+/// Earlier approval does not carry over. There is no migration: a row recorded
+/// under an earlier version reads as no consent, and the next connect records
+/// this one. The provider table pins no upper bound, so it accepts this as is.
+pub(crate) const DISCLOSURE_VERSION: u8 = 4;
 
 /// The categories a synchronized run may send, in their only accepted order.
 ///
 /// The order is part of the contract: a reordered or resized tuple is a
 /// different disclosure, not an acceptable equivalent.
 ///
-/// `remote-library-discovery` discloses that minima lists the sync folder and
-/// reads EPUB files in it, storing their metadata on this device.
+/// `book-covers` discloses that minima uploads each book's cover thumbnail to
+/// the sync folder so that another device can show it before the book arrives.
 pub(crate) const DISCLOSURE_CATEGORIES: [&str; 5] = [
     "library-metadata",
     "highlights-and-notes",
     "per-device-progress",
     "referenced-epub-files",
-    "remote-library-discovery",
+    "book-covers",
 ];
 
 /// Canonical serialized form stored in `consent_categories`.
@@ -265,7 +267,7 @@ pub(crate) const DISCLOSURE_CATEGORIES: [&str; 5] = [
 /// this text is treated as absent, so tampered or truncated state can never
 /// enable publication. The `disclosure_categories_json_matches_the_tuple` test
 /// proves the literal and [`DISCLOSURE_CATEGORIES`] cannot drift apart.
-const DISCLOSURE_CATEGORIES_JSON: &str = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","remote-library-discovery"]"#;
+const DISCLOSURE_CATEGORIES_JSON: &str = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","book-covers"]"#;
 
 /// Recorded destination-bound disclosure consent. No credential is represented.
 ///
@@ -4532,7 +4534,7 @@ mod tests {
             .0
             .execute(
                 "UPDATE sync_provider
-                 SET consent_version = 3, consent_destination = destination,
+                 SET consent_version = 4, consent_destination = destination,
                      consent_categories = '[\"book\",\"state\"]',
                      journal_completed_at = ?1",
                 [OLD_APPROVAL],
@@ -4549,7 +4551,7 @@ mod tests {
         assert_eq!(deactivated.attempt_revision, consented.attempt_revision + 1);
         assert_eq!(deactivated.grant_id, grant);
         assert_eq!(deactivated.configuration_id, configuration);
-        assert_eq!(deactivated.consent_version, Some(3));
+        assert_eq!(deactivated.consent_version, Some(4));
         assert_eq!(deactivated.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             deactivated.journal_completed_at.as_deref(),
@@ -5849,7 +5851,7 @@ mod tests {
                 .0
                 .execute(
                     "UPDATE sync_provider
-                     SET consent_version = 3, consent_destination = destination,
+                     SET consent_version = 4, consent_destination = destination,
                          consent_categories = '[\"book\"]',
                          journal_completed_at = ?1",
                     [OLD_APPROVAL],
@@ -6012,7 +6014,7 @@ mod tests {
             "credential": { "mode": "basic", "username": "reader", "password": PROVIDER_PASSWORD },
             "consent": {
                 "destination": DAV,
-                "disclosureVersion": 3,
+                "disclosureVersion": 4,
                 "categories": DISCLOSURE_CATEGORIES,
             },
         }))
@@ -6020,7 +6022,7 @@ mod tests {
         let (webdav, consent) = webdav.into_parts();
         let consent = consent.expect("the disclosure is decoded");
         assert_eq!(consent.destination, DAV);
-        assert_eq!(consent.disclosure_version, 3);
+        assert_eq!(consent.disclosure_version, 4);
         assert_eq!(consent.categories, DISCLOSURE_CATEGORIES);
         match webdav {
             ConnectInput::Webdav { credential, .. } => {
@@ -6629,21 +6631,22 @@ mod tests {
     }
 
     #[test]
-    fn stored_consent_accepts_only_the_exact_v3_tuple() {
+    fn stored_consent_accepts_only_the_exact_v4_tuple() {
         let mut provider = store();
         let consented = consented_active(&mut provider);
         assert_eq!(
             stored_consent(&consented),
             Some(expected_consent(DAV)),
-            "the v3 five-tuple is accepted"
+            "the v4 five-tuple is accepted"
         );
-        assert_eq!(consented.consent_version, Some(3));
+        assert_eq!(consented.consent_version, Some(4));
 
         // The schema CHECK keeps a v1 row from ever being written, so the
         // stored shapes are exercised on clones of the row as read back.
         let v1_tuple = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files"]"#;
-        let reordered = r#"["highlights-and-notes","library-metadata","per-device-progress","referenced-epub-files","remote-library-discovery"]"#;
-        let extra = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","remote-library-discovery","book-files"]"#;
+        let v3_tuple = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","remote-library-discovery"]"#;
+        let reordered = r#"["highlights-and-notes","library-metadata","per-device-progress","referenced-epub-files","book-covers"]"#;
+        let extra = r#"["library-metadata","highlights-and-notes","per-device-progress","referenced-epub-files","book-covers","book-files"]"#;
         let cases = [
             ("v1 version, v2 tuple", Some(1), DISCLOSURE_CATEGORIES_JSON),
             ("v1 version, v1 tuple", Some(1), v1_tuple),
@@ -6652,9 +6655,18 @@ mod tests {
                 Some(2),
                 DISCLOSURE_CATEGORIES_JSON,
             ),
-            ("v3 version, 4-tuple", Some(3), v1_tuple),
-            ("v3 version, reordered", Some(3), reordered),
-            ("v3 version, extra category", Some(3), extra),
+            // A version 3 row is the previous disclosure: it reads as no consent
+            // even though its tuple is a well-formed five-tuple.
+            ("v3 version, v3 tuple", Some(3), v3_tuple),
+            (
+                "v3 version, current tuple",
+                Some(3),
+                DISCLOSURE_CATEGORIES_JSON,
+            ),
+            ("v4 version, v3 tuple", Some(4), v3_tuple),
+            ("v4 version, 4-tuple", Some(4), v1_tuple),
+            ("v4 version, reordered", Some(4), reordered),
+            ("v4 version, extra category", Some(4), extra),
             ("no version", None, DISCLOSURE_CATEGORIES_JSON),
         ];
         for (label, version, categories) in cases {
@@ -6666,11 +6678,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_v2_consent_authorizes_nothing_until_a_v3_connect() {
+    fn a_stored_v3_consent_authorizes_nothing_until_a_v4_connect() {
         let mut script = fake::webdav_connect_script();
         script.extend(fake::webdav_connect_script());
         let (setup, backend) = fake::plain(
-            "consent-v2",
+            "consent-v3",
             fake::ScriptedProbes::new(script),
             fake::ScriptedFlow::new(Vec::new()),
         );
@@ -6681,7 +6693,7 @@ mod tests {
         )
         .expect("disclosed connect");
 
-        // The row exactly as a version 2 build left it, completion included.
+        // The row exactly as a version 3 build left it, completion included.
         let mut provider = SyncProviderStore::open(&setup.path).expect("provider store");
         let connected = row(&setup.path, ProviderKind::Webdav);
         assert!(provider
@@ -6690,8 +6702,8 @@ mod tests {
             .is_some());
         provider
             .0
-            .execute("UPDATE sync_provider SET consent_version = 2", [])
-            .expect("the schema stores a version 2 row");
+            .execute("UPDATE sync_provider SET consent_version = 3", [])
+            .expect("the schema stores a version 3 row");
         let stored = row(&setup.path, ProviderKind::Webdav);
         assert!(stored.active);
         assert_eq!(stored.verification, Verification::Verified);
@@ -6748,16 +6760,16 @@ mod tests {
         );
         assert_eq!(backend.reads(), reads, "no credential load");
 
-        // The same database, on the current schema, takes a version 3 connect.
+        // The same database, on the current schema, takes a version 4 connect.
         fake::block(setup.lifecycle.disconnect(ProviderKind::Webdav)).expect("disconnect");
         fake::block(
             setup
                 .lifecycle
                 .connect_disclosed(dav_input(DAV, PROVIDER_PASSWORD), Some(disclosure(DAV))),
         )
-        .expect("version 3 connect");
+        .expect("version 4 connect");
         let replaced = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(replaced.consent_version, Some(3));
+        assert_eq!(replaced.consent_version, Some(4));
         assert!(stored_consent(&replaced).is_some());
     }
 
@@ -6779,7 +6791,7 @@ mod tests {
 
         assert_eq!(session.destination, DAV);
         let stored = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(stored.consent_version, Some(3));
+        assert_eq!(stored.consent_version, Some(4));
         assert_eq!(stored.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             stored.consent_categories.as_deref(),
@@ -6789,7 +6801,7 @@ mod tests {
 
         let value = read_state(&setup);
         assert_eq!(value["consent"]["destination"], DAV);
-        assert_eq!(value["consent"]["disclosureVersion"], 3);
+        assert_eq!(value["consent"]["disclosureVersion"], 4);
         assert_eq!(
             value["consent"]["categories"].to_string(),
             DISCLOSURE_CATEGORIES_JSON
@@ -6816,7 +6828,7 @@ mod tests {
             "library-metadata".to_string(),
             "per-device-progress".to_string(),
             "referenced-epub-files".to_string(),
-            "remote-library-discovery".to_string(),
+            "book-covers".to_string(),
         ];
         // Five entries, so the length check alone cannot reject it.
         let duplicated = vec![
@@ -6824,8 +6836,18 @@ mod tests {
             "library-metadata".to_string(),
             "per-device-progress".to_string(),
             "referenced-epub-files".to_string(),
-            "remote-library-discovery".to_string(),
+            "book-covers".to_string(),
         ];
+        let v3_tuple: Vec<String> = [
+            "library-metadata",
+            "highlights-and-notes",
+            "per-device-progress",
+            "referenced-epub-files",
+            "remote-library-discovery",
+        ]
+        .iter()
+        .map(|category| (*category).to_string())
+        .collect();
         let exact = || disclosure(DAV).categories;
         let cases: Vec<(DisclosureInput, SyncErrorCode)> = vec![
             (
@@ -6871,7 +6893,33 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
+                    disclosure_version: 5,
+                    categories: exact(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            // Version 3 with its own five-tuple is the previous disclosure.
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 3,
+                    categories: v3_tuple.clone(),
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            // The version 3 tuple under the current version is not exact either.
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
                     disclosure_version: 4,
+                    categories: v3_tuple,
+                },
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                DisclosureInput {
+                    destination: DAV.to_string(),
+                    disclosure_version: 3,
                     categories: exact(),
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6879,7 +6927,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 3,
+                    disclosure_version: 4,
                     categories: missing,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6887,7 +6935,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 3,
+                    disclosure_version: 4,
                     categories: extra,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6895,7 +6943,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 3,
+                    disclosure_version: 4,
                     categories: reordered,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6903,7 +6951,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: DAV.to_string(),
-                    disclosure_version: 3,
+                    disclosure_version: 4,
                     categories: duplicated,
                 },
                 SyncErrorCode::InvalidRequest,
@@ -6911,7 +6959,7 @@ mod tests {
             (
                 DisclosureInput {
                     destination: format!("{DAV}/elsewhere"),
-                    disclosure_version: 3,
+                    disclosure_version: 4,
                     categories: exact(),
                 },
                 SyncErrorCode::InvalidDestination,
@@ -6995,7 +7043,7 @@ mod tests {
         .expect("disclosed replacement connect");
         let redisclosed = row(&setup.path, ProviderKind::Webdav);
         assert_ne!(redisclosed.configuration_id, replaced.configuration_id);
-        assert_eq!(redisclosed.consent_version, Some(3));
+        assert_eq!(redisclosed.consent_version, Some(4));
         assert_eq!(redisclosed.consent_destination.as_deref(), Some(DAV));
         assert_eq!(redisclosed.journal_completed_at, None);
         let value = read_state(&setup);
@@ -7093,7 +7141,7 @@ mod tests {
         let replaced = row(&setup.path, ProviderKind::Webdav);
         assert_ne!(replaced.grant_id, previous.grant_id);
         assert_ne!(replaced.configuration_id, previous.configuration_id);
-        assert_eq!(replaced.consent_version, Some(3));
+        assert_eq!(replaced.consent_version, Some(4));
         assert_eq!(replaced.consent_destination.as_deref(), Some(DAV));
         assert_eq!(
             replaced.consent_categories.as_deref(),
@@ -7149,7 +7197,7 @@ mod tests {
         )
         .expect("disclosed connect");
         let consented = row(&setup.path, ProviderKind::Webdav);
-        assert_eq!(consented.consent_version, Some(3));
+        assert_eq!(consented.consent_version, Some(4));
         assert_eq!(consented.consent_destination.as_deref(), Some(DAV));
     }
 
@@ -7172,7 +7220,7 @@ mod tests {
         let state = settings(provider, fake_secrets(FakeBackend::new()));
         let value = serialized(&state.snapshot().expect("snapshot"));
         assert_eq!(value["consent"]["destination"], DAV);
-        assert_eq!(value["consent"]["disclosureVersion"], 3);
+        assert_eq!(value["consent"]["disclosureVersion"], 4);
         assert_eq!(
             value["consent"]["categories"].to_string(),
             DISCLOSURE_CATEGORIES_JSON
@@ -7379,7 +7427,7 @@ mod tests {
         let failed_row = one(&mut failed);
         assert_eq!(failed_row.verification, Verification::Failed);
         assert!(!failed_row.active);
-        assert_eq!(failed_row.consent_version, Some(3));
+        assert_eq!(failed_row.consent_version, Some(4));
         assert!(failed
             .complete_journal(&ownership(&failed_row))
             .expect("failed")
@@ -7541,7 +7589,7 @@ mod tests {
         let mut provider = store();
         let consented = consented_active(&mut provider);
         assert!(stored_consent(&consented).is_some());
-        for future in [4_i64, 5] {
+        for future in [5_i64, 6] {
             provider
                 .0
                 .execute("UPDATE sync_provider SET consent_version = ?1", [future])

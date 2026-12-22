@@ -59,8 +59,8 @@ interface Setup {
   marks?: typeof MARKS;
   operations?: object[];
   highlights?: Record<string, ReturnType<typeof highlights>>;
-  /** Alpha has a source file in the sync folder and a downloaded copy on this device. */
-  source?: { listed: boolean; verified: boolean };
+  /** Alpha has a downloaded copy on this device, with or without a verified copy in the sync folder. */
+  source?: { verified: boolean };
 }
 declare global { interface Window { __actions: Mock } }
 
@@ -121,23 +121,10 @@ async function installNative(page: Page, setup: Setup = {}) {
             ? { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' }
             : { kind: 'deferred', reason: 'contention' };
         case 'release_book_lease': return { released: true };
-        // Shelf, object transfer and cancel commands: empty or not-current answers.
-        case 'list_remote_shelf':
-          return source
-            ? { scope: 'current', rows: [], unread: 0, listingComplete: true }
-            : { scope: 'not-current', rows: [], unread: 0, listingComplete: false };
-        case 'read_remote_thumbnail':
-        case 'record_remote_object':
-          return null;
-        case 'match_listed_sources':
-          return (args as unknown as { books: { bookId: string }[] }).books.map(({ bookId }) =>
-            (source?.listed
-              ? { bookId, presence: 'listed', rows: [file], objectConfirmed: false }
-              : { bookId, presence: source ? 'absent' : 'unknown', rows: [], objectConfirmed: false }));
+        // Object transfer and its cancel: nothing is on the remote in this spec.
         case 'download_remote_object':
           throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
         case 'cancel_remote_download':
-        case 'cancel_remote_discovery':
           return { status: 'not-running' };
         default: throw new Error('Unexpected native command: ' + command);
       }
@@ -152,7 +139,6 @@ async function installNative(page: Page, setup: Setup = {}) {
         title: 'Alpha', author: 'Test Author', filename: 'Alpha.epub', subtitle: null, titleSort: 'Alpha',
         authors: [{ name: 'Test Author', sort: 'Author, Test' }], published: null, series: null, seriesIndex: null,
         publisher: null, language: 'en', isbn10: null, isbn13: null, subjects: [], pages: null,
-        sources: [{ path: 'alpha.epub', revision: 'r1', size: 1024 }],
       },
     }] : [])],
     local: setup.highlights ?? { [id(1)]: highlights(2, 1) },
@@ -246,18 +232,17 @@ async function askClear(page: Page, title = 'Alpha') {
 }
 const clearCalls = (page: Page) => page.evaluate(() => window.__actions.cleared);
 
-test.describe('a book backed by a listed source', () => {
-  for (const [name, source, offered] of [
-    ['whose source is gone', { listed: false, verified: false }, 1],
-    ['listed and without a verified copy', { listed: true, verified: false }, 0],
-    ['listed with a verified copy', { listed: true, verified: true }, 1],
+test.describe('a downloaded book', () => {
+  for (const [name, source] of [
+    ['without a verified copy', { verified: false }],
+    ['with a verified copy', { verified: true }],
   ] as const) {
-    test(`Remove downloaded copy for a book ${name}: ${offered ? 'offered' : 'left out'}`, async ({ page }) => {
+    test(`offers Remove downloaded copy ${name}`, async ({ page }) => {
       await installNative(page, { source });
-      await expect.poll(() => page.evaluate(() => window.__actions.commands.includes('match_listed_sources'))).toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__actions.commands.includes('list_materialization_catalog'))).toBe(true);
       await openMenu(page, 'Alpha');
       await expect(item(page, 'Remove from library')).toBeVisible();
-      await expect(item(page, 'Remove downloaded copy')).toHaveCount(offered);
+      await expect(item(page, 'Remove downloaded copy')).toHaveCount(1);
     });
   }
 });

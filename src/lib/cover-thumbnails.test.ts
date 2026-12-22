@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  CoverShelf, MAX_THUMBNAIL_BYTES, decodeThumbnail, encodeThumbnail, thumbnailSize, listedThumbnail, type CoverStore,
+  CoverShelf, MAX_THUMBNAIL_BYTES, decodeThumbnail, encodeThumbnail, thumbnailSize, type CoverStore,
 } from './cover-thumbnails';
 
 const ID = 'a'.repeat(64);
@@ -97,20 +97,5 @@ describe('cover shelf', () => {
     expect(await shelf.url(ID)).toBe(first);
     shelf.dispose();
     expect(revoked).toEqual(['blob:cover-1']);
-  });
-});
-
-describe('listedThumbnail', () => {
-  const cover = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
-
-  it('shrinks the cover found in a listed file and answers the wire form', async () => {
-    const shrink = vi.fn(async (source: Blob) => (source.type === 'image/png' ? jpeg() : null));
-    await expect(listedThumbnail(shrink)(cover, 'image/png')).resolves.toEqual(await encodeThumbnail(jpeg()));
-  });
-
-  it('answers null when there is no usable thumbnail', async () => {
-    await expect(listedThumbnail(async () => null)(cover, 'image/png')).resolves.toBeNull();
-    await expect(listedThumbnail(async () => jpeg(MAX_THUMBNAIL_BYTES + 1))(cover, 'image/png')).resolves.toBeNull();
-    await expect(listedThumbnail(async () => new Blob(['x'], { type: 'image/gif' }))(cover, 'image/png')).resolves.toBeNull();
   });
 });

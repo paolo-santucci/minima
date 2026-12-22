@@ -2,7 +2,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { CATALOG } from '../strings';
 import { SYNC_ERROR_CODES } from './provider-session';
 import {
   APPLIED_MESSAGE,
@@ -24,8 +23,6 @@ import {
   formatForegroundResult,
   formatLastSuccess,
   formatMaterialization,
-  formatListing,
-  formatReading,
   formatOutcome,
   mapForegroundStatus,
   type ForegroundOutcomeView,
@@ -789,60 +786,18 @@ describe('purity', () => {
   it('has no runtime platform or provider import and cannot read a book-opening busy flag', () => {
     const source = readFileSync(new URL('./foreground-status.ts', import.meta.url), 'utf8');
     const importStatements = source.match(/^import .*;$/gm) ?? [];
-    expect(importStatements).toHaveLength(6);
-    expect(source).toMatch(/^import type \{ CataloguePhase \} from '\.\/catalogue-run';$/m);
-    expect(source).toMatch(/^import type \{ DiscoveryStage \} from '\.\/discovery-cycle';$/m);
-    expect(source).toMatch(/^import \{ strings, type LibraryStrings \} from '\.\.\/strings';$/m);
+    expect(importStatements).toHaveLength(3);
     expect(source).toMatch(/^import type .* from '\.\/provider-session';$/m);
     expect(source).toMatch(/^import .* from '\.\/materialization-contract';$/m);
     expect(source).toMatch(/^import \{ messageFor \} from '\.\/settings';$/m);
     const specifiers = [...source.matchAll(/from '([^']+)'/g)].map(match => match[1]);
     expect(specifiers).toEqual([
-      './provider-session', './materialization-contract', './settings', './catalogue-run', './discovery-cycle', '../strings',
+      './provider-session', './materialization-contract', './settings',
     ]);
     for (const specifier of specifiers) {
       expect(specifier).not.toMatch(/svelte|@tauri-apps|sqlite|native-|publication-providers|foreground-session/);
     }
     expect(source).not.toMatch(/@tauri-apps|\bsqlite\b|\bdocument\.|\bwindow\./);
     expect(source.toLowerCase()).not.toContain('busy');
-  });
-});
-
-describe('listing and reading rows (FR-04)', () => {
-  const report = { status: 'complete', added: 0, changed: 0, removed: 0, pendingExtraction: 0 } as const;
-  const listed = (over: object) =>
-    ({ kind: 'listed', session: { kind: 'webdav', session: 1, destination: '/secret' }, report: { ...report, ...over }, fallback: null }) as const;
-  const failed = (code: 'offline' | 'contention' | 'library-too-large') => ({ kind: 'not-listed', code }) as const;
-
-  it.each([
-    ['complete', listed({}), 'listingListed', 'row'],
-    ['partial', listed({ status: 'partial' }), 'listingIncomplete', 'row'],
-    ['bound reached', listed({ status: 'bound-reached' }), 'listingTooLarge', 'banner'],
-    ['partial over a bound', listed({ status: 'partial', notice: 'library-too-large' }), 'listingTooLarge', 'banner'],
-    ['offline', failed('offline'), 'listingOffline', 'row'],
-    ['refused', failed('contention'), 'listingFailed', 'row'],
-    ['too large', failed('library-too-large'), 'listingTooLarge', 'banner'],
-  ] as const)('describes a %s listing in both languages without a path', (_name, stage, key, presentation) => {
-    for (const language of ['en', 'it'] as const) {
-      const row = formatListing(stage, CATALOG[language]);
-      expect(row).toEqual({ label: CATALOG[language].listingLabel, value: CATALOG[language][key], presentation });
-      expect(JSON.stringify(row)).not.toContain('secret');
-    }
-  });
-
-  it('tells the reader to synchronize again when offline', () => {
-    expect(formatListing(failed('offline'))?.value).toMatch(/synchronize again/i);
-  });
-
-  it('draws no listing row without a listing', () => {
-    expect(formatListing(undefined)).toBeNull();
-  });
-
-  it('draws the reading row only while reading', () => {
-    expect(formatReading({ kind: 'idle' })).toBeNull();
-    expect(formatReading({ kind: 'reading', recorded: 3, total: 20 })).toEqual({
-      label: 'Titles and covers',
-      value: 'Reading titles and covers: 3 of 20',
-    });
   });
 });

@@ -12,8 +12,6 @@ import {
 import { appendChange, emptyJournal } from './journal';
 import type { CycleControl } from './engine';
 import type { BookMetadata } from '../model';
-import type { PublicationPolicy } from './source-presence';
-import type { SourcePresence } from './remote-library';
 
 function epub(protectedBook = false): ArrayBuffer {
   const data = zipSync({
@@ -192,114 +190,49 @@ describe('preparation scope and classified failures',()=>{
   });
 });
 
-describe('publication policy', () => {
-  const link = { path: 'Books/a.epub', revision: 'r1', size: 10 };
-  async function withPolicy(options: { held?: boolean; sources?: boolean; presence?: SourcePresence } = {}) {
+describe('exception B: books this device does not hold', () => {
+  async function withHeld(options: { held: boolean }) {
     const fixture = await setup();
     const { id, local, remote } = fixture;
-    const policy = {
-      classify: vi.fn<PublicationPolicy['classify']>(async books => new Map(books.map(({ bookId }) =>
-        [bookId, { bookId, presence: options.presence ?? 'unknown', rows: [], objectConfirmed: false }]))),
-      held: vi.fn<PublicationPolicy['held']>(async () => new Set(options.held === false ? [] : [id])),
-      confirm: vi.fn<PublicationPolicy['confirm']>(async () => {}),
-    };
+    const held = vi.fn(async (): Promise<ReadonlySet<string>> => new Set(options.held ? [id] : []));
     const journal = appendChange(emptyJournal(), { kind: 'book', bookId: id,
-      value: { title: 'Book', author: 'Author', filename: 'book.epub', sources: options.sources === false ? [] : [link] } }, op, []);
-    const transfer = new PublicationTransfer(local, remote, policy);
-    return { ...fixture, policy, journal, publish: (control?: CycleControl) => transfer.beforePublish(emptyJournal(), journal, control) };
+      value: { title: 'Book', author: 'Author', filename: 'book.epub' } }, op, []);
+    const transfer = new PublicationTransfer(local, remote, held);
+    return { ...fixture, held, journal, publish: (control?: CycleControl) => transfer.beforePublish(emptyJournal(), journal, control) };
   }
 
-  it('publishes a source-only book this device does not hold, without its object', async () => {
-    const { local, remote, policy, publish } = await withPolicy({ held: false });
+  it('publishes a book this device does not hold, without its object', async () => {
+    const { local, remote, publish } = await withHeld({ held: false });
     local.read.mockRejectedValue(new Error('not on this device'));
     await expect(publish()).resolves.toEqual({ verifiedObjects: 0, scope: 'new-references-only', unreachable: 1 });
     expect(remote.create).not.toHaveBeenCalled();
-    expect(policy.confirm).not.toHaveBeenCalled();
   });
-  it('uploads then confirms a held book without sources', async () => {
-    const { id, remote, policy, publish } = await withPolicy({ sources: false, presence: 'listed' });
+  it('uploads and verifies a held book', async () => {
+    const { id, local, remote, publish } = await withHeld({ held: true });
     await expect(publish()).resolves.toEqual({ verifiedObjects: 1, scope: 'new-references-only' });
-    expect(policy.confirm).toHaveBeenCalledWith(id);
-    expect(vi.mocked(remote.create).mock.invocationCallOrder[0]).toBeLessThan(policy.confirm.mock.invocationCallOrder[0]);
-    expect(policy.classify).not.toHaveBeenCalled();
+    expect(local.read).toHaveBeenCalledWith(id);
+    expect(remote.create).toHaveBeenCalledTimes(1);
   });
   it('stops publication when the upload of a held book fails', async () => {
-    const { remote, policy, publish } = await withPolicy({ sources: false });
+    const { remote, publish } = await withHeld({ held: true });
     vi.mocked(remote.create).mockRejectedValue(Object.assign(new Error('raw'), { code: 'offline' }));
     await expect(publish()).rejects.toMatchObject({ name: 'PreparationError', code: 'offline' });
-    expect(policy.confirm).not.toHaveBeenCalled();
   });
-  it('stops publication when the confirmation is not recorded or held books cannot be read', async () => {
-    const { policy, publish } = await withPolicy({ sources: false });
-    policy.confirm.mockRejectedValue(Object.assign(new Error('raw'), { code: 'storage-error' }));
-    await expect(publish()).rejects.toMatchObject({ name: 'PreparationError', code: 'storage-error', verifiedObjects: 0 });
-    policy.held.mockRejectedValue(new Error('raw'));
+  it('stops publication when the held books cannot be read', async () => {
+    const { remote, held, publish } = await withHeld({ held: true });
+    held.mockRejectedValue(new Error('raw'));
     await expect(publish()).rejects.toMatchObject({ name: 'PreparationError', code: 'preparation-failed' });
-  });
-  it('uploads nothing for a book whose source is listed', async () => {
-    const { id, remote, policy, publish } = await withPolicy({ presence: 'listed' });
-    await expect(publish()).resolves.toEqual({ verifiedObjects: 0, scope: 'new-references-only', sourceBacked: 1 });
-    expect(policy.classify).toHaveBeenCalledWith([{ bookId: id, sources: [{ path: link.path, revision: link.revision }] }]);
     expect(remote.create).not.toHaveBeenCalled();
-    expect(policy.confirm).not.toHaveBeenCalled();
   });
-  it('defers a book whose source presence is unknown', async () => {
-    const { remote, policy, publish } = await withPolicy({ presence: 'unknown' });
-    await expect(publish()).resolves.toEqual({ verifiedObjects: 0, scope: 'new-references-only', deferred: 1 });
-    expect(remote.create).not.toHaveBeenCalled();
-    expect(policy.confirm).not.toHaveBeenCalled();
+  it('does not read the held books when nothing is newly live', async () => {
+    const { held, journal, local, remote } = await withHeld({ held: true });
+    await new PublicationTransfer(local, remote, held).beforePublish(journal, journal);
+    expect(held).not.toHaveBeenCalled();
   });
-  it('uploads a book whose sources are absent and confirms only after verification', async () => {
-    const { id, remote, policy, publish } = await withPolicy({ presence: 'absent' });
-    vi.mocked(remote.create).mockResolvedValue(false);
-    vi.mocked(remote.read).mockResolvedValue(new Uint8Array([0]).buffer);
-    await expect(publish()).rejects.toBeInstanceOf(PreparationError);
-    expect(policy.confirm).not.toHaveBeenCalled();
-    vi.mocked(remote.create).mockResolvedValue(true);
-    await expect(publish()).resolves.toEqual({ verifiedObjects: 1, scope: 'new-references-only' });
-    expect(policy.confirm).toHaveBeenCalledWith(id);
-  });
-  it('honours cancellation raised while the policy is read', async () => {
-    const { remote, policy, publish } = await withPolicy({ presence: 'absent' });
+  it('honours cancellation raised while the held books are read', async () => {
+    const { remote, held, publish } = await withHeld({ held: true });
     const sentinel = new Error('foreground cancelled');
-    await expect(publish({ checkpoint: () => { if (policy.held.mock.calls.length) throw sentinel; } })).rejects.toBe(sentinel);
+    await expect(publish({ checkpoint: () => { if (held.mock.calls.length) throw sentinel; } })).rejects.toBe(sentinel);
     expect(remote.create).not.toHaveBeenCalled();
-  });
-});
-
-describe('copy bound of one synchronization', () => {
-  const link = { path: 'Books/a.epub', revision: 'r1', size: 10 };
-  async function manyBooks(sourced: number, unsourced = 0) {
-    const names = Array.from({ length: sourced + unsourced }, (_, i) => '<container>' + i + '</container>');
-    const { publications, local, remote } = await setupMany(names);
-    let journal = emptyJournal();
-    publications.forEach(({ id }, i) => {
-      journal = appendChange(journal, { kind: 'book', bookId: id, value: { title: 'Book', author: 'Author',
-        filename: 'book.epub', sources: i < sourced ? [link] : [] } }, opFor(i + 1), []);
-    });
-    const policy: PublicationPolicy = {
-      classify: async books => new Map(books.map(({ bookId }) =>
-        [bookId, { bookId, presence: 'absent', rows: [], objectConfirmed: false }])),
-      held: async () => new Set(publications.map(({ id }) => id)),
-      confirm: async () => {},
-    };
-    const transfer = new PublicationTransfer(local, remote, policy);
-    const created = () => vi.mocked(remote.create).mock.calls.map(([id]) => id);
-    return { ids: publications.map(({ id }) => id), journal, transfer, created };
-  }
-
-  it('uploads 50 source-backed books by id and defers the rest, without bounding books with no sources', async () => {
-    const { ids, journal, transfer, created } = await manyBooks(52, 2);
-    await expect(transfer.beforePublish(emptyJournal(), journal)).resolves
-      .toEqual({ verifiedObjects: 52, scope: 'new-references-only', deferred: 2 });
-    expect(new Set(created())).toEqual(new Set([...ids.slice(0, 52).sort().slice(0, 50), ...ids.slice(52)]));
-  });
-
-  it('keeps the same books when the publication is retried', async () => {
-    const { journal, transfer, created } = await manyBooks(51);
-    await transfer.beforePublish(emptyJournal(), journal);
-    const first = created();
-    await expect(transfer.beforePublish(emptyJournal(), journal)).resolves.toMatchObject({ deferred: 1 });
-    expect(created().slice(first.length)).toEqual(first);
   });
 });

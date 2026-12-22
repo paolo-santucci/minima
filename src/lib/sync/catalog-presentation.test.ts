@@ -46,7 +46,6 @@ describe('remote catalog presentation', () => {
       availability:'Not downloaded',
       versions:[{operationId:HEAD,metadata}],
       canOpen:false,
-      transfer:{kind:'download',label:'Download'},
       reason:null,
       removed:false,
     });
@@ -57,7 +56,7 @@ describe('remote catalog presentation', () => {
       local:'native',localMetadata:metadata,content:{kind:'present',generation:1,byteLength:10},
     });
     expect(presentCatalogEntry(present)).toMatchObject({
-      availability:'On this device',canOpen:true,transfer:null,
+      availability:'On this device',canOpen:true,
       reason:'This book is already on this device.',
     });
     expect(presentCatalogEntry(makeEntry({
@@ -65,7 +64,7 @@ describe('remote catalog presentation', () => {
       content:{kind:'absent',generation:2},
     }))).toMatchObject({
       availability:'Not downloaded',canOpen:false,
-      transfer:{kind:'redownload',label:'Redownload'},reason:null,
+      reason:null,
     });
     expect(presentCatalogEntry(makeEntry({
       local:'absent',localMetadata:null,content:{kind:'absent',generation:null},
@@ -86,7 +85,7 @@ describe('remote catalog presentation', () => {
     }));
     expect(conflict).toMatchObject({
       status:'Two versions: choose one',availability:'On this device',canOpen:true,
-      transfer:null,reason:'This book has two versions. Choose one.',
+      reason:'This book has two versions. Choose one.',
     });
     expect(conflict.versions).toEqual(versions);
 
@@ -96,26 +95,26 @@ describe('remote catalog presentation', () => {
     }));
     expect(tombstone).toMatchObject({
       status:'Removed on another device',availability:'On this device',canOpen:false,
-      transfer:null,reason:'This book was removed globally. Restoration is unavailable.',
+      reason:'This book was removed globally. Restoration is unavailable.',
     });
   });
 
-  it('labels a governed removal without offering any open or transfer control', () => {
+  it('labels a governed removal without offering any open control', () => {
     const removed = presentCatalogEntry(makeEntry({
       local:'native',localMetadata:metadata,removed:true,
       content:{kind:'present',generation:2,byteLength:10},
     }));
     expect(removed).toMatchObject({
       status:'Removed from the library on all devices',availability:'On this device',
-      canOpen:false,transfer:null,reason:'This book was removed globally. Restoration is unavailable.',
+      canOpen:false,reason:'This book was removed globally. Restoration is unavailable.',
       removed:true,
     });
   });
 
-  it('suppresses transfers with fixed pending-capture copy', () => {
+  it('gives fixed pending-capture copy', () => {
     expect(presentCatalogEntry(makeEntry({pendingCapture:true}))).toMatchObject({
       status:'Changes waiting to synchronize',availability:'Not downloaded',
-      canOpen:false,transfer:null,
+      canOpen:false,
       reason:'Some changes are not synchronized yet. Synchronize, then try again.',
     });
   });
@@ -139,7 +138,6 @@ describe('remote catalog presentation', () => {
       expect(serialized).not.toContain(sentinel);
     }
     expect(result.canOpen).toBe(false);
-    expect(result.transfer).toBeNull();
     expect(result.versions[1]?.metadata).toEqual(metadata);
   });
 

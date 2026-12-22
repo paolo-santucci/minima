@@ -46,20 +46,9 @@
     "allow-settings-save",
     "allow-settings-reset",
     "allow-backfill-catalog-metadata",
-    "allow-discover-remote-files",
-    "allow-list-remote-files",
-    "allow-read-remote-range",
-    "allow-download-remote-file",
-    "allow-record-remote-metadata",
-    "allow-link-remote-file",
     "allow-list-reading-marks",
     "allow-clear-book-highlights",
-    "allow-list-remote-shelf",
-    "allow-read-remote-thumbnail",
-    "allow-match-listed-sources",
-    "allow-record-remote-object",
     "allow-download-remote-object",
-    "allow-cancel-remote-download",
-    "allow-cancel-remote-discovery"
+    "allow-cancel-remote-download"
   ]
 }

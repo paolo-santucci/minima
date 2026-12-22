@@ -195,7 +195,7 @@ async function installMock(page: Page, options: MockOptions = {}) {
               return null;
             // Object transfer and its cancel: nothing is on the remote in this spec.
             case 'download_remote_object':
-              throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              return { status: 'missing' };
             case 'cancel_remote_download':
               return { status: 'not-running' };
             default: throw new Error('Unexpected command ' + command);

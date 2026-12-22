@@ -49,8 +49,7 @@ pub(crate) enum InsertOutcome {
     AlreadyPresent,
 }
 
-/// Longest title or author, in bytes. The one bound, shared with the metadata of a
-/// discovered file (`materialization_store::validate_remote_catalog_metadata`).
+/// Longest title or author, in bytes.
 pub(crate) const MAX_CATALOG_TEXT_BYTES: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

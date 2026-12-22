@@ -123,7 +123,7 @@ async function installReaderMock(page: Page, options: MockOptions = {}) {
             case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             // Object transfer and its cancel: nothing is on the remote in this spec.
             case 'download_remote_object':
-              throw { code: 'remote-file-gone', message: 'The remote file is gone.' };
+              return { status: 'missing' };
             case 'cancel_remote_download':
               return { status: 'not-running' };
             default: throw new Error('Unexpected native command: ' + command);

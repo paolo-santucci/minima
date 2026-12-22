@@ -12,7 +12,7 @@ use crate::content_store::{
     self, BookRecord, ContentAvailability, ContentOrigin, ContentWriteError,
 };
 use crate::epub_preflight;
-use crate::library_store::{BookMetadata, MAX_BOOK_BYTES, MAX_CATALOG_TEXT_BYTES};
+use crate::library_store::{BookMetadata, MAX_BOOK_BYTES};
 use crate::reader_lease::{BookLeaseRegistry, WindowId};
 use crate::reading_store::{encode, ReadingState};
 use crate::sync_http::{SyncError, SyncErrorCode};
@@ -840,39 +840,6 @@ const MAX_V2_AUTHORS: usize = 32;
 const MAX_V2_SUBJECTS: usize = 32;
 const MAX_V2_SERIES_INDEX: f64 = 1e6;
 const MAX_V2_PAGES: u64 = 10_000_000;
-
-/// Whether a catalog metadata object of a discovered file is acceptable to store:
-/// exactly the fourteen keys of a v2 book value without `filename`
-/// (the file is named by its remote path, and linking happens at
-/// download), with the same bounds as the journal's. The one place that holds
-/// the rule for both a materialized book and a remote file's extracted metadata.
-pub(crate) fn validate_remote_catalog_metadata(object: &Map<String, Value>) -> bool {
-    const KEYS: [&str; 14] = [
-        "title",
-        "author",
-        "subtitle",
-        "titleSort",
-        "authors",
-        "published",
-        "series",
-        "seriesIndex",
-        "publisher",
-        "language",
-        "isbn10",
-        "isbn13",
-        "subjects",
-        "pages",
-    ];
-    object.len() == KEYS.len()
-        && KEYS.iter().all(|key| object.contains_key(*key))
-        && ["title", "author"].iter().all(|key| {
-            object
-                .get(*key)
-                .and_then(Value::as_str)
-                .is_some_and(|text| text.len() <= MAX_CATALOG_TEXT_BYTES)
-        })
-        && validate_catalog_fields(object)
-}
 
 /// The shapes of the enrichment fields that every v2 book value and every
 /// discovered file's metadata share (everything of `validBook` but `filename`).

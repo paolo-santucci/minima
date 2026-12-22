@@ -1120,7 +1120,6 @@ fn acquired(active: &ActiveTicket) -> AcquiredRun {
             kind: active.candidate.row.kind,
             session: active.session,
             destination: active.candidate.row.destination.clone(),
-            range_reads: None,
         },
         scope: active.candidate.scope.clone(),
         last_success: active.candidate.last_success.clone(),

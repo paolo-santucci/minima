@@ -136,7 +136,7 @@ describe('messageFor', () => {
   const messages = SYNC_ERROR_CODES.map(code => messageFor(code));
 
   it('maps every shared code to one distinct actionable sentence', () => {
-    expect(messages).toHaveLength(33);
+    expect(messages).toHaveLength(28);
     expect(new Set(messages).size).toBe(SYNC_ERROR_CODES.length);
     for (const message of messages) {
       expect(message.trim().length).toBeGreaterThan(0);

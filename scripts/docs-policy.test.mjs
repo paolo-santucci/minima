@@ -658,7 +658,7 @@ test('the documents record the reading marks and highlight clear increment', () 
   ]) {
     assert.ok(architecture.includes(name), `docs/architecture.md omits ${name}`);
   }
-  assert.match(architecture, /\b58 registered commands\b/);
+  assert.match(architecture, /\b47 registered commands\b/);
   const sync = read('docs/sync.md');
   assert.match(sync, /\bclear_book_highlights\b/, 'docs/sync.md names the guarded clear');
   assert.match(sync, /\bsetFinished\b/, 'docs/sync.md names the direct finished append');

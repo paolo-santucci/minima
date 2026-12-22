@@ -50,21 +50,10 @@ const COMMANDS: &[&str] = &[
     "settings_save",
     "settings_reset",
     "backfill_catalog_metadata",
-    "discover_remote_files",
-    "list_remote_files",
-    "read_remote_range",
-    "download_remote_file",
-    "record_remote_metadata",
-    "link_remote_file",
     "list_reading_marks",
     "clear_book_highlights",
-    "list_remote_shelf",
-    "read_remote_thumbnail",
-    "match_listed_sources",
-    "record_remote_object",
     "download_remote_object",
     "cancel_remote_download",
-    "cancel_remote_discovery",
 ];
 
 fn main() {

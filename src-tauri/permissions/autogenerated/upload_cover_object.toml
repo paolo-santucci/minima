@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-upload-cover-object"
+description = "Enables the upload_cover_object command without any pre-configured scope."
+commands.allow = ["upload_cover_object"]
+
+[[permission]]
+identifier = "deny-upload-cover-object"
+description = "Denies the upload_cover_object command without any pre-configured scope."
+commands.deny = ["upload_cover_object"]

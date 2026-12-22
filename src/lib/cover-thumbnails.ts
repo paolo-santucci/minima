@@ -118,7 +118,8 @@ export class CoverShelf {
     for (const id of [...this.urls.keys()]) this.forget(id);
   }
 
-  private forget(id: string): void {
+  /** Drops the cached URL (or the cached absence) so the next `url` rereads the store. */
+  forget(id: string): void {
     const url = this.urls.get(id);
     if (url) URL.revokeObjectURL(url);
     this.urls.delete(id);

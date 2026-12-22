@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { ForegroundSessionPorts } from './foreground-session';
+import { runCoverPass, type CoverPassControl, type CoverPassReport } from './cover-pass';
+import { remoteCatalog } from './remote-catalog';
 import {
   admissionRequestIds,
   syncForeground,
@@ -17,7 +19,7 @@ import { DropboxPublicationObjects, WebDavPublicationObjects } from './publicati
 import { PublicationTransfer } from './publications';
 import { nativeBinaryTransport, nativeHttpTransport } from './native-http';
 import { nativeJournalRepository, nativeMaterializationIpc } from './native-repository';
-import { nativeRemoteLibrary } from './remote-library';
+import { nativeCoverObjects, nativeRemoteLibrary } from './remote-library';
 import type { TransferFlowControl } from './selected-book';
 
 /**
@@ -67,6 +69,32 @@ export function nativeForegroundPorts(admissionWatermark: string): ForegroundSes
     finalization: { finish: input => syncForeground.finish(input) },
     cycle: session => nativeSyncCoordinator(session),
     nextRequestId: admissionRequestIds(admissionWatermark),
+  };
+}
+
+/**
+ * The cover pass of one run over the local library and the merged journal: held books upload,
+ * live journal books not held download. `undefined` in the browser preview, where nothing is
+ * transferred. Construction performs no traffic.
+ */
+export function nativeCoverPass(): ((session: ProviderSession, control: CoverPassControl) => Promise<CoverPassReport>) | undefined {
+  const library = nativeLibrary();
+  const journal = nativeJournalRepository();
+  if (!library || !journal) return undefined;
+  return (session, control) => {
+    const covers = nativeCoverObjects(session);
+    if (!covers) throw new Error('Native sync unavailable');
+    return runCoverPass({
+      held: async () => (await library.list()).map(({ id }) => id),
+      live: async () => {
+        const local = await journal.loadObserved();
+        return remoteCatalog(local.journal, local.observed)
+          .filter(({ status }) => status === 'live')
+          .map(({ bookId }) => bookId);
+      },
+      upload: covers.uploadCover,
+      download: covers.downloadCover,
+    }, control);
   };
 }
 

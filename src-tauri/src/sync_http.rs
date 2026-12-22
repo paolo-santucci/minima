@@ -101,6 +101,38 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_PUBLICATION_BYTES: usize = 50 * 1024 * 1024;
 const MAX_ENCODED_PUBLICATION: usize = ((MAX_PUBLICATION_BYTES + 2) / 3) * 4;
 const MAX_PROVIDER_REPLY: usize = 64 * 1024;
+/// A cover object is a stored thumbnail, so it has the thumbnail's own limit.
+pub(crate) const MAX_COVER_BYTES: usize = crate::cover_thumbnails::MAX_THUMBNAIL_BYTES;
+const MAX_ENCODED_COVER: usize = MAX_COVER_BYTES.div_ceil(3) * 4;
+/// The name of a cover object is this prefix and the book id, with no extension.
+const COVER_PREFIX: &str = "minima-cover-v1-";
+/// The content types a cover object may carry, the formats of a stored thumbnail.
+const COVER_MIMES: [&str; 3] = ["image/jpeg", "image/png", "image/webp"];
+
+/// The three classes of object this transport may address. Each has its own name
+/// rule, size limit and content type; nothing else in the folder is reachable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ObjectClass {
+    /// `minima-journal-v2.json`, text, replaced by conditional writes.
+    Journal,
+    /// `minima-book-v1-<id>.epub`, immutable, at most 50 MiB.
+    Book,
+    /// `minima-cover-v1-<id>`, immutable, at most 256 KiB.
+    Cover,
+}
+
+/// The tests of this module still say `true` for a publication and `false` for the
+/// journal; production code names the class.
+#[cfg(test)]
+impl From<bool> for ObjectClass {
+    fn from(publication: bool) -> Self {
+        if publication {
+            Self::Book
+        } else {
+            Self::Journal
+        }
+    }
+}
 /// The only journal object Minima writes (journal format v2).
 const JOURNAL: &str = "minima-journal-v2.json";
 /// The legacy v1 journal object. It is READ-ONLY: a v2 client may download it
@@ -493,19 +525,27 @@ pub(crate) fn valid_revision(value: &str) -> bool {
 /// `read_only` is true only for a download. The v1 journal name is accepted
 /// for that case alone; any write, delete or overwrite of it is refused with
 /// `InvalidRequest`, like every other unlisted name.
-fn object_name(path: &str, publication: bool, read_only: bool) -> Result<&str, SyncError> {
-    if !publication {
-        return match path.rsplit('/').next() {
-            Some(JOURNAL) => Ok(JOURNAL),
-            Some(JOURNAL_V1_READ_ONLY) if read_only => Ok(JOURNAL_V1_READ_ONLY),
-            _ => Err(invalid_request()),
-        };
-    }
+fn object_name(
+    path: &str,
+    class: impl Into<ObjectClass>,
+    read_only: bool,
+) -> Result<&str, SyncError> {
+    let class = class.into();
     let name = path.rsplit('/').next().ok_or_else(invalid_request)?;
-    let id = name
-        .strip_prefix("minima-book-v1-")
-        .and_then(|s| s.strip_suffix(".epub"))
-        .ok_or_else(invalid_request)?;
+    let id = match class {
+        ObjectClass::Journal => {
+            return match name {
+                JOURNAL => Ok(JOURNAL),
+                JOURNAL_V1_READ_ONLY if read_only => Ok(JOURNAL_V1_READ_ONLY),
+                _ => Err(invalid_request()),
+            };
+        }
+        ObjectClass::Book => name
+            .strip_prefix("minima-book-v1-")
+            .and_then(|s| s.strip_suffix(".epub")),
+        ObjectClass::Cover => name.strip_prefix(COVER_PREFIX),
+    };
+    let id = id.ok_or_else(invalid_request)?;
     if id.len() != 64
         || !id
             .bytes()
@@ -514,6 +554,26 @@ fn object_name(path: &str, publication: bool, read_only: bool) -> Result<&str, S
         return Err(invalid_request());
     }
     Ok(name)
+}
+
+/// Whether `content_type` is the one a write of `class` must carry.
+fn content_type_allowed(class: ObjectClass, content_type: Option<&str>) -> bool {
+    match class {
+        ObjectClass::Journal => content_type == Some("application/json;charset=utf-8"),
+        ObjectClass::Book => content_type == Some("application/epub+zip"),
+        ObjectClass::Cover => content_type.is_some_and(|mime| COVER_MIMES.contains(&mime)),
+    }
+}
+
+fn decode_cover(encoded: &str) -> Result<Vec<u8>, SyncError> {
+    if encoded.is_empty() || encoded.len() > MAX_ENCODED_COVER {
+        return Err(invalid_request());
+    }
+    let bytes = STANDARD.decode(encoded).map_err(|_| invalid_request())?;
+    if bytes.is_empty() || bytes.len() > MAX_COVER_BYTES {
+        return Err(invalid_request());
+    }
+    Ok(bytes)
 }
 
 fn decode_publication(encoded: &str) -> Result<Vec<u8>, SyncError> {
@@ -538,13 +598,14 @@ fn validate_for(
     kind: ProviderKind,
     destination: &str,
     request: &Request,
-    publication: bool,
+    class: impl Into<ObjectClass>,
 ) -> Result<(Method, Url, HeaderMap), SyncError> {
+    let class = class.into();
     reject_caller_authorization(request)?;
-    let limit = if publication {
-        MAX_ENCODED_PUBLICATION
-    } else {
-        MAX_BYTES
+    let limit = match class {
+        ObjectClass::Journal => MAX_BYTES,
+        ObjectClass::Book => MAX_ENCODED_PUBLICATION,
+        ObjectClass::Cover => MAX_ENCODED_COVER,
     };
     if request.body.as_ref().is_some_and(|s| s.len() > limit) || request.headers.len() > 5 {
         return Err(invalid_request());
@@ -568,7 +629,7 @@ fn validate_for(
     let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     match kind {
         ProviderKind::Webdav => {
-            let name = object_name(url.path(), publication, method == Method::GET)?;
+            let name = object_name(url.path(), class, method == Method::GET)?;
             if url != webdav_url(destination, name)? || get("dropbox-api-arg").is_some() {
                 return Err(invalid_request());
             }
@@ -581,18 +642,13 @@ fn validate_for(
                 }
             } else if method == Method::PUT {
                 let conditional = match (get("if-match"), get("if-none-match")) {
-                    (Some(etag), None) => !publication && strong_etag(etag),
+                    (Some(etag), None) => class == ObjectClass::Journal && strong_etag(etag),
                     (None, Some("*")) => true,
                     _ => false,
                 };
                 if !conditional
                     || request.body.is_none()
-                    || get("content-type")
-                        != Some(if publication {
-                            "application/epub+zip"
-                        } else {
-                            "application/json;charset=utf-8"
-                        })
+                    || !content_type_allowed(class, get("content-type"))
                 {
                     return Err(invalid_request());
                 }
@@ -613,10 +669,7 @@ fn validate_for(
                 .and_then(|v| v.as_str())
                 .ok_or_else(invalid_request)?;
             let download = url.as_str() == format!("{DROPBOX_HOST}download");
-            let path = dropbox_path(
-                destination,
-                object_name(supplied_path, publication, download)?,
-            )?;
+            let path = dropbox_path(destination, object_name(supplied_path, class, download)?)?;
             if arg.get("path").and_then(|v| v.as_str()) != Some(path.as_str()) {
                 return Err(invalid_request());
             }
@@ -628,7 +681,7 @@ fn validate_for(
             } else if url.as_str() == format!("{DROPBOX_HOST}upload") {
                 let mode = arg.get("mode").ok_or_else(invalid_request)?;
                 let valid_mode = mode.as_str() == Some("add")
-                    || (!publication
+                    || (class == ObjectClass::Journal
                         && mode.as_object().is_some_and(|o| o.len() == 2)
                         && mode.get(".tag").and_then(|v| v.as_str()) == Some("update")
                         && mode
@@ -929,6 +982,14 @@ pub(crate) enum ReadBody {
     /// The head was not the expected one but was a `409`, whose small error body
     /// (at most 4 KiB) tells what conflicted. Only a Dropbox read needs it.
     Detail(Vec<u8>),
+}
+
+/// The reply to a cover write: its status and the small error body (at most 64 KiB)
+/// that tells a Dropbox path conflict from another 409.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CoverWriteReply {
+    pub(crate) status: u16,
+    pub(crate) detail: Vec<u8>,
 }
 
 /// One bounded object read reply.
@@ -1248,14 +1309,16 @@ where
         session: u64,
         destination: &str,
         request: &Request,
-        publication: bool,
+        class: impl Into<ObjectClass>,
     ) -> Result<PreparedRequest, SyncError> {
+        let class = class.into();
         reject_caller_authorization(request)?;
         let (row, stored) = self.gate(kind, session, destination)?;
-        let (method, url, headers) = validate_for(kind, &stored, request, publication)?;
-        let body = match (request.body.as_ref(), publication) {
-            (Some(encoded), true) => Some(decode_publication(encoded)?),
-            (Some(raw), false) => Some(raw.clone().into_bytes()),
+        let (method, url, headers) = validate_for(kind, &stored, request, class)?;
+        let body = match (request.body.as_ref(), class) {
+            (Some(encoded), ObjectClass::Book) => Some(decode_publication(encoded)?),
+            (Some(encoded), ObjectClass::Cover) => Some(decode_cover(encoded)?),
+            (Some(raw), ObjectClass::Journal) => Some(raw.clone().into_bytes()),
             (None, _) => None,
         };
         let authorization = self.authorization_for(kind, &row, session).await?;
@@ -1285,7 +1348,7 @@ where
         request: &Request,
     ) -> Result<Response, SyncError> {
         let prepared = self
-            .prepare(kind, session, destination, request, false)
+            .prepare(kind, session, destination, request, ObjectClass::Journal)
             .await?;
         let result = self.client.send_text(prepared).await;
         // The request may already have committed remotely. A disconnect,
@@ -1311,7 +1374,7 @@ where
         request: &Request,
     ) -> Result<BinaryResponse, SyncError> {
         let prepared = self
-            .prepare(kind, session, destination, request, true)
+            .prepare(kind, session, destination, request, ObjectClass::Book)
             .await?;
         let result = self.client.send_binary(prepared).await;
         self.ensure_current(session)?;
@@ -1336,15 +1399,82 @@ where
     ) -> Result<ReadReply, SyncError> {
         let request = publication_read_request(kind, destination, book_id)?;
         let prepared = self
-            .prepare(kind, session, destination, &request, true)
+            .prepare(kind, session, destination, &request, ObjectClass::Book)
             .await?;
-        let result = self.client.send_read(prepared, received).await;
+        let result = self
+            .client
+            .send_read(prepared, MAX_PUBLICATION_BYTES, received)
+            .await;
         self.ensure_current(session)?;
         let reply = result?;
         if reply.status == 401 {
             return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
         }
         Ok(reply)
+    }
+
+    /// Read the whole cover object of `book_id`, at most 256 KiB: a larger body is
+    /// `ReadBody::OverLimit`, and the rest of it is not read. The request is inside
+    /// the cover class of the object policy and takes no download slot.
+    ///
+    /// # Errors
+    ///
+    /// Every [`Self::prepare`] code, `StaleSession`, `ReauthorizationRequired` for a
+    /// 401 and the transport codes. Every other status is a reply.
+    pub(crate) async fn cover_read(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+        book_id: &str,
+    ) -> Result<ReadReply, SyncError> {
+        let object = format!("{COVER_PREFIX}{book_id}");
+        let request = object_read_request(kind, destination, &object)?;
+        let prepared = self
+            .prepare(kind, session, destination, &request, ObjectClass::Cover)
+            .await?;
+        let result = self.client.send_read(prepared, MAX_COVER_BYTES, None).await;
+        self.ensure_current(session)?;
+        let reply = result?;
+        if reply.status == 401 {
+            return Err(SyncError::new(SyncErrorCode::ReauthorizationRequired));
+        }
+        Ok(reply)
+    }
+
+    /// Create the cover object of `book_id` and never replace it: a WebDAV `PUT`
+    /// with `If-None-Match: *` and the thumbnail's own content type, or a Dropbox
+    /// upload in `add` mode without autorename. An existing object is a conflict
+    /// *reply* (WebDAV 412, Dropbox 409), left to the caller to read.
+    ///
+    /// # Errors
+    ///
+    /// Every [`Self::prepare`] code (an unknown content type or a body over 256 KiB
+    /// is `invalid-request`), `StaleSession` after the transport await,
+    /// `ReauthorizationRequired` for a 401 or 403 and the transport codes.
+    pub(crate) async fn cover_write(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+        book_id: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<CoverWriteReply, SyncError> {
+        let request = cover_write_request(kind, destination, book_id, mime, bytes)?;
+        let prepared = self
+            .prepare(kind, session, destination, &request, ObjectClass::Cover)
+            .await?;
+        let result = self.client.send_binary(prepared).await;
+        self.ensure_current(session)?;
+        let reply = result?;
+        let detail = STANDARD
+            .decode(reply.encoded)
+            .map_err(|_| SyncError::new(SyncErrorCode::ProviderRequestFailed))?;
+        Ok(CoverWriteReply {
+            status: reply.status,
+            detail,
+        })
     }
 
     /// Pass the gates of a provider request (session generation, provider row state,
@@ -1363,6 +1493,17 @@ where
         destination: &str,
     ) -> Result<(), SyncError> {
         self.gate(kind, session, destination).map(|_| ())
+    }
+
+    /// Script the reply of the next binary request, such as a cover write, replacing
+    /// the network call (tests only). The gates and the request policy still run.
+    #[cfg(test)]
+    pub(crate) fn script_binary(&self, reply: Result<BinaryResponse, SyncError>) {
+        *self.client.stub.lock().unwrap() = Some(StubReply {
+            entered: None,
+            release: Mutex::new(None),
+            reply: StubResult::Binary(reply),
+        });
     }
 
     /// Script the reply of the next object read, replacing the network call (tests
@@ -1581,6 +1722,7 @@ impl SyncHttp {
     async fn send_read(
         &self,
         prepared: PreparedRequest,
+        limit: usize,
         received: ReceivedSink<'_>,
     ) -> Result<ReadReply, SyncError> {
         #[cfg(test)]
@@ -1596,7 +1738,7 @@ impl SyncHttp {
         let (_, _, response) = self
             .dispatch_with(&self.read_client, Some(READ_DEADLINE), prepared)
             .await?;
-        read_response(response, MAX_PUBLICATION_BYTES, received).await
+        read_response(response, limit, received).await
     }
 
     /// Send one prepared publication read with the bounded immutable-read
@@ -1982,11 +2124,65 @@ fn publication_read_request(
     destination: &str,
     book_id: &str,
 ) -> Result<Request, SyncError> {
+    object_read_request(kind, destination, &format!("minima-book-v1-{book_id}.epub"))
+}
+
+/// The create-only write of the cover object of `book_id`, its bytes in Base64 like
+/// every binary request.
+fn cover_write_request(
+    kind: ProviderKind,
+    destination: &str,
+    book_id: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> Result<Request, SyncError> {
     let destination = validate_destination(kind, destination)?;
-    let object = format!("minima-book-v1-{book_id}.epub");
+    let object = format!("{COVER_PREFIX}{book_id}");
+    let body = Some(STANDARD.encode(bytes));
+    let mut headers = BTreeMap::new();
     match kind {
         ProviderKind::Webdav => {
-            let url = webdav_url(&destination, &object)?;
+            headers.insert("content-type".to_owned(), mime.to_owned());
+            headers.insert("if-none-match".to_owned(), "*".to_owned());
+            Ok(Request {
+                method: "PUT".to_owned(),
+                url: webdav_url(&destination, &object)?.to_string(),
+                headers,
+                body,
+            })
+        }
+        ProviderKind::Dropbox => {
+            let arg = serde_json::json!({
+                "path": dropbox_path(&destination, &object)?,
+                "mode": "add",
+                "autorename": false,
+                "strict_conflict": true
+            });
+            headers.insert("dropbox-api-arg".to_owned(), arg.to_string());
+            headers.insert(
+                "content-type".to_owned(),
+                "application/octet-stream".to_owned(),
+            );
+            Ok(Request {
+                method: "POST".to_owned(),
+                url: format!("{DROPBOX_HOST}upload"),
+                headers,
+                body,
+            })
+        }
+    }
+}
+
+/// The whole-object read of `object` in the approved folder.
+fn object_read_request(
+    kind: ProviderKind,
+    destination: &str,
+    object: &str,
+) -> Result<Request, SyncError> {
+    let destination = validate_destination(kind, destination)?;
+    match kind {
+        ProviderKind::Webdav => {
+            let url = webdav_url(&destination, object)?;
             Ok(Request {
                 method: "GET".to_owned(),
                 url: url.to_string(),
@@ -1995,7 +2191,7 @@ fn publication_read_request(
             })
         }
         ProviderKind::Dropbox => {
-            let path = dropbox_path(&destination, &object)?;
+            let path = dropbox_path(&destination, object)?;
             let mut headers = BTreeMap::new();
             headers.insert(
                 "dropbox-api-arg".to_owned(),
@@ -2152,7 +2348,7 @@ where
             ticket.session(),
             &ticket.scope().destination,
             &read_request,
-            true,
+            ObjectClass::Book,
         )
         .await?;
     if let Some(outcome) = apply_checkpoint(verification_checkpoint(
@@ -4567,6 +4763,385 @@ mod tests {
         );
         released.join().unwrap();
         assert_eq!(reply.unwrap(), scripted);
+    }
+
+    #[test]
+    fn cover_objects_are_a_third_class_with_their_own_name_type_and_limit() {
+        let id = "a".repeat(64);
+        let cover = ObjectClass::Cover;
+        let url = format!("{DAV}/minima-cover-v1-{id}");
+        let put = |content: &str, conditions: &[(&str, &str)], body: Option<&str>| {
+            let mut headers = vec![("Content-Type", content)];
+            headers.extend_from_slice(conditions);
+            validate_for(
+                ProviderKind::Webdav,
+                DAV,
+                &request("PUT", &url, &headers, body),
+                cover,
+            )
+        };
+        let create = [("If-None-Match", "*")];
+        for mime in ["image/jpeg", "image/png", "image/webp"] {
+            assert!(put(mime, &create, Some("AA==")).is_ok(), "{mime}");
+        }
+        for mime in [
+            "image/gif",
+            "application/epub+zip",
+            "application/json;charset=utf-8",
+            "text/plain",
+        ] {
+            assert!(put(mime, &create, Some("AA==")).is_err(), "{mime}");
+        }
+        // Create-only: no replace, no unconditional write, no body-less write.
+        assert!(put("image/png", &[("If-Match", "\"rev\"")], Some("AA==")).is_err());
+        assert!(put("image/png", &[], Some("AA==")).is_err());
+        assert!(put("image/png", &create, None).is_err());
+        // The 256 KiB limit is its own: one encoded byte over is refused, the limit is not.
+        assert!(put("image/png", &create, Some(&"A".repeat(MAX_ENCODED_COVER))).is_ok());
+        assert!(put(
+            "image/png",
+            &create,
+            Some(&"A".repeat(MAX_ENCODED_COVER + 1))
+        )
+        .is_err());
+        let get = |url: &str, class| {
+            validate_for(
+                ProviderKind::Webdav,
+                DAV,
+                &request("GET", url, &[], None),
+                class,
+            )
+        };
+        assert!(get(&url, cover).is_ok());
+        // Each class reaches its own names only.
+        let book = format!("{DAV}/minima-book-v1-{id}.epub");
+        let journal = format!("{DAV}/{JOURNAL}");
+        for other in [
+            book.clone(),
+            journal.clone(),
+            format!("{url}.epub"),
+            format!("{DAV}/minima-cover-v1-{}", "A".repeat(64)),
+            format!("{DAV}/minima-cover-v1-{}", "a".repeat(63)),
+            format!("{DAV}/minima-cover-v1-{id}/x"),
+            format!("https://other.example.test/books/minima-cover-v1-{id}"),
+        ] {
+            assert!(get(&other, cover).is_err(), "{other}");
+        }
+        assert!(get(&url, ObjectClass::Book).is_err());
+        assert!(get(&url, ObjectClass::Journal).is_err());
+        assert!(get(&book, cover).is_err());
+        assert!(get(&journal, cover).is_err());
+        assert!(object_name("minima-cover-v1-ABC", cover, false).is_err());
+    }
+
+    #[test]
+    fn cover_objects_on_dropbox_are_create_only_inside_the_folder() {
+        let name = format!("minima-cover-v1-{}", "b".repeat(64));
+        let content = ("Content-Type", "application/octet-stream");
+        let upload = "https://content.dropboxapi.com/2/files/upload";
+        let download = "https://content.dropboxapi.com/2/files/download";
+        let arg = |mode: &str, autorename: bool, path: &str| {
+            serde_json::json!({
+                "path": path, "mode": mode, "autorename": autorename, "strict_conflict": true
+            })
+            .to_string()
+        };
+        let inside = format!("{DROPBOX}/{name}");
+        let write = |arg: &str| {
+            validate_for(
+                ProviderKind::Dropbox,
+                DROPBOX,
+                &request(
+                    "POST",
+                    upload,
+                    &[content, ("Dropbox-API-Arg", arg)],
+                    Some("AA=="),
+                ),
+                ObjectClass::Cover,
+            )
+        };
+        assert!(write(&arg("add", false, &inside)).is_ok());
+        assert!(write(&arg("overwrite", false, &inside)).is_err());
+        assert!(write(&arg("add", true, &inside)).is_err());
+        assert!(write(&arg("add", false, &format!("/Other/{name}"))).is_err());
+        let update = arg("add", false, &inside)
+            .replace("\"add\"", "{\".tag\":\"update\",\"update\":\"123\"}");
+        assert!(write(&update).is_err(), "a cover is never replaced");
+        let read = serde_json::json!({ "path": inside }).to_string();
+        assert!(validate_for(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            &request("POST", download, &[("Dropbox-API-Arg", &read)], None),
+            ObjectClass::Cover
+        )
+        .is_ok());
+        assert!(validate_for(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            &request("POST", download, &[("Dropbox-API-Arg", &read)], None),
+            ObjectClass::Book
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn the_cover_requests_the_transport_builds_are_inside_the_cover_policy() {
+        let id = "c".repeat(64);
+        for (kind, destination, mime, content_type) in [
+            (ProviderKind::Webdav, DAV, "image/webp", "image/webp"),
+            (
+                ProviderKind::Dropbox,
+                DROPBOX,
+                "image/jpeg",
+                "application/octet-stream",
+            ),
+        ] {
+            let write = cover_write_request(kind, destination, &id, mime, b"bytes").unwrap();
+            assert!(validate_for(kind, destination, &write, ObjectClass::Cover).is_ok());
+            assert_eq!(
+                write.headers.get("content-type").map(String::as_str),
+                Some(content_type)
+            );
+            assert_eq!(
+                write.body.as_deref(),
+                Some(STANDARD.encode(b"bytes").as_str())
+            );
+            let read =
+                object_read_request(kind, destination, &format!("{COVER_PREFIX}{id}")).unwrap();
+            assert!(validate_for(kind, destination, &read, ObjectClass::Cover).is_ok());
+        }
+        let dav = cover_write_request(ProviderKind::Webdav, DAV, &id, "image/png", b"x").unwrap();
+        assert_eq!(
+            (
+                dav.method.as_str(),
+                dav.headers.get("if-none-match").map(String::as_str)
+            ),
+            ("PUT", Some("*"))
+        );
+        let dropbox =
+            cover_write_request(ProviderKind::Dropbox, DROPBOX, &id, "image/png", b"x").unwrap();
+        let arg: serde_json::Value =
+            serde_json::from_str(&dropbox.headers["dropbox-api-arg"]).unwrap();
+        assert_eq!(arg["mode"], "add");
+        assert_eq!(arg["autorename"], false);
+        assert_eq!(arg["path"], format!("{DROPBOX}/{COVER_PREFIX}{id}"));
+        assert_eq!(MAX_COVER_BYTES, 256 * 1024);
+    }
+
+    #[test]
+    fn a_cover_write_and_read_run_through_the_gates_and_return_their_replies() {
+        let id = "d".repeat(64);
+        let dav = dav_harness();
+        dav.state.script_binary(Ok(BinaryResponse {
+            status: 201,
+            encoded: String::new(),
+        }));
+        let written = block_on(dav.state.cover_write(
+            ProviderKind::Webdav,
+            1,
+            DAV,
+            &id,
+            "image/jpeg",
+            b"jpeg",
+        ))
+        .unwrap();
+        assert_eq!(
+            written,
+            CoverWriteReply {
+                status: 201,
+                detail: Vec::new()
+            }
+        );
+        // A Dropbox conflict keeps its small body, decoded, for the caller to read.
+        let dropbox = harness(
+            ProviderKind::Dropbox,
+            DROPBOX,
+            Verification::Verified,
+            1,
+            Some(&refresh()),
+        );
+        let grant = current_grant(&dropbox.state, ProviderKind::Dropbox);
+        dropbox
+            .tokens
+            .store(&grant, &fixture_token("sl.FIXTURE-ACCESS", Some(14_400)));
+        dropbox.state.script_binary(Ok(BinaryResponse {
+            status: 409,
+            encoded: STANDARD.encode(b"{\"error_summary\":\"path/conflict/file/\"}"),
+        }));
+        let conflict = block_on(dropbox.state.cover_write(
+            ProviderKind::Dropbox,
+            1,
+            DROPBOX,
+            &id,
+            "image/jpeg",
+            b"jpeg",
+        ))
+        .unwrap();
+        assert_eq!(conflict.status, 409);
+        assert_eq!(
+            conflict.detail,
+            b"{\"error_summary\":\"path/conflict/file/\"}"
+        );
+        // A read returns the scripted reply; a 401 is a reauthorization.
+        let scripted = read_reply(200, ReadBody::Read(b"png".to_vec()));
+        dav.state.script_object_read(Ok(scripted.clone()));
+        assert_eq!(
+            block_on(dav.state.cover_read(ProviderKind::Webdav, 1, DAV, &id)).unwrap(),
+            scripted
+        );
+        dav.state
+            .script_object_read(Ok(read_reply(401, ReadBody::Skipped)));
+        assert_eq!(
+            block_on(dav.state.cover_read(ProviderKind::Webdav, 1, DAV, &id))
+                .unwrap_err()
+                .code,
+            SyncErrorCode::ReauthorizationRequired
+        );
+        dav.state
+            .script_binary(Err(SyncError::new(SyncErrorCode::Offline)));
+        assert_eq!(
+            block_on(dav.state.cover_write(
+                ProviderKind::Webdav,
+                1,
+                DAV,
+                &id,
+                "image/jpeg",
+                b"jpeg",
+            ))
+            .unwrap_err()
+            .code,
+            SyncErrorCode::Offline
+        );
+    }
+
+    #[test]
+    fn a_cover_request_is_refused_before_any_credential_load_or_socket() {
+        let id = "d".repeat(64);
+        let too_big = vec![1u8; MAX_COVER_BYTES + 1];
+        type Refusal<'a> = (Harness, u64, &'a str, &'a [u8], &'a str, SyncErrorCode);
+        let checks: Vec<Refusal<'_>> = vec![
+            (
+                dav_harness(),
+                0,
+                DAV,
+                b"x",
+                "image/png",
+                SyncErrorCode::StaleSession,
+            ),
+            (
+                dav_harness(),
+                1,
+                "https://dav.example.test/other",
+                b"x",
+                "image/png",
+                SyncErrorCode::DestinationMismatch,
+            ),
+            (
+                legacy_harness(
+                    ProviderKind::Webdav,
+                    DAV,
+                    Verification::Verified,
+                    1,
+                    Some(&basic()),
+                ),
+                1,
+                DAV,
+                b"x",
+                "image/png",
+                SyncErrorCode::Unapproved,
+            ),
+            (
+                harness(
+                    ProviderKind::Webdav,
+                    DAV,
+                    Verification::Unverified,
+                    1,
+                    Some(&basic()),
+                ),
+                1,
+                DAV,
+                b"x",
+                "image/png",
+                SyncErrorCode::Unverified,
+            ),
+            // The request policy runs with no credential present.
+            (
+                dav_harness(),
+                1,
+                DAV,
+                &too_big,
+                "image/png",
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                dav_harness(),
+                1,
+                DAV,
+                b"x",
+                "image/gif",
+                SyncErrorCode::InvalidRequest,
+            ),
+            (
+                dav_harness(),
+                1,
+                DAV,
+                b"",
+                "image/png",
+                SyncErrorCode::InvalidRequest,
+            ),
+        ];
+        for (harness, session, destination, bytes, mime, expected) in checks {
+            let error = block_on(harness.state.cover_write(
+                ProviderKind::Webdav,
+                session,
+                destination,
+                &id,
+                mime,
+                bytes,
+            ))
+            .unwrap_err();
+            assert_eq!(error.code, expected, "{mime} {session}");
+            assert_eq!(harness.backend.reads(), 0, "no credential was loaded");
+            assert_eq!(harness.state.client.sent(), 0, "nothing was sent");
+        }
+        for book in ["", "../x", "A".repeat(64).as_str()] {
+            let harness = dav_harness();
+            let error =
+                block_on(harness.state.cover_read(ProviderKind::Webdav, 1, DAV, book)).unwrap_err();
+            assert_eq!(error.code, SyncErrorCode::InvalidRequest, "{book:?}");
+            assert_eq!(harness.backend.reads(), 0);
+            assert_eq!(harness.state.client.sent(), 0);
+        }
+        let stale = dav_harness();
+        let error =
+            block_on(stale.state.cover_read(ProviderKind::Webdav, 0, DAV, &id)).unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::StaleSession);
+        assert_eq!(stale.backend.reads(), 0);
+    }
+
+    #[test]
+    fn a_cover_reply_that_arrives_after_the_session_ended_is_unusable() {
+        let id = "d".repeat(64);
+        let harness = dav_harness();
+        let (entered, release) = stub_transport(
+            &harness.state.client,
+            StubResult::Binary(Ok(BinaryResponse {
+                status: 201,
+                encoded: String::new(),
+            })),
+        );
+        let advanced = advance_while_in_flight(harness.session.clone(), entered, release);
+        let error = block_on(harness.state.cover_write(
+            ProviderKind::Webdav,
+            1,
+            DAV,
+            &id,
+            "image/jpeg",
+            b"jpeg",
+        ))
+        .unwrap_err();
+        advanced.join().unwrap();
+        assert_eq!(error.code, SyncErrorCode::StaleSession);
     }
 
     #[test]

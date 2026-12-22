@@ -60,6 +60,17 @@ export interface RemoteLibraryPort {
   cancelDownload(transfer: TransferId): Promise<RemoteReply<CancelStatus>>;
 }
 
+export type CoverUpload = 'uploaded' | 'present' | 'no-thumbnail';
+export type CoverDownload = 'stored' | 'held' | 'not-projected' | 'not-due' | 'missing' | 'invalid';
+
+/** The cover objects of one approved session (LIB-016); the commands carry no bytes. */
+export interface CoverObjectsPort {
+  /** Writes the device thumbnail of a held book to the provider, create-only (LIB-016). */
+  uploadCover(bookId: string): Promise<RemoteReply<CoverUpload>>;
+  /** Fetches and stores the cover of a book this device has no thumbnail for. */
+  downloadCover(bookId: string): Promise<RemoteReply<CoverDownload>>;
+}
+
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** Decodes one reply; `undefined` rejects the shape. */
@@ -104,6 +115,18 @@ function decodeObjectDownload(value: unknown): ObjectDownload | undefined {
   return file === undefined ? undefined : { status: 'downloaded', file };
 }
 
+const COVER_UPLOADS: readonly CoverUpload[] = ['uploaded', 'present', 'no-thumbnail'];
+const COVER_DOWNLOADS: readonly CoverDownload[] = ['stored', 'held', 'not-projected', 'not-due', 'missing', 'invalid'];
+
+/** An unknown status is a broken boundary and rejects the shape. */
+function decodeCoverUpload(value: unknown): CoverUpload | undefined {
+  return isRecord(value) ? COVER_UPLOADS.find((status) => status === value.status) : undefined;
+}
+
+function decodeCoverDownload(value: unknown): CoverDownload | undefined {
+  return isRecord(value) ? COVER_DOWNLOADS.find((status) => status === value.status) : undefined;
+}
+
 function decodeCancel(value: unknown): CancelStatus | undefined {
   if (!isRecord(value)) return undefined;
   return CANCEL_STATUSES.find((status) => status === value.status);
@@ -139,6 +162,20 @@ async function call<T>(
   const decoded = decode(value);
   if (decoded === undefined) throw syncFailure('provider-request-failed');
   return { ok: true, value: decoded };
+}
+
+/**
+ * The cover adapter for one approved provider session, or `undefined` in the browser preview.
+ * Both commands take the session triple and the book id; the bytes stay native.
+ */
+export function nativeCoverObjects(session: ProviderSession): CoverObjectsPort | undefined {
+  if (!isTauri()) return undefined;
+  const { kind, destination } = session;
+  const approved = { kind, session: session.session, destination };
+  return {
+    uploadCover: (bookId) => call('upload_cover_object', { ...approved, bookId }, decodeCoverUpload),
+    downloadCover: (bookId) => call('download_cover_object', { ...approved, bookId }, decodeCoverDownload),
+  };
 }
 
 /**

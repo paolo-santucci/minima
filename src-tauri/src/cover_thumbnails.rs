@@ -27,6 +27,22 @@ const FORMATS: &[(&str, &[u8])] = &[
     ("image/webp", b"RIFF"),
 ];
 
+/// The DDL of the thumbnail table, idempotent, for every store that reads or writes it.
+pub(crate) const SCHEMA: &str = include_str!("cover_thumbnail_schema.sql");
+
+/// The format of `bytes` by the same rule as [`decode_image`]: non-empty, at most
+/// [`MAX_THUMBNAIL_BYTES`] and starting with the magic bytes of a format a
+/// thumbnail may have. `None` for anything else.
+pub(crate) fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.is_empty() || bytes.len() > MAX_THUMBNAIL_BYTES {
+        return None;
+    }
+    FORMATS
+        .iter()
+        .find(|(_, magic)| bytes.starts_with(magic))
+        .map(|(mime, _)| *mime)
+}
+
 /// Wire form of one thumbnail, both ways: `{ mime, encoded }` (base64).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CoverThumbnail {
@@ -54,7 +70,7 @@ impl CoverStore {
 
     fn initialize(connection: Connection) -> rusqlite::Result<Self> {
         connection.busy_timeout(Duration::from_secs(5))?;
-        connection.execute_batch(include_str!("cover_thumbnail_schema.sql"))?;
+        connection.execute_batch(SCHEMA)?;
         Ok(Self(connection))
     }
 
@@ -260,6 +276,22 @@ mod tests {
         }
         assert_eq!(store.read(ID), Ok(None));
         store.write(ID, &jpeg(MAX_THUMBNAIL_BYTES - 4)).unwrap();
+    }
+
+    #[test]
+    fn sniffing_names_the_format_by_the_same_rule_as_decoding() {
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1];
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 9];
+        assert_eq!(sniff_mime(&jpeg), Some("image/jpeg"));
+        assert_eq!(sniff_mime(&png), Some("image/png"));
+        assert_eq!(sniff_mime(b"RIFF....WEBP"), Some("image/webp"));
+        assert_eq!(sniff_mime(b""), None);
+        assert_eq!(sniff_mime(b"GIF89a"), None);
+        let mut huge = vec![0xFF, 0xD8, 0xFF];
+        huge.resize(MAX_THUMBNAIL_BYTES + 1, 0);
+        assert_eq!(sniff_mime(&huge), None);
+        huge.truncate(MAX_THUMBNAIL_BYTES);
+        assert_eq!(sniff_mime(&huge), Some("image/jpeg"));
     }
 
     #[test]

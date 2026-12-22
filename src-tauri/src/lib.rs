@@ -4,6 +4,8 @@ mod bounded_xml;
 mod catalog_backfill;
 mod catalog_schema;
 mod content_store;
+mod cover_object_store;
+mod cover_objects;
 mod cover_thumbnails;
 mod epub_metadata;
 mod epub_preflight;
@@ -28,6 +30,8 @@ mod sync_secret;
 mod sync_store;
 mod sync_verify;
 use catalog_backfill::{backfill_catalog_metadata, CatalogBackfill};
+use cover_object_store::CoverObjectStore;
+use cover_objects::{download_cover_object, upload_cover_object};
 use cover_thumbnails::{read_cover_thumbnail, write_cover_thumbnail, CoverStore};
 use highlight_clear::{clear_book_highlights, HighlightClearStore};
 use library_store::{list_library, read_publication, read_publication_v2, LibraryStore};
@@ -179,6 +183,7 @@ where
     app.manage(Mutex::new(CatalogBackfill::open(db)?));
     app.manage(RemoteTransfers::default());
     app.manage(Mutex::new(CoverStore::open(db)?));
+    app.manage(Mutex::new(CoverObjectStore::open(db)?));
     app.manage(Mutex::new(SyncStore::open(db)?));
     app.manage(materialization_commands::open(db)?);
     app.manage(Arc::new(BookLeaseRegistry::new()));
@@ -278,7 +283,9 @@ pub fn run() {
             list_reading_marks,
             clear_book_highlights,
             download_remote_object,
-            cancel_remote_download
+            cancel_remote_download,
+            upload_cover_object,
+            download_cover_object
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -545,8 +552,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 47);
-        assert_eq!(handlers.len(), 47);
+        assert_eq!(manifest.len(), 49);
+        assert_eq!(handlers.len(), 49);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()
@@ -1234,6 +1241,258 @@ mod tests {
                 serde_json::json!({ "transfer": "transfer-1" }),
             ),
         ] {
+            let rejected = invoke(&other, command, &args).expect_err("untrusted window");
+            assert_eq!(
+                rejected["code"], "caller-authorization-rejected",
+                "{command}"
+            );
+            let fields: BTreeSet<&str> = rejected
+                .as_object()
+                .expect("an error object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(fields, BTreeSet::from(["code", "message"]), "{command}");
+        }
+    }
+
+    #[test]
+    fn cover_commands_run_through_ipc_with_their_wire_names_gates_and_replies() {
+        use crate::sync_http::BinaryResponse;
+        use base64::Engine as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            Arc::new(SecretStore::with_backend(
+                FakeBackend::new() as Arc<dyn SecretBackend>,
+                Duration::from_millis(100),
+            )),
+            ScriptedProbes::new(fake::webdav_connect_script()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let lifecycle = Arc::clone(&state.lifecycle);
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                upload_cover_object,
+                download_cover_object,
+                write_cover_thumbnail,
+                read_cover_thumbnail
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+        let disclosure: DisclosureInput = serde_json::from_value(serde_json::json!({
+            "destination": DAV,
+            "disclosureVersion": 4,
+            "categories": [
+                "library-metadata",
+                "highlights-and-notes",
+                "per-device-progress",
+                "referenced-epub-files",
+                "book-covers"
+            ]
+        }))
+        .expect("disclosure shape");
+        let provider = tauri::async_runtime::block_on(
+            lifecycle.connect_disclosed(webdav_connect(), Some(disclosure)),
+        )
+        .expect("an approved WebDAV folder");
+        let requests = app.state::<SyncRequestState>();
+        let (session, destination) = (provider.session, provider.destination.as_str());
+        let args = |session: u64, kind: &str, destination: &str, book: &str| {
+            serde_json::json!({
+                "kind": kind, "session": session, "destination": destination, "bookId": book
+            })
+        };
+        let (held, bare, gone) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let (absent, unlisted, failing) = ("d".repeat(64), "e".repeat(64), "f".repeat(64));
+        {
+            let catalog = rusqlite::Connection::open(&db).expect("catalog");
+            for id in [&held, &bare, &absent, &failing] {
+                catalog
+                    .execute(
+                        "INSERT INTO books (id, title, author, filename) VALUES (?1,'T','A','f.epub')",
+                        [id],
+                    )
+                    .expect("book");
+            }
+            catalog
+                .execute(
+                    "INSERT INTO books (id, title, author, filename, removed) VALUES (?1,'T','A','f.epub',1)",
+                    [&gone],
+                )
+                .expect("removed book");
+        }
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+
+        for command in ["upload_cover_object", "download_cover_object"] {
+            // The gates answer before the store or a provider is reached.
+            let error = invoke(&main, command, &args(0, "webdav", destination, &held))
+                .expect_err("stale generation");
+            assert_eq!(error["code"], "stale-session", "{command}");
+            let error = invoke(&main, command, &args(session, "dropbox", "/Books", &held))
+                .expect_err("no approved folder");
+            assert_eq!(error["code"], "unapproved", "{command}");
+            let error = invoke(
+                &main,
+                command,
+                &args(session, "webdav", "https://dav.example.test/other", &held),
+            )
+            .expect_err("another folder");
+            assert_eq!(error["code"], "destination-mismatch", "{command}");
+            // A malformed id never reaches the store or the provider.
+            let error = invoke(
+                &main,
+                command,
+                &args(session, "webdav", destination, "nope"),
+            )
+            .expect_err("a malformed book id");
+            assert_eq!(error["code"], "invalid-request", "{command}");
+        }
+
+        // Upload: no thumbnail, a created object, then the recorded object (no network).
+        assert_eq!(
+            invoke(
+                &main,
+                "upload_cover_object",
+                &args(session, "webdav", destination, &held)
+            ),
+            Ok(serde_json::json!({ "status": "no-thumbnail" }))
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "write_cover_thumbnail",
+                &serde_json::json!({
+                    "bookId": held,
+                    "thumbnail": { "mime": "image/jpeg", "encoded": base64::engine::general_purpose::STANDARD.encode(jpeg) }
+                })
+            ),
+            Ok(serde_json::Value::Null)
+        );
+        requests.script_binary(Ok(BinaryResponse {
+            status: 201,
+            encoded: String::new(),
+        }));
+        assert_eq!(
+            invoke(
+                &main,
+                "upload_cover_object",
+                &args(session, "webdav", destination, &held)
+            ),
+            Ok(serde_json::json!({ "status": "uploaded" }))
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "upload_cover_object",
+                &args(session, "webdav", destination, &held)
+            ),
+            Ok(serde_json::json!({ "status": "present" }))
+        );
+        // A provider failure is a typed error and records nothing.
+        invoke(
+            &main,
+            "write_cover_thumbnail",
+            &serde_json::json!({
+                "bookId": failing,
+                "thumbnail": { "mime": "image/jpeg", "encoded": base64::engine::general_purpose::STANDARD.encode(jpeg) }
+            }),
+        )
+        .expect("a thumbnail");
+        requests.script_binary(Ok(BinaryResponse {
+            status: 500,
+            encoded: String::new(),
+        }));
+        let failed = invoke(
+            &main,
+            "upload_cover_object",
+            &args(session, "webdav", destination, &failing),
+        )
+        .expect_err("a server error");
+        assert_eq!(failed["code"], "provider-request-failed");
+
+        // Download: held, not projected, stored, missing then not due.
+        let download = |book: &str| {
+            invoke(
+                &main,
+                "download_cover_object",
+                &args(session, "webdav", destination, book),
+            )
+        };
+        assert_eq!(download(&held), Ok(serde_json::json!({ "status": "held" })));
+        assert_eq!(
+            download(&gone),
+            Ok(serde_json::json!({ "status": "not-projected" }))
+        );
+        assert_eq!(
+            download(&unlisted),
+            Ok(serde_json::json!({ "status": "not-projected" }))
+        );
+        requests.script_object_read(Ok(ReadReply {
+            status: 200,
+            body: ReadBody::Read(jpeg.to_vec()),
+        }));
+        assert_eq!(
+            download(&bare),
+            Ok(serde_json::json!({ "status": "stored" }))
+        );
+        assert_eq!(download(&bare), Ok(serde_json::json!({ "status": "held" })));
+        requests.script_object_read(Ok(ReadReply {
+            status: 404,
+            body: ReadBody::Skipped,
+        }));
+        assert_eq!(
+            download(&absent),
+            Ok(serde_json::json!({ "status": "missing" }))
+        );
+        assert_eq!(
+            download(&absent),
+            Ok(serde_json::json!({ "status": "not-due" }))
+        );
+        assert_eq!(
+            invoke(
+                &main,
+                "read_cover_thumbnail",
+                &serde_json::json!({ "bookId": bare })
+            ),
+            Ok(
+                serde_json::json!({ "mime": "image/jpeg", "encoded": base64::engine::general_purpose::STANDARD.encode(jpeg) })
+            )
+        );
+    }
+
+    /// The cover commands trust the main window only, and their rejection carries a
+    /// code and a fixed message.
+    #[test]
+    fn cover_commands_reject_an_untrusted_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                upload_cover_object,
+                download_cover_object
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let other = tauri::WebviewWindowBuilder::new(&app, "secondary", Default::default())
+            .build()
+            .expect("webview");
+        let args = serde_json::json!({
+            "kind": "webdav", "session": 1, "destination": DAV, "bookId": "a".repeat(64)
+        });
+        for command in ["upload_cover_object", "download_cover_object"] {
             let rejected = invoke(&other, command, &args).expect_err("untrusted window");
             assert_eq!(
                 rejected["code"], "caller-authorization-rejected",

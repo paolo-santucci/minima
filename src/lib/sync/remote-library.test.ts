@@ -10,7 +10,7 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: () => host.tauri, Channel: host.Channel }));
 
-import { nativeRemoteLibrary, type RemoteLibraryPort, type TransferProgress } from './remote-library';
+import { nativeCoverObjects, nativeRemoteLibrary, type RemoteLibraryPort, type TransferProgress } from './remote-library';
 import type { ProviderSession } from './provider-session';
 import { encodeBinary } from './native-http';
 
@@ -138,5 +138,57 @@ describe('remote library adapter: malformed replies throw', () => {
   it.each(malformed)('rejects %s with the fixed error', async (_name, act, reply) => {
     host.invoke.mockResolvedValue(reply);
     await expect(act(library())).rejects.toMatchObject({ code: 'provider-request-failed' });
+  });
+});
+
+describe('cover object adapter', () => {
+  const BOOK = 'c'.repeat(64);
+  const covers = () => {
+    const port = nativeCoverObjects(session);
+    if (port === undefined) throw new Error('expected a native adapter');
+    return port;
+  };
+
+  it('is absent in the browser preview', () => {
+    host.tauri = false;
+    expect(nativeCoverObjects(session)).toBeUndefined();
+  });
+
+  it('sends the session triple and the book id, and nothing else, to each command', async () => {
+    host.invoke.mockResolvedValue({ status: 'uploaded' });
+    expect(await covers().uploadCover(BOOK)).toEqual({ ok: true, value: 'uploaded' });
+    expect(lastCall()).toEqual({ command: 'upload_cover_object', args: { ...triple, bookId: BOOK } });
+    host.invoke.mockResolvedValue({ status: 'stored' });
+    expect(await covers().downloadCover(BOOK)).toEqual({ ok: true, value: 'stored' });
+    expect(lastCall()).toEqual({ command: 'download_cover_object', args: { ...triple, bookId: BOOK } });
+  });
+
+  it('decodes every documented status', async () => {
+    for (const status of ['uploaded', 'present', 'no-thumbnail']) {
+      host.invoke.mockResolvedValue({ status });
+      expect(await covers().uploadCover(BOOK)).toEqual({ ok: true, value: status });
+    }
+    for (const status of ['stored', 'held', 'not-projected', 'not-due', 'missing', 'invalid']) {
+      host.invoke.mockResolvedValue({ status });
+      expect(await covers().downloadCover(BOOK)).toEqual({ ok: true, value: status });
+    }
+  });
+
+  it('rejects an unknown status, a status of the other command and a non-object reply', async () => {
+    for (const reply of [{ status: 'surprise' }, { status: 'stored' }, { status: 7 }, 'uploaded', null, []]) {
+      host.invoke.mockResolvedValue(reply);
+      await expect(covers().uploadCover(BOOK)).rejects.toMatchObject({ code: 'provider-request-failed' });
+    }
+    for (const reply of [{ status: 'surprise' }, { status: 'uploaded' }, {}, 'stored', null]) {
+      host.invoke.mockResolvedValue(reply);
+      await expect(covers().downloadCover(BOOK)).rejects.toMatchObject({ code: 'provider-request-failed' });
+    }
+  });
+
+  it('turns a native refusal into a value and any other rejection into the fixed error', async () => {
+    host.invoke.mockRejectedValueOnce(native('reauthorization-required'));
+    expect(await covers().downloadCover(BOOK)).toEqual({ ok: false, code: 'reauthorization-required' });
+    host.invoke.mockRejectedValueOnce(new Error('text'));
+    await expect(covers().uploadCover(BOOK)).rejects.toMatchObject({ code: 'provider-request-failed' });
   });
 });

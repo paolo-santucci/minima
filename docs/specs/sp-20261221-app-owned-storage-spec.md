@@ -26,6 +26,7 @@ context-priority: high
 | OD-3 | `Remove from library` publishes a tombstone and deletes no remote object; `Restore` in Settings clears it. Cleaning up unreferenced objects is post-MVP. | 2026-12-21 |
 | OD-4 | If minima's object is missing at the provider, the download fails with the existing notice. No listing and no repair pass. | 2026-12-21 |
 | OD-5 | Closed as not applicable: "force full listing" and "weak or missing WebDAV ETag falls back to date and size". Both concerned listed files only: the journal still requires a strong ETag (DAV-002). | 2026-12-21 |
+| OD-6 | A missing or unreadable cover object is asked for again after one day, not seven: a device that syncs before the other has uploaded the cover would otherwise keep the typographic cover for a week. | 2026-12-22 |
 
 ### 1.1 Questions for the owner before R1 (all four recommendations accepted by the owner, 2026-12-21)
 
@@ -76,7 +77,7 @@ The edited text is in MIN-SPEC-001; this section names it.
 | When downloaded | In a synchronization, after materialization, for live journal books this device does not hold and has no thumbnail for; at most 200 per run, one at a time, each read at most 256 KiB |
 | Validation | The bytes are decoded by the rule of `cover_thumbnails` (magic bytes, decode, size). Invalid bytes are dropped and the typographic cover stays |
 | Store | The existing `cover_thumbnails` table, **insert if absent**: a downloaded cover never replaces a thumbnail this device made. The write needs the live catalog row that materialization creates for a book without content, so a book not yet projected is skipped and retried next time |
-| Missing | A 404 (WebDAV) or `path/not_found` (Dropbox) is recorded with its time; the cover is asked again at most once every 7 days |
+| Missing | A 404 (WebDAV) or `path/not_found` (Dropbox) is recorded with its time; the cover is asked again at most once a day (owner decision 2026-12-22; was 7 days) |
 | Never | Listed, repaired, deleted (also not by `Remove from library`), or referenced from the journal |
 | Records | A device-local table per destination scope: book id, state (`present`, `missing`), time. No outbox trigger. Disconnecting or switching the destination clears it |
 | IPC | Two native commands that read and write the store themselves, so no cover bytes cross IPC: `upload_cover_object(book_id)` and `download_cover_object(book_id)`, both gated like every provider request. The transport's object-name rule gains a third class (journal, book, cover) with its own size limit and content type |

@@ -316,6 +316,10 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
                   secureStorage: 'available', provider: currentProvider, consent: null,
                   lastSuccess: null, admissionWatermark: watermark,
                 };
+              case 'upload_cover_object':
+                return { status: 'no-thumbnail' };
+              case 'download_cover_object':
+                return { status: 'held' };
               case 'download_remote_object':
                 return { status: 'missing' };
               case 'cancel_remote_download':

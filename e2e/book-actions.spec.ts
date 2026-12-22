@@ -122,6 +122,10 @@ async function installNative(page: Page, setup: Setup = {}) {
             : { kind: 'deferred', reason: 'contention' };
         case 'release_book_lease': return { released: true };
         // Object transfer and its cancel: nothing is on the remote in this spec.
+        case 'upload_cover_object':
+          return { status: 'no-thumbnail' };
+        case 'download_cover_object':
+          return { status: 'held' };
         case 'download_remote_object':
           return { status: 'missing' };
         case 'cancel_remote_download':

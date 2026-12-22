@@ -1,0 +1,91 @@
+# Two-device sync: owner checklist for UT-1
+
+Status: not run
+
+A manual script for the owner, for the first hands-on pause (UT-1 in the [re-plan](plans/lp-20261221-app-owned-storage-replan-plan.md)). Automated tests use fakes and a mocked native layer, so nothing here has been observed against a live Dropbox or WebDAV server, in an installed build or on a second device. Filling in this file records what you saw; it is not evidence until it has been run, and a case left blank was not run.
+
+The sync folder is minima's own storage (owner decision D18): only minima writes there, and minima never lists the folder or reads a file it did not write. Do not put, rename or delete files in it yourself, except where case 7 asks you to.
+
+## Before you start
+
+- Use a new, empty test folder that you own and that holds nothing you care about: a WebDAV folder, or the app folder of a Dropbox app made for testing (owner decision Q3). Do not reuse a folder from an earlier development build: books published there without a minima copy cannot be downloaded by another device.
+- Device A and device B need separate, fresh libraries: two machines, two user accounts or a virtual machine. Android cannot store a credential yet, so it cannot be either device.
+- Developer database: a database created by a disclosure version 2 or 3 build needs no reset, but its consent no longer counts (case 1). A database created by a disclosure version 1 build must be deleted (`minima.sqlite3` in the app data directory).
+- Use three DRM-free test EPUBs under 50 MiB, one of them close to that size so that a download lasts long enough to cancel. Keep the originals outside the test folder and note their SHA-256 (`sha256sum *.epub`).
+- Nothing synchronizes by itself. Every step that says "synchronize" means choosing "Synchronize now" behind the sync icon.
+
+The only files that should ever appear in the folder are `minima-journal-v2.json`, `minima-book-v1-<sha256>.epub` (one per imported book) and, briefly during setup, a `minima-probe-...` object. Treat anything else as a finding. Cover objects (`minima-cover-v1-<sha256>`) arrive with step R3; on a build without R3 they must not appear.
+
+## Case 1: connect with consent version 4
+
+1. On device A, open the sync settings and connect the test folder. Read the disclosure before you confirm.
+2. If device A was connected under an earlier build, open the sync panel first and note whether "Synchronize now" is offered. Then choose "Disconnect", then "Switch provider or destination", enter the folder or app key and credentials again, and read the confirmation.
+3. Do the same on device B.
+
+Expected: the disclosure lists five kinds of content, in this order: library metadata, highlights and notes, per-device progress, referenced EPUB files, cover images of your books. It says nothing about listing the folder or about a file that disappears. A connection recorded under version 3 or earlier offers no synchronization and sends nothing until you reconnect. After confirming, nothing is uploaded until you synchronize.
+
+Result:
+
+## Case 2: import on A, cloud card on B
+
+1. On device A, import the three EPUBs and synchronize.
+2. Look at the folder with the provider's own tools.
+3. On device B, synchronize.
+
+Expected: on A the sync finishes and the folder holds the journal and one `minima-book-v1-<sha256>.epub` per book, each name matching the SHA-256 you noted. On B the three books appear as cloud cards with their titles and authors. No card for a file that minima did not write.
+
+Result:
+
+## Case 3: tap to download, progress and cancel
+
+1. On device B, tap the large book's cloud card and watch the card.
+2. Tap the same card again while it downloads.
+3. While it downloads again, tap a second cloud card.
+4. Let the download finish.
+
+Expected: the card shows real download progress. The second tap shows "Download cancelled", the card returns to the cloud state and nothing is installed; a later tap downloads it. Tapping another card meanwhile shows "Another book is downloading. Try again when it finishes." When the download finishes the book opens, and it stays on the device.
+
+Result:
+
+## Case 4: reading position and highlights
+
+1. On device A, open a book, read a few pages and add a highlight with a note. Synchronize.
+2. On device B, synchronize, download that book if needed and open it.
+3. On device B, move further on, add another highlight, synchronize; then synchronize on device A and open the book there.
+
+Expected: B shows A's highlight and note; A then shows B's highlight. Note whether B offers A's reading position: offering a remote position to a device that has none is planned for milestone S, so record what you see rather than a failure. Each device keeps its own position until you choose to resume from the other. After a sync on both devices there is one book and no conflict. A position or highlight changed on both devices between two syncs shows as a conflict to resolve, never as a silent choice.
+
+Result:
+
+## Case 5: lost network
+
+1. On device B, tap a cloud card and cut the network during the download. Restore it and tap again.
+2. With the network off, tap a book that is not on the device, then synchronize.
+
+Expected: the interrupted card shows the failed mark, nothing is installed, and the retry downloads it. Offline, the tap shows "This book isn’t on this device yet. Connect to download it." and the sync reports a failure; no card disappears and downloaded books still open.
+
+Result:
+
+## Case 6: remove from library
+
+1. On device A, choose "Remove from library" on one book and confirm. Synchronize.
+2. Look at the folder.
+3. On device B, synchronize.
+
+Expected: the book leaves A's library and, after B synchronizes, B's library too. Its `minima-book-v1-<sha256>.epub` object is still in the folder: removal publishes a tombstone in the journal and deletes no remote object (owner decision OD-3). There is no `Restore` yet; Settings is not built.
+
+Result:
+
+## Case 7: missing object
+
+1. Import a fourth EPUB on device A only, synchronize, and note its SHA-256.
+2. With the provider's own tools, delete its `minima-book-v1-<sha256>.epub` from the folder. This is the one deliberate exception to leaving the folder alone.
+3. On device B, synchronize and tap that book's cloud card.
+
+Expected: the download fails with "This book can’t be downloaded yet. Synchronize on a device that has it." No other file in the folder is read, listed or changed, and the other books still download (owner decision OD-4). Note whether a later sync on A uploads the object again, and report what you see: no repair pass is specified.
+
+Result:
+
+## Reporting
+
+For each case write the date, the commit, the platform, how the app ran (`npm run tauri -- dev` or the release binary), the provider or server product and what you saw. A run on a desktop window or an emulator is recorded as such and is not device evidence. Do not paste credentials, tokens, server addresses or personal file paths.

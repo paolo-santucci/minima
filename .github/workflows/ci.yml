@@ -1,9 +1,14 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   frontend:
     runs-on: ubuntu-24.04
@@ -38,12 +43,38 @@ jobs:
         run: npm run check:evidence
       - name: Run repository tooling tests
         run: npm run test:tooling
-      - run: npx playwright install --with-deps chromium webkit
-      - run: npx playwright test
+  e2e:
+    name: e2e (${{ matrix.browser }}, shard ${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Provision pinned Foliate source
+        run: |
+          set -euo pipefail
+          revision=78914aef4466eb960965702401634c2cb348e9b1
+          sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
+          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
+            --output "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --strict
+          echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
+      - name: Install from the committed lockfile
+        run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npx playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-failures
+          name: playwright-failures-${{ matrix.browser }}-shard-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: ignore
   linux-native:

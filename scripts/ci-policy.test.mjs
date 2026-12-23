@@ -17,7 +17,7 @@ import { FOLIATE_REVISION, FOLIATE_SHA256 } from './prepare-foliate.mjs';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const WORKFLOW = '.github/workflows/ci.yml';
 const PACKAGE = 'package.json';
-const JOBS = ['frontend', 'linux-native'];
+const JOBS = ['frontend', 'e2e', 'linux-native'];
 const PROVISION_STEP = 'Provision pinned Foliate source';
 const INSTALL_STEP = 'Install from the committed lockfile';
 
@@ -79,7 +79,7 @@ test('CI never installs from an unlocked npm resolution', () => {
   assert.match(workflow, /\bnpm ci\b/);
 });
 
-test('both jobs install with npm ci after an explicit Foliate provisioning step', () => {
+test('every job installs with npm ci after an explicit Foliate provisioning step', () => {
   for (const name of JOBS) {
     const steps = job(name);
     const provisionAt = steps.indexOf(`- name: ${PROVISION_STEP}`);
@@ -176,12 +176,60 @@ test('CI keeps the existing blocking browser and Linux-library gates', () => {
     /^ {6}- run: npm run check$/m,
     /^ {6}- run: npm test$/m,
     /^ {6}- run: npm run build$/m,
-    /^ {6}- run: npx playwright install --with-deps chromium webkit$/m,
-    /^ {6}- run: npx playwright test$/m,
   ]) {
     assert.match(frontend, gate);
   }
+  assert.doesNotMatch(
+    frontend,
+    /playwright/i,
+    'browser tests run in the e2e matrix, not the frontend job',
+  );
+  const e2e = job('e2e');
+  assert.match(
+    e2e,
+    /^ {6}- run: npx playwright install --with-deps \$\{\{ matrix\.browser \}\}$/m,
+  );
+  assert.match(
+    e2e,
+    /^ {6}- run: npx playwright test --project=\$\{\{ matrix\.browser \}\} --shard=\$\{\{ matrix\.shard \}\}\/2$/m,
+  );
   assert.match(job('linux-native'), /^ {6}- run: npm run build$/m);
+});
+
+test('the e2e matrix covers both browsers and shards and uploads per-leg failures', () => {
+  const e2e = job('e2e');
+  assert.match(
+    e2e,
+    /^ {4}strategy:\n {6}fail-fast: false\n {6}matrix:\n {8}browser: \[chromium, webkit\]\n {8}shard: \[1, 2\]$/m,
+    'the e2e matrix fans out over chromium/webkit and both shards without fail-fast',
+  );
+  assert.match(
+    e2e,
+    /^ {4}name: .*matrix\.browser.*matrix\.shard/m,
+    'the e2e job name exposes the browser and shard',
+  );
+  assert.match(
+    e2e,
+    /- uses: actions\/upload-artifact@v4\n {8}if: failure\(\)\n {8}with:\n {10}name: playwright-failures-\$\{\{ matrix\.browser \}\}-shard-\$\{\{ matrix\.shard \}\}\n {10}path: test-results\//,
+    'failures upload per browser and shard',
+  );
+});
+
+test('CI runs pull requests once per ref and cancels superseded runs', () => {
+  const workflow = read(WORKFLOW);
+  assert.match(
+    workflow,
+    /^ {2}push:\n {4}branches: \[main\]$/m,
+    'branch pushes run CI on main only, so PR pushes do not duplicate pull_request runs',
+  );
+  assert.match(
+    workflow,
+    /^ {2}pull_request:\n {4}branches: \[main\]$/m,
+  );
+  assert.match(
+    workflow,
+    /^concurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: true$/m,
+  );
 });
 
 test('CI introduces no native job, self-hosted runner or secret', () => {

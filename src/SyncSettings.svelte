@@ -255,8 +255,10 @@
       <option value="webdav">WebDAV</option>
     </select>
     {#if provider === 'dropbox'}
-      <label for="sync-app-key">Dropbox app key</label>
-      <input id="sync-app-key" type="text" autocomplete="off" bind:value={appKey} disabled={busy || switching} />
+      {#if !BUILT_IN_DROPBOX_APP_KEY}
+        <label for="sync-app-key">Dropbox app key</label>
+        <input id="sync-app-key" type="text" autocomplete="off" bind:value={appKey} disabled={busy || switching} />
+      {/if}
     {:else}
       <label for="sync-folder">WebDAV folder</label>
       <input id="sync-folder" type="text" autocomplete="off" bind:value={folder} disabled={busy || switching} />

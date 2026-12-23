@@ -50,10 +50,11 @@ evidence register are checked with `npm run test:tooling` and
 `npm run check:evidence` (`scripts/check-evidence.mjs`); the register contract is
 described in [docs/evidence/README.md](evidence/README.md).
 
-A build can prefill the Dropbox app key field with the public client identifier in
-`VITE_MINIMA_DROPBOX_APP_KEY` (trimmed; absent or blank leaves the field empty).
-The frontend bundle embeds it; never commit the value, put it in the development
-image or log it. The GitHub `Flatpak bundle` workflow supplies it from the
+A build can set the Dropbox app key to the public client identifier in
+`VITE_MINIMA_DROPBOX_APP_KEY` (trimmed; absent or blank shows the manual field).
+When set, the setup form uses it without showing the app key field. The frontend
+bundle embeds it; never commit the value, put it in the development image or log
+it. The GitHub `Flatpak bundle` workflow supplies it from the
 `MINIMA_DROPBOX_APP_KEY` repository secret.
 
 ## Local release path

@@ -109,6 +109,12 @@ describe('settings page source policy: real tree', () => {
     expect(checkGoBackDoesNotQueryDialogs(read('src/App.svelte'))).toEqual([]);
   });
 
+  it('SyncSettings hides the Dropbox app key field when a build key is configured', () => {
+    expect(read('src/SyncSettings.svelte')).toMatch(
+      /\{#if !BUILT_IN_DROPBOX_APP_KEY\}\s*<label for="sync-app-key">Dropbox app key<\/label>\s*<input id="sync-app-key"/,
+    );
+  });
+
   it('SyncSettings.svelte has no svelte:window, open/toggle export, settings read or CANON GAP, and fits the budget', () => {
     const source = read('src/SyncSettings.svelte');
     expect([

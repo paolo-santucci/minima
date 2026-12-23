@@ -952,17 +952,23 @@ pub(crate) fn native_probe(
                 "path": format!("{}/{}", destination.trim_end_matches('/'), object)
             });
             let mut headers = BTreeMap::new();
-            headers.insert("dropbox-api-arg".to_string(), arg.to_string());
-            let url = if operation == NativeOperation::DropboxProbeDownload {
-                format!("{DROPBOX_HOST}download")
-            } else {
-                DROPBOX_API_DELETE.to_string()
-            };
+            if operation == NativeOperation::DropboxProbeDownload {
+                headers.insert("dropbox-api-arg".to_string(), arg.to_string());
+                return Ok(NativeRequest {
+                    method: "POST".to_string(),
+                    url: format!("{DROPBOX_HOST}download"),
+                    headers,
+                    body: None,
+                });
+            }
+            // `files/delete_v2` is a JSON RPC endpoint: its argument travels as
+            // the JSON request body, not in a Dropbox-API-Arg header.
+            headers.insert("content-type".to_string(), "application/json".to_string());
             Ok(NativeRequest {
                 method: "POST".to_string(),
-                url,
+                url: DROPBOX_API_DELETE.to_string(),
                 headers,
-                body: None,
+                body: Some(arg.to_string()),
             })
         }
         _ => Err(invalid_request()),
@@ -3760,9 +3766,14 @@ mod tests {
             Precondition::None,
         )
         .unwrap();
+        assert_eq!(delete.method, "POST");
         assert_eq!(delete.url, DROPBOX_API_DELETE);
-        let arg: serde_json::Value =
-            serde_json::from_str(delete.headers.get("dropbox-api-arg").unwrap()).unwrap();
+        assert_eq!(
+            delete.headers.get("content-type").map(String::as_str),
+            Some("application/json")
+        );
+        assert!(!delete.headers.contains_key("dropbox-api-arg"));
+        let arg: serde_json::Value = serde_json::from_str(delete.body.as_deref().unwrap()).unwrap();
         assert_eq!(arg["path"], format!("{DROPBOX}/{name}"));
 
         let uppercase = format!("{PROBE_PREFIX}{}", "A".repeat(32));

@@ -1191,7 +1191,7 @@ mod tests {
         let arg = |index: usize| -> serde_json::Value {
             serde_json::from_str(requests[index].headers.get("dropbox-api-arg").unwrap()).unwrap()
         };
-        for index in 0..requests.len() {
+        for index in 0..4 {
             assert_eq!(
                 arg(index)["path"].as_str(),
                 Some(expected.as_str()),
@@ -1228,6 +1228,14 @@ mod tests {
             requests[4].url,
             "https://api.dropboxapi.com/2/files/delete_v2"
         );
+        assert_eq!(
+            requests[4].headers.get("content-type").map(String::as_str),
+            Some("application/json")
+        );
+        assert!(!requests[4].headers.contains_key("dropbox-api-arg"));
+        let delete: serde_json::Value =
+            serde_json::from_str(requests[4].body.as_deref().unwrap()).unwrap();
+        assert_eq!(delete["path"], expected);
     }
 
     #[test]

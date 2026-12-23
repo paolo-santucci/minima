@@ -516,7 +516,10 @@ where
     )?;
     let created = send_checked(sender, clock, started, create).await?;
     require_status(&created, &[200])?;
-    let created_rev = revision(&created.headers)?;
+    // `files/upload` is a content-upload endpoint: its metadata is the JSON
+    // reply body, unlike `files/download`, which returns it in the
+    // `Dropbox-API-Result` header.
+    let created_rev = upload_revision(&created.body)?;
 
     let read = native_probe(
         ProviderKind::Dropbox,
@@ -563,6 +566,25 @@ where
         return Err(SyncError::new(SyncErrorCode::VerificationFailed));
     }
     Ok(())
+}
+
+/// Extract the strong revision from a Dropbox `files/upload` reply body.
+///
+/// # Errors
+///
+/// Returns `VerificationFailed` when the body is not JSON, has no `rev`
+/// string, or carries a non-strong revision.
+fn upload_revision(body: &[u8]) -> Result<String, SyncError> {
+    let value: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|_| SyncError::new(SyncErrorCode::VerificationFailed))?;
+    let rev = value
+        .get("rev")
+        .and_then(|rev| rev.as_str())
+        .ok_or_else(|| SyncError::new(SyncErrorCode::VerificationFailed))?;
+    if !strong_revision(rev) {
+        return Err(SyncError::new(SyncErrorCode::VerificationFailed));
+    }
+    Ok(rev.to_string())
 }
 
 /// A stale Dropbox update must be answered by a conflict.
@@ -672,6 +694,14 @@ mod tests {
         reply
     }
 
+    /// A `files/upload` reply as Dropbox sends it: the metadata is the JSON
+    /// body and there is no `Dropbox-API-Result` header.
+    fn upload_reply(rev: &str) -> ProbeReply {
+        let mut reply = reply(200);
+        reply.body = format!("{{\"name\":\"probe\",\"rev\":\"{rev}\"}}").into_bytes();
+        reply
+    }
+
     fn dropbox_read_reply(body: &str, rev: &str) -> ProbeReply {
         let mut reply = rev_reply(200, rev);
         reply.body = body.as_bytes().to_vec();
@@ -755,9 +785,9 @@ mod tests {
 
     fn dropbox_success_script() -> Vec<Result<ProbeReply, SyncError>> {
         vec![
-            ok(rev_reply(200, "rev1")),
+            ok(upload_reply("rev1")),
             ok(dropbox_read_reply(PROBE_CREATE_BODY, "rev1")),
-            ok(rev_reply(200, "rev2")),
+            ok(upload_reply("rev2")),
             ok(path_conflict_reply()),
             ok(reply(200)),
         ]
@@ -1204,8 +1234,11 @@ mod tests {
     fn dropbox_missing_or_mismatched_revision_is_a_failure() {
         let scripts = [
             vec![ok(reply(200)), ok(reply(200))],
+            // The upload revision lives in the reply body; a header alone is
+            // not what Dropbox sends for `files/upload` and proves nothing.
+            vec![ok(rev_reply(200, "rev1")), ok(reply(200))],
             vec![
-                ok(rev_reply(200, "rev1")),
+                ok(upload_reply("rev1")),
                 ok(dropbox_read_reply(PROBE_CREATE_BODY, "rev2")),
                 ok(reply(200)),
             ],
@@ -1221,9 +1254,9 @@ mod tests {
     fn dropbox_stale_update_must_be_a_conflict() {
         for stale in [reply(200), reply(204), path_not_found_reply()] {
             let script = vec![
-                ok(rev_reply(200, "rev1")),
+                ok(upload_reply("rev1")),
                 ok(dropbox_read_reply(PROBE_CREATE_BODY, "rev1")),
-                ok(rev_reply(200, "rev2")),
+                ok(upload_reply("rev2")),
                 ok(stale),
                 ok(reply(200)),
             ];
@@ -1236,7 +1269,7 @@ mod tests {
     #[test]
     fn dropbox_update_failure_is_reported_and_still_cleans_up() {
         let script = vec![
-            ok(rev_reply(200, "rev1")),
+            ok(upload_reply("rev1")),
             ok(dropbox_read_reply(PROBE_CREATE_BODY, "rev1")),
             ok(path_not_found_reply()),
             ok(reply(200)),
@@ -1246,7 +1279,7 @@ mod tests {
         assert_eq!(sender.cleanup_count(), 1);
 
         let script = vec![
-            ok(rev_reply(200, "rev1")),
+            ok(upload_reply("rev1")),
             ok(dropbox_read_reply(PROBE_CREATE_BODY, "rev1")),
             ok(path_not_found_reply()),
             ok(reply(500)),

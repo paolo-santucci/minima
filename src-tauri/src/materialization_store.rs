@@ -1227,6 +1227,23 @@ pub(crate) fn parse_document(
     })
 }
 
+/// Whether the stored journal lists `book_id` as a live, unconflicted book:
+/// exactly one book head with non-null metadata. A missing, unreadable or
+/// over-limit document lists no book, so callers fail closed.
+pub(crate) fn live_journal_book(raw_document: Option<&str>, book_id: &str) -> bool {
+    let Ok(document) = parse_document(raw_document) else {
+        return false;
+    };
+    let Some(indices) = document.heads.get(&book_key(book_id)) else {
+        return false;
+    };
+    let [index] = indices.as_slice() else {
+        return false;
+    };
+    let operation = &document.operations[*index];
+    operation.kind == StoredKind::Book && operation.book_id == book_id && operation.value.is_some()
+}
+
 fn replace_observed(
     mut document: Value,
     observed: &BTreeMap<String, String>,

@@ -52,7 +52,7 @@ pub(crate) enum CoverDownload {
     Stored,
     /// This device already has a thumbnail for the book, so nothing was kept.
     Held,
-    /// The catalog does not list the book.
+    /// The book was removed, or is neither visible in the catalog nor live in the journal.
     NotProjected,
     /// The folder was found without the object less than a day ago.
     NotDue,
@@ -175,8 +175,8 @@ pub(crate) async fn upload_cover<P: CoverPort>(
 /// Read the cover object of a book into the local thumbnail, if the device has none.
 ///
 /// The order is the contract's: a malformed id, then the three answers that need no
-/// network (a thumbnail held, a book the catalog does not list, a `missing` answer
-/// under a day old), then the bounded read. A 404 (or a Dropbox `path/not_found`) is
+/// network (a thumbnail held, a book removed or listed by neither the catalog nor
+/// the live journal, a `missing` answer under a day old), then the bounded read. A 404 (or a Dropbox `path/not_found`) is
 /// recorded `missing`. A body that is not an image of a thumbnail's kind, or is over
 /// 256 KiB, is `invalid`: nothing is stored or recorded. A valid one is inserted only
 /// if absent, never replacing a thumbnail the device made.
@@ -486,6 +486,29 @@ mod tests {
         store.lock().unwrap().state(kind, SCOPE, ID).unwrap()
     }
 
+    fn set_live_journal_book(store: &ManagedCoverObjects, book_id: &str) {
+        let document = serde_json::json!({
+            "version": 1,
+            "journal": {"version": 1, "operations": [{
+                "id": "00000000-0000-4000-8000-000000000001",
+                "kind": "book",
+                "bookId": book_id,
+                "parents": [],
+                "value": {"title": "Cloud", "author": "A", "filename": "cloud.epub"},
+            }]},
+            "observed": {},
+        });
+        store
+            .lock()
+            .unwrap()
+            .connection()
+            .execute(
+                "UPDATE sync_document SET document = ?1 WHERE singleton = 1",
+                [document.to_string()],
+            )
+            .unwrap();
+    }
+
     fn up(
         port: &Scripted,
         store: &ManagedCoverObjects,
@@ -696,6 +719,51 @@ mod tests {
             );
             assert!(port.calls().is_empty());
         }
+    }
+
+    #[test]
+    fn a_download_for_a_live_journal_book_without_a_catalog_row_stores_its_cover() {
+        let store = open();
+        let cloud = "c".repeat(64);
+        set_live_journal_book(&store, &cloud);
+        let port = Scripted::reading(200, ReadBody::Read(JPEG.to_vec()));
+        assert_eq!(
+            down(&port, &store, Webdav, &cloud).unwrap(),
+            CoverDownload::Stored
+        );
+        assert_eq!(port.calls(), [format!("read {cloud}")]);
+        assert_eq!(
+            store.lock().unwrap().thumbnail(&cloud).unwrap(),
+            Some(("image/jpeg".to_owned(), JPEG.to_vec()))
+        );
+        let silent = Scripted::silent();
+        assert_eq!(
+            down(&silent, &store, Webdav, &cloud).unwrap(),
+            CoverDownload::Held
+        );
+        assert!(silent.calls().is_empty());
+    }
+
+    #[test]
+    fn a_missing_cloud_cover_is_recorded_and_not_due_for_a_day() {
+        let store = open();
+        let cloud = "c".repeat(64);
+        set_live_journal_book(&store, &cloud);
+        let port = Scripted::reading(404, ReadBody::Skipped);
+        assert_eq!(
+            down(&port, &store, Webdav, &cloud).unwrap(),
+            CoverDownload::Missing
+        );
+        assert_eq!(
+            store.lock().unwrap().state(Webdav, SCOPE, &cloud).unwrap(),
+            Some(CoverState::Missing)
+        );
+        let silent = Scripted::silent();
+        assert_eq!(
+            down(&silent, &store, Webdav, &cloud).unwrap(),
+            CoverDownload::NotDue
+        );
+        assert!(silent.calls().is_empty());
     }
 
     #[test]

@@ -11,9 +11,10 @@
 //! The store also reads the thumbnail to upload and inserts a downloaded one. A
 //! downloaded thumbnail never replaces one this device made itself (`cover_thumbnails`
 //! is a cache that each device fills from the EPUB it holds), and it is only kept for
-//! a book the catalog still lists.
+//! a book the catalog still lists or a live journal book without a catalog row yet.
 
 use crate::cover_thumbnails;
+use crate::materialization_store;
 use crate::sync_provider::ProviderKind;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
@@ -44,7 +45,7 @@ impl CoverState {
 pub(crate) enum DownloadGate {
     /// This device already has a thumbnail for the book.
     Held,
-    /// The catalog does not list the book (never seen, or removed).
+    /// The book is removed, or is neither visible in the catalog nor live in the journal.
     NotProjected,
     /// The provider answered `missing` less than a day ago.
     NotDue,
@@ -59,7 +60,7 @@ pub(crate) enum Stored {
     Inserted,
     /// The book got a thumbnail of its own while the download ran; it is kept.
     Held,
-    /// The catalog stopped listing the book while the download ran; nothing is kept.
+    /// The book became removed or stopped being listed while the download ran; nothing is kept.
     NotProjected,
 }
 
@@ -141,8 +142,8 @@ impl CoverObjectStore {
     }
 
     /// Whether a download needs the provider, in the order the contract names the
-    /// reasons: a thumbnail already held, a book the catalog does not list, a
-    /// `missing` answer younger than a day.
+    /// reasons: a thumbnail already held, a book removed or listed by neither the
+    /// catalog nor the live journal, a `missing` answer younger than a day.
     pub(crate) fn download_gate(
         &self,
         kind: ProviderKind,
@@ -163,10 +164,7 @@ impl CoverObjectStore {
         )? {
             return Ok(DownloadGate::Held);
         }
-        if !exists(
-            "SELECT 1 FROM books WHERE id = ?1 AND removed = 0",
-            &[&book_id],
-        )? {
+        if !cover_book_listed(&self.0, book_id)? {
             return Ok(DownloadGate::NotProjected);
         }
         let recently_missing = exists(
@@ -182,8 +180,9 @@ impl CoverObjectStore {
         })
     }
 
-    /// Keep a downloaded thumbnail only if the book still has none and the catalog
-    /// still lists it, and note that the scope holds the object, in one transaction.
+    /// Keep a downloaded thumbnail only if the book still has none and is still
+    /// visible in the catalog or live in the journal, and note that the scope holds
+    /// the object, in one transaction.
     ///
     /// The insert never replaces: `write_cover_thumbnail` is the only upsert, for the
     /// thumbnail this device made. The object is recorded `present` unless the book
@@ -202,15 +201,7 @@ impl CoverObjectStore {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let listed = tx
-            .query_row(
-                "SELECT 1 FROM books WHERE id = ?1 AND removed = 0",
-                [book_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if !listed {
+        if !cover_book_listed(&tx, book_id)? {
             return Ok(Stored::NotProjected);
         }
         let inserted = tx.execute(
@@ -226,6 +217,35 @@ impl CoverObjectStore {
             Stored::Held
         })
     }
+}
+
+/// Whether a cover may be kept for `book_id`: an unremoved catalog row, or a
+/// live sole-head book in the stored journal (a cloud card this device does not
+/// hold yet). A removed row always wins; an unreadable or absent journal never
+/// authorizes a cloud book.
+fn cover_book_listed(connection: &Connection, book_id: &str) -> rusqlite::Result<bool> {
+    let removed: Option<i64> = connection
+        .query_row(
+            "SELECT removed FROM books WHERE id = ?1",
+            [book_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(removed) = removed {
+        return Ok(removed == 0);
+    }
+    let document: Option<String> = connection
+        .query_row(
+            "SELECT document FROM sync_document WHERE singleton = 1",
+            [],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(materialization_store::live_journal_book(
+        document.as_deref(),
+        book_id,
+    ))
 }
 
 fn record_in(
@@ -335,6 +355,32 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect()
+    }
+
+    fn set_journal(store: &CoverObjectStore, book_id: &str, live: bool) {
+        let value = if live {
+            serde_json::json!({"title": "Cloud", "author": "A", "filename": "cloud.epub"})
+        } else {
+            serde_json::Value::Null
+        };
+        let document = serde_json::json!({
+            "version": 1,
+            "journal": {"version": 1, "operations": [{
+                "id": "00000000-0000-4000-8000-000000000001",
+                "kind": "book",
+                "bookId": book_id,
+                "parents": [],
+                "value": value,
+            }]},
+            "observed": {},
+        });
+        store
+            .0
+            .execute(
+                "UPDATE sync_document SET document = ?1 WHERE singleton = 1",
+                [document.to_string()],
+            )
+            .unwrap();
     }
 
     #[test]
@@ -471,6 +517,78 @@ mod tests {
             assert_eq!(store.thumbnail(id).unwrap(), None);
             assert_eq!(store.state(Webdav, SCOPE, id).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn a_live_journal_book_without_a_catalog_row_can_store_a_cover() {
+        let cloud = "c".repeat(64);
+        let mut store = store();
+        assert_eq!(
+            store.download_gate(Webdav, SCOPE, &cloud, NOW).unwrap(),
+            DownloadGate::NotProjected
+        );
+        set_journal(&store, &cloud, true);
+        assert_eq!(
+            store.download_gate(Webdav, SCOPE, &cloud, NOW).unwrap(),
+            DownloadGate::Proceed
+        );
+        assert_eq!(
+            store
+                .store_downloaded(Webdav, SCOPE, &cloud, "image/jpeg", &JPEG, NOW)
+                .unwrap(),
+            Stored::Inserted
+        );
+        assert_eq!(
+            store.thumbnail(&cloud).unwrap(),
+            Some(("image/jpeg".to_owned(), JPEG.to_vec()))
+        );
+        assert_eq!(
+            store.state(Webdav, SCOPE, &cloud).unwrap(),
+            Some(CoverState::Present)
+        );
+    }
+
+    #[test]
+    fn a_tombstone_malformed_journal_or_removed_row_never_authorizes_a_cover() {
+        let cloud = "c".repeat(64);
+        let tombstone = store();
+        set_journal(&tombstone, &cloud, false);
+        assert_eq!(
+            tombstone.download_gate(Webdav, SCOPE, &cloud, NOW).unwrap(),
+            DownloadGate::NotProjected
+        );
+        let mut malformed = store();
+        malformed
+            .0
+            .execute(
+                "UPDATE sync_document SET document = 'not json' WHERE singleton = 1",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            malformed.download_gate(Webdav, SCOPE, &cloud, NOW).unwrap(),
+            DownloadGate::NotProjected
+        );
+        assert_eq!(
+            malformed
+                .store_downloaded(Webdav, SCOPE, &cloud, "image/jpeg", &JPEG, NOW)
+                .unwrap(),
+            Stored::NotProjected
+        );
+        let removed = store();
+        removed
+            .0
+            .execute(
+                "INSERT INTO books (id, title, author, filename, removed)
+                 VALUES (?1,'T','A','f.epub',1)",
+                [&cloud],
+            )
+            .unwrap();
+        set_journal(&removed, &cloud, true);
+        assert_eq!(
+            removed.download_gate(Webdav, SCOPE, &cloud, NOW).unwrap(),
+            DownloadGate::NotProjected
+        );
     }
 
     #[test]

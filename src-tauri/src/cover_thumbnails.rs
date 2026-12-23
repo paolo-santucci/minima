@@ -74,7 +74,8 @@ impl CoverStore {
         Ok(Self(connection))
     }
 
-    /// The thumbnail of a visible catalog book, if this device made one.
+    /// The thumbnail of a book that is not globally removed, if this device holds
+    /// one. A cloud card can have a thumbnail before it has a catalog row.
     pub(crate) fn read(&self, book_id: &str) -> Result<Option<CoverThumbnail>, CoverErrorCode> {
         if !is_book_id(book_id) {
             return Err(CoverErrorCode::InvalidBook);
@@ -82,8 +83,10 @@ impl CoverStore {
         self.0
             .query_row(
                 "SELECT c.mime, c.bytes FROM cover_thumbnails c
-                 JOIN books b ON b.id = c.book_id AND b.removed = 0
-                 WHERE c.book_id = ?1",
+                 WHERE c.book_id = ?1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM books b WHERE b.id = c.book_id AND b.removed = 1
+                   )",
                 [book_id],
                 |row| {
                     Ok(CoverThumbnail {
@@ -229,6 +232,32 @@ mod tests {
         store
             .0
             .execute("UPDATE books SET removed = 1 WHERE id = ?1", [ID])
+            .unwrap();
+        assert_eq!(store.read(ID), Ok(None));
+    }
+
+    #[test]
+    fn a_cloud_thumbnail_reads_without_a_catalog_row_and_a_removed_book_hides_it() {
+        let store = store_with(&[]);
+        let bytes = [0xFFu8, 0xD8, 0xFF, 0xE0, 7];
+        store
+            .0
+            .execute(
+                "INSERT INTO cover_thumbnails (book_id, mime, bytes) VALUES (?1, 'image/jpeg', ?2)",
+                params![ID, bytes.as_slice()],
+            )
+            .unwrap();
+        let expected = CoverThumbnail {
+            mime: "image/jpeg".into(),
+            encoded: STANDARD.encode(bytes),
+        };
+        assert_eq!(store.read(ID), Ok(Some(expected)));
+        store
+            .0
+            .execute(
+                "INSERT INTO books (id, title, author, filename, removed) VALUES (?1,'T','A','f.epub',1)",
+                [ID],
+            )
             .unwrap();
         assert_eq!(store.read(ID), Ok(None));
     }

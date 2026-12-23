@@ -24,7 +24,7 @@ import {
   formatLastSuccess,
   formatMaterialization,
   formatOutcome,
-  mapForegroundStatus,
+  mapForegroundStatus as mapStatusAt,
   type ForegroundOutcomeView,
   type ForegroundProviderView,
   type ForegroundStatusSnapshot,
@@ -39,6 +39,11 @@ const SCOPE: JournalScope = {
   kind: 'webdav',
   destination: 'https://dav.example.test/books',
 };
+
+const NOW = new Date(2026, 11, 23, 18, 0);
+
+/** The status mapper takes the clock as input; these tests fix it. */
+const mapForegroundStatus = (snapshot: ForegroundStatusSnapshot) => mapStatusAt(snapshot, NOW);
 
 const SUCCESS: JournalSuccessView = {
   scope: SCOPE,
@@ -191,9 +196,9 @@ describe('mapForegroundStatus activity and outcomes', () => {
       }),
     );
     expect(laterEdits).toMatchObject({ state: 'pending', reason: null, detail: null });
-    expect(laterEdits.lastSuccess).toContain(SUCCESS.completedAt);
+    expect(laterEdits.lastSuccess).toContain('dav.example.test/books');
     expect(laterEdits.lastSuccess).toContain(
-      'journal synchronized; book files and reading state not verified',
+      'Journal synchronized; book files and reading state not verified',
     );
   });
 
@@ -309,7 +314,7 @@ describe('mapForegroundStatus activity and outcomes', () => {
     expect(stale).toMatchObject({ state: 'error', reason: 'stale-session' });
     // A stale terminal cannot manufacture completion: the only label is the
     // previously persisted, current-scope historical value.
-    expect(stale.lastSuccess).toContain(SUCCESS.completedAt);
+    expect(stale.lastSuccess).toContain('dav.example.test/books');
   });
 });
 
@@ -656,13 +661,14 @@ describe('materialization results', () => {
 
 describe('last success scoping', () => {
   it('labels a matching historical completion with destination, scope and the journal-only phrase', () => {
-    const label = formatLastSuccess(SUCCESS, SCOPE);
+    const label = formatLastSuccess(SUCCESS, SCOPE, NOW);
     expect(label).not.toBeNull();
     const text = label ?? '';
-    expect(text).toContain(SUCCESS.completedAt);
-    expect(text).toContain(SCOPE.destination);
+    expect(text).not.toContain(SUCCESS.completedAt);
+    expect(text).toContain('WebDAV, dav.example.test/books, ');
+    expect(text).not.toContain('https://');
     expect(text).toContain('current configuration');
-    expect(text).toContain('journal synchronized; book files and reading state not verified');
+    expect(text).toContain('Journal synchronized; book files and reading state not verified');
     expect(text).not.toContain(SCOPE.configurationId);
     expect(text).not.toContain('config-opaque');
   });
@@ -675,10 +681,10 @@ describe('last success scoping', () => {
     expect(currentJournalSuccess(SUCCESS, { ...SCOPE, kind: 'dropbox' })).toBeNull();
     expect(currentJournalSuccess(SUCCESS, null)).toBeNull();
     expect(currentJournalSuccess(null, SCOPE)).toBeNull();
-    expect(formatLastSuccess(SUCCESS, { ...SCOPE, configurationId: '' })).toBeNull();
+    expect(formatLastSuccess(SUCCESS, { ...SCOPE, configurationId: '' }, NOW)).toBeNull();
 
     const current = mapForegroundStatus(snapshot({ currentScope: SCOPE, lastSuccess: SUCCESS }));
-    expect(current.lastSuccess).toContain(SUCCESS.completedAt);
+    expect(current.lastSuccess).toContain('dav.example.test/books');
     const replacement = mapForegroundStatus(
       snapshot({
         currentScope: { ...SCOPE, configurationId: 'config-opaque-replacement' },
@@ -686,6 +692,38 @@ describe('last success scoping', () => {
       }),
     );
     expect(replacement.lastSuccess).toBeNull();
+  });
+});
+
+describe('last success wording for a reader', () => {
+  const DROPBOX_SCOPE: JournalScope = { configurationId: 'config-opaque-dbx', kind: 'dropbox', destination: '/' };
+  const localTime = (date: Date) => new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(date);
+
+  it('names the Dropbox app folder and never the bare root', () => {
+    const completed = new Date(2026, 11, 23, 16, 36);
+    const text =
+      formatLastSuccess({ scope: DROPBOX_SCOPE, completedAt: completed.toISOString() }, DROPBOX_SCOPE, NOW) ?? '';
+    expect(text).toContain('current configuration: its own folder in Dropbox (Apps), ');
+    expect(text).not.toContain('Dropbox, its own folder');
+    expect(text).not.toMatch(/, \/[, .]/);
+    expect(text).toContain('Journal synchronized; book files and reading state not verified');
+  });
+
+  it('reads a completion from today as the time only', () => {
+    const completed = new Date(2026, 11, 23, 16, 36);
+    const text = formatLastSuccess({ scope: SCOPE, completedAt: completed.toISOString() }, SCOPE, NOW) ?? '';
+    expect(text).toContain(`, today at ${localTime(completed)}.`);
+    expect(text).not.toContain('Today');
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('reads a completion from another day as the device date and time, never ISO', () => {
+    const completed = new Date(2026, 11, 20, 9, 5);
+    const text = formatLastSuccess({ scope: SCOPE, completedAt: completed.toISOString() }, SCOPE, NOW) ?? '';
+    const expected = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(completed);
+    expect(text).toContain(expected);
+    expect(text).not.toContain('Today');
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
 });
 
@@ -786,13 +824,16 @@ describe('purity', () => {
   it('has no runtime platform or provider import and cannot read a book-opening busy flag', () => {
     const source = readFileSync(new URL('./foreground-status.ts', import.meta.url), 'utf8');
     const importStatements = source.match(/^import .*;$/gm) ?? [];
-    expect(importStatements).toHaveLength(3);
+    expect(importStatements).toHaveLength(5);
     expect(source).toMatch(/^import type .* from '\.\/provider-session';$/m);
     expect(source).toMatch(/^import .* from '\.\/materialization-contract';$/m);
     expect(source).toMatch(/^import \{ messageFor \} from '\.\/settings';$/m);
+    // Pure copy and pure formatting only: neither module reaches the platform or a provider.
+    expect(source).toMatch(/^import \{ settingsStrings \} from '\.\.\/strings';$/m);
+    expect(source).toMatch(/^import \{ whenSynchronized, webdavDestinationLabel \} from '\.\/sync-section';$/m);
     const specifiers = [...source.matchAll(/from '([^']+)'/g)].map(match => match[1]);
     expect(specifiers).toEqual([
-      './provider-session', './materialization-contract', './settings',
+      './provider-session', './materialization-contract', './settings', '../strings', './sync-section',
     ]);
     for (const specifier of specifiers) {
       expect(specifier).not.toMatch(/svelte|@tauri-apps|sqlite|native-|publication-providers|foreground-session/);

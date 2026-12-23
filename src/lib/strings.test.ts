@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CATALOG, UI_LANGUAGE, strings, type LibraryStrings } from './strings';
+import {
+  CATALOG, SETTINGS_CATALOG, UI_LANGUAGE, settingsStrings, strings,
+  type LibraryStrings, type SettingsStrings,
+} from './strings';
 import { REASON_MESSAGES } from './sync/materialization-contract';
 
 const plain: Record<'en' | 'it', Record<string, string>> = {
@@ -49,6 +52,108 @@ const counts = (format: (count: number) => string) => [0, 1, 2].map(format);
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();
+});
+
+/** Keys that exist in one catalog and not in the other, in either direction. */
+const keyDifference = (a: object, b: object): string[] => {
+  const left = Object.keys(a);
+  const right = Object.keys(b);
+  return [...left.filter((k) => !right.includes(k)), ...right.filter((k) => !left.includes(k))];
+};
+
+describe('settings string catalog', () => {
+  const en = SETTINGS_CATALOG.en;
+  const it_ = SETTINGS_CATALOG.it;
+  const textOf = (catalog: SettingsStrings): string[] => [
+    ...Object.values(catalog).filter((v): v is string => typeof v === 'string'),
+    catalog.providerName('dropbox'), catalog.providerName('webdav'),
+    catalog.connectedWebdav('https://dav.example/x'), catalog.inactiveDetail('Dropbox'),
+    catalog.syncedToday('09:30'), catalog.syncedOn('3 Dec, 09:30'),
+    catalog.shelfCounts(9, 2), catalog.disconnectTitle('Dropbox'), catalog.disconnectTitle('WebDAV'),
+  ];
+
+  it('defines the same keys in both languages', () => {
+    expect(keyDifference(en, it_)).toEqual([]);
+  });
+
+  it('reports a key missing from an incomplete catalog', () => {
+    const { disconnect: _omitted, ...incomplete } = en;
+    expect(keyDifference(en, incomplete)).toEqual(['disconnect']);
+  });
+
+  it.each(['en', 'it'] as const)('holds no markup or draft marker in %s', (language) => {
+    for (const value of textOf(SETTINGS_CATALOG[language])) {
+      expect(value).not.toMatch(/[<>&]/);
+      expect(value).not.toMatch(/TODO|\[ASSUMED\]/);
+      expect(value).not.toBe('');
+    }
+  });
+
+  it('keeps the approved English sentences verbatim', () => {
+    expect(en.deviceLocal).toBe('These settings stay on this device.');
+    expect(en.connectedDropbox).toBe('Connected · its own folder in Dropbox (Apps)');
+    expect(en.notConnected).toBe('Not connected');
+    expect(en.notYetSynchronized).toBe('Not yet synchronized');
+    expect(en.previewUnavailable).toBe('Synchronization is available in the minima app, not in this preview.');
+    expect(en.inactiveDetail('Dropbox')).toBe('Dropbox · connect again to synchronize');
+  });
+
+  it('words the last-synchronized row as a title and a value', () => {
+    expect(en.lastSynchronizedTitle).toBe('Last synchronized');
+    expect(it_.lastSynchronizedTitle).toBe('Ultima sincronizzazione');
+    expect(en.syncedToday('14:12')).toBe('Today at 14:12');
+    expect(it_.syncedToday('14:12')).toBe('Oggi alle 14:12');
+    expect(en.syncedOn('3 Dec, 09:30')).toBe('3 Dec, 09:30');
+    expect(it_.syncedOn('3 dic, 09:30')).toBe('3 dic, 09:30');
+  });
+
+  it.each([
+    [0, 0, '0 books', '0 libri'],
+    [1, 0, '1 book', '1 libro'],
+    [2, 0, '2 books', '2 libri'],
+    [9, 2, '9 books, 2 not on this device', '9 libri, 2 non su questo dispositivo'],
+    [3, 1, '3 books, 1 not on this device', '3 libri, 1 non su questo dispositivo'],
+  ])('formats shelf counts for %i books, %i not on device', (books, away, english, italian) => {
+    expect(en.shelfCounts(books, away)).toBe(english);
+    expect(it_.shelfCounts(books, away)).toBe(italian);
+  });
+
+  it.each(['en', 'it'] as const)('includes the argument verbatim in %s', (language) => {
+    const catalog = SETTINGS_CATALOG[language];
+    expect(catalog.connectedWebdav('https://dav.example/minima')).toContain('https://dav.example/minima');
+    expect(catalog.disconnectTitle('Dropbox')).toContain('Dropbox');
+    expect(catalog.disconnectTitle('WebDAV')).toContain('WebDAV');
+  });
+
+  it.each(['en', 'it'] as const)('names a connected state only for connected providers in %s', (language) => {
+    const catalog = SETTINGS_CATALOG[language];
+    const others = [
+      catalog.notConnected, catalog.inactiveDetail('Dropbox'), catalog.stateUnverified, catalog.stateFailed,
+      catalog.stateNeedsAuthorization, catalog.stateNeedsApproval, catalog.stateSecureStorageUnavailable,
+    ];
+    for (const text of others) expect(text).not.toMatch(/Connected|Connesso/);
+  });
+
+  it('translates every Italian sentence, leaving only brand names alike', () => {
+    for (const key of Object.keys(en) as (keyof SettingsStrings)[]) {
+      if (key === 'providerName') continue;
+      const [english, italian] = [en[key], it_[key]];
+      if (typeof english === 'string') expect(italian, key).not.toBe(english);
+    }
+    expect(it_.providerName('dropbox')).toBe('Dropbox');
+    expect(it_.providerName('webdav')).toBe('WebDAV');
+  });
+
+  it('uses the reviewed Italian wording of the disconnect texts', () => {
+    expect(it_.disconnectBody).toBe(
+      'Libri, evidenziazioni e note restano su questo dispositivo. Dalla cartella di sincronizzazione non viene eliminato nulla.',
+    );
+    expect(it_.disconnectFailed).toBe('Impossibile disconnettere. Non è stato modificato nulla.');
+  });
+
+  it('stays English', () => {
+    expect(settingsStrings).toBe(SETTINGS_CATALOG.en);
+  });
 });
 
 describe('string catalog', () => {

@@ -2,6 +2,8 @@
 import type { ProviderKind, Verification } from './provider-session';
 import { APPLIED_MESSAGE, DEFERRED_REASONS, REASON_MESSAGES, REFUSED_REASONS, UNCHANGED_MESSAGE, type MaterializationReport, type OutcomeReason } from './materialization-contract';
 import { messageFor } from './settings';
+import { settingsStrings } from '../strings';
+import { whenSynchronized, webdavDestinationLabel } from './sync-section';
 
 /**
  * The nine states the library may display (`FR-14`). The array is the single
@@ -321,10 +323,10 @@ export function foregroundDetailMessage(detail: ForegroundDetail | null | undefi
  * inconsistent outcome maps to `error`; a cancellation only adds a detail to
  * `pending` or `idle`.
  */
-export function mapForegroundStatus(snapshot: ForegroundStatusSnapshot): ForegroundStatusView {
+export function mapForegroundStatus(snapshot: ForegroundStatusSnapshot, now: Date): ForegroundStatusView {
   return {
     ...stateOf(snapshot),
-    lastSuccess: formatLastSuccess(snapshot.lastSuccess ?? null, snapshot.currentScope ?? null),
+    lastSuccess: formatLastSuccess(snapshot.lastSuccess ?? null, snapshot.currentScope ?? null, now),
   };
 }
 
@@ -673,16 +675,28 @@ export function currentJournalSuccess(
 
 /**
  * Labels a completion as historical and journal-only, naming the provider and
- * destination but not the opaque configuration ID (`FR-16`, `FR-19`). Returns
- * null when the completion does not belong to the current configuration.
+ * destination as the Settings page does (Dropbox: its app folder, never the bare
+ * root; WebDAV: host and path) but not the opaque configuration ID (`FR-16`,
+ * `FR-19`). The time reads relative to `now` and is never the raw timestamp.
+ * Returns null when the completion does not belong to the current configuration.
  */
 export function formatLastSuccess(
   lastSuccess: JournalSuccessView | null,
   currentScope: JournalScope | null,
+  now: Date,
 ): string | null {
   const current = currentJournalSuccess(lastSuccess, currentScope);
   if (current === null) return null;
-  return `Last journal synchronization for the current configuration: ${providerLabel(current.scope.kind)} at ${current.scope.destination} on ${current.completedAt}. journal synchronized; book files and reading state not verified.`;
+  const { kind, destination } = current.scope;
+  // The Dropbox folder label already names the provider; a WebDAV host does not.
+  const where =
+    kind === 'dropbox' ? settingsStrings.dropboxFolder : `${providerLabel(kind)}, ${webdavDestinationLabel(destination)}`;
+  // The time follows a comma, so "today" reads in lower case here.
+  const inline = { ...settingsStrings, syncedToday: settingsStrings.syncedTodayInline };
+  // An unparseable timestamp drops the clause rather than printing the raw value.
+  const when = whenSynchronized(current.completedAt, now, inline, undefined);
+  const timeClause = when === null ? '' : `, ${when}`;
+  return `Last journal synchronization for the current configuration: ${where}${timeClause}. Journal synchronized; book files and reading state not verified.`;
 }
 
 function providerLabel(kind: ProviderKind): string {

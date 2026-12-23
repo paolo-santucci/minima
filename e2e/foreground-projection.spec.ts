@@ -1,14 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
+import { openSyncPanel } from './support/sync-ui';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
-
-/** The full synchronization status sits behind the header's sync icon (bible §6.6): open it once. */
-async function openSyncPanel(page: Page) {
-  const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
-  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
-  await expect(page.locator('section[aria-label="Synchronization settings"]')).toBeVisible();
-}
 
 
 /** The publication the reader opens after a synchronization. */

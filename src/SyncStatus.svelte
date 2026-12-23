@@ -1,11 +1,4 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<!-- CANON GAP: the canonical UI bible is absent, so this surface traces to the existing
-     SyncSettings.svelte shape (a section with its own accessible name, a role="status"
-     announcement region, a labelled action row) and to the shared button and text rules in
-     src/style.css. No traced baseline covers the nine-state label set, the three separately
-     labelled outcome rows, the additive M4 materialization rows, the scoped last-success
-     line or the foreground action: those follow the approved foreground status contract,
-     not a token. -->
 <script lang="ts">
   import {
     FOREGROUND_STATE_LABELS,

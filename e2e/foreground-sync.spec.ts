@@ -1,13 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
+import { openSyncPanel } from './support/sync-ui';
 import { zipSync, strToU8 } from 'fflate';
-
-/** The full synchronization status sits behind the header's sync icon (bible §6.6): open it once. */
-async function openSyncPanel(page: Page) {
-  const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
-  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
-  await expect(page.locator('section[aria-label="Synchronization settings"]')).toBeVisible();
-}
 
 
 /**
@@ -401,9 +395,8 @@ test.describe('foreground synchronization session', () => {
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
 
     // Closing and reopening the panel behind the sync icon neither cancels nor restarts the run.
-    const settings = page.locator('section[aria-label="Synchronization settings"]');
-    await settings.getByRole('button', { name: 'Close', exact: true }).click();
-    await expect(settings.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('div.sync-panel')).toBeHidden();
     await expect(page.getByRole('button', { name: 'Synchronization', exact: true })).toBeFocused();
     await expect(page.locator('#sync-line')).toHaveText('Syncing…');
     // The icon says the same in a shape, not in colour alone (bible §1, §5).
@@ -424,9 +417,9 @@ test.describe('foreground synchronization session', () => {
       'New references verified only (0 objects)',
     );
     await expect(page.locator('[data-sync-outcome="application"]')).toHaveText('Not applied');
-    await expect(page.locator('[data-sync-last-success]')).toContainText(DESTINATION);
+    await expect(page.locator('[data-sync-last-success]')).toContainText('WebDAV, dav.example.test/books');
     await expect(page.locator('[data-sync-last-success]')).toContainText(
-      'journal synchronized; book files and reading state not verified',
+      'Journal synchronized; book files and reading state not verified',
     );
 
     // One acquisition, one finalization, and no materialization command.
@@ -553,9 +546,9 @@ test.describe('foreground synchronization session', () => {
     await page.goto('/');
     await openSyncPanel(page);
 
-    await expect(page.locator('[data-sync-last-success]')).toContainText(DESTINATION);
+    await expect(page.locator('[data-sync-last-success]')).toContainText('WebDAV, dav.example.test/books');
     await expect(page.locator('[data-sync-last-success]')).toContainText(
-      'journal synchronized; book files and reading state not verified',
+      'Journal synchronized; book files and reading state not verified',
     );
     // The history costs no provider traffic and starts no run.
     expect(await nativeCommands(page)).not.toContain('acquire_sync_session');

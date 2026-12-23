@@ -1,11 +1,5 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 
-<!-- CANON GAP: the canonical UI bible is absent, so this surface traces to the existing
-     RemoteCatalog.svelte shape (a transient section with its own accessible name, a
-     role="status" announcement region and one control per catalog version) and to the
-     shared button, list and focus rules in src/style.css. No traced baseline covers the
-     independent availability label, the lifecycle control row or the labelled removal
-     record: those follow the approved lifecycle contract, not a token. -->
 <script module lang="ts">
   import type { CatalogAvailabilityEntry } from './lib/sync/catalog-availability';
   import type { AnnotationReview as AnnotationFacts, Outcome as ReviewOutcome } from './lib/sync/materialization-contract';

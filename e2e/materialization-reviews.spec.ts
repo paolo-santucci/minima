@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Locator } from '@playwright/test';
+import { confirmDisconnect, openSyncPanel } from './support/sync-ui';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -238,8 +239,7 @@ const fixedPositions = (cfi = FIXED_REMOTE_CFI) => ({
 
 /** Start a settings lifecycle change, which dismisses every materialization flow. */
 async function disconnectProvider(page: Page) {
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await confirmDisconnect(page);
   await expect.poll(() => count(page, 'disconnect_sync_provider')).toBe(1);
 }
 
@@ -256,7 +256,7 @@ async function expectPanelShape(panel: Locator) {
 }
 async function openAnnotation(page: Page) {
   await page.goto('/');
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronized books' }).click();
   const trigger = page.getByRole('button', { name: 'Review annotation conflict' });
   await trigger.focus();
@@ -411,7 +411,7 @@ test('a failed resolution shows fixed copy only', async ({ page }) => {
 test('a removed record exposes no retained content or actions', async ({ page }) => {
   await installMock(page, { ...conflict(), ...{ removed: true } });
   await page.goto('/');
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronized books' }).click();
   const catalog = page.getByRole('region', { name: 'Synchronized books' });
   await expect(catalog.locator('[data-catalog-row]')).toHaveCount(1);
@@ -566,6 +566,7 @@ test('a late validation after a settings change never adopts or reopens', async 
   await disconnectProvider(page);
   await release(page);
   await expect.poll(() => count(page, 'release_book_lease')).toBe(2);
+  await openSyncPanel(page);
   await expect(panel.getByRole('status')).toHaveText('Action cancelled. Nothing was committed.');
   await expect(reader(page)).toHaveCount(0);
   expect(await count(page, 'adopt_sync_resume')).toBe(0);
@@ -581,6 +582,7 @@ test('a settings change during annotation resolution shows a cancelled outcome',
   await panel.getByRole('button', { name: 'Confirm resolution' }).click();
   await disconnectProvider(page);
   await release(page);
+  await openSyncPanel(page);
   await expect(panel.getByRole('status')).toHaveText('Action cancelled. Nothing was committed.');
   await expect(panel.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   expect(await count(page, 'resolve_sync_annotation')).toBe(0);

@@ -166,6 +166,14 @@ main[data-appearance="eink"] .appearance-panel .size button[aria-disabled=true] 
 /* Foreground synchronization status. It reuses the existing palette, border and
    spacing values; no new token is introduced for this surface. */
 .sync-status { margin-top: 1.5rem; display: grid; gap: .5rem; }
+/* The cloud panel (bible §6.6): an inline card under the header line, status only. A plain
+   `display` would beat the UA rule for `hidden`, so it applies only while shown. */
+.sync-panel:not([hidden]) { display: grid; gap: .75rem; width: min(100%, 24rem); margin: 0 0 1rem; padding: 1rem; background: var(--page-card); border: 1px solid var(--page-ink-muted); border-radius: 1rem; }
+main[data-appearance="eink"] .sync-panel:not([hidden]) { border: var(--page-edge); }
+.sync-panel .sync-status { margin-top: 0; }
+/* Grid items default to min-width: auto, so one unbroken token (a timestamp) would stretch the card past the viewport at 200 % text. */
+.sync-panel > *, .sync-panel .sync-status > * { min-width: 0; overflow-wrap: anywhere; }
+.sync-panel .sync-materialization > div, .sync-panel .sync-outcomes > div { flex-wrap: wrap; }
 .sync-status p { margin: 0; }
 .sync-reason, .sync-detail, .sync-progress, .sync-retention, .sync-last-success { color: var(--page-ink-muted); font-size: .9rem; }
 .sync-outcomes { margin: 0; display: grid; gap: .3rem; }
@@ -246,8 +254,8 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .book .folder-stack > .cover { inset: .5rem .5rem 0 0; width: auto; height: auto; aspect-ratio: auto; background: var(--page-sheet); }
 /* Series folder screen (bible §6.6): full screen on the page appearance; its scroll stays its own,
    so the library keeps its position. E-ink adds the black page edge. */
-.series-folder { position: fixed; inset: 0; margin: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); background: var(--page-sheet); color: var(--page-ink); border: var(--page-edge); }
-.series-folder::backdrop { background: transparent; }
+.series-folder, .settings-page { position: fixed; inset: 0; margin: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); background: var(--page-sheet); color: var(--page-ink); border: var(--page-edge); }
+.series-folder::backdrop, .settings-page::backdrop { background: transparent; }
 .folder-page { max-width: 44rem; margin-inline: auto; }
 /* A question or result raised from the folder stays in view over its list, on page.card (bible §6.7). */
 .folder-flows { position: sticky; bottom: 0; z-index: 1; max-height: 70dvh; overflow-y: auto; background: var(--page-sheet); }
@@ -257,8 +265,26 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .folder-flows > p { margin: 0; padding: .75rem 0; }
 /* The glyph, not its 48 px target, lines up with the covers. */
 .folder-back { margin-inline-start: -.75rem; }
-.series-folder h2 { margin: .5rem 0 .25rem; font: 600 1.5rem/1.2 var(--page-serif); overflow-wrap: anywhere; }
+.series-folder h2, .settings-page h2 { margin: .5rem 0 .25rem; font: 600 1.5rem/1.2 var(--page-serif); overflow-wrap: anywhere; }
 .folder-subtitle { margin: 0 0 1.5rem; font-size: .875rem; color: var(--page-ink-muted); overflow-wrap: anywhere; }
+/* Settings (bible §6.8): the section is set off by a 1 px page.rule; rows bleed into the page padding so
+   their text lines up with the title and their pressed fill reaches the page edge. No shadows. */
+.settings-page .folder-subtitle { margin-bottom: 1rem; }
+.settings-section { border-top: var(--page-rule-width) solid var(--page-rule); }
+.settings-section-label { margin: 1rem 0 .5rem; font-size: .875rem; font-weight: 600; text-transform: uppercase; color: var(--page-ink-muted); }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: calc(100% + 2rem); min-height: var(--minima-touch-target); margin-inline: -1rem; padding: .75rem 1rem; border-radius: var(--radius-control); text-align: start; font: inherit; color: var(--page-ink); }
+.settings-row-text { display: grid; gap: .25rem; min-width: 0; overflow-wrap: anywhere; }
+.settings-detail { font-size: .875rem; color: var(--page-ink-muted); }
+.settings-row > svg { flex: none; color: var(--page-ink-muted); }
+.settings-danger { display: block; min-height: var(--minima-touch-target); margin-top: .5rem; padding-inline: 0; background: transparent; font: inherit; font-weight: 600; color: var(--page-danger); }
+/* A row bleeds to the screen edge, so its focus ring runs inside it (bible §6.8: focus is inset). */
+.settings-row:focus-visible { outline-offset: -2px; }
+.settings-note, .settings-failure { margin: .5rem 0; font-size: .875rem; color: var(--page-ink-muted); overflow-wrap: anywhere; }
+.settings-failure { color: var(--page-danger); }
+/* E-ink: the pressed row inverts as every button does, and Disconnect is bold black. */
+main[data-appearance="eink"] .settings-danger { color: var(--page-ink); font-weight: 700; }
+main[data-appearance="eink"] button.settings-row:active .settings-detail, main[data-appearance="eink"] button.settings-row:active > svg { color: var(--page-sheet); }
+main[data-appearance="eink"] .settings-failure { color: var(--page-ink); }
 /* Sheet (bible §6.3.1): page.card, 24 px top corners, grab handle, a 1 px page.rule edge, no
    shadow or scrim. A bottom sheet on a phone, a side sheet of panel.width from 600 px. */
 .sheet { position: fixed; inset: auto 0 0 0; margin: 0; width: 100%; max-width: 100%; max-height: calc(100dvh - 4rem); overflow-y: auto; overscroll-behavior: contain; padding: .5rem 1rem max(1rem, env(safe-area-inset-bottom)); background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-bottom: 0; border-radius: 1.5rem 1.5rem 0 0; }
@@ -266,9 +292,9 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0; }
 .sheet::backdrop { background: transparent; }
 /* Sheets and folders sit in the top layer, out of reach of main's padding, so they keep their own insets. */
-.sheet, .series-folder { padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right)); }
+.sheet, .series-folder, .settings-page { padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right)); }
 /* WebKit stops Tab on a sheet or folder itself: the ring is the app's (§5), inside the edge. */
-.sheet:focus-visible, .series-folder:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
+.sheet:focus-visible, .series-folder:focus-visible, .settings-page:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
 @media (min-width: 600px) {
   .sheet { inset-block: 0; inset-inline: auto 0; width: min(100%, 24rem); height: 100%; max-height: 100%; padding-top: max(.5rem, env(safe-area-inset-top)); }
 }
@@ -377,7 +403,7 @@ main[data-appearance="eink"] .library-row .book-menu { border: var(--page-edge);
 .confirm-dialog h2 { margin: 0; font: 600 1.25rem/1.3 var(--page-serif); overflow-wrap: anywhere; }
 .confirm-dialog p { margin: .75rem 0 1.5rem; font-size: .875rem; line-height: 1.5; color: var(--page-ink-muted); overflow-wrap: anywhere; }
 .confirm-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
-.confirm-actions button { flex: 1 1 7rem; min-height: var(--minima-touch-target); border-radius: 1.5rem; font-weight: 600; }
+.confirm-actions button { flex: 1 1 7rem; min-width: 0; min-height: var(--minima-touch-target); padding-inline: 1rem; border-radius: 1.5rem; font-weight: 600; overflow-wrap: anywhere; }
 .confirm-cancel { border: 1px solid var(--page-rule); }
 /* The destructive action is filled in chrome.danger and named by its result. */
 .confirm-actions .confirm-destructive { background: var(--page-danger); color: var(--page-sheet); }

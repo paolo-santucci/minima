@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it, vi } from 'vitest';
 import { followBackButton } from './back-button';
+import { topLibraryLayer, type LibraryLayers } from './back-stack';
 
 function port() {
   const unregister = vi.fn(async () => {});
@@ -33,5 +34,25 @@ describe('followBackButton (bible §2)', () => {
     followBackButton(async () => { throw failure; }, vi.fn(), onError);
     await new Promise(resolve => setTimeout(resolve));
     expect(onError).toHaveBeenCalledWith(failure);
+  });
+
+  it('is registered while only settings is open, once across changes, and removed with the last layer', async () => {
+    const closed: LibraryLayers = { settings: false, clearConfirmation: false, viewSheet: false, inner: false, seriesFolder: false, syncPanel: false };
+    const p = port();
+    let stop: (() => void) | null = null;
+    const sync = (open: LibraryLayers, current = false) => {
+      const backNeeded = current || topLibraryLayer(open) !== null;
+      if (backNeeded && !stop) stop = followBackButton(p.listen, vi.fn(), vi.fn());
+      if (!backNeeded && stop) { stop(); stop = null; }
+    };
+    sync(closed);
+    expect(p.listen).not.toHaveBeenCalled();
+    sync({ ...closed, settings: true });
+    sync({ ...closed, settings: true, syncPanel: true });
+    sync({ ...closed, settings: true });
+    expect(p.listen).toHaveBeenCalledTimes(1);
+    sync(closed);
+    await new Promise(resolve => setTimeout(resolve));
+    expect(p.unregister).toHaveBeenCalledTimes(1);
   });
 });

@@ -47,7 +47,7 @@ interface MockOptions {
   /** Books only the journal knows: the cards that are not on this device. */
   journalBooks?: number;
   readMode?: 'ok' | 'hold' | 'fail';
-  connectMode?: 'ok' | 'hold' | 'reject';
+  connectMode?: 'ok' | 'hold' | 'reject' | 'verification-failed';
   disconnectMode?: 'ok' | 'hold' | 'reject';
   reauthorizeMode?: 'ok' | 'reject';
   /** The provider reply of a foreground run is held until the test releases it. */
@@ -266,6 +266,14 @@ async function install(page: Page, options: MockOptions) {
             }
             case 'connect_sync_provider': {
               if (mock.connectMode === 'reject') throw { code: 'provider-request-failed', message: 'native rejection' };
+              if (mock.connectMode === 'verification-failed') {
+                mock.snapshot.provider = {
+                  kind: args.input.kind, destination: args.input.destination, verification: 'failed', active: false,
+                  appKey: args.input.appKey ?? null, webdavAuthMode: args.input.kind === 'webdav' ? 'basic' : null,
+                  credentialPresent: false,
+                };
+                throw { code: 'verification-failed', message: 'native rejection' };
+              }
               if (mock.connectMode === 'hold') {
                 return await new Promise((resolve, reject) => { pendingConnect = { input: args.input, resolve, reject }; });
               }
@@ -950,6 +958,17 @@ test.describe('the change lifecycle of the setup actions', () => {
       if (mode === 'reject') await expect(syncPanel(page).getByRole('alert')).toHaveText('The provider request failed; check the connection and retry.');
     });
   }
+
+  test('a failed verification shows the same sentence once, not twice', async ({ page }) => {
+    await start(page, { snapshot: NONE, connectMode: 'verification-failed' });
+    await openSyncSetup(page);
+    await syncPanel(page).getByLabel('Dropbox app key', { exact: true }).fill('demo-app-key');
+    await syncPanel(page).getByRole('button', { name: 'Connect', exact: true }).click();
+
+    const sentence = 'Provider verification failed; reconnect the provider to retry.';
+    await expect(syncPanel(page).getByRole('alert')).toHaveText(sentence);
+    await expect(syncPanel(page).getByText(sentence, { exact: true })).toHaveCount(1);
+  });
 
   for (const mode of ['ok', 'reject'] as const) {
     test('Reauthorize ' + (mode === 'ok' ? 'succeeding' : 'failing natively') + ' gates the foreground action around the call and offers it again after the re-read', async ({ page }) => {

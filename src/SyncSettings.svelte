@@ -244,7 +244,7 @@
 <section class="sync-settings" aria-label="Synchronization settings">
   <p>Approve one provider for this device. The native application keeps the credential; this page never stores it.</p>
   {#if statusText}<p role="status">{statusText}</p>{/if}
-  {#if foregroundMessage}<p class="sync-foreground-reason" data-sync-foreground-reason>{foregroundMessage}</p>{/if}
+  {#if foregroundMessage && foregroundMessage !== failure}<p class="sync-foreground-reason" data-sync-foreground-reason>{foregroundMessage}</p>{/if}
   {#if failure}<p role="alert">{failure}</p>{/if}
   <div class="fields">
     <label for="sync-provider">Provider</label>

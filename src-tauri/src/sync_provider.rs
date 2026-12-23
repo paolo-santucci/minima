@@ -3454,19 +3454,21 @@ pub(crate) mod fake {
         reply
     }
 
-    /// Dropbox reply carrying a revision.
-    pub(crate) fn rev_reply(status: u16, rev: &str) -> ProbeReply {
-        let mut reply = reply(status);
+    /// Dropbox `files/upload` reply: the revision is in the JSON body.
+    pub(crate) fn upload_reply(rev: &str) -> ProbeReply {
+        let mut reply = reply(200);
+        reply.body = format!("{{\"rev\":\"{rev}\"}}").into_bytes();
+        reply
+    }
+
+    /// Dropbox `files/download` reply: the created body, with its revision in
+    /// the `Dropbox-API-Result` header.
+    pub(crate) fn dropbox_read_reply(body: &str, rev: &str) -> ProbeReply {
+        let mut reply = reply(200);
         reply.headers.insert(
             "dropbox-api-result".to_string(),
             format!("{{\"rev\":\"{rev}\"}}"),
         );
-        reply
-    }
-
-    /// Dropbox readback reply carrying the created body and its revision.
-    pub(crate) fn dropbox_read_reply(body: &str, rev: &str) -> ProbeReply {
-        let mut reply = rev_reply(200, rev);
         reply.body = body.as_bytes().to_vec();
         reply
     }
@@ -3501,9 +3503,9 @@ pub(crate) mod fake {
     /// Successful Dropbox probe.
     pub(crate) fn dropbox_probe_script() -> Vec<Result<ProbeReply, SyncError>> {
         vec![
-            ok(rev_reply(200, "rev1")),
+            ok(upload_reply("rev1")),
             ok(dropbox_read_reply(PROBE_CREATE_BODY, "rev1")),
-            ok(rev_reply(200, "rev2")),
+            ok(upload_reply("rev2")),
             ok(conflict_reply()),
             ok(reply(200)),
         ]

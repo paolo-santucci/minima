@@ -143,3 +143,117 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
 export const UI_LANGUAGE: UiLanguage = 'en';
 
 export const strings: LibraryStrings = CATALOG[UI_LANGUAGE];
+
+/** The sync provider kinds the Settings page names. */
+export type SettingsProvider = 'dropbox' | 'webdav';
+
+/** Strings of the Settings page and its Synchronization sub-page (spec FR-04 to FR-36). */
+export interface SettingsStrings {
+  /** Accessible name of the gear that opens Settings. */
+  settings: string;
+  pageTitle: string;
+  deviceLocal: string;
+  syncSection: string;
+  syncTitle: string;
+  providerName(provider: SettingsProvider): string;
+  notConnected: string;
+  connectedDropbox: string;
+  /** Names the Dropbox destination: the account root of an app-folder app has no name the API exposes. */
+  dropboxFolder: string;
+  connectedWebdav(destination: string): string;
+  /** Row detail when a provider is configured but consent must be given again. */
+  inactiveDetail(provider: string): string;
+  /** None of the state texts below may say "Connected": only a verified connection does (OQ-03). */
+  stateUnverified: string;
+  stateFailed: string;
+  stateNeedsAuthorization: string;
+  stateNeedsApproval: string;
+  stateSecureStorageUnavailable: string;
+  lastSynchronizedTitle: string;
+  /** Value of the last-synchronized row, e.g. `Today at 14:12`; the row title carries the meaning. */
+  syncedToday(time: string): string;
+  /** The same, inside a sentence after a comma, so lower case. */
+  syncedTodayInline(time: string): string;
+  syncedOn(dateTime: string): string;
+  notYetSynchronized: string;
+  /** The "not on this device" clause is left out when it is 0. */
+  shelfCounts(books: number, notOnDevice: number): string;
+  disconnect: string;
+  disconnectTitle(provider: string): string;
+  disconnectBody: string;
+  cancel: string;
+  unreadable: string;
+  previewUnavailable: string;
+  disconnectFailed: string;
+}
+
+export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
+  en: {
+    settings: 'Settings',
+    pageTitle: 'Settings',
+    deviceLocal: 'These settings stay on this device.',
+    syncSection: 'Synchronization',
+    syncTitle: 'Synchronization',
+    providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
+    notConnected: 'Not connected',
+    connectedDropbox: 'Connected · its own folder in Dropbox (Apps)',
+    dropboxFolder: 'its own folder in Dropbox (Apps)',
+    connectedWebdav: (destination) => `Connected · ${destination}`,
+    inactiveDetail: (provider) => `${provider} · connect again to synchronize`,
+    stateUnverified: 'Not verified yet. Synchronize to check the connection.',
+    stateFailed: 'The last synchronization didn’t work.',
+    stateNeedsAuthorization: 'Authorization is needed. Connect again to continue.',
+    stateNeedsApproval: 'Your approval is needed before minima can synchronize.',
+    stateSecureStorageUnavailable: 'Secure storage isn’t available on this device.',
+    lastSynchronizedTitle: 'Last synchronized',
+    syncedToday: (time) => `Today at ${time}`,
+    syncedTodayInline: (time) => `today at ${time}`,
+    syncedOn: (dateTime) => dateTime,
+    notYetSynchronized: 'Not yet synchronized',
+    shelfCounts: (books, notOnDevice) =>
+      notOnDevice === 0 ? englishBooks(books) : `${englishBooks(books)}, ${notOnDevice} not on this device`,
+    disconnect: 'Disconnect',
+    disconnectTitle: (provider) => `Disconnect ${provider}?`,
+    disconnectBody:
+      'Your books, highlights and notes stay on this device. Nothing is deleted from the sync folder.',
+    cancel: 'Cancel',
+    unreadable: 'Can’t be read',
+    previewUnavailable: 'Synchronization is available in the minima app, not in this preview.',
+    disconnectFailed: 'Couldn’t disconnect. Nothing was changed.',
+  },
+  it: {
+    settings: 'Impostazioni',
+    pageTitle: 'Impostazioni',
+    deviceLocal: 'Queste impostazioni restano su questo dispositivo.',
+    syncSection: 'Sincronizzazione',
+    syncTitle: 'Sincronizzazione',
+    providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
+    notConnected: 'Non connesso',
+    connectedDropbox: 'Connesso · una cartella dedicata in Dropbox (Apps)',
+    dropboxFolder: 'una cartella dedicata in Dropbox (Apps)',
+    connectedWebdav: (destination) => `Connesso · ${destination}`,
+    inactiveDetail: (provider) => `${provider} · connettiti di nuovo per sincronizzare`,
+    stateUnverified: 'Non ancora verificato. Sincronizza per controllare la connessione.',
+    stateFailed: 'L’ultima sincronizzazione non è riuscita.',
+    stateNeedsAuthorization: 'Serve un’autorizzazione. Connettiti di nuovo per continuare.',
+    stateNeedsApproval: 'Serve la tua approvazione prima che minima possa sincronizzare.',
+    stateSecureStorageUnavailable: 'L’archivio sicuro non è disponibile su questo dispositivo.',
+    lastSynchronizedTitle: 'Ultima sincronizzazione',
+    syncedToday: (time) => `Oggi alle ${time}`,
+    syncedTodayInline: (time) => `oggi alle ${time}`,
+    syncedOn: (dateTime) => dateTime,
+    notYetSynchronized: 'Non ancora sincronizzato',
+    shelfCounts: (books, notOnDevice) =>
+      notOnDevice === 0 ? italianBooks(books) : `${italianBooks(books)}, ${notOnDevice} non su questo dispositivo`,
+    disconnect: 'Disconnetti',
+    disconnectTitle: (provider) => `Disconnettere ${provider}?`,
+    disconnectBody:
+      'Libri, evidenziazioni e note restano su questo dispositivo. Dalla cartella di sincronizzazione non viene eliminato nulla.',
+    cancel: 'Annulla',
+    unreadable: 'Non leggibile',
+    previewUnavailable: 'La sincronizzazione è disponibile nell’app minima, non in questa anteprima.',
+    disconnectFailed: 'Impossibile disconnettere. Non è stato modificato nulla.',
+  },
+};
+
+export const settingsStrings: SettingsStrings = SETTINGS_CATALOG[UI_LANGUAGE];

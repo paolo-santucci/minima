@@ -4,7 +4,7 @@
      icon is decoration: its control carries the visible label or accessible name, and the
      marks are drawn by CSS so they never enter the control's text. -->
 <script lang="ts">
-  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian' | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'check';
+  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian' | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'forward' | 'check';
   /** Only the sync cloud has a mark: its state, drawn as a shape inside it (bible §5). */
   let { name, mark = 'none' }: { name: IconName; mark?: 'none' | 'synced' | 'syncing' | 'attention' } = $props();
 </script>
@@ -37,6 +37,9 @@
       <path d="M5 12.5l4.5 4.5L19 7.5" />
     {:else if name === 'back'}
       <path d="M15 5l-7 7 7 7" />
+    {:else if name === 'forward'}
+      <!-- The back chevron mirrored: the disclosure mark of a row that opens a page (bible §5). -->
+      <path d="M9 5l7 7-7 7" />
     {:else if name === 'sync'}
       <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5z" />
       <!-- Three marks that differ in shape, not in colour (bible §1, rule 5), so each still reads at 24 px

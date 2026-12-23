@@ -9,7 +9,7 @@
   import AppearancePanel from './AppearancePanel.svelte';
   import { conflictedHighlights } from './lib/sync/annotation-review';
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
-  import SyncSettings from './SyncSettings.svelte';
+  import SettingsPage from './SettingsPage.svelte';
   import SyncStatus from './SyncStatus.svelte';
   import { openPublication, ReaderEngine, FoliateLocatorValidator, metadataText, type Selection } from './lib/engine';
   import { nativeLibrary } from './lib/native-library';
@@ -18,6 +18,7 @@
     admissionRequestIds,
     syncForeground,
     syncSettings,
+    status as syncAvailability,
     type ProviderSession,
     type SyncSettingsSnapshot,
   } from './lib/sync/provider-session';
@@ -96,7 +97,9 @@
   import type { LibraryView } from './lib/library-view';
   import ViewSheet from './ViewSheet.svelte';
   import SeriesFolder from './SeriesFolder.svelte';
-  import { strings } from './lib/strings';
+  import { strings, settingsStrings } from './lib/strings';
+  import { shelfCounts } from './lib/sync/sync-section';
+  import { topLibraryLayer, type LibraryLayers } from './lib/back-stack';
   import { downloadAdmission } from './lib/sync/download-admission';
   import { lastReadWhere, loadLastRead, saveLastRead, type LastRead, relocatedLastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
@@ -410,11 +413,19 @@
   // unavailable, and `startForegroundSync`/`cancelForegroundSync` are the only two actions.
   // The settings panel never owns a run.
   let syncSnapshot = $state<SyncSettingsSnapshot | null>(null);
-  /** The sync panel behind the header's sync icon (bible §6.6). */
-  let syncOpen = $state(false);
+  /** The cloud status panel behind the header's sync icon (bible §6.6); App owns it, Settings never mirrors it. */
+  let syncPanelOpen = $state(false);
   let syncTrigger = $state<HTMLButtonElement>();
-  let syncSettingsPanel = $state<ReturnType<typeof SyncSettings>>();
+  let syncPanelElement = $state<HTMLElement>();
   let syncSnapshotReady = $state(false);
+  /** The last settings read failed; the Settings page says so instead of drawing rows. */
+  let syncUnreadable = $state(false);
+  /** The Settings page (bible §6.8) is open over the library. */
+  let settingsOpen = $state(false);
+  let settingsPage = $state<ReturnType<typeof SettingsPage>>();
+  let gearButton = $state<HTMLButtonElement>();
+  /** The browser preview has no provider: computed once, it never changes while the page lives. */
+  const settingsPreview = syncAvailability().status === 'unavailable';
   // A settings lifecycle operation is in flight: the foreground action is gated
   // so no acquisition can race the revocation of the changing configuration.
   let syncTransition = $state(false);
@@ -432,6 +443,8 @@
   let lifecycleBookId = $state('');
   let lifecycleTrigger = $state<HTMLElement | null>(null);
   let lifecycleBusy = $state(false);
+  /** "Adopt selected position" is validating: the review has been answered and the action runs. */
+  let resumeAdopting = $state(false);
   let lifecycleSettled: Promise<void> | null = null;
   let lifecycleMessage = $state('');
   let lifecyclePanel = $state<HTMLElement>();
@@ -521,7 +534,7 @@
   }));
 
   const syncStatusView = $derived.by<ForegroundStatusView>(() => {
-    const view = mapForegroundStatus(foregroundStatus);
+    const view = mapForegroundStatus(foregroundStatus, new Date());
     // A lifecycle transition is not a state of its own: the action is gated and
     // the fixed reason says why, without claiming a configuration that is
     // being replaced.
@@ -677,10 +690,12 @@
       // Without a snapshot no provider state is known, so the surface stays closed
       // instead of claiming a state it cannot read.
       syncSnapshotReady = false;
+      syncUnreadable = true;
       return;
     }
     syncSnapshot = result.value;
     syncSnapshotReady = true;
+    syncUnreadable = false;
     // The cloud cards come from this provider's journal, so a change of provider or destination reloads the shelf.
     const provider = result.value.provider;
     const listing = provider ? JSON.stringify([provider.kind, provider.destination, provider.active, provider.verification]) : '';
@@ -959,7 +974,7 @@
       current = metadataOf(book);
       reading = state;
       pace = new ReadingPace(state.wordsPerMinute);
-      selection = null; controls = false; panel = null; minutes = null; relocated = false; bookMenu = null; viewOpen = false; openSeries = null;
+      selection = null; controls = false; panel = null; minutes = null; relocated = false; bookMenu = null; viewOpen = false; openSeries = null; settingsOpen = false;
       await tick();
       if (destroyed) return;
       const bytes = await session.readBook();
@@ -1454,7 +1469,10 @@
   async function confirmResume(selection: ResumeSelection): Promise<{ message: string } | null> {
     if (!resume) return null;
     const { book, result, session, flow } = resume;
-    const confirmed = await session.confirmResumeAdoption({ review: result.review, selection, flow });
+    resumeAdopting = true;
+    let confirmed;
+    try { confirmed = await session.confirmResumeAdoption({ review: result.review, selection, flow }); }
+    finally { resumeAdopting = false; }
     if (confirmed.kind === 'ignored') return null;
     const outcome = confirmed.outcome;
     lifecycleReport = {
@@ -1648,9 +1666,13 @@
     const preset = extras.tapZones;
     untrack(() => { if (engine) engine.tapPreset = preset; });
   });
-  /** The clock ticks only while it is shown, at the minute's change so it never shows a stale minute. */
+  /**
+   * The minute timer runs only while something shows the time: the reader's clock, or the Settings
+   * page's Last synchronized row (which must not keep "Today" past midnight). It ticks at the
+   * minute's change so it never shows a stale minute, and nothing runs while neither is open.
+   */
   $effect(() => {
-    if (!extras.clock || !current) return;
+    if (!(extras.clock && current) && !settingsOpen) return;
     // Local dates only: reading `now` here would make the effect re-run on its own writes.
     const untilNextMinute = (at: Date) => 60000 - at.getSeconds() * 1000 - at.getMilliseconds();
     const start = new Date();
@@ -1727,20 +1749,61 @@
   }
   const android = isTauri() && /Android/.test(navigator.userAgent);
   /** Whether Back has something of the app's to close. */
-  const backNeeded = $derived(!!current || bookMenu !== null || lifecyclePlan !== null || resume !== null || viewOpen || openSeries !== null || syncOpen);
+  const libraryLayers = $derived<LibraryLayers>({
+    settings: settingsOpen,
+    clearConfirmation: pendingClear !== null,
+    viewSheet: viewOpen,
+    inner: bookMenu !== null || lifecyclePlan !== null || resume !== null,
+    seriesFolder: openSeries !== null,
+    syncPanel: syncPanelOpen,
+  });
+  const backNeeded = $derived(!!current || topLibraryLayer(libraryLayers) !== null);
+  /** Opening moves the focus into the panel so a keyboard or screen-reader user lands on the status (bible §6.6). */
+  async function openSyncPanel(): Promise<void> {
+    syncPanelOpen = true;
+    await tick();
+    syncPanelElement?.focus();
+  }
+  /** Closing hands the focus back to the header's sync icon. */
+  async function closeSyncPanel(): Promise<void> {
+    syncPanelOpen = false;
+    await tick();
+    syncTrigger?.focus();
+  }
+  /**
+   * Opens Settings over the library. The cloud panel closes first so two panels never stack, and a
+   * native page opened before the first snapshot read finished asks for it once.
+   */
+  function openSettings(): void {
+    syncPanelOpen = false;
+    settingsOpen = true;
+    if (isTauri() && !syncSnapshotReady) void refreshForegroundSettings();
+  }
+  async function closeSettings(): Promise<void> {
+    if (!settingsOpen) return;
+    settingsOpen = false;
+    await tick();
+    gearButton?.focus();
+  }
   /** Android Back closes the topmost layer and never more than one (bible §2). */
   function goBack(): void {
-    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]:not(.series-folder)');
-    if (dialog) { dialog.close(); return; }
-    if (current) {
-      if (selection) { selection.clear(); selection = null; }
-      else if (exportOpen) closeExport();
-      else if (panel) closePanel();
-      else if (controls) toggle();
-      else void closeBook();
-    } else if (escapeInner()) return;
-    else if (openSeries !== null) void closeSeriesFolder();
-    else if (syncOpen && !remoteCatalog?.back()) syncSettingsPanel?.toggle();
+    if (!current) {
+      switch (topLibraryLayer(libraryLayers)) {
+        case 'settings': if (!settingsPage?.back()) void closeSettings(); break;
+        case 'clear-confirmation': void cancelClear(); break;
+        case 'view-sheet': void closeView(); break;
+        case 'inner': escapeInner(); break;
+        case 'series-folder': void closeSeriesFolder(); break;
+        case 'sync-panel': if (!remoteCatalog?.back()) void closeSyncPanel(); break;
+        case null: break;
+      }
+      return;
+    }
+    if (selection) { selection.clear(); selection = null; }
+    else if (exportOpen) closeExport();
+    else if (panel) closePanel();
+    else if (controls) toggle();
+    else void closeBook();
   }
   $effect(() => {
     if (!android || !backNeeded) return;
@@ -1751,7 +1814,11 @@
     onLifecycleKeydown(event);
     if (event.defaultPrevented) return;
     if (!current) {
-      if (event.key === 'Escape' && escapeInner()) event.preventDefault();
+      if (event.key !== 'Escape') return;
+      // Settings, the View sheet, the confirmation and the folder are native dialogs and take their own Escape.
+      const layer = topLibraryLayer(libraryLayers);
+      if (layer === 'inner' && escapeInner()) event.preventDefault();
+      else if (layer === 'sync-panel') { event.preventDefault(); void closeSyncPanel(); }
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -1817,6 +1884,22 @@
   {#if lifecycleMessage}<p role="status" data-lifecycle-status>{lifecycleMessage}</p>{/if}
 {/snippet}
 
+<!-- The full foreground status, written once for the library's cloud panel and the reader's sync panel. -->
+{#snippet syncStatus()}
+  {#if !isTauri() || syncSnapshotReady}
+    <SyncStatus
+      status={syncStatusView}
+      outcome={foregroundState?.outcome ?? null}
+      progress={foregroundState?.progress ?? null}
+      running={foregroundState?.phase === 'admitted'}
+      disabledReason={syncDisabledReason}
+      materialization={lifecycleReport}
+      onstart={startForegroundSync}
+      oncancel={cancelForegroundSync}
+    />
+  {/if}
+{/snippet}
+
 {#snippet appNotices()}
   {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
   {#if cloudToast && !current}<div class="notice" role="status">{cloudToast}</div>{/if}
@@ -1829,34 +1912,25 @@
       <!-- Header (bible §6.6): wordmark, sync (settings and full status behind it) and import. -->
       <header>
         <h1>minima</h1>
-        <button class="icon-button" aria-label="Synchronization" aria-describedby={syncLine ? 'sync-line' : undefined} aria-expanded={syncOpen} data-sync-mark={syncIconMark} bind:this={syncTrigger} onclick={() => syncSettingsPanel?.toggle()}><Icon name="sync" mark={syncIconMark} /></button>
+        <button class="icon-button" aria-label="Synchronization" aria-describedby={syncLine ? 'sync-line' : undefined} aria-expanded={syncPanelOpen} data-sync-mark={syncIconMark} bind:this={syncTrigger} onclick={() => void (syncPanelOpen ? closeSyncPanel() : openSyncPanel())}><Icon name="sync" mark={syncIconMark} /></button>
         <button class="icon-button" aria-label="Import EPUB" bind:this={importButton} onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
+        <button class="icon-button" aria-label={settingsStrings.settings} bind:this={gearButton} onclick={openSettings} disabled={busy || closingReader || (resume !== null && !resumeAdopting) || (lifecyclePlan !== null && !lifecycleBusy)}><Icon name="settings" /></button>
       </header>
       {#if syncLine}<p class="sync-line" id="sync-line" aria-live="polite">{syncLine}</p>{/if}
-      <!-- Opened by the header's sync icon, right under it. -->
-      <SyncSettings
-        bind:this={syncSettingsPanel}
-        trigger={syncTrigger}
-        onopenchange={value => { syncOpen = value; }}
-        foregroundReason={syncDisabledReason}
-        onbeforechange={beginSyncSettingsChange}
-        onchanged={endSyncSettingsChange}
-      />
-      <!-- The full status (state, outcomes, Synchronize now) sits behind the sync icon with the
-           settings; the header line keeps the state in view while it is closed (bible §6.6). -->
-      {#if syncOpen && (!isTauri() || syncSnapshotReady)}
-        <SyncStatus
-          status={syncStatusView}
-          outcome={foregroundState?.outcome ?? null}
-          progress={foregroundState?.progress ?? null}
-          running={foregroundState?.phase === 'admitted'}
-          disabledReason={syncDisabledReason}
-          materialization={lifecycleReport}
-          onstart={startForegroundSync}
-          oncancel={cancelForegroundSync}
-        />
+      <!-- Opened by the header's gear; a modal page of its own (bible §6.8), above the library and its cloud panel. -->
+      {#if settingsOpen}
+        <SettingsPage bind:this={settingsPage} strings={settingsStrings} preview={settingsPreview}
+          ready={syncSnapshotReady} unreadable={syncUnreadable} snapshot={syncSnapshot}
+          lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
+          foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
+          onclose={closeSettings} notices={appNotices} />
       {/if}
-      {#if isTauri()}<div hidden={!syncOpen}><RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} shelf={shelfFacts} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} /></div>{/if}
+      <!-- The cloud panel (bible §6.6): status only, no setup. It is never unmounted, so the
+           Synchronized books list keeps its state while the panel is closed; `hidden` hides it. -->
+      <div class="sync-panel" tabindex="-1" bind:this={syncPanelElement} hidden={!syncPanelOpen}>
+        {#if syncPanelOpen}{@render syncStatus()}{/if}
+        {#if isTauri()}<div hidden={!syncPanelOpen}><RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} shelf={shelfFacts} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} /></div>{/if}
+      </div>
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if shelfEntries.length === 0}
         <p class="empty">Nothing but the book. Import an EPUB to begin.</p>
@@ -1987,18 +2061,7 @@
         <aside class="panel" aria-label={PANEL_TITLES[panel]} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
           <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
             <!-- The same status the library's sync icon opens (bible §6.2). -->
-            {#if !isTauri() || syncSnapshotReady}
-              <SyncStatus
-                status={syncStatusView}
-                outcome={foregroundState?.outcome ?? null}
-                progress={foregroundState?.progress ?? null}
-                running={foregroundState?.phase === 'admitted'}
-                disabledReason={syncDisabledReason}
-                materialization={lifecycleReport}
-                onstart={startForegroundSync}
-                oncancel={cancelForegroundSync}
-              />
-            {/if}
+            {@render syncStatus()}
         </aside>
       {:else if panel === 'appearance'}
         <AppearancePanel fadeOut={motion.controlsOut} {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported}
@@ -2017,5 +2080,5 @@
     </div>
   {/if}
   <!-- Rendered once: inside the View sheet while it is open. -->
-  {#if !viewOpen && !openFolder}{@render appNotices()}{/if}
+  {#if !viewOpen && !openFolder && !settingsOpen}{@render appNotices()}{/if}
 </main>

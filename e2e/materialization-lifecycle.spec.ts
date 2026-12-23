@@ -1,14 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
+import { confirmDisconnect, openSyncPanel } from './support/sync-ui';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
-
-/** The full synchronization status sits behind the header's sync icon (bible §6.6): open it once. */
-async function openSyncPanel(page: Page) {
-  const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
-  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
-  await expect(page.locator('section[aria-label="Synchronization settings"]')).toBeVisible();
-}
 
 
 /**
@@ -393,7 +387,7 @@ async function commandCount(page: Page, command: string): Promise<number> {
 }
 
 async function openCatalog(page: Page): Promise<void> {
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
   await expect(page.locator('[data-catalog-row]').first()).toBeVisible();
 }
@@ -487,7 +481,7 @@ test('a committed download still opens, with no database text, when the catalog 
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   // The catalog cannot be read, so it has no row to wait for.
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
   await expect(page.getByText('The list could not be read. Refresh to try again.')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(SENTINEL);
@@ -752,7 +746,7 @@ test('disconnect waits for an admitted verification to cancel and settle', async
   await page.locator('[data-catalog-row]').getByRole('button', {name:'Verify remote copy'}).click();
   await page.getByRole('button', {name:'Confirm verification'}).click();
   await expect.poll(() => commandCount(page, 'verify_sync_recoverability')).toBe(1);
-  await page.getByRole('region', {name:'Synchronization settings'}).getByRole('button', {name:'Disconnect'}).click();
+  await confirmDisconnect(page);
   await expect.poll(() => commandCount(page, 'cancel_sync_run')).toBeGreaterThan(0);
   expect(await commandCount(page, 'disconnect_sync_provider')).toBe(0);
   await page.evaluate(() => (window as unknown as {__releaseVerification: () => void}).__releaseVerification());
@@ -836,7 +830,7 @@ test('the confirmation is keyboard operable, dismissible and returns the focus',
 test('a failing catalog never renders provider, path or database text', async ({ page }) => {
   await installNativeMock(page, { catalogFailure: true });
   await page.goto('/');
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
   await expect(page.getByText('The list could not be read. Refresh to try again.')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(SENTINEL);
@@ -1004,7 +998,7 @@ test('disconnect cancels an in-flight download instead of waiting for its body',
   await libraryRow(page).click();
   await expect.poll(() => commandCount(page, 'download_remote_object')).toBe(1);
 
-  await page.getByRole('region', { name: 'Synchronization settings' }).getByRole('button', { name: 'Disconnect' }).click();
+  await confirmDisconnect(page);
   await expect.poll(() => commandCount(page, 'disconnect_sync_provider')).toBe(1);
   const commands = await nativeCommands(page);
   const disconnect = commands.indexOf('disconnect_sync_provider');

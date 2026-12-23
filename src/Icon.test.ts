@@ -42,3 +42,31 @@ describe('icon sizes (bible §2, §5)', () => {
     expect(style).not.toMatch(/font[^;]*\d+px|(?:width|height): *\d+px/);
   });
 });
+
+describe('forward chevron (bible §5)', () => {
+  const html = (name: 'forward' | 'back' | 'settings') => render(Icon, { props: { name } }).body;
+  it('is one 24 px line drawing in currentColor, hidden from assistive technology', () => {
+    const body = html('forward');
+    expect(body.match(/<svg /g)).toHaveLength(1);
+    expect(body).toContain('viewBox="0 0 24 24"');
+    expect(body).toContain('stroke="currentColor"');
+    expect(body).toContain('fill="none"');
+    expect(body).toContain('aria-hidden="true"');
+  });
+
+  it('mirrors the back chevron rather than repeating it', () => {
+    const path = (name: 'forward' | 'back') => html(name).match(/<path d="([^"]*)"/)?.[1];
+    expect(path('forward')).toBe('M9 5l7 7-7 7');
+    expect(path('forward')).not.toBe(path('back'));
+    expect(html('forward').match(/<path /g)).toHaveLength(1);
+  });
+
+  it('leaves the six-tooth settings gear as it was', () => {
+    const body = html('settings');
+    expect(body.match(/<svg /g)).toHaveLength(1);
+    // Each tooth is one rounded outline segment ending in a Q corner pair; six teeth, six "Q... L" runs.
+    const outline = body.match(/<path d="([^"]*)"/)?.[1] ?? '';
+    expect(outline.match(/ L\d+\.\d+ \d+\.\d+ Q/g)?.length).toBeGreaterThanOrEqual(6);
+    expect(body).toContain('<circle');
+  });
+});

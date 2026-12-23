@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
+import { closeSettings, openSettings, openSyncPanel, settingsPage, syncPanel } from './support/sync-ui';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -152,7 +153,7 @@ test('native run never opens IndexedDB', async ({ page }) => {
   const catalogReads = async () =>
     (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length;
   const readsBefore = await catalogReads();
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
   const journalRow = page.locator('[data-catalog-row]').filter({ hasText: JOURNAL_ONLY.title });
   await expect(journalRow).toContainText('Not downloaded');
@@ -201,4 +202,33 @@ test('a failed catalog metadata backfill reaches the notice and leaves the shelf
   await expect(notice).not.toContainText('settings store');
   await expect(notice).not.toContainText('native detail');
   await expect(page.getByRole('button', { name: /Native Book/ })).toBeEnabled();
+});
+
+test('browser preview shows the gear and the preview sentence, and invokes no native command', async ({ page }) => {
+  // A spy on the native bridge without the Tauri flag: the app stays in the preview, so any call it made would be recorded.
+  await page.addInitScript(() => {
+    const commands: string[] = [];
+    Object.assign(window, {
+      __previewInvokes: commands,
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 0,
+        invoke: async (command: string) => { commands.push(command); return null; },
+      },
+    });
+  });
+  await page.goto('/');
+  const invokes = () => page.evaluate(() => (window as unknown as { __previewInvokes: string[] }).__previewInvokes);
+
+  await openSettings(page);
+  await expect(settingsPage(page)).toContainText('Synchronization is available in the minima app, not in this preview.');
+  await expect(settingsPage(page).getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
+  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(0);
+  await expect(syncPanel(page)).toHaveCount(0);
+  await closeSettings(page);
+
+  await openSyncPanel(page);
+  await expect(page.locator('div.sync-panel').locator('[data-sync-state="disabled"]')).toBeVisible();
+  await expect(page.locator('div.sync-panel').getByRole('textbox')).toHaveCount(0);
+  await expect(page.locator('div.sync-panel').getByRole('button', { name: /Connect|Reauthorize|Disconnect/ })).toHaveCount(0);
+  expect(await invokes()).toEqual([]);
 });

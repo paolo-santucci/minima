@@ -166,7 +166,7 @@ function statusOf(outcome: ForegroundOutcome) {
     currentScope: SCOPE,
     lastSuccess: SUCCESS,
     run: { phase: 'finished', outcome },
-  });
+  }, new Date());
 }
 
 describe('single flight and application ownership', () => {

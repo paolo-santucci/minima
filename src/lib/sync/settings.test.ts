@@ -2,9 +2,18 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { SYNC_ERROR_CODES } from './provider-session';
+import { DISCLOSURE_CATEGORIES, DISCLOSURE_VERSION, SYNC_ERROR_CODES } from './provider-session';
 import type { WebdavCredential } from './provider-session';
-import { messageFor, validateWebdavCredential, validateWebdavDestination } from './settings';
+import {
+  buildSetup,
+  CATEGORY_LABELS,
+  consented,
+  DROPBOX_ROOT,
+  messageFor,
+  validateWebdavCredential,
+  validateWebdavDestination,
+  type SetupForm,
+} from './settings';
 
 const DAV = 'https://dav.example.test/books';
 
@@ -173,5 +182,132 @@ describe('purity', () => {
     const prohibited = /svelte|@tauri-apps|sqlite|dropbox|webdav|native-http|publication-providers/i;
     for (const specifier of specifiers) expect(specifier).not.toMatch(prohibited);
     expect(source).not.toMatch(/^import (?!type\b)/m);
+  });
+});
+
+const FORM: SetupForm = {
+  provider: 'webdav',
+  appKey: '',
+  folder: DAV,
+  authMode: 'basic',
+  username: 'reader',
+  password: 'typed-secret-password',
+  token: 'typed-secret-token',
+};
+
+describe('buildSetup', () => {
+  it('refuses Dropbox with an empty or blank app key', () => {
+    for (const appKey of ['', '   ']) {
+      const result = buildSetup({ ...FORM, provider: 'dropbox', appKey });
+      expect(result).toEqual({
+        ok: false,
+        error: { code: 'invalid-app-key', message: messageFor('invalid-app-key') },
+      });
+    }
+  });
+
+  it('accepts Dropbox with a trimmed app key at the account root', () => {
+    expect(buildSetup({ ...FORM, provider: 'dropbox', appKey: ' key ' })).toEqual({
+      ok: true,
+      value: { kind: 'dropbox', destination: DROPBOX_ROOT, appKey: 'key' },
+    });
+    expect(DROPBOX_ROOT).toBe('/');
+  });
+
+  it('refuses a WebDAV folder that is http, has a query or carries user info', () => {
+    for (const folder of [
+      'http://dav.example.test/books',
+      'https://dav.example.test/books?a=1',
+      'https://user:pw@dav.example.test/books',
+    ]) {
+      const result = buildSetup({ ...FORM, folder });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe('invalid-destination');
+    }
+  });
+
+  it('refuses basic auth without user name or password and bearer without token', () => {
+    const cases: SetupForm[] = [
+      { ...FORM, username: '' },
+      { ...FORM, password: ' padded ' },
+      { ...FORM, authMode: 'bearer', token: '' },
+    ];
+    for (const form of cases) {
+      const result = buildSetup(form);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe('invalid-credential');
+    }
+  });
+
+  it('builds a valid WebDAV setup for basic and bearer modes', () => {
+    expect(buildSetup(FORM)).toEqual({
+      ok: true,
+      value: {
+        kind: 'webdav',
+        destination: DAV,
+        credential: { mode: 'basic', username: 'reader', password: 'typed-secret-password' },
+      },
+    });
+    expect(buildSetup({ ...FORM, authMode: 'bearer' })).toEqual({
+      ok: true,
+      value: {
+        kind: 'webdav',
+        destination: DAV,
+        credential: { mode: 'bearer', token: 'typed-secret-token' },
+      },
+    });
+  });
+
+  it('never puts a typed password or token in an error', () => {
+    const failures = [
+      buildSetup({ ...FORM, folder: 'http://dav.example.test' }),
+      buildSetup({ ...FORM, username: '' }),
+      buildSetup({ ...FORM, authMode: 'bearer', token: ' typed-secret-token ' }),
+    ];
+    for (const failure of failures) {
+      expect(failure.ok).toBe(false);
+      const text = JSON.stringify(failure);
+      expect(text).not.toContain('typed-secret-password');
+      expect(text).not.toContain('typed-secret-token');
+    }
+  });
+});
+
+describe('consented', () => {
+  const dropbox = { kind: 'dropbox', destination: '/', appKey: 'key' } as const;
+  const webdav = {
+    kind: 'webdav',
+    destination: DAV,
+    credential: { mode: 'bearer', token: 't' },
+  } as const;
+
+  it('adds disclosure version 4 and the five categories in order', () => {
+    for (const setup of [dropbox, webdav]) {
+      expect(consented(setup).consent).toEqual({
+        destination: setup.destination,
+        disclosureVersion: DISCLOSURE_VERSION,
+        categories: DISCLOSURE_CATEGORIES,
+      });
+    }
+    expect(DISCLOSURE_VERSION).toBe(4);
+    expect(consented(dropbox).consent?.categories).toEqual([
+      'library-metadata',
+      'highlights-and-notes',
+      'per-device-progress',
+      'referenced-epub-files',
+      'book-covers',
+    ]);
+  });
+
+  it('keeps the setup fields and is idempotent', () => {
+    expect(consented(webdav)).toMatchObject(webdav);
+    expect(consented(consented(dropbox))).toEqual(consented(dropbox));
+    expect(consented(consented(webdav))).toEqual(consented(webdav));
+  });
+});
+
+describe('CATEGORY_LABELS', () => {
+  it('has exactly the five disclosure categories', () => {
+    expect(Object.keys(CATEGORY_LABELS)).toEqual([...DISCLOSURE_CATEGORIES]);
   });
 });

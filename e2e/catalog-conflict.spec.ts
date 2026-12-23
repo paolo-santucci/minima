@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
+import { openSyncPanel } from './support/sync-ui';
 
 async function installNativeCatalogMock(page: Page, reject: boolean, remote = false, cloud = false) {
   await page.addInitScript(({reject,remote,cloud}) => {
@@ -105,7 +106,7 @@ async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
   await installNativeCatalogMock(page,reject,remote);
   await page.goto('/');
   if (!remote) await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   await page.getByRole('button',{name: 'Synchronized books',exact:true}).click();
   await expect(page.getByText('Two versions: choose one')).toBeVisible();
 }
@@ -129,7 +130,7 @@ test('native catalog requires explicit confirmation and refreshes resolved metad
 test('catalog and conflict review move focus and Escape returns to the invoking controls', async ({page}) => {
   await installNativeCatalogMock(page, false);
   await page.goto('/');
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   const trigger = page.getByRole('button', {name: 'Synchronized books', exact:true});
   await trigger.click();
   const catalog = page.getByRole('region', {name: 'Synchronized books'});
@@ -185,7 +186,7 @@ test('a book on the shelf is not offered for download here, and the conflict act
   await installNativeCatalogMock(page, false, false, true);
   await page.goto('/');
   await expect(page.locator('.library-row .book').filter({hasText:'Cloud title'})).toBeVisible();
-  if (await page.getByRole('button', { name: 'Synchronization', exact: true }).getAttribute('aria-expanded') !== 'true') await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await openSyncPanel(page);
   await page.getByRole('button',{name: 'Synchronized books',exact:true}).click();
   const row = page.locator('[data-catalog-row="' + 'b'.repeat(64) + '"]');
   await expect(row).toContainText('Not downloaded');

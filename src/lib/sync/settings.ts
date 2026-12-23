@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import type { SyncError, SyncErrorCode, WebdavCredential } from './provider-session';
+import type { ConnectInput, DisclosureCategories, DisclosureConsent, ProviderKind, SyncError, SyncErrorCode, WebdavCredential } from './provider-session';
 
 /** Maximum destination length, counted in Unicode code points like native. */
 const MAX_DESTINATION = 4096;
@@ -57,6 +57,50 @@ const MESSAGES: Record<SyncErrorCode, string> = {
  * folder nor the rejected value, so EC-21 can never surface untrusted text.
  */
 const GENERIC_MESSAGE = 'The sync operation failed; retry in a moment.';
+
+/**
+ * The Dropbox account root is the only destination the panel offers: the app
+ * key is the field the provider needs and the synced folder stays a native
+ * policy decision.
+ */
+export const DROPBOX_ROOT = '/';
+
+/**
+ * The ordered disclosure tuple of consent version 4, kept here so this module
+ * stays free of runtime imports (provider-session imports it back, and pulls in
+ * Tauri). `satisfies` makes the compiler reject any drift from the contract
+ * declared in `provider-session`.
+ */
+const CONSENT_CATEGORIES = [
+  'library-metadata',
+  'highlights-and-notes',
+  'per-device-progress',
+  'referenced-epub-files',
+  'book-covers',
+] as const satisfies DisclosureCategories;
+
+/** The disclosure version native records and re-validates; see `provider-session`. */
+const CONSENT_VERSION = 4 as const satisfies DisclosureConsent['disclosureVersion'];
+
+/** Human label of every category that may be sent; the identifier stays the contract. */
+export const CATEGORY_LABELS: Record<DisclosureCategories[number], string> = {
+  'library-metadata': 'Library metadata',
+  'highlights-and-notes': 'Highlights and notes',
+  'per-device-progress': 'Per-device reading progress',
+  'referenced-epub-files': 'Referenced EPUB files',
+  'book-covers': 'Cover images of your books',
+};
+
+/** The raw fields of the provider setup form, as typed by the user. */
+export interface SetupForm {
+  readonly provider: ProviderKind;
+  readonly appKey: string;
+  readonly folder: string;
+  readonly authMode: 'basic' | 'bearer';
+  readonly username: string;
+  readonly password: string;
+  readonly token: string;
+}
 
 /** Outcome of validating one setup input: the accepted value or a typed error. */
 export type ValidationResult<T> =
@@ -120,6 +164,50 @@ export function validateWebdavCredential(
   return usable
     ? { ok: true, value: credential }
     : { ok: false, error: invalid('invalid-credential') };
+}
+
+/**
+ * Builds the connect input from the form fields, or the sanitized reason why it
+ * cannot be built. Dropbox needs only a non-blank app key and targets the
+ * account root; WebDAV validates the folder first, then the credential. The
+ * returned error never contains the typed password or token.
+ */
+export function buildSetup(form: SetupForm): ValidationResult<ConnectInput> {
+  if (form.provider === 'dropbox') {
+    const key = form.appKey.trim();
+    if (key === '') return { ok: false, error: invalid('invalid-app-key') };
+    return { ok: true, value: { kind: 'dropbox', destination: DROPBOX_ROOT, appKey: key } };
+  }
+  const destination = validateWebdavDestination(form.folder);
+  if (!destination.ok) return { ok: false, error: destination.error };
+  const credential = validateWebdavCredential(
+    form.authMode === 'basic'
+      ? { mode: 'basic', username: form.username, password: form.password }
+      : { mode: 'bearer', token: form.token },
+  );
+  if (!credential.ok) return { ok: false, error: credential.error };
+  return {
+    ok: true,
+    value: { kind: 'webdav', destination: destination.value, credential: credential.value },
+  };
+}
+
+/**
+ * Adds the exact disclosure to one setup. The approval is recorded only by a
+ * connect: a reauthorization never carries or infers one, and a destination
+ * change is a fresh consented connect rather than a mutation. Re-applying it
+ * yields an equal value.
+ */
+export function consented(setup: ConnectInput): ConnectInput {
+  const consent: DisclosureConsent = {
+    destination: setup.destination,
+    disclosureVersion: CONSENT_VERSION,
+    categories: CONSENT_CATEGORIES,
+  };
+  if (setup.kind === 'dropbox') {
+    return { kind: 'dropbox', destination: setup.destination, appKey: setup.appKey, consent };
+  }
+  return { kind: 'webdav', destination: setup.destination, credential: setup.credential, consent };
 }
 
 function canonicalWebdavFolder(raw: string): string | null {
@@ -187,6 +275,6 @@ function codePointLength(value: string): number {
   return [...value].length;
 }
 
-function invalid(code: 'invalid-destination' | 'invalid-credential'): SyncError {
+function invalid(code: 'invalid-destination' | 'invalid-credential' | 'invalid-app-key'): SyncError {
   return { code, message: messageFor(code) };
 }

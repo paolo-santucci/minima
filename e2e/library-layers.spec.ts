@@ -121,6 +121,10 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
 
       await closeTop(page);
       await expect(folder(page)).toHaveCount(0);
+      // A hidden dialog is not yet a closed layer: the folder's native close event resets the
+      // application's state in a later task, and a key pressed before it is taken by the folder.
+      // The reader sees the state settled when the focus is back on the folder's card.
+      await expect(folderCard(page)).toBeFocused();
       await expect(cloudPanel(page)).toBeVisible();
 
       await closeTop(page);

@@ -62,6 +62,14 @@ host:
 | `MINIMA_FLATPAK_BUNDLE` | The `.flatpak` artifact produced by `build` (required by `install`/`launch`) |
 | `MINIMA_FLATPAK_PROFILE` | Absolute, fresh disposable Flatpak user environment |
 
+The manifest module declares `secret-env: [VITE_MINIMA_DROPBOX_APP_KEY]`: when
+that optional host variable is set for `build`, flatpak-builder forwards it only
+to the build commands, and Vite embeds it as the initial Dropbox app key field
+value. It is a public client identifier, not a secret credential; the manifest,
+provenance and sanitized log never contain the value. Unset leaves the field
+empty for manual entry. The GitHub `Flatpak bundle` workflow supplies it from the
+`MINIMA_DROPBOX_APP_KEY` repository secret.
+
 Cache handling is deliberately narrow. The lane stages only the trusted
 package-cache subtrees used by the offline build:
 

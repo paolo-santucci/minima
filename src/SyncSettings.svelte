@@ -14,6 +14,7 @@
   import { settingsStrings } from './lib/strings';
   import { foregroundReasonMessage, type StatusReason } from './lib/sync/foreground-status';
   import {
+    BUILT_IN_DROPBOX_APP_KEY,
     CATEGORY_LABELS,
     DROPBOX_ROOT,
     buildSetup,
@@ -56,7 +57,8 @@
   let switching = $state(false);
 
   let provider = $state<ProviderKind>('dropbox');
-  let appKey = $state('');
+  // A configured build prefills the public Dropbox app key; the user may still edit it.
+  let appKey = $state(BUILT_IN_DROPBOX_APP_KEY);
   let folder = $state('');
   let authMode = $state<'basic' | 'bearer'>('basic');
   let username = $state('');

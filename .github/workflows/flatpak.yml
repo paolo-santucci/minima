@@ -14,7 +14,9 @@ name: Flatpak bundle
 #
 # Install and launch are not run here: they need a disposable profile and a
 # display, and a successful build is not installed smoke
-# (docs/native-smoke.md). No secret is used, nothing is signed or published.
+# (docs/native-smoke.md). No signing key is used, nothing is signed or
+# published; the optional public Dropbox app key is supplied from the
+# `MINIMA_DROPBOX_APP_KEY` repository secret only to the build step.
 
 on:
   push:
@@ -98,6 +100,8 @@ jobs:
       # The output root is on the checkout's filesystem: flatpak-builder keeps
       # its state in the checkout and needs both on the same one.
       - name: Build the bundle (scripts/native/flatpak.sh)
+        env:
+          VITE_MINIMA_DROPBOX_APP_KEY: ${{ secrets.MINIMA_DROPBOX_APP_KEY }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/flatpak-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

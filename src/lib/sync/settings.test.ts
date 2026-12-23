@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { DISCLOSURE_CATEGORIES, DISCLOSURE_VERSION, SYNC_ERROR_CODES } from './provider-session';
 import type { WebdavCredential } from './provider-session';
 import {
+  buildDropboxAppKey,
   buildSetup,
   CATEGORY_LABELS,
   consented,
@@ -194,6 +195,15 @@ const FORM: SetupForm = {
   password: 'typed-secret-password',
   token: 'typed-secret-token',
 };
+
+describe('buildDropboxAppKey', () => {
+  it('trims a configured string and ignores absent or non-string values', () => {
+    expect(buildDropboxAppKey('  configured-key  ')).toBe('configured-key');
+    for (const value of [undefined, null, '', '   ', 42, {}]) {
+      expect(buildDropboxAppKey(value)).toBe('');
+    }
+  });
+});
 
 describe('buildSetup', () => {
   it('refuses Dropbox with an empty or blank app key', () => {

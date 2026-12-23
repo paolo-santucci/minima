@@ -32,6 +32,8 @@ build-options:
 modules:
   - name: minima
     buildsystem: simple
+    secret-env:
+      - VITE_MINIMA_DROPBOX_APP_KEY
     build-commands:
       - install -d /app/bin /app/share/applications /app/share/icons/hicolor/512x512/apps
       - MINIMA_FOLIATE_SOURCE=/run/build/minima/inputs/foliate.tar.gz npm ci --offline --no-audit --no-fund --cache /run/build/minima/inputs/npm-cache

@@ -14,6 +14,7 @@
   import { settingsStrings } from './lib/strings';
   import { foregroundReasonMessage, type StatusReason } from './lib/sync/foreground-status';
   import {
+    BUILT_IN_DROPBOX_APP_KEY,
     CATEGORY_LABELS,
     DROPBOX_ROOT,
     buildSetup,
@@ -56,7 +57,8 @@
   let switching = $state(false);
 
   let provider = $state<ProviderKind>('dropbox');
-  let appKey = $state('');
+  // A configured build prefills the public Dropbox app key; the user may still edit it.
+  let appKey = $state(BUILT_IN_DROPBOX_APP_KEY);
   let folder = $state('');
   let authMode = $state<'basic' | 'bearer'>('basic');
   let username = $state('');
@@ -253,8 +255,10 @@
       <option value="webdav">WebDAV</option>
     </select>
     {#if provider === 'dropbox'}
-      <label for="sync-app-key">Dropbox app key</label>
-      <input id="sync-app-key" type="text" autocomplete="off" bind:value={appKey} disabled={busy || switching} />
+      {#if !BUILT_IN_DROPBOX_APP_KEY}
+        <label for="sync-app-key">Dropbox app key</label>
+        <input id="sync-app-key" type="text" autocomplete="off" bind:value={appKey} disabled={busy || switching} />
+      {/if}
     {:else}
       <label for="sync-folder">WebDAV folder</label>
       <input id="sync-folder" type="text" autocomplete="off" bind:value={folder} disabled={busy || switching} />

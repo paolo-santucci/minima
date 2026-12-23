@@ -66,6 +66,23 @@ const GENERIC_MESSAGE = 'The sync operation failed; retry in a moment.';
 export const DROPBOX_ROOT = '/';
 
 /**
+ * Normalizes the build-time Dropbox app key: surrounding whitespace is ignored
+ * and an absent or non-string value yields an empty field.
+ */
+export function buildDropboxAppKey(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * Public Dropbox app key baked into a configured build through
+ * `VITE_MINIMA_DROPBOX_APP_KEY`, or empty when the setup form requires manual
+ * entry. The value is a non-secret public-client identifier, never a token.
+ */
+export const BUILT_IN_DROPBOX_APP_KEY = buildDropboxAppKey(
+  import.meta.env?.VITE_MINIMA_DROPBOX_APP_KEY,
+);
+
+/**
  * The ordered disclosure tuple of consent version 4, kept here so this module
  * stays free of runtime imports (provider-session imports it back, and pulls in
  * Tauri). `satisfies` makes the compiler reject any drift from the contract

@@ -29,6 +29,9 @@ const REAL_MANIFEST = fileURLToPath(
 const README = fileURLToPath(
   new URL('../../packaging/flatpak/README.md', import.meta.url),
 );
+const WORKFLOW = fileURLToPath(
+  new URL('../../.github/workflows/flatpak.yml', import.meta.url),
+);
 const APP_ID = 'com.paolosantucci.minima';
 const BUNDLE = `${APP_ID}.flatpak`;
 const MANIFEST_REL = 'packaging/flatpak/com.paolosantucci.minima.yml';
@@ -349,6 +352,7 @@ test('manifest supplies only staged offline sources and locked builds', () => {
   }
   assert.doesNotMatch(text, /^\s*url:/m);
   assert.doesNotMatch(text, /npm\s+install/);
+  assert.match(text, /^ {4}secret-env:\n {6}- VITE_MINIMA_DROPBOX_APP_KEY$/m);
 
   const script = readFileSync(SCRIPT, 'utf8');
   for (const pinned of [
@@ -372,6 +376,8 @@ test('README documents commit-bound inputs, caches, outputs and isolation', () =
     'MINIMA_CARGO_CACHE',
     'MINIMA_FLATPAK_BUNDLE',
     'MINIMA_FLATPAK_PROFILE',
+    'VITE_MINIMA_DROPBOX_APP_KEY',
+    'MINIMA_DROPBOX_APP_KEY',
     'org.gnome.Platform//51',
     'org.gnome.Sdk//51',
     'org.freedesktop.Sdk.Extension.rust-stable//26.08',
@@ -506,6 +512,21 @@ test('manifest validator rejects over-broad grants and unpinned sources', () => 
 
   const missing = validate(join(mkdtempSync(join(tmpdir(), 'minima-manifest-')), 'absent.yml'));
   assert.equal(missing.status, 2);
+
+  const extraSecret = mutatedManifest(
+    '    secret-env:\n      - VITE_MINIMA_DROPBOX_APP_KEY',
+    '    secret-env:\n      - OTHER_SECRET',
+  );
+  const secretResult = validate(extraSecret);
+  assert.equal(secretResult.status, 1);
+  assert.match(secretResult.stdout, /secret-env must contain only VITE_MINIMA_DROPBOX_APP_KEY/);
+});
+
+test('the Flatpak workflow supplies only the repository secret to the bundle build', () => {
+  const workflow = readFileSync(WORKFLOW, 'utf8');
+  const assignment = /^\s*VITE_MINIMA_DROPBOX_APP_KEY:\s*(.+)$/m.exec(workflow);
+  assert.ok(assignment, 'the build step reads the app key from the repository secret');
+  assert.equal(assignment[1].trim(), '${{ secrets.MINIMA_DROPBOX_APP_KEY }}');
 });
 
 // One positive test per new grant: the grant is accepted when present and its

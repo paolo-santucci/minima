@@ -120,7 +120,7 @@ flatpak_manifest_has_arg() {
 # Returns 0 for the tracked manifest policy, 1 for a policy violation and 2 for
 # a missing file. Messages go to stdout so callers can record them once.
 flatpak_validate_manifest() {
-  local manifest=$1 line value args extensions
+  local manifest=$1 line value args extensions secret_env
   [[ -f $manifest ]] || {
     flatpak_manifest_error "manifest not found: $manifest"
     return 2
@@ -219,6 +219,23 @@ flatpak_validate_manifest() {
   done
   if grep -Eq 'npm[[:space:]]+install' "$manifest"; then
     flatpak_manifest_error "npm install is not allowed; the lane requires npm ci"
+    return 1
+  fi
+
+  secret_env=$(awk '
+    /^[[:space:]]*secret-env:[[:space:]]*$/ { capture = 1; next }
+    capture {
+      if ($0 ~ /^[[:space:]]*-[[:space:]]+/) {
+        sub(/^[[:space:]]*-[[:space:]]+/, "")
+        sub(/[[:space:]]+$/, "")
+        print
+        next
+      }
+      capture = 0
+    }' "$manifest")
+  if grep -Eq '^[[:space:]]*secret-env:' "$manifest" &&
+    [[ $secret_env != "VITE_MINIMA_DROPBOX_APP_KEY" ]]; then
+    flatpak_manifest_error "secret-env must contain only VITE_MINIMA_DROPBOX_APP_KEY"
     return 1
   fi
 

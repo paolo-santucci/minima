@@ -23,11 +23,11 @@ use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256 as Sha256Digest};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-const MAX_JOURNAL_OPERATIONS: usize = 20_000;
-const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
-const MAX_HEAD_SET: usize = 128;
+pub(crate) const MAX_JOURNAL_OPERATIONS: usize = 20_000;
+pub(crate) const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_HEAD_SET: usize = 128;
 const MAX_CFI_BYTES: usize = 8192;
-const MAX_SAFE_REVISION: i64 = (1_i64 << 53) - 1;
+pub(crate) const MAX_SAFE_REVISION: i64 = (1_i64 << 53) - 1;
 const MAX_ENCODED_BOOK_BYTES: usize = MAX_BOOK_BYTES.div_ceil(3) * 4;
 
 /// Explicit content availability independent of metadata and causal status.
@@ -227,7 +227,7 @@ pub(crate) struct PublicationResult {
     pub(crate) entities: Vec<EntityResult>,
 }
 
-fn storage_error() -> SyncError {
+pub(crate) fn storage_error() -> SyncError {
     SyncError::new(SyncErrorCode::StorageError)
 }
 
@@ -319,7 +319,7 @@ pub(crate) fn apply_sync_publication(
     }
 }
 
-fn invalid_request() -> SyncError {
+pub(crate) fn invalid_request() -> SyncError {
     SyncError::new(SyncErrorCode::InvalidRequest)
 }
 
@@ -332,7 +332,7 @@ pub(crate) fn is_fingerprint(raw: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn is_uuid(raw: &str) -> bool {
+pub(crate) fn is_uuid(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     if bytes.len() != 36 {
         return false;
@@ -343,7 +343,7 @@ fn is_uuid(raw: &str) -> bool {
     })
 }
 
-fn is_busy_or_locked(error: &rusqlite::Error) -> bool {
+pub(crate) fn is_busy_or_locked(error: &rusqlite::Error) -> bool {
     matches!(
         error,
         rusqlite::Error::SqliteFailure(code, _)
@@ -354,7 +354,7 @@ fn is_busy_or_locked(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn next_revision(revision: i64) -> Option<i64> {
+pub(crate) fn next_revision(revision: i64) -> Option<i64> {
     (revision < MAX_SAFE_REVISION).then_some(revision + 1)
 }
 
@@ -392,7 +392,7 @@ fn validate_availability(availability: &Availability) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn validate_book_metadata(meta: &BookMetadata, book_id: &str) -> Result<(), SyncError> {
+pub(crate) fn validate_book_metadata(meta: &BookMetadata, book_id: &str) -> Result<(), SyncError> {
     if meta.id != book_id {
         return Err(invalid_request());
     }
@@ -530,14 +530,15 @@ fn validate_state_request(state: &ReadingState, book_id: &str) -> Result<(), Syn
     Ok(())
 }
 
-enum ProjectionFailure {
+#[derive(Debug)]
+pub(crate) enum ProjectionFailure {
     Sqlite(rusqlite::Error),
     Corrupt,
     Invalid,
 }
 
 impl ProjectionFailure {
-    fn into_error(self) -> SyncError {
+    pub(crate) fn into_error(self) -> SyncError {
         match self {
             Self::Sqlite(error) if is_busy_or_locked(&error) => storage_error(),
             Self::Sqlite(_) | Self::Corrupt | Self::Invalid => storage_error(),
@@ -545,7 +546,7 @@ impl ProjectionFailure {
     }
 }
 
-fn reading_states_match(
+pub(crate) fn reading_states_match(
     actual: Option<&ReadingState>,
     expected: Option<&ReadingState>,
 ) -> Result<bool, ProjectionFailure> {
@@ -744,6 +745,8 @@ pub(crate) struct StoredOperation {
 pub(crate) struct ParsedDocument {
     /// The document as decoded; `journal.operations` is in `operations` order.
     pub(crate) value: Value,
+    /// Stored journal format version: 1 or 2.
+    pub(crate) journal_version: u8,
     pub(crate) operations: Vec<StoredOperation>,
     pub(crate) by_id: HashMap<String, usize>,
     pub(crate) observed: BTreeMap<String, String>,
@@ -756,7 +759,7 @@ pub(crate) enum DocumentParseError {
     Corrupt,
 }
 
-fn parse_book_payload(value: &Value, book_id: &str) -> Result<Option<BookMetadata>, ()> {
+pub(crate) fn parse_book_payload(value: &Value, book_id: &str) -> Result<Option<BookMetadata>, ()> {
     if value.is_null() {
         return Ok(None);
     }
@@ -1220,6 +1223,7 @@ pub(crate) fn parse_document(
     }
     Ok(ParsedDocument {
         value,
+        journal_version: journal_version as u8,
         operations,
         by_id,
         observed,
@@ -1257,7 +1261,7 @@ fn replace_observed(
     Ok(document)
 }
 
-fn book_matches_expected(actual: Option<&BookRecord>, expected: &Expected) -> bool {
+pub(crate) fn book_matches_expected(actual: Option<&BookRecord>, expected: &Expected) -> bool {
     match (actual, expected.metadata.as_ref()) {
         (None, None) => !expected.removed,
         (Some(actual), Some(expected_metadata)) => {
@@ -1267,7 +1271,7 @@ fn book_matches_expected(actual: Option<&BookRecord>, expected: &Expected) -> bo
     }
 }
 
-fn content_matches_expected(
+pub(crate) fn content_matches_expected(
     actual: Option<ContentAvailability>,
     expected: Option<&Availability>,
 ) -> bool {
@@ -1293,7 +1297,7 @@ fn content_matches_expected(
     }
 }
 
-fn read_local_state(
+pub(crate) fn read_local_state(
     transaction: &Transaction<'_>,
     book_id: &str,
 ) -> Result<Option<ReadingState>, ProjectionFailure> {
@@ -1316,6 +1320,7 @@ fn read_local_state(
 #[derive(Debug, Clone)]
 enum BookWrite {
     Update { metadata: BookMetadata },
+    Restore,
     InsertLive { metadata: BookMetadata },
     SetRemoved,
     InsertRemoved { metadata: BookMetadata },
@@ -1373,21 +1378,48 @@ fn entity_outcomes(
         .collect()
 }
 
+fn is_causal_descendant(
+    document: &ParsedDocument,
+    head_index: usize,
+    ancestor_id: &str,
+) -> Result<bool, ProjectionFailure> {
+    let mut seen = HashSet::new();
+    let mut pending = VecDeque::new();
+    for parent in &document.operations[head_index].parents {
+        if parent == ancestor_id {
+            return Ok(true);
+        }
+        let &index = document
+            .by_id
+            .get(parent)
+            .ok_or(ProjectionFailure::Corrupt)?;
+        if seen.insert(index) {
+            pending.push_back(index);
+        }
+    }
+    while let Some(index) = pending.pop_front() {
+        for parent in &document.operations[index].parents {
+            if parent == ancestor_id {
+                return Ok(true);
+            }
+            let &parent_index = document
+                .by_id
+                .get(parent)
+                .ok_or(ProjectionFailure::Corrupt)?;
+            if seen.insert(parent_index) {
+                pending.push_back(parent_index);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn plan_live(
     request: &ProjectRequest,
     document: &ParsedDocument,
     entity_keys: &BTreeSet<String>,
 ) -> Result<ProjectionDecision, ProjectionFailure> {
     let book_key = book_key(&request.book_id);
-    if request.expected.removed {
-        return Ok(ProjectionDecision::Stop(blocked_result(
-            &request.book_id,
-            entity_keys.clone(),
-            Outcome::Refused {
-                reason: RefusedReason::Removed,
-            },
-        )));
-    }
     let book_heads = document.heads.get(&book_key).cloned().unwrap_or_default();
     if book_heads.len() > 1 {
         return Ok(ProjectionDecision::Stop(blocked_result(
@@ -1399,12 +1431,19 @@ fn plan_live(
         )));
     }
     let Some(&head_index) = book_heads.first() else {
+        let outcome = if request.expected.removed {
+            Outcome::Refused {
+                reason: RefusedReason::Removed,
+            }
+        } else {
+            Outcome::Deferred {
+                reason: DeferredReason::LocalDivergence,
+            }
+        };
         return Ok(ProjectionDecision::Stop(blocked_result(
             &request.book_id,
             entity_keys.clone(),
-            Outcome::Deferred {
-                reason: DeferredReason::LocalDivergence,
-            },
+            outcome,
         )));
     };
     let head = &document.operations[head_index];
@@ -1433,50 +1472,66 @@ fn plan_live(
         .next_metadata
         .as_ref()
         .ok_or(ProjectionFailure::Invalid)?;
-    if next_metadata != &head_metadata {
-        return Ok(ProjectionDecision::Stop(blocked_result(
-            &request.book_id,
-            entity_keys.clone(),
-            Outcome::Refused {
-                reason: RefusedReason::InvalidSelection,
-            },
-        )));
-    }
 
-    let book_changed = match document.observed.get(&book_key) {
-        Some(previous_id) => {
-            let Some(&previous_index) = document.by_id.get(previous_id) else {
-                return Ok(ProjectionDecision::Stop(blocked_result(
-                    &request.book_id,
-                    entity_keys.clone(),
-                    Outcome::Deferred {
-                        reason: DeferredReason::LocalDivergence,
-                    },
-                )));
-            };
-            let previous = &document.operations[previous_index];
-            if previous.kind != StoredKind::Book || previous.book_id != request.book_id {
-                return Ok(ProjectionDecision::Stop(blocked_result(
-                    &request.book_id,
-                    entity_keys.clone(),
-                    Outcome::Deferred {
-                        reason: DeferredReason::LocalDivergence,
-                    },
-                )));
-            }
-            let Some(previous_value) = previous.value.as_ref() else {
-                return Ok(ProjectionDecision::Stop(blocked_result(
-                    &request.book_id,
-                    entity_keys.clone(),
-                    Outcome::Refused {
-                        reason: RefusedReason::Removed,
-                    },
-                )));
-            };
-            let previous_metadata = parse_book_payload(previous_value, &request.book_id)
+    let book_changed = if request.expected.removed {
+        let Some(previous_id) = document.observed.get(&book_key) else {
+            return Ok(ProjectionDecision::Stop(blocked_result(
+                &request.book_id,
+                entity_keys.clone(),
+                Outcome::Refused {
+                    reason: RefusedReason::Removed,
+                },
+            )));
+        };
+        let Some(&previous_index) = document.by_id.get(previous_id) else {
+            return Ok(ProjectionDecision::Stop(blocked_result(
+                &request.book_id,
+                entity_keys.clone(),
+                Outcome::Refused {
+                    reason: RefusedReason::Removed,
+                },
+            )));
+        };
+        let previous = &document.operations[previous_index];
+        if previous.kind != StoredKind::Book
+            || previous.book_id != request.book_id
+            || previous.value.is_some()
+        {
+            return Ok(ProjectionDecision::Stop(blocked_result(
+                &request.book_id,
+                entity_keys.clone(),
+                Outcome::Refused {
+                    reason: RefusedReason::Removed,
+                },
+            )));
+        }
+        if !is_causal_descendant(document, head_index, &previous.id)? {
+            return Ok(ProjectionDecision::Stop(blocked_result(
+                &request.book_id,
+                entity_keys.clone(),
+                Outcome::Refused {
+                    reason: RefusedReason::Removed,
+                },
+            )));
+        }
+        if request.expected.metadata.as_ref() != Some(&head_metadata)
+            || next_metadata != &head_metadata
+        {
+            return Ok(ProjectionDecision::Stop(blocked_result(
+                &request.book_id,
+                entity_keys.clone(),
+                Outcome::Deferred {
+                    reason: DeferredReason::LocalDivergence,
+                },
+            )));
+        }
+        if let Some(ancestor_value) =
+            last_causal_live_ancestor_value(document, previous_index, &request.book_id)?
+        {
+            let ancestor_metadata = parse_book_payload(&ancestor_value, &request.book_id)
                 .map_err(|_| ProjectionFailure::Corrupt)?
                 .ok_or(ProjectionFailure::Corrupt)?;
-            if request.expected.metadata.as_ref() != Some(&previous_metadata) {
+            if ancestor_metadata != head_metadata {
                 return Ok(ProjectionDecision::Stop(blocked_result(
                     &request.book_id,
                     entity_keys.clone(),
@@ -1485,19 +1540,74 @@ fn plan_live(
                     },
                 )));
             }
-            previous.id != head.id
         }
-        None => {
-            if request.expected.metadata.is_some() {
-                return Ok(ProjectionDecision::Stop(blocked_result(
-                    &request.book_id,
-                    entity_keys.clone(),
-                    Outcome::Deferred {
-                        reason: DeferredReason::LocalDivergence,
-                    },
-                )));
+        true
+    } else {
+        if next_metadata != &head_metadata {
+            return Ok(ProjectionDecision::Stop(blocked_result(
+                &request.book_id,
+                entity_keys.clone(),
+                Outcome::Refused {
+                    reason: RefusedReason::InvalidSelection,
+                },
+            )));
+        }
+        match document.observed.get(&book_key) {
+            Some(previous_id) => {
+                let Some(&previous_index) = document.by_id.get(previous_id) else {
+                    return Ok(ProjectionDecision::Stop(blocked_result(
+                        &request.book_id,
+                        entity_keys.clone(),
+                        Outcome::Deferred {
+                            reason: DeferredReason::LocalDivergence,
+                        },
+                    )));
+                };
+                let previous = &document.operations[previous_index];
+                if previous.kind != StoredKind::Book || previous.book_id != request.book_id {
+                    return Ok(ProjectionDecision::Stop(blocked_result(
+                        &request.book_id,
+                        entity_keys.clone(),
+                        Outcome::Deferred {
+                            reason: DeferredReason::LocalDivergence,
+                        },
+                    )));
+                }
+                let Some(previous_value) = previous.value.as_ref() else {
+                    return Ok(ProjectionDecision::Stop(blocked_result(
+                        &request.book_id,
+                        entity_keys.clone(),
+                        Outcome::Refused {
+                            reason: RefusedReason::Removed,
+                        },
+                    )));
+                };
+                let previous_metadata = parse_book_payload(previous_value, &request.book_id)
+                    .map_err(|_| ProjectionFailure::Corrupt)?
+                    .ok_or(ProjectionFailure::Corrupt)?;
+                if request.expected.metadata.as_ref() != Some(&previous_metadata) {
+                    return Ok(ProjectionDecision::Stop(blocked_result(
+                        &request.book_id,
+                        entity_keys.clone(),
+                        Outcome::Deferred {
+                            reason: DeferredReason::LocalDivergence,
+                        },
+                    )));
+                }
+                previous.id != head.id
             }
-            true
+            None => {
+                if request.expected.metadata.is_some() {
+                    return Ok(ProjectionDecision::Stop(blocked_result(
+                        &request.book_id,
+                        entity_keys.clone(),
+                        Outcome::Deferred {
+                            reason: DeferredReason::LocalDivergence,
+                        },
+                    )));
+                }
+                true
+            }
         }
     };
 
@@ -1762,7 +1872,9 @@ fn plan_live(
         )));
     }
     let book_write = if book_changed {
-        if request.expected.metadata.is_some() {
+        if request.expected.removed {
+            Some(BookWrite::Restore)
+        } else if request.expected.metadata.is_some() {
             Some(BookWrite::Update {
                 metadata: next_metadata.clone(),
             })
@@ -1804,18 +1916,25 @@ fn plan_live(
         writes: ApplyWrites {
             new_revision,
             book_write,
-            create_absent_content: request.expected.content.is_none(),
+            create_absent_content: !request.expected.removed && request.expected.content.is_none(),
             state_payload,
             document: updated_document,
         },
     })
 }
 
-fn last_causal_live_ancestor_metadata(
+/// Full stored value of the unique nearest causal live book ancestor of
+/// `head_index`, with the ignored legacy `sources` key removed.
+///
+/// Returns `None` when no live ancestor exists or the nearest candidates
+/// disagree on the full value. The returned value keeps the stored journal
+/// version's shape (journal v1: three keys; journal v2: the fifteen v2 book
+/// keys in `BOOK_V2_KEYS`).
+pub(crate) fn last_causal_live_ancestor_value(
     document: &ParsedDocument,
     head_index: usize,
     book_id: &str,
-) -> Result<Option<BookMetadata>, ProjectionFailure> {
+) -> Result<Option<Value>, ProjectionFailure> {
     let head = &document.operations[head_index];
     let mut queue = VecDeque::new();
     let mut distances = HashMap::new();
@@ -1827,7 +1946,7 @@ fn last_causal_live_ancestor_metadata(
         queue.push_back(parent_index);
     }
     let mut best_distance: Option<usize> = None;
-    let mut candidates: Vec<BookMetadata> = Vec::new();
+    let mut candidates: Vec<Value> = Vec::new();
     while let Some(index) = queue.pop_front() {
         let distance = *distances.get(&index).unwrap_or(&usize::MAX);
         if best_distance.is_some_and(|best| distance > best) {
@@ -1838,20 +1957,24 @@ fn last_causal_live_ancestor_metadata(
             continue;
         }
         if let Some(value) = operation.value.as_ref() {
-            let metadata = parse_book_payload(value, book_id)
+            let mut value = value.clone();
+            if let Some(object) = value.as_object_mut() {
+                object.remove("sources");
+            }
+            parse_book_payload(&value, book_id)
                 .map_err(|_| ProjectionFailure::Corrupt)?
                 .ok_or(ProjectionFailure::Corrupt)?;
             match best_distance {
                 None => {
                     best_distance = Some(distance);
-                    candidates.push(metadata);
+                    candidates.push(value);
                 }
                 Some(best) if distance < best => {
                     best_distance = Some(distance);
                     candidates.clear();
-                    candidates.push(metadata);
+                    candidates.push(value);
                 }
-                Some(best) if distance == best => candidates.push(metadata),
+                Some(best) if distance == best => candidates.push(value),
                 _ => {}
             }
             continue;
@@ -1982,7 +2105,11 @@ fn plan_tombstone(
                 )));
             }
             persist_metadata =
-                last_causal_live_ancestor_metadata(document, head_index, &request.book_id)?;
+                match last_causal_live_ancestor_value(document, head_index, &request.book_id)? {
+                    Some(value) => parse_book_payload(&value, &request.book_id)
+                        .map_err(|_| ProjectionFailure::Corrupt)?,
+                    None => None,
+                };
         }
     }
 
@@ -2060,6 +2187,12 @@ fn execute_apply(
                         &metadata.author,
                         &metadata.filename
                     ],
+                )
+                .map_err(ProjectionFailure::Sqlite)?,
+            BookWrite::Restore => transaction
+                .execute(
+                    "UPDATE books SET removed=0 WHERE id=?1 AND removed=1",
+                    [book_id],
                 )
                 .map_err(ProjectionFailure::Sqlite)?,
             BookWrite::InsertLive { metadata } => transaction
@@ -2259,7 +2392,7 @@ fn run_projection(
     }
 }
 
-fn validate_head_ids(heads: &[String]) -> Result<(), SyncError> {
+pub(crate) fn validate_head_ids(heads: &[String]) -> Result<(), SyncError> {
     let mut seen = HashSet::new();
     for head in heads {
         if !is_uuid(head) || !seen.insert(head.as_str()) {
@@ -2299,7 +2432,7 @@ fn validate_annotation_request(request: &AnnotationRequest) -> Result<(), SyncEr
     Ok(())
 }
 
-fn validate_guard_fields(
+pub(crate) fn validate_guard_fields(
     book_id: &str,
     revision: i64,
     expected: &Expected,
@@ -2334,7 +2467,11 @@ fn validate_remove_request(request: &RemoveRequest) -> Result<(), SyncError> {
     validate_head_ids(&request.reviewed_heads)
 }
 
-fn head_set_matches(document: &ParsedDocument, indices: &[usize], requested: &[String]) -> bool {
+pub(crate) fn head_set_matches(
+    document: &ParsedDocument,
+    indices: &[usize],
+    requested: &[String],
+) -> bool {
     if indices.len() != requested.len() {
         return false;
     }
@@ -2956,10 +3093,14 @@ fn run_content_install(
 
     match mode {
         ContentInstallMode::Initial => {
-            if document.observed.contains_key(&book_key) {
-                return Ok(content_stop(Outcome::Refused {
-                    reason: RefusedReason::InvalidSelection,
-                }));
+            // A restored journal-only book observes its sole current live head.
+            // Any other existing observation is stale or unverified history.
+            if let Some(observed_id) = document.observed.get(&book_key) {
+                if observed_id != &head.id {
+                    return Ok(content_stop(Outcome::Refused {
+                        reason: RefusedReason::InvalidSelection,
+                    }));
+                }
             }
             if request.expected.metadata.is_some() || actual_book.is_some() {
                 return Ok(content_stop(Outcome::Refused {
@@ -3451,11 +3592,8 @@ fn run_removal(
             reason: DeferredReason::LocalDivergence,
         }));
     }
-    let Some(actual_book) = actual_book else {
-        return Ok(lifecycle_stop(Outcome::Deferred {
-            reason: DeferredReason::LocalDivergence,
-        }));
-    };
+    // Both guards matched, so an absent book row means a journal-only cloud
+    // identity: no books, content or reading-state row exists on this device.
     let document = match parse_document(raw_document.as_deref()) {
         Ok(document) => document,
         Err(DocumentParseError::Missing) => {
@@ -3477,6 +3615,12 @@ fn run_removal(
             reason: RefusedReason::StaleReview,
         }));
     }
+    if actual_book.is_none() && book_heads.is_empty() {
+        // Neither a local row nor a journal head: there is nothing to remove.
+        return Ok(lifecycle_stop(Outcome::Deferred {
+            reason: DeferredReason::LocalDivergence,
+        }));
+    }
     for &index in &book_heads {
         let head = document
             .operations
@@ -3491,7 +3635,18 @@ fn run_removal(
             reason: RefusedReason::InvalidSelection,
         }));
     }
-    if actual_book.removed {
+    let already_removed = match &actual_book {
+        Some(book) => book.removed,
+        // Heads are non-empty here; every head being a null book value means
+        // the identity is already globally removed.
+        None => book_heads.iter().all(|&index| {
+            document
+                .operations
+                .get(index)
+                .is_some_and(|head| head.value.is_none())
+        }),
+    };
+    if already_removed {
         return Ok(lifecycle_stop(Outcome::Unchanged {
             revision: request.revision,
         }));
@@ -3534,14 +3689,16 @@ fn run_removal(
             reason: RefusedReason::JournalLimit,
         }));
     }
-    let changed = transaction
-        .execute(
-            "UPDATE books SET removed=1 WHERE id=?1 AND removed=0",
-            [&request.book_id],
-        )
-        .map_err(ProjectionFailure::Sqlite)?;
-    if changed != 1 {
-        return Err(ProjectionFailure::Corrupt);
+    if actual_book.is_some() {
+        let changed = transaction
+            .execute(
+                "UPDATE books SET removed=1 WHERE id=?1 AND removed=0",
+                [&request.book_id],
+            )
+            .map_err(ProjectionFailure::Sqlite)?;
+        if changed != 1 {
+            return Err(ProjectionFailure::Corrupt);
+        }
     }
     let changed = transaction
         .execute(
@@ -3575,6 +3732,12 @@ fn run_removal(
 /// and the revision advances once. Cached bytes, annotations, reading state,
 /// other observations and history are preserved, no highlight or progress
 /// tombstone is created and no provider request or remote delete occurs.
+///
+/// A journal-only cloud identity (expected metadata, state and content all
+/// null, not removed, and no `books`, content or reading-state row) is
+/// removed through the same journal append, but only with a nonempty reviewed
+/// set equal to the current book heads; no local row is created or changed.
+/// Such an identity whose heads are all tombstones is reported unchanged.
 ///
 /// # Errors
 ///
@@ -4081,6 +4244,26 @@ mod tests {
         })
     }
 
+    fn v2_book_value(meta: &BookMetadata) -> Value {
+        json!({
+            "title": meta.title,
+            "author": meta.author,
+            "filename": meta.filename,
+            "subtitle": null,
+            "titleSort": meta.title,
+            "authors": [{ "name": meta.author, "sort": meta.author }],
+            "published": null,
+            "series": null,
+            "seriesIndex": null,
+            "publisher": null,
+            "language": null,
+            "isbn10": null,
+            "isbn13": null,
+            "subjects": [],
+            "pages": null
+        })
+    }
+
     fn highlight_op(
         id: &str,
         book: &str,
@@ -4212,7 +4395,7 @@ mod tests {
         WindowId::from_parts("main", Some("tauri://localhost/index.html"))
     }
 
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     struct Snapshot {
         books: Vec<(String, String, String, String, i64)>,
         content: Vec<(String, i64, String, String, Option<i64>, Option<Vec<u8>>)>,
@@ -4416,6 +4599,103 @@ mod tests {
 
     fn live_case() -> LiveCase {
         live_case_on(open_db())
+    }
+
+    struct RemovedCase {
+        connection: Connection,
+        registry: BookLeaseRegistry,
+        window: WindowId,
+        lease_id: String,
+        id: String,
+        meta: BookMetadata,
+        edited_meta: BookMetadata,
+        state: ReadingState,
+        content_bytes: Vec<u8>,
+        book_key: String,
+        h1: String,
+        h1_key: String,
+    }
+
+    impl RemovedCase {
+        fn request(&self) -> ProjectRequest {
+            ProjectRequest {
+                book_id: self.id.clone(),
+                revision: REVISION,
+                expected: Expected {
+                    metadata: Some(self.meta.clone()),
+                    state: Some(self.state.clone()),
+                    content: Some(Availability::Present {
+                        generation: 1,
+                        byte_length: self.content_bytes.len() as i64,
+                    }),
+                    removed: true,
+                },
+                lease_id: self.lease_id.clone(),
+                kind: ProjectKind::Live,
+                book_head_id: uuid(4),
+                highlight_heads: Some(vec![HighlightHead {
+                    highlight_id: self.h1.clone(),
+                    operation_id: uuid(2),
+                }]),
+                next_metadata: Some(self.meta.clone()),
+                next_state: Some(Some(self.state.clone())),
+            }
+        }
+    }
+
+    fn removed_case_on(connection: Connection) -> RemovedCase {
+        let content_bytes = b"restored publication bytes".to_vec();
+        let id = book_id(&content_bytes);
+        let meta = metadata(&id, "Title", "a.epub");
+        let edited_meta = metadata(&id, "Remote", "a.epub");
+        let h1 = uuid(100);
+        let book_key = format!("{id}/book");
+        let h1_key = format!("{id}/highlight/{h1}");
+        let state = reading_state(&id, Some(CFI), WPM, vec![highlight(&h1, "Kept note")]);
+        insert_book(&connection, &meta, true);
+        insert_content_present(&connection, &id, &content_bytes);
+        insert_state(&connection, &state);
+        clear_outbox(&connection);
+        let registry = BookLeaseRegistry::new();
+        let window = main_window();
+        let lease_id = acquire_mutation(&registry, &window, &id);
+        RemovedCase {
+            connection,
+            registry,
+            window,
+            lease_id,
+            id,
+            meta,
+            edited_meta,
+            state,
+            content_bytes,
+            book_key,
+            h1,
+            h1_key,
+        }
+    }
+
+    fn removed_case() -> RemovedCase {
+        removed_case_on(open_db())
+    }
+
+    fn standard_removed_document(case: &RemovedCase, head_value: Value) -> Value {
+        let operations = vec![
+            book_op(&uuid(1), &case.id, &[], Some(book_value(&case.meta))),
+            highlight_op(
+                &uuid(2),
+                &case.id,
+                &case.h1,
+                &[],
+                Some(highlight(&case.h1, "Kept note")),
+            ),
+            book_op(&uuid(3), &case.id, &[uuid(1)], None),
+            book_op(&uuid(4), &case.id, &[uuid(3)], Some(head_value)),
+        ];
+        document(
+            operations,
+            observed_map(&[(&case.book_key, &uuid(3)), (&case.h1_key, &uuid(2))]),
+        )
     }
 
     #[test]
@@ -5325,7 +5605,8 @@ mod tests {
         );
         assert_eq!(snapshot(&case.connection), before);
 
-        // A later live head cannot restore an already hidden identity.
+        // A sole live descendant restores an already hidden identity only when
+        // its metadata still matches the retained row and observed tombstone.
         let mut case = live_case_on(open_db());
         case.connection
             .execute("UPDATE books SET removed=1 WHERE id=?1", [&case.id])
@@ -5338,15 +5619,26 @@ mod tests {
                 &[],
                 Some(book_value(&case.initial_metadata)),
             ),
+            highlight_op(
+                &uuid(2),
+                &case.id,
+                &case.h1,
+                &[],
+                Some(highlight(&case.h1, "Original one")),
+            ),
             book_op(&uuid(9), &case.id, &[uuid(1)], None),
             book_op(
                 &uuid(10),
                 &case.id,
                 &[uuid(9)],
-                Some(book_value(&case.edited_metadata)),
+                Some(book_value(&case.initial_metadata)),
             ),
         ];
-        let doc = document(operations, observed_map(&[(&case.book_key, &uuid(9))]));
+        let original_operations = operations.clone();
+        let doc = document(
+            operations,
+            observed_map(&[(&case.book_key, &uuid(9)), (&case.h1_key, &uuid(2))]),
+        );
         set_document(&case.connection, REVISION, &doc);
         clear_outbox(&case.connection);
         let before = snapshot(&case.connection);
@@ -5366,9 +5658,131 @@ mod tests {
             kind: ProjectKind::Live,
             book_head_id: uuid(10),
             highlight_heads: Some(Vec::new()),
-            next_metadata: Some(case.edited_metadata.clone()),
+            next_metadata: Some(case.initial_metadata.clone()),
             next_state: Some(Some(case.local_state.clone())),
         };
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Applied {
+                revision: REVISION + 1
+            }
+        );
+        let after = snapshot(&case.connection);
+        assert_eq!(
+            after.books,
+            vec![(
+                case.id.clone(),
+                case.initial_metadata.title.clone(),
+                case.initial_metadata.author.clone(),
+                case.initial_metadata.filename.clone(),
+                0
+            )]
+        );
+        assert_eq!(after.content, before.content);
+        assert_eq!(after.states, before.states);
+        assert_eq!(after.outbox, before.outbox);
+        assert_eq!(after.revision, REVISION + 1);
+        let stored: Value = serde_json::from_str(after.document.as_deref().unwrap()).unwrap();
+        assert_eq!(stored["journal"]["operations"], json!(original_operations));
+        assert_eq!(stored["observed"][&case.book_key], json!(uuid(10)));
+        assert_eq!(stored["observed"][&case.h1_key], json!(uuid(2)));
+    }
+
+    #[test]
+    fn removed_verified_descendant_live_projection_restores_without_other_changes() {
+        let mut case = removed_case();
+        let doc = standard_removed_document(&case, book_value(&case.meta));
+        let original_operations = doc["journal"]["operations"].clone();
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        assert_eq!(before.books[0].4, 1);
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Applied {
+                revision: REVISION + 1
+            }
+        );
+        assert_eq!(
+            result.entities,
+            vec![
+                EntityResult {
+                    entity_key: case.book_key.clone(),
+                    outcome: Outcome::Applied {
+                        revision: REVISION + 1
+                    },
+                },
+                EntityResult {
+                    entity_key: case.h1_key.clone(),
+                    outcome: Outcome::Unchanged {
+                        revision: REVISION + 1
+                    },
+                },
+            ]
+        );
+        let after = snapshot(&case.connection);
+        assert_eq!(
+            after.books,
+            vec![(
+                case.id.clone(),
+                case.meta.title.clone(),
+                case.meta.author.clone(),
+                case.meta.filename.clone(),
+                0
+            )]
+        );
+        assert_eq!(after.content, before.content);
+        assert_eq!(after.states, before.states);
+        assert!(after.outbox.is_empty());
+        assert_eq!(after.revision, REVISION + 1);
+        let stored: Value = serde_json::from_str(after.document.as_deref().unwrap()).unwrap();
+        assert_eq!(stored["journal"]["operations"], original_operations);
+        assert_eq!(stored["observed"][&case.book_key], json!(uuid(4)));
+        assert_eq!(stored["observed"][&case.h1_key], json!(uuid(2)));
+    }
+
+    #[test]
+    fn removed_live_projection_refuses_non_descendant_or_foreign_observed_tombstone() {
+        // The observed tombstone is no longer present in the stored document.
+        let mut case = removed_case();
+        let mut doc = standard_removed_document(&case, book_value(&case.meta));
+        doc["observed"][case.book_key.as_str()] = json!(uuid(99));
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Refused {
+                reason: RefusedReason::Removed
+            }
+        );
+        assert!(result
+            .entities
+            .iter()
+            .all(|entity| entity.outcome == result.outcome));
+        assert_eq!(snapshot(&case.connection), before);
+
+        // The observed operation is another book's tombstone.
+        let mut case = removed_case();
+        let foreign_id = book_id(b"foreign book");
+        let mut doc = standard_removed_document(&case, book_value(&case.meta));
+        doc["journal"]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(book_op(&uuid(7), &foreign_id, &[], None));
+        doc["observed"][case.book_key.as_str()] = json!(uuid(7));
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let request = case.request();
         let result =
             apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
                 .unwrap();
@@ -5379,6 +5793,293 @@ mod tests {
             }
         );
         assert_eq!(snapshot(&case.connection), before);
+    }
+
+    #[test]
+    fn removed_live_projection_requires_an_observed_tombstone() {
+        // No book observation at all.
+        let mut case = removed_case();
+        let mut doc = standard_removed_document(&case, book_value(&case.meta));
+        doc["observed"]
+            .as_object_mut()
+            .unwrap()
+            .remove(case.book_key.as_str());
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Refused {
+                reason: RefusedReason::Removed
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
+
+        // The observed operation is a live book value, not a tombstone.
+        let mut case = removed_case();
+        let mut doc = standard_removed_document(&case, book_value(&case.meta));
+        doc["observed"][case.book_key.as_str()] = json!(uuid(1));
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Refused {
+                reason: RefusedReason::Removed
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
+    }
+
+    #[test]
+    fn removed_live_projection_defers_for_forged_null_or_mismatched_metadata() {
+        // Forged next metadata does not match the live head.
+        let mut case = removed_case();
+        let doc = standard_removed_document(&case, book_value(&case.meta));
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let mut request = case.request();
+        request.next_metadata = Some(case.edited_meta.clone());
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Deferred {
+                reason: DeferredReason::LocalDivergence
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
+
+        // The live head metadata differs from the retained row.
+        let mut case = removed_case();
+        let doc = standard_removed_document(&case, book_value(&case.edited_meta));
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Deferred {
+                reason: DeferredReason::LocalDivergence
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
+
+        // The unique nearest live ancestor of the tombstone disagrees.
+        let mut case = removed_case();
+        let operations = vec![
+            book_op(&uuid(1), &case.id, &[], Some(book_value(&case.edited_meta))),
+            highlight_op(
+                &uuid(2),
+                &case.id,
+                &case.h1,
+                &[],
+                Some(highlight(&case.h1, "Kept note")),
+            ),
+            book_op(&uuid(3), &case.id, &[uuid(1)], None),
+            book_op(&uuid(4), &case.id, &[uuid(3)], Some(book_value(&case.meta))),
+        ];
+        let doc = document(
+            operations,
+            observed_map(&[(&case.book_key, &uuid(3)), (&case.h1_key, &uuid(2))]),
+        );
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Deferred {
+                reason: DeferredReason::LocalDivergence
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
+
+        // Null expected metadata cannot identify the retained row.
+        let mut case = removed_case();
+        let doc = standard_removed_document(&case, book_value(&case.meta));
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let mut request = case.request();
+        request.expected.metadata = None;
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Deferred {
+                reason: DeferredReason::LocalDivergence
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
+    }
+
+    #[test]
+    fn removed_live_projection_refuses_competing_live_and_tombstone_heads() {
+        // Competing live and tombstone heads.
+        let mut case = removed_case();
+        let operations = vec![
+            book_op(&uuid(1), &case.id, &[], Some(book_value(&case.meta))),
+            highlight_op(
+                &uuid(2),
+                &case.id,
+                &case.h1,
+                &[],
+                Some(highlight(&case.h1, "Kept note")),
+            ),
+            book_op(&uuid(3), &case.id, &[uuid(1)], None),
+            book_op(&uuid(4), &case.id, &[uuid(1)], Some(book_value(&case.meta))),
+        ];
+        let doc = document(
+            operations,
+            observed_map(&[(&case.book_key, &uuid(3)), (&case.h1_key, &uuid(2))]),
+        );
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Refused {
+                reason: RefusedReason::BookConflict
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
+
+        // Two live heads.
+        let mut case = removed_case();
+        let operations = vec![
+            book_op(&uuid(1), &case.id, &[], Some(book_value(&case.meta))),
+            highlight_op(
+                &uuid(2),
+                &case.id,
+                &case.h1,
+                &[],
+                Some(highlight(&case.h1, "Kept note")),
+            ),
+            book_op(&uuid(4), &case.id, &[], Some(book_value(&case.meta))),
+        ];
+        let doc = document(
+            operations,
+            observed_map(&[(&case.book_key, &uuid(1)), (&case.h1_key, &uuid(2))]),
+        );
+        set_document(&case.connection, REVISION, &doc);
+        let before = snapshot(&case.connection);
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::Refused {
+                reason: RefusedReason::BookConflict
+            }
+        );
+        assert_eq!(snapshot(&case.connection), before);
+    }
+
+    #[test]
+    fn last_causal_live_ancestor_value_returns_nearest_full_value_or_none() {
+        let id = book_id(b"ancestor v2");
+        let root_meta = metadata(&id, "Root", "a.epub");
+        let near_meta = metadata(&id, "Nearest", "a.epub");
+        let mut root = v2_book_value(&root_meta);
+        let mut near = v2_book_value(&near_meta);
+        root["sources"] = json!([{"path": "root.epub", "revision": "r1"}]);
+        near["sources"] = json!([{"path": "near.epub", "revision": "r2"}]);
+        let operations = vec![
+            book_op(&uuid(1), &id, &[], Some(root)),
+            book_op(&uuid(2), &id, &[uuid(1)], Some(near)),
+            book_op(&uuid(3), &id, &[uuid(2)], None),
+        ];
+        let mut doc = document(operations, observed_map(&[]));
+        doc["journal"]["version"] = json!(2);
+        let parsed = parse_document(Some(&doc.to_string()))
+            .ok()
+            .expect("stored document must parse");
+        let head_index = parsed.by_id[&uuid(3)];
+        let value = last_causal_live_ancestor_value(&parsed, head_index, &id)
+            .unwrap()
+            .expect("unique nearest live ancestor");
+        let expected = v2_book_value(&near_meta);
+        assert_eq!(value, expected);
+        assert!(value.get("sources").is_none());
+        assert_eq!(value.as_object().unwrap().len(), 15);
+
+        // Equal nearest values remain unique after `sources` is dropped.
+        let mut left = v2_book_value(&near_meta);
+        let right = v2_book_value(&near_meta);
+        left["sources"] = json!([{"path": "left.epub"}]);
+        let operations = vec![
+            book_op(&uuid(1), &id, &[], Some(left)),
+            book_op(&uuid(2), &id, &[], Some(right)),
+            book_op(&uuid(3), &id, &[uuid(1), uuid(2)], None),
+        ];
+        let mut doc = document(operations, observed_map(&[]));
+        doc["journal"]["version"] = json!(2);
+        let parsed = parse_document(Some(&doc.to_string()))
+            .ok()
+            .expect("stored document must parse");
+        let head_index = parsed.by_id[&uuid(3)];
+        assert_eq!(
+            last_causal_live_ancestor_value(&parsed, head_index, &id).unwrap(),
+            Some(expected)
+        );
+
+        // Conflicting nearest live ancestors yield no unique value.
+        let other_meta = metadata(&id, "Other", "a.epub");
+        let operations = vec![
+            book_op(&uuid(1), &id, &[], Some(v2_book_value(&near_meta))),
+            book_op(&uuid(2), &id, &[], Some(v2_book_value(&other_meta))),
+            book_op(&uuid(3), &id, &[uuid(1), uuid(2)], None),
+        ];
+        let mut doc = document(operations, observed_map(&[]));
+        doc["journal"]["version"] = json!(2);
+        let parsed = parse_document(Some(&doc.to_string()))
+            .ok()
+            .expect("stored document must parse");
+        let head_index = parsed.by_id[&uuid(3)];
+        assert_eq!(
+            last_causal_live_ancestor_value(&parsed, head_index, &id).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn parsed_document_records_the_stored_journal_version() {
+        let id = book_id(b"journal version");
+        let meta = metadata(&id, "Title", "a.epub");
+        let v1 = document(
+            vec![book_op(&uuid(1), &id, &[], Some(book_value(&meta)))],
+            observed_map(&[]),
+        );
+        let parsed = parse_document(Some(&v1.to_string()))
+            .ok()
+            .expect("stored document must parse");
+        assert_eq!(parsed.journal_version, 1);
+
+        let mut v2 = document(
+            vec![book_op(&uuid(1), &id, &[], Some(v2_book_value(&meta)))],
+            observed_map(&[]),
+        );
+        v2["journal"]["version"] = json!(2);
+        let parsed = parse_document(Some(&v2.to_string()))
+            .ok()
+            .expect("stored document must parse");
+        assert_eq!(parsed.journal_version, 2);
     }
 
     #[test]
@@ -7147,6 +7848,117 @@ mod tests {
         assert_eq!(content.origin, ContentOrigin::Download);
         let (_, stored) = stored_document(&connection);
         assert_eq!(stored["observed"][&key], json!(head_id));
+    }
+
+    #[test]
+    fn initial_install_accepts_restored_journal_only_observed_live_head() {
+        let bytes = minimal_epub("restored journal only");
+        let id = book_id(&bytes);
+        let meta = metadata(&id, "Restored", "restored.epub");
+        let ancestor_id = uuid(1);
+        let tombstone_id = uuid(9);
+        let restored_head = uuid(10);
+        let key = format!("{id}/book");
+        let build_doc = |observed_id: &str| {
+            document(
+                vec![
+                    book_op(&ancestor_id, &id, &[], Some(book_value(&meta))),
+                    book_op(&tombstone_id, &id, &[ancestor_id.clone()], None),
+                    book_op(
+                        &restored_head,
+                        &id,
+                        &[tombstone_id.clone()],
+                        Some(book_value(&meta)),
+                    ),
+                ],
+                observed_map(&[(&key, observed_id)]),
+            )
+        };
+        let request = |lease_id: String| InstallRequest {
+            book_id: id.clone(),
+            revision: REVISION,
+            expected: Expected {
+                metadata: None,
+                state: None,
+                content: None,
+                removed: false,
+            },
+            lease_id,
+            book_head_id: restored_head.clone(),
+            encoded: encode_body(&bytes),
+        };
+
+        // A restored journal-only identity observes its sole current live head.
+        let mut connection = open_db();
+        let doc = build_doc(&restored_head);
+        set_document(&connection, REVISION, &doc);
+        let books: i64 = connection
+            .query_row("SELECT count(*) FROM books", [], |row| row.get(0))
+            .unwrap();
+        let content: i64 = connection
+            .query_row("SELECT count(*) FROM publication_content", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!((books, content), (0, 0));
+        let registry = BookLeaseRegistry::new();
+        let window = main_window();
+        let lease_id = acquire_mutation(&registry, &window, &id);
+        let result =
+            install_sync_content(&mut connection, &registry, &window, request(lease_id)).unwrap();
+        assert_eq!(
+            result,
+            Outcome::Applied {
+                revision: REVISION + 1
+            }
+        );
+        let record = content_store::read_book_record(&connection, &id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.metadata, meta);
+        assert!(!record.removed);
+        let content = content_store::read_content_state(&connection, &id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            content.availability,
+            content_store::ContentAvailability::Present {
+                generation: 0,
+                byte_length: bytes.len() as i64
+            }
+        );
+        assert_eq!(content.origin, ContentOrigin::Download);
+        let (revision, stored) = stored_document(&connection);
+        assert_eq!(revision, REVISION + 1);
+        assert_eq!(stored["observed"][&key], json!(restored_head));
+        let states: i64 = connection
+            .query_row("SELECT count(*) FROM reading_states", [], |row| row.get(0))
+            .unwrap();
+        let outbox: i64 = connection
+            .query_row("SELECT count(*) FROM sync_outbox", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!((states, outbox), (0, 0));
+
+        // A stale or unknown observed identifier stays refused without writes.
+        for observed in [tombstone_id.clone(), uuid(777)] {
+            let mut connection = open_db();
+            let doc = build_doc(&observed);
+            set_document(&connection, REVISION, &doc);
+            let registry = BookLeaseRegistry::new();
+            let window = main_window();
+            let lease_id = acquire_mutation(&registry, &window, &id);
+            let before = snapshot(&connection);
+            let result =
+                install_sync_content(&mut connection, &registry, &window, request(lease_id))
+                    .unwrap();
+            assert_eq!(
+                result,
+                Outcome::Refused {
+                    reason: RefusedReason::InvalidSelection
+                }
+            );
+            assert_eq!(snapshot(&connection), before);
+        }
     }
 
     #[test]
@@ -9637,6 +10449,351 @@ mod tests {
                 revision: REVISION + 1
             }
         );
+    }
+
+    /// A live cloud identity: journal book heads and a progress observation, but
+    /// no `books`, `publication_content` or `reading_states` row on this device.
+    fn journal_only_removal_case_on(
+        connection: Connection,
+        shape: JournalOnlyShape,
+    ) -> RemovalCase {
+        let bytes = b"journal only publication".to_vec();
+        let id = book_id(&bytes);
+        let meta = metadata(&id, "Cloud", "cloud.epub");
+        let other_device = uuid(91);
+        let book_key = format!("{id}/book");
+        let progress_key = format!("{id}/progress/{other_device}");
+        let root = uuid(1);
+        let (observed_book, heads, mut operations) = match shape {
+            JournalOnlyShape::SingleLive => (
+                root.clone(),
+                vec![root.clone()],
+                vec![book_op(&root, &id, &[], Some(book_value(&meta)))],
+            ),
+            JournalOnlyShape::MultiLive => (
+                root.clone(),
+                vec![uuid(2), uuid(3)],
+                vec![
+                    book_op(&root, &id, &[], Some(book_value(&meta))),
+                    book_op(&uuid(2), &id, &[root.clone()], Some(book_value(&meta))),
+                    book_op(&uuid(3), &id, &[root.clone()], Some(book_value(&meta))),
+                ],
+            ),
+            JournalOnlyShape::AllTombstone => (
+                uuid(2),
+                vec![uuid(2)],
+                vec![
+                    book_op(&root, &id, &[], Some(book_value(&meta))),
+                    book_op(&uuid(2), &id, &[root.clone()], None),
+                ],
+            ),
+        };
+        operations.push(progress_op(
+            &uuid(6),
+            &id,
+            &other_device,
+            &[],
+            "epubcfi(/6/8)",
+            300,
+        ));
+        clear_outbox(&connection);
+        let doc = document(
+            operations,
+            observed_map(&[(&book_key, &observed_book), (&progress_key, &uuid(6))]),
+        );
+        set_document(&connection, REVISION, &doc);
+        let registry = BookLeaseRegistry::new();
+        let window = main_window();
+        let lease_id = acquire_mutation(&registry, &window, &id);
+        let expected = Expected {
+            metadata: None,
+            state: None,
+            content: None,
+            removed: false,
+        };
+        RemovalCase {
+            connection,
+            registry,
+            window,
+            lease_id,
+            id,
+            bytes,
+            metadata: meta,
+            state: reading_state(&book_id(b"unused"), None, WPM, Vec::new()),
+            book_key,
+            heads,
+            operation_id: uuid(20),
+            expected,
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum JournalOnlyShape {
+        SingleLive,
+        MultiLive,
+        AllTombstone,
+    }
+
+    #[test]
+    fn journal_only_removal_appends_one_null_book_operation_and_creates_no_local_rows() {
+        for shape in [JournalOnlyShape::SingleLive, JournalOnlyShape::MultiLive] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("minima.sqlite3");
+            let mut case = journal_only_removal_case_on(open_db_at(&path), shape);
+            let before = snapshot(&case.connection);
+            assert!(
+                before.books.is_empty() && before.content.is_empty() && before.states.is_empty()
+            );
+            let before_document: Value =
+                serde_json::from_str(before.document.as_deref().unwrap()).unwrap();
+            let before_ops = before_document["journal"]["operations"]
+                .as_array()
+                .unwrap()
+                .clone();
+            let before_observed = before_document["observed"].as_object().unwrap().clone();
+            let request = case.request();
+            let outcome = remove_sync_publication(
+                &mut case.connection,
+                &case.registry,
+                &case.window,
+                request,
+            )
+            .unwrap();
+            assert_eq!(
+                outcome,
+                Outcome::Applied {
+                    revision: REVISION + 1
+                }
+            );
+            let after = snapshot(&case.connection);
+            assert!(after.books.is_empty(), "no books row");
+            assert!(after.content.is_empty(), "no content row");
+            assert!(after.states.is_empty(), "no reading state row");
+            assert!(after.outbox.is_empty(), "no outbox row");
+            assert_eq!(after.revision, REVISION + 1);
+            let (_, updated) = stored_document(&case.connection);
+            let operations = updated["journal"]["operations"].as_array().unwrap();
+            assert_eq!(operations.len(), before_ops.len() + 1);
+            assert_eq!(&operations[..before_ops.len()], before_ops.as_slice());
+            let appended = operations.last().unwrap();
+            assert_eq!(appended["id"], json!(case.operation_id));
+            assert_eq!(appended["kind"], json!("book"));
+            assert_eq!(appended["bookId"], json!(case.id));
+            assert_eq!(appended["parents"], json!(case.heads));
+            assert_eq!(appended["value"], Value::Null);
+            let observed = updated["observed"].as_object().unwrap();
+            assert_eq!(
+                observed.get(&case.book_key),
+                Some(&json!(case.operation_id))
+            );
+            assert_eq!(observed.len(), before_observed.len());
+            for (key, value) in &before_observed {
+                if key != &case.book_key {
+                    assert_eq!(observed.get(key), Some(value));
+                }
+            }
+            // The database differs from the starting point only by the journal
+            // document and its revision.
+            let mut expected_after = before.clone();
+            expected_after.revision = after.revision;
+            expected_after.document = after.document.clone();
+            assert_eq!(after, expected_after);
+            drop(case.connection);
+            assert_eq!(snapshot(&Connection::open(&path).unwrap()), after);
+        }
+    }
+
+    #[test]
+    fn journal_only_removal_of_an_all_tombstone_identity_is_unchanged() {
+        let mut case = journal_only_removal_case_on(open_db(), JournalOnlyShape::AllTombstone);
+        let request = case.request();
+        assert_removal_unchanged(
+            &mut case,
+            request,
+            Outcome::Unchanged { revision: REVISION },
+            "all-tombstone identity",
+        );
+    }
+
+    #[test]
+    fn journal_only_removal_refusals_and_deferrals_write_nothing() {
+        let stale = Outcome::Refused {
+            reason: RefusedReason::StaleReview,
+        };
+        let new_case = || journal_only_removal_case_on(open_db(), JournalOnlyShape::SingleLive);
+
+        let mut case = new_case();
+        let mut request = case.request();
+        request.revision = REVISION - 1;
+        assert_removal_unchanged(&mut case, request, stale, "stale revision");
+
+        let mut case = new_case();
+        let mut request = case.request();
+        request.reviewed_heads = Vec::new();
+        assert_removal_unchanged(&mut case, request, stale, "empty reviewed heads");
+
+        let mut case = new_case();
+        let mut request = case.request();
+        request.reviewed_heads = vec![uuid(77)];
+        assert_removal_unchanged(&mut case, request, stale, "moved head set");
+
+        let mut case = journal_only_removal_case_on(open_db(), JournalOnlyShape::MultiLive);
+        let mut request = case.request();
+        request.reviewed_heads.truncate(1);
+        assert_removal_unchanged(&mut case, request, stale, "partial multi-head review");
+
+        let mut case = new_case();
+        case.connection
+            .execute(
+                "INSERT INTO sync_outbox(kind,book_id,payload,captured_at)
+                 VALUES ('state',?1,'{}','now')",
+                [case.id.clone()],
+            )
+            .unwrap();
+        let request = case.request();
+        assert_removal_unchanged(
+            &mut case,
+            request,
+            Outcome::Deferred {
+                reason: DeferredReason::PendingCapture,
+            },
+            "pending capture",
+        );
+
+        let diverged = Outcome::Deferred {
+            reason: DeferredReason::LocalDivergence,
+        };
+        let mut case = new_case();
+        let mut request = case.request();
+        request.expected.metadata = Some(case.metadata.clone());
+        assert_removal_unchanged(&mut case, request, diverged, "expected metadata mismatch");
+
+        let mut case = new_case();
+        let mut request = case.request();
+        request.expected.removed = true;
+        assert_removal_unchanged(&mut case, request, diverged, "expected removed mismatch");
+
+        // A local row appeared since review: the identity is no longer journal-only.
+        let mut case = new_case();
+        insert_book(&case.connection, &case.metadata, false);
+        clear_outbox(&case.connection);
+        let request = case.request();
+        assert_removal_unchanged(&mut case, request, diverged, "local row appeared");
+
+        let mut case = new_case();
+        let mut request = case.request();
+        request.operation_id = case.heads[0].clone();
+        assert_removal_unchanged(
+            &mut case,
+            request,
+            Outcome::Refused {
+                reason: RefusedReason::InvalidSelection,
+            },
+            "colliding operation id",
+        );
+
+        let mut case = new_case();
+        let mut request = case.request();
+        request.reviewed_heads = (0..129u64).map(|index| uuid(1_000 + index)).collect();
+        assert_removal_unchanged(
+            &mut case,
+            request,
+            Outcome::Refused {
+                reason: RefusedReason::JournalLimit,
+            },
+            "129 reviewed heads",
+        );
+
+        let mut case = new_case();
+        let mut doc: Value =
+            serde_json::from_str(snapshot(&case.connection).document.as_deref().unwrap()).unwrap();
+        {
+            let operations = doc["journal"]["operations"].as_array_mut().unwrap();
+            let extra = MAX_JOURNAL_OPERATIONS - operations.len();
+            for index in 0..extra {
+                let other_book = format!("{:064x}", 0x1000_0000_0000_0000u64 + index as u64);
+                operations.push(book_op(
+                    &uuid(5_000 + index as u64),
+                    &other_book,
+                    &[],
+                    Some(json!({"title":"T","author":"A","filename":"a.epub"})),
+                ));
+            }
+        }
+        set_document(&case.connection, REVISION, &doc);
+        clear_outbox(&case.connection);
+        let request = case.request();
+        assert_removal_unchanged(
+            &mut case,
+            request,
+            Outcome::Refused {
+                reason: RefusedReason::JournalLimit,
+            },
+            "operation ceiling",
+        );
+
+        // A reader lease cannot authorize removal.
+        let mut case = new_case();
+        let before = snapshot(&case.connection);
+        case.registry
+            .release(&case.window, &case.id, &case.lease_id)
+            .unwrap();
+        let reader_lease = match case
+            .registry
+            .acquire(&case.window, &case.id, LeaseMode::Reader)
+            .unwrap()
+        {
+            LeaseReply::Acquired { lease_id } => lease_id,
+            LeaseReply::Deferred { .. } => panic!("reader lease unexpectedly deferred"),
+        };
+        let mut request = case.request();
+        request.lease_id = reader_lease;
+        let error =
+            remove_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .expect_err("reader token cannot authorize removal");
+        assert_eq!(error.code, SyncErrorCode::InvalidRequest);
+        assert_eq!(snapshot(&case.connection), before);
+    }
+
+    #[test]
+    fn journal_only_removal_rolls_back_and_reports_contention() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("minima.sqlite3");
+        let mut case =
+            journal_only_removal_case_on(open_db_at(&path), JournalOnlyShape::SingleLive);
+        case.connection
+            .busy_timeout(std::time::Duration::ZERO)
+            .unwrap();
+        let before = snapshot(&case.connection);
+        let blocker = Connection::open(&path).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let request = case.request();
+        assert_eq!(
+            remove_sync_publication(
+                &mut case.connection,
+                &case.registry,
+                &case.window,
+                request.clone()
+            )
+            .unwrap(),
+            Outcome::Deferred {
+                reason: DeferredReason::Contention
+            }
+        );
+        blocker.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(snapshot(&case.connection), before);
+        case.connection
+            .execute_batch(
+                "CREATE TRIGGER reject_sync_document
+                 BEFORE UPDATE ON sync_document
+                 BEGIN SELECT RAISE(ABORT, 'test rollback'); END;",
+            )
+            .unwrap();
+        let error =
+            remove_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .expect_err("injected failure must not report applied");
+        assert_eq!(error.code, SyncErrorCode::StorageError);
+        assert_eq!(snapshot(&case.connection), before);
     }
 
     #[test]

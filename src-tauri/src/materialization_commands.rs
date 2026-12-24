@@ -14,6 +14,7 @@ use crate::materialization_store::{
     ProjectRequest, PublicationResult, RemoveRequest,
 };
 use crate::reader_lease::{BookLeaseRegistry, WindowId};
+use crate::restore_publication::{self, RestoreRequest};
 use crate::sync_http::{SyncError, SyncErrorCode};
 use rusqlite::Connection;
 use std::path::Path;
@@ -179,6 +180,30 @@ pub(crate) async fn remove_sync_publication<R: Runtime>(
     spawn_blocking(move || {
         let mut connection = connection.lock().map_err(|_| storage_error())?;
         store::remove_sync_publication(&mut connection, &leases, &window, input)
+    })
+    .await
+    .map_err(|_| storage_error())?
+}
+
+/// Restore a removed publication or journal-only tombstone.
+///
+/// # Errors
+///
+/// As [`restore_publication::restore_sync_publication`]; a poisoned connection or a
+/// failed worker is `storage-error`.
+#[tauri::command]
+pub(crate) async fn restore_sync_publication<R: Runtime>(
+    webview: WebviewWindow<R>,
+    connection: State<'_, ManagedMaterialization>,
+    leases: State<'_, Arc<BookLeaseRegistry>>,
+    input: RestoreRequest,
+) -> Result<Outcome, SyncError> {
+    let window = WindowId::from_webview(&webview);
+    let connection = Arc::clone(connection.inner());
+    let leases = Arc::clone(leases.inner());
+    spawn_blocking(move || {
+        let mut connection = connection.lock().map_err(|_| storage_error())?;
+        restore_publication::restore_sync_publication(&mut connection, &leases, &window, input)
     })
     .await
     .map_err(|_| storage_error())?

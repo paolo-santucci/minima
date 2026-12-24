@@ -21,6 +21,7 @@ mod reader_lease;
 mod reading_marks;
 mod reading_store;
 mod remote_transfer;
+mod restore_publication;
 mod settings_store;
 mod sync_auth;
 mod sync_foreground;
@@ -39,6 +40,7 @@ use local_import::import_local_publication;
 use materialization_commands::{
     adopt_sync_resume, apply_sync_publication, evict_sync_content, install_sync_content,
     redownload_sync_content, remove_sync_publication, resolve_sync_annotation,
+    restore_sync_publication,
 };
 use object_download::{cancel_remote_download, download_remote_object};
 use obsidian_file::{
@@ -273,6 +275,7 @@ pub fn run() {
             verify_sync_recoverability,
             evict_sync_content,
             remove_sync_publication,
+            restore_sync_publication,
             adopt_sync_resume,
             read_cover_thumbnail,
             write_cover_thumbnail,
@@ -491,7 +494,7 @@ mod tests {
             .collect();
         let fixtures: serde_json::Value = serde_json::from_str(M4_FIXTURES).expect("fixtures");
         let m4 = fixtures.as_object().expect("fixture object");
-        assert_eq!(m4.len(), 14);
+        assert_eq!(m4.len(), 15);
         for command in m4.keys().map(String::as_str).chain([
             "list_library",
             "read_publication",
@@ -552,8 +555,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 49);
-        assert_eq!(handlers.len(), 49);
+        assert_eq!(manifest.len(), 50);
+        assert_eq!(handlers.len(), 50);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()
@@ -1560,6 +1563,7 @@ mod tests {
                 verify_sync_recoverability,
                 evict_sync_content,
                 remove_sync_publication,
+                restore_sync_publication,
                 adopt_sync_resume
             ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -1651,6 +1655,12 @@ mod tests {
         assert_eq!(mutate("redownload_sync_content"), unsupported);
         assert_eq!(mutate("evict_sync_content"), stale);
         assert_eq!(mutate("remove_sync_publication"), stale_review);
+        // Restore checks the staged outbox before the revision, and the reader
+        // save above staged one; the stale-review case has its own test below.
+        assert_eq!(
+            mutate("restore_sync_publication"),
+            serde_json::json!({ "kind": "deferred", "reason": "pending-capture" })
+        );
         assert_eq!(mutate("adopt_sync_resume"), stale_review);
 
         let catalog = call("list_materialization_catalog").expect("catalog");
@@ -1664,7 +1674,7 @@ mod tests {
 
         let other = window("secondary");
         let commands = fixtures.as_object().expect("fixture object");
-        assert_eq!(commands.len(), 14);
+        assert_eq!(commands.len(), 15);
         for (command, args) in commands {
             let rejected =
                 invoke(&other, command, args).expect_err("only the application window is trusted");
@@ -1673,6 +1683,67 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    /// A clean store reviewed at revision 7 refuses the restore as stale and
+    /// writes nothing; an untrusted window never reaches the transaction.
+    #[test]
+    fn restore_sync_publication_refuses_a_stale_review_on_a_clean_store() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("minima.sqlite3");
+        let state = assembled(
+            &db,
+            unavailable_secrets(),
+            ScriptedProbes::new(Vec::new()),
+            ScriptedFlow::new(Vec::new()),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                acquire_book_lease,
+                restore_sync_publication
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        manage_state(&app, &db, state).expect("managed state");
+        let window = |label: &str| {
+            tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .expect("webview")
+        };
+        let main = window("main");
+        // Restore reads the stored journal before comparing revisions, so the
+        // clean store holds an empty one at revision 0.
+        let connection = rusqlite::Connection::open(&db).expect("connection");
+        connection
+            .execute(
+                "UPDATE sync_document SET revision = 0, document = ?1 WHERE singleton = 1",
+                [serde_json::json!({
+                    "version": 1,
+                    "deviceId": "00000000-0000-4000-8000-000000000999",
+                    "journal": { "version": 1, "operations": [] },
+                    "observed": {}
+                })
+                .to_string()],
+            )
+            .expect("empty journal");
+        let fixtures: serde_json::Value = serde_json::from_str(M4_FIXTURES).expect("fixtures");
+        let mut mutation = fixtures["acquire_book_lease"].clone();
+        mutation["input"]["mode"] = "mutation".into();
+        let owner = invoke(&main, "acquire_book_lease", &mutation).expect("mutation lease");
+        let mut args = fixtures["restore_sync_publication"].clone();
+        args["input"]["leaseId"] = owner["leaseId"].clone();
+
+        assert_eq!(
+            invoke(&main, "restore_sync_publication", &args),
+            Ok(serde_json::json!({ "kind": "refused", "reason": "stale-review" }))
+        );
+        let rejected = invoke(
+            &window("secondary"),
+            "restore_sync_publication",
+            &fixtures["restore_sync_publication"],
+        )
+        .expect_err("only the application window is trusted");
+        assert_eq!(rejected["code"], "caller-authorization-rejected");
     }
 
     #[test]

@@ -43,6 +43,7 @@ const COMMANDS: &[&str] = &[
     "verify_sync_recoverability",
     "evict_sync_content",
     "remove_sync_publication",
+    "restore_sync_publication",
     "adopt_sync_resume",
     "read_cover_thumbnail",
     "write_cover_thumbnail",

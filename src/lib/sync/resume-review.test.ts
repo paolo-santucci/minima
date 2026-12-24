@@ -8,10 +8,13 @@ import type {
   Expected,
   ResumeReview,
 } from './materialization-contract';
+import { CATALOG } from '../strings';
 import {
   buildResumeReview,
+  deviceLabels,
   isValidCfiSyntax,
   planResumeAdoption,
+  positionText,
   type ResumeAdoptionInput,
   type ResumeAdoptionSnapshot,
   type ResumeReviewInput,
@@ -184,7 +187,7 @@ describe('buildResumeReview', () => {
     expect(review.localDeviceId).toBe(LOCAL_DEVICE);
     expect(review.localCfi).toBe(localCfi);
     expect(result.keepLocal).toEqual({ deviceId: LOCAL_DEVICE, cfi: localCfi });
-    expect(result.requiresChoice).toBe(true);
+    expect(result.offer).toBe('multiple');
 
     const candidates = review.candidates;
     const aCandidates = candidates.filter(item => item.deviceId === DEVICE_A);
@@ -242,7 +245,7 @@ describe('buildResumeReview', () => {
     ]);
     const one = buildResumeReview(reviewInput({ journal }));
     expect(one.review.candidates).toHaveLength(1);
-    expect(one.requiresChoice).toBe(false);
+    expect(one.offer).toBe('none');
     expect(one.keepLocal).toEqual({ deviceId: LOCAL_DEVICE, cfi: localCfi });
     expect(Object.hasOwn(one, 'request')).toBe(false);
     expect(Object.hasOwn(one, 'operations')).toBe(false);
@@ -256,7 +259,7 @@ describe('buildResumeReview', () => {
       }),
     );
     expect(none.review.candidates).toEqual([]);
-    expect(none.requiresChoice).toBe(false);
+    expect(none.offer).toBe('none');
     expect(none.keepLocal).toEqual({ deviceId: LOCAL_DEVICE, cfi: localCfi });
   });
 });
@@ -629,5 +632,101 @@ describe('planResumeAdoption fraction', () => {
 
   it.each([null, undefined])('drops the local fraction when the head has %s', headFraction => {
     expect(adoptedState(headFraction)).toStrictEqual({ ...state(), cfi: remoteCfiA });
+  });
+});
+
+describe('resume offer', () => {
+  const read = '2026-12-04T10:00:00Z';
+  const remote = (id: number, device: string, cfi = remoteCfiB, fraction?: number | null) =>
+    progressOperation(uuid(id), device, { cfi, wordsPerMinute: 230, readAt: read, ...(fraction === undefined ? {} : { fraction }) } as { cfi: string; wordsPerMinute: number; readAt: string });
+  const offerOf = (operations: Operation[], local: string | null, exp = expected({ state: local === null ? null : state({ cfi: local }) })) =>
+    buildResumeReview(reviewInput({
+      journal: journalOf([bookOperation(uuid(1)), ...operations]),
+      localCfi: local,
+      expected: exp,
+    })).offer;
+
+  it('is single-remote when the local CFI is null and one remote candidate exists', () => {
+    expect(offerOf([remote(20, DEVICE_B)], null)).toBe('single-remote');
+  });
+
+  it('treats absent state and state with a null CFI alike', () => {
+    expect(offerOf([remote(20, DEVICE_B)], null, expected({ state: null }))).toBe('single-remote');
+    expect(offerOf([remote(20, DEVICE_B)], null, expected({ state: state({ cfi: null }) }))).toBe('single-remote');
+  });
+
+  it('is none when the sole candidate is this device', () => {
+    expect(offerOf([remote(50, LOCAL_DEVICE, localCfi)], null)).toBe('none');
+  });
+
+  it('is none when the local CFI is set, even with one remote candidate', () => {
+    expect(offerOf([remote(20, DEVICE_B)], localCfi)).toBe('none');
+  });
+
+  it('is multiple for several usable candidates whatever the local CFI', () => {
+    const two = [remote(20, DEVICE_B), remote(21, DEVICE_C, remoteCfiA)];
+    expect(offerOf(two, null)).toBe('multiple');
+    expect(offerOf(two, localCfi)).toBe('multiple');
+  });
+
+  it('is none for zero usable or only malformed candidates', () => {
+    expect(offerOf([], null)).toBe('none');
+    expect(offerOf([progressOperation(uuid(30), DEVICE_C, null)], null)).toBe('none');
+    expect(offerOf([remote(40, DEVICE_D, 'not-a-cfi')], null)).toBe('none');
+  });
+
+  it('carries the progress head fraction, null when absent', () => {
+    const review = buildResumeReview(reviewInput({
+      journal: journalOf([
+        bookOperation(uuid(1)),
+        remote(20, DEVICE_B, remoteCfiB, 0.42),
+        remote(21, DEVICE_C, remoteCfiA),
+      ]),
+    })).review;
+    const byDevice = (id: string) => review.candidates.find(item => item.deviceId === id)?.fraction;
+    expect(byDevice(DEVICE_B)).toBe(0.42);
+    expect(byDevice(DEVICE_C)).toBeNull();
+  });
+
+  it('keeps keepLocal as the device and CFI pair', () => {
+    expect(buildResumeReview(reviewInput()).keepLocal).toEqual({ deviceId: LOCAL_DEVICE, cfi: localCfi });
+  });
+});
+
+describe('positionText', () => {
+  it('rounds a fraction to a whole percent and falls back for null', () => {
+    expect(positionText(0.42, CATALOG.en)).toBe('42% through the book');
+    expect(positionText(0.005, CATALOG.en)).toBe('1% through the book');
+    expect(positionText(null, CATALOG.en)).toBe('Position saved');
+    expect(positionText(0.42, CATALOG.it)).toBe('42% del libro');
+  });
+});
+
+describe('deviceLabels', () => {
+  const candidate = (deviceId: string) => ({
+    deviceId, operationId: uuid(900), deviceHeads: [], cfi: remoteCfiA, declaredReadAt: '', fraction: null,
+  });
+  const labelsFor = (ids: string[], local = LOCAL_DEVICE) =>
+    deviceLabels({ ...reviewOf(), localDeviceId: local, candidates: ids.map(candidate) }, CATALOG.en);
+
+  it('never numbers a sole remote device', () => {
+    expect(labelsFor([DEVICE_A])).toEqual({ [DEVICE_A]: 'Another device' });
+  });
+
+  it('labels this device and numbers several remote devices consistently', () => {
+    const labels = labelsFor([DEVICE_A, LOCAL_DEVICE, DEVICE_B, DEVICE_A]);
+    expect(labels).toEqual({
+      [DEVICE_A]: 'Device 1',
+      [LOCAL_DEVICE]: 'This device',
+      [DEVICE_B]: 'Device 2',
+    });
+  });
+});
+
+describe('resume review reads nothing', () => {
+  it('has no body, provider or I/O surface and no auto-adopt path', () => {
+    const source = readFileSync(new URL('./resume-review.ts', import.meta.url), 'utf8');
+    expect(/\b(?:await|fetch|invoke|readFile)\b/.test(source)).toBe(false);
+    expect(/requiresChoice/.test(source)).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { strings } from '../strings';
 import {
   catalogEntryEligibility,
   type CatalogAvailabilityEntry,
@@ -9,6 +10,7 @@ import { presentCatalogEntry } from './catalog-presentation';
 
 const metadata = {id:'book',title:'Title',author:'Author',filename:'book.epub'};
 const HEAD = '11111111-1111-4111-8111-111111111111';
+const OTHER_HEAD = '22222222-2222-4222-8222-222222222222';
 
 interface FactsInput {
   status?: CatalogAvailabilityEntry['status'];
@@ -95,7 +97,7 @@ describe('remote catalog presentation', () => {
     }));
     expect(tombstone).toMatchObject({
       status:'Removed on another device',availability:'On this device',canOpen:false,
-      reason:'This book was removed globally. Restoration is unavailable.',
+      reason:strings.reasonRemoved,
     });
   });
 
@@ -106,7 +108,7 @@ describe('remote catalog presentation', () => {
     }));
     expect(removed).toMatchObject({
       status:'Removed from the library on all devices',availability:'On this device',
-      canOpen:false,reason:'This book was removed globally. Restoration is unavailable.',
+      canOpen:false,reason:strings.reasonRemoved,
       removed:true,
     });
   });
@@ -116,6 +118,50 @@ describe('remote catalog presentation', () => {
       status:'Changes waiting to synchronize',availability:'Not downloaded',
       canOpen:false,
       reason:'Some changes are not synchronized yet. Synchronize, then try again.',
+    });
+  });
+
+  it('presents a restored retained row as present and available', () => {
+    const entry = makeEntry({
+      local:'native',localMetadata:metadata,observedOperation:HEAD,
+      content:{kind:'present',generation:2,byteLength:10},removed:false,
+      versions:[{operationId:HEAD,metadata}],
+    });
+    expect(presentCatalogEntry(entry)).toEqual({
+      status:'Synchronized',
+      availability:'On this device',
+      versions:[{operationId:HEAD,metadata}],
+      canOpen:true,
+      reason:'This book is already on this device.',
+      removed:false,
+    });
+  });
+
+  it('presents restored absent-content identities as downloadable cloud cards', () => {
+    const retained = makeEntry({
+      local:'native',localMetadata:metadata,observedOperation:HEAD,
+      content:{kind:'absent',generation:2},removed:false,
+      versions:[{operationId:HEAD,metadata}],
+    });
+    expect(presentCatalogEntry(retained)).toMatchObject({
+      status:'Synchronized',availability:'Not downloaded',canOpen:false,reason:null,removed:false,
+    });
+    expect(retained.transfer).toEqual({kind:'redownload',bookHeadId:HEAD});
+
+    const cloud = makeEntry({
+      local:'absent',localMetadata:null,observedOperation:OTHER_HEAD,
+      content:{kind:'absent',generation:null},removed:false,
+      versions:[{operationId:HEAD,metadata}],
+    });
+    expect(cloud.transfer).toEqual({kind:'download',bookHeadId:HEAD});
+    expect(cloud.canRequestDownload).toBe(true);
+    expect(presentCatalogEntry(cloud)).toEqual({
+      status:'Synchronized',
+      availability:'Not downloaded',
+      versions:[{operationId:HEAD,metadata}],
+      canOpen:false,
+      reason:null,
+      removed:false,
     });
   });
 

@@ -112,9 +112,11 @@ export function catalogEntryEligibility(facts: CatalogEligibilityFacts): Catalog
   else {
     const version = facts.versions.length === 1 ? facts.versions[0] : undefined;
     if (!version || version.metadata === null) transfer = suppressed('unavailable');
-    else if (facts.observedOperation === null) {
+    else if (facts.observedOperation === null || facts.local !== 'native') {
+      // Unobserved remote-only identities and restored journal-only ones (observed
+      // at the restore head or a prior tombstone) have no native row and stay downloadable.
       transfer = {kind:'download',bookHeadId:version.operationId};
-    } else if (facts.local !== 'native' || facts.localMetadata === null) {
+    } else if (facts.localMetadata === null) {
       transfer = suppressed('invalid-selection');
     } else if (!sameBookMetadata(facts.localMetadata,version.metadata)) {
       transfer = suppressed('local-divergence');

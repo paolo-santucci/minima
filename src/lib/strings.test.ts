@@ -23,6 +23,50 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     cannotOpen: 'This book can’t be opened. It’s protected or damaged.',
     removedBook: 'You removed this book, so it’s no longer shown.',
     storageBusy: 'Storage is busy. Start a fresh action.',
+    bookActions: 'Book actions',
+    bookMenuEvict: 'Remove downloaded copy',
+    bookMenuRemove: 'Remove from library',
+    bookStateOnDevice: 'On this device',
+    bookStateNotOnDevice: 'Not on this device',
+    removeBody: 'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
+    removeConfirm: 'Remove',
+    removedSuccess: 'Book removed. You can restore it in Settings → Synchronization → Removed books.',
+    removedLabel: 'Removed',
+    resolved: 'Resolved',
+    lifecycleDownloadTitle: 'Download this book?',
+    lifecycleDownloadBody: 'Download this book to this device? You can then read it offline.',
+    lifecycleDownloadConfirm: 'Confirm download',
+    lifecycleRedownloadTitle: 'Download the book again?',
+    lifecycleRedownloadBody: 'Download the book file again? Your highlights, notes and reading history stay on this device.',
+    lifecycleRedownloadConfirm: 'Confirm redownload',
+    lifecycleEvictTitle: 'Remove the downloaded copy?',
+    lifecycleEvictBody: 'Remove the book file from this device? Your highlights, notes and reading position stay, and minima’s copy in the sync folder is not deleted.',
+    lifecycleEvictConfirm: 'Remove downloaded copy',
+    lifecycleVerifyTitle: 'Verify the remote copy?',
+    lifecycleVerifyBody: 'Check that minima’s copy in the sync folder is intact? Nothing is downloaded or deleted, and your library is not synchronized.',
+    lifecycleVerifyConfirm: 'Confirm verification',
+    resumeHeading: 'Resume reading',
+    resolveHighlightHeading: 'Resolve this highlight',
+    chooseVersionHeading: 'Choose a version',
+    useThisPosition: 'Use this position',
+    keepThisDevicePosition: 'Keep this device’s position',
+    startFromBeginning: 'Start from the beginning',
+    useThisVersion: 'Use this version',
+    cancel: 'Cancel',
+    positionSaved: 'Position saved',
+    reviewLoading: 'Loading review…',
+    reviewFailed: 'The review could not be completed. Start a fresh review.',
+    resumeChoosePrompt: 'Choose where to continue. No position is preselected.',
+    resumeChecking: 'Checking the selected position…',
+    resumeAdoptFailed: 'The position could not be adopted. Start a fresh review.',
+    annotationChoosePrompt: 'Choose one alternative. Nothing changes until you confirm.',
+    annotationResolving: 'Resolving…',
+    annotationDelete: 'Delete the highlight',
+    annotationDeletionNote: 'This alternative deletes the highlight.',
+    thisDevice: 'This device',
+    anotherDevice: 'Another device',
+    conflictMessage: 'Two versions of a book need your choice. Open Synchronization to choose.',
+    reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
   },
   it: {
     view: 'Vista', close: 'Chiudi', back: 'Indietro', order: 'Ordine', groupBy: 'Raggruppa per', sortBy: 'Ordina per',
@@ -40,12 +84,57 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     cannotOpen: 'Questo libro non si può aprire. È protetto o danneggiato.',
     removedBook: 'Hai rimosso questo libro, quindi non viene più mostrato.',
     storageBusy: 'L’archivio è occupato. Ripeti l’azione.',
+    bookActions: 'Azioni libro',
+    bookMenuEvict: 'Rimuovi la copia scaricata',
+    bookMenuRemove: 'Rimuovi dalla libreria',
+    bookStateOnDevice: 'Su questo dispositivo',
+    bookStateNotOnDevice: 'Non su questo dispositivo',
+    removeBody: 'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    removeConfirm: 'Rimuovi',
+    removedSuccess: 'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    removedLabel: 'Rimosso',
+    resolved: 'Risolto',
+    lifecycleDownloadTitle: 'Scaricare questo libro?',
+    lifecycleDownloadBody: 'Scaricare questo libro su questo dispositivo? Potrai poi leggerlo offline.',
+    lifecycleDownloadConfirm: 'Conferma download',
+    lifecycleRedownloadTitle: 'Scaricare di nuovo il libro?',
+    lifecycleRedownloadBody: 'Scaricare di nuovo il file del libro? Evidenziazioni, note e cronologia di lettura restano su questo dispositivo.',
+    lifecycleRedownloadConfirm: 'Conferma nuovo download',
+    lifecycleEvictTitle: 'Rimuovere la copia scaricata?',
+    lifecycleEvictBody: 'Rimuovere il file del libro da questo dispositivo? Evidenziazioni, note e posizione di lettura restano, e la copia di minima nella cartella di sincronizzazione non viene eliminata.',
+    lifecycleEvictConfirm: 'Rimuovi la copia scaricata',
+    lifecycleVerifyTitle: 'Verificare la copia remota?',
+    lifecycleVerifyBody: 'Controllare che la copia di minima nella cartella di sincronizzazione sia intatta? Nulla viene scaricato o eliminato e la tua libreria non viene sincronizzata.',
+    lifecycleVerifyConfirm: 'Conferma verifica',
+    resumeHeading: 'Riprendi la lettura',
+    resolveHighlightHeading: 'Risolvi questa evidenziazione',
+    chooseVersionHeading: 'Scegli una versione',
+    useThisPosition: 'Usa questa posizione',
+    keepThisDevicePosition: 'Mantieni la posizione di questo dispositivo',
+    startFromBeginning: 'Inizia dall’inizio',
+    useThisVersion: 'Usa questa versione',
+    cancel: 'Annulla',
+    positionSaved: 'Posizione salvata',
+    reviewLoading: 'Caricamento revisione…',
+    reviewFailed: 'Non è stato possibile completare la revisione. Inizia una nuova revisione.',
+    resumeChoosePrompt: 'Scegli da dove continuare. Nessuna posizione è preselezionata.',
+    resumeChecking: 'Controllo della posizione selezionata…',
+    resumeAdoptFailed: 'Non è stato possibile adottare la posizione. Inizia una nuova revisione.',
+    annotationChoosePrompt: 'Scegli un’alternativa. Nulla cambia finché non confermi.',
+    annotationResolving: 'Risoluzione…',
+    annotationDelete: 'Elimina l’evidenziazione',
+    annotationDeletionNote: 'Questa alternativa elimina l’evidenziazione.',
+    thisDevice: 'Questo dispositivo',
+    anotherDevice: 'Un altro dispositivo',
+    conflictMessage: 'Due versioni di un libro richiedono una scelta. Apri Sincronizzazione per scegliere.',
+    reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
   },
 };
 const formatters = [
   'libraryHeading', 'books', 'booksInLibrary', 'bookNumber',
   'markRead', 'clearTitle', 'clearBody', 'clearBodyLocal', 'actionBusy', 'actionChanged',
   'stateDownloading', 'downloadPercent',
+  'removeTitle', 'positionThroughBook', 'annotationKeepVersion', 'deviceNumbered', 'readAt',
 ] as const;
 const counts = (format: (count: number) => string) => [0, 1, 2].map(format);
 
@@ -70,6 +159,7 @@ describe('settings string catalog', () => {
     catalog.connectedWebdav('https://dav.example/x'), catalog.inactiveDetail('Dropbox'),
     catalog.syncedToday('09:30'), catalog.syncedOn('3 Dec, 09:30'),
     catalog.shelfCounts(9, 2), catalog.disconnectTitle('Dropbox'), catalog.disconnectTitle('WebDAV'),
+    catalog.removedBookCount(1), catalog.removedBookCount(2),
   ];
 
   it('defines the same keys in both languages', () => {
@@ -96,6 +186,28 @@ describe('settings string catalog', () => {
     expect(en.notYetSynchronized).toBe('Not yet synchronized');
     expect(en.previewUnavailable).toBe('Synchronization is available in the minima app, not in this preview.');
     expect(en.inactiveDetail('Dropbox')).toBe('Dropbox · connect again to synchronize');
+    expect(en.back).toBe('Back');
+    expect(en.removedBooks).toBe('Removed books');
+    expect(en.removedBooksEmpty).toBe('No removed books.');
+    expect(en.restore).toBe('Restore');
+    expect(en.restoreSuccess).toBe(
+      'Book restored. It will appear on all devices after the next synchronization.',
+    );
+    expect(en.restoreFailed).toBe('Couldn’t restore. Nothing was changed.');
+    expect(en.placeholderObsidian).toBe('Obsidian');
+    expect(en.placeholderBookMap).toBe('Book map');
+    expect(en.placeholderQuoteExport).toBe('Quote export');
+    expect(en.placeholderNote).toBe('These settings aren’t available yet.');
+  });
+
+  it.each([
+    [0, '', ''],
+    [1, '1 book', '1 libro'],
+    [2, '2 books', '2 libri'],
+    [7, '7 books', '7 libri'],
+  ])('formats the removed books count for %i as %s / %s', (count, english, italian) => {
+    expect(en.removedBookCount(count)).toBe(english);
+    expect(it_.removedBookCount(count)).toBe(italian);
   });
 
   it('words the last-synchronized row as a title and a value', () => {
@@ -144,6 +256,22 @@ describe('settings string catalog', () => {
     expect(it_.providerName('webdav')).toBe('WebDAV');
   });
 
+  it.each([
+    ['back', 'Indietro', 'Back'],
+    ['removedBooks', 'Libri rimossi', 'Removed books'],
+    ['removedBooksEmpty', 'Nessun libro rimosso.', 'No removed books.'],
+    ['restore', 'Ripristina', 'Restore'],
+    ['placeholderObsidian', 'Obsidian (non disponibile)', 'Obsidian'],
+    ['placeholderBookMap', 'Mappa del libro', 'Book map'],
+    ['placeholderQuoteExport', 'Esportazione citazioni', 'Quote export'],
+    ['placeholderNote', 'Queste impostazioni non sono ancora disponibili.', 'These settings aren’t available yet.'],
+  ] as const)('keeps the provisional Italian for %s distinct and non-empty', (key, italian, english) => {
+    expect(it_[key]).toBe(italian);
+    expect(it_[key]).not.toBe(english);
+    expect(it_[key]).not.toBe('');
+    expect(it_[key]).not.toMatch(/TODO|\[ASSUMED\]/);
+  });
+
   it('uses the reviewed Italian wording of the disconnect texts', () => {
     expect(it_.disconnectBody).toBe(
       'Libri, evidenziazioni e note restano su questo dispositivo. Dalla cartella di sincronizzazione non viene eliminato nulla.',
@@ -172,6 +300,89 @@ describe('string catalog', () => {
       Object.entries(CATALOG[language]).filter(([key]) => !(formatters as readonly string[]).includes(key)),
     );
     expect(words).toEqual(plain[language]);
+  });
+
+  it('keeps the approved English sentences verbatim', () => {
+    expect(CATALOG.en.removedSuccess).toBe(
+      'Book removed. You can restore it in Settings → Synchronization → Removed books.',
+    );
+    expect(CATALOG.en.removeTitle('Emma')).toBe(
+      'Remove “Emma” from the library on all devices?',
+    );
+    expect(CATALOG.en.removeBody).toBe(
+      'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
+    );
+    expect(CATALOG.en.removeConfirm).toBe('Remove');
+    expect(CATALOG.en.removedLabel).toBe('Removed');
+    expect(CATALOG.en.resolved).toBe('Resolved');
+    expect(CATALOG.en.conflictMessage).toBe(
+      'Two versions of a book need your choice. Open Synchronization to choose.',
+    );
+    expect(CATALOG.en.reasonRemoved).toBe(
+      'This book was removed from the library. Restore it in Settings.',
+    );
+    expect(CATALOG.en.bookStateOnDevice).toBe('On this device');
+    expect(CATALOG.en.bookStateNotOnDevice).toBe('Not on this device');
+    expect(CATALOG.en.resumeHeading).toBe('Resume reading');
+    expect(CATALOG.en.resolveHighlightHeading).toBe('Resolve this highlight');
+    expect(CATALOG.en.chooseVersionHeading).toBe('Choose a version');
+    expect(CATALOG.en.useThisPosition).toBe('Use this position');
+    expect(CATALOG.en.useThisVersion).toBe('Use this version');
+    expect(CATALOG.en.keepThisDevicePosition).toBe('Keep this device’s position');
+    expect(CATALOG.en.startFromBeginning).toBe('Start from the beginning');
+    expect(CATALOG.en.positionSaved).toBe('Position saved');
+    expect(CATALOG.en.positionThroughBook(42)).toBe('42% through the book');
+  });
+
+  it('holds distinct provisional Italian for every string entry', () => {
+    for (const [key, value] of Object.entries(CATALOG.en)) {
+      if (typeof value !== 'string') continue;
+      const italian = CATALOG.it[key as keyof LibraryStrings];
+      expect(typeof italian, key).toBe('string');
+      expect(italian, key).not.toBe(value);
+      expect(italian, key).not.toBe('');
+      expect(italian, key).not.toMatch(/TODO|\[ASSUMED\]/);
+    }
+  });
+
+  it('exposes every new key through the catalogs and formatters', () => {
+    const libraryKeys = [
+      'bookActions', 'bookMenuEvict', 'bookMenuRemove', 'bookStateOnDevice', 'bookStateNotOnDevice',
+      'removeBody', 'removeConfirm', 'removedSuccess', 'removedLabel', 'resolved',
+      'lifecycleDownloadTitle', 'lifecycleDownloadBody', 'lifecycleDownloadConfirm',
+      'lifecycleRedownloadTitle', 'lifecycleRedownloadBody', 'lifecycleRedownloadConfirm',
+      'lifecycleEvictTitle', 'lifecycleEvictBody', 'lifecycleEvictConfirm',
+      'lifecycleVerifyTitle', 'lifecycleVerifyBody', 'lifecycleVerifyConfirm',
+      'resumeHeading', 'resolveHighlightHeading', 'chooseVersionHeading',
+      'useThisPosition', 'keepThisDevicePosition', 'startFromBeginning', 'useThisVersion',
+      'cancel', 'positionSaved', 'reviewLoading', 'reviewFailed', 'resumeChoosePrompt',
+      'resumeChecking', 'resumeAdoptFailed', 'annotationChoosePrompt', 'annotationResolving',
+      'annotationDelete', 'annotationDeletionNote', 'thisDevice', 'anotherDevice',
+      'conflictMessage', 'reasonRemoved',
+    ] as const;
+    for (const key of libraryKeys) {
+      expect(typeof CATALOG.en[key], key).toBe('string');
+      expect(typeof CATALOG.it[key], key).toBe('string');
+    }
+    expect(CATALOG.en.removeTitle('Emma')).not.toBe('');
+    expect(CATALOG.en.positionThroughBook(42)).not.toBe('');
+    expect(CATALOG.en.annotationKeepVersion(2)).not.toBe('');
+    expect(CATALOG.en.deviceNumbered(2)).not.toBe('');
+    expect(CATALOG.en.readAt('9:30')).not.toBe('');
+    expect(CATALOG.it.removeTitle('Emma')).not.toBe('');
+    expect(CATALOG.it.positionThroughBook(42)).not.toBe('');
+    expect(CATALOG.it.annotationKeepVersion(2)).not.toBe('');
+    expect(CATALOG.it.deviceNumbered(2)).not.toBe('');
+    expect(CATALOG.it.readAt('9:30')).not.toBe('');
+    for (const key of [
+      'back', 'removedBooks', 'removedBooksEmpty', 'restore', 'restoreSuccess', 'restoreFailed',
+      'placeholderObsidian', 'placeholderBookMap', 'placeholderQuoteExport', 'placeholderNote',
+    ] as const) {
+      expect(typeof SETTINGS_CATALOG.en[key], key).toBe('string');
+      expect(typeof SETTINGS_CATALOG.it[key], key).toBe('string');
+    }
+    expect(typeof SETTINGS_CATALOG.en.removedBookCount).toBe('function');
+    expect(typeof SETTINGS_CATALOG.it.removedBookCount).toBe('function');
   });
 
   it('formats English counts with plural forms', () => {
@@ -206,9 +417,12 @@ describe('string catalog', () => {
     [2, 0, 'Clear 2 highlights?', 'Cancellare 2 evidenziazioni?'],
     [2, 1, 'Clear 2 highlights and 1 note?', 'Cancellare 2 evidenziazioni e 1 nota?'],
     [42, 7, 'Clear 42 highlights and 7 notes?', 'Cancellare 42 evidenziazioni e 7 note?'],
+    [0, 0, 'Clear 0 highlights?', 'Cancellare 0 evidenziazioni?'],
   ])('pluralizes the clear title for %i highlights and %i notes', (highlights, notes, en, italian) => {
     expect(CATALOG.en.clearTitle(highlights, notes)).toBe(en);
     expect(CATALOG.it.clearTitle(highlights, notes)).toBe(italian);
+    expect(CATALOG.en.clearTitle(highlights, notes)).not.toMatch(/[<>&]/);
+    expect(CATALOG.it.clearTitle(highlights, notes)).not.toMatch(/[<>&]/);
   });
 
   it('names the book and the reach of a synced clear, singular and plural', () => {
@@ -252,6 +466,37 @@ describe('string catalog', () => {
 
   it('reuses the existing contention sentence for a refused cover tap', () => {
     expect(CATALOG.en.storageBusy).toBe(REASON_MESSAGES.contention);
+  });
+
+  it('pluralizes the clear body counts without markup', () => {
+    for (const highlights of [1, 0, 42, 7]) {
+      for (const text of [
+        CATALOG.en.clearBody('Emma', highlights), CATALOG.en.clearBodyLocal('Emma', highlights),
+        CATALOG.it.clearBody('Emma', highlights), CATALOG.it.clearBodyLocal('Emma', highlights),
+      ]) {
+        expect(text).not.toMatch(/[<>&]/);
+        expect(text).toContain('Emma');
+      }
+    }
+    expect(CATALOG.en.clearBody('Emma', 1)).toContain('It is removed');
+    expect(CATALOG.en.clearBody('Emma', 42)).toContain('They are removed');
+    expect(CATALOG.en.clearBodyLocal('Emma', 0)).toContain('They are removed');
+    expect(CATALOG.it.clearBody('Emma', 1)).toContain('Viene rimossa');
+    expect(CATALOG.it.clearBody('Emma', 7)).toContain('Vengono rimosse');
+  });
+
+  it('names the book verbatim in the removal title and never adds provider or note text', () => {
+    const title = 'Emma & “Co” <draft>';
+    for (const catalog of [CATALOG.en, CATALOG.it]) {
+      const text = catalog.removeTitle(title);
+      expect(text).toContain(title);
+      expect(text).not.toContain('Dropbox');
+      expect(text).not.toContain('WebDAV');
+      expect(text).not.toContain('secret note');
+      expect(text).not.toMatch(/https?:\/\//);
+    }
+    expect(CATALOG.en.removeTitle('Emma')).toBe('Remove “Emma” from the library on all devices?');
+    expect(CATALOG.it.removeTitle('Emma')).toBe('Rimuovere “Emma” dalla libreria su tutti i dispositivi?');
   });
 
   it('stays English on an Italian device', async () => {

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /**
- * Pins the IPC arguments the native adapter sends for the 14 M4 commands. The
+ * Pins the IPC arguments the native adapter sends for the 15 M4 commands. The
  * same fixture file drives the registered Rust handlers in `src-tauri/src/lib.rs`,
  * so a wire-shape change on either side fails one of the two suites.
  */
@@ -25,6 +25,7 @@ const ADAPTERS: Record<keyof typeof fixtures, keyof NativeMaterializationIpc> = 
   verify_sync_recoverability: 'verifySyncRecoverability',
   evict_sync_content: 'evictSyncContent',
   remove_sync_publication: 'removeSyncPublication',
+  restore_sync_publication: 'restoreSyncPublication',
   adopt_sync_resume: 'adoptSyncResume',
 };
 

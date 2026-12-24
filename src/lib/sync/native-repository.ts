@@ -16,6 +16,7 @@ import type {
   ReleaseLeaseRequest,
   ReleaseReply,
   RemoveRequest,
+  RestoreRequest,
   VerifyRequest,
   WriteLeasedStateReply,
   WriteLeasedStateRequest,
@@ -38,6 +39,7 @@ import {
   encodeReadBookRequest,
   encodeReleaseLeaseRequest,
   encodeRemoveRequest,
+  encodeRestoreRequest,
   encodeVerifyRequest,
   encodeWriteLeasedStateRequest,
 } from './materialization-contract';
@@ -198,6 +200,7 @@ export interface NativeMaterializationIpc {
   verifySyncRecoverability(input: VerifyRequest): Promise<Outcome>;
   evictSyncContent(input: EvictRequest): Promise<Outcome>;
   removeSyncPublication(input: RemoveRequest): Promise<Outcome>;
+  restoreSyncPublication(input: RestoreRequest): Promise<Outcome>;
   adoptSyncResume(input: AdoptRequest): Promise<Outcome>;
 }
 
@@ -265,6 +268,8 @@ export function nativeMaterializationIpc(): NativeMaterializationIpc | undefined
     evictSyncContent: input => outcomeCommand('evict_sync_content', encodeEvictRequest, input),
     removeSyncPublication: input =>
       outcomeCommand('remove_sync_publication', encodeRemoveRequest, input),
+    restoreSyncPublication: input =>
+      outcomeCommand('restore_sync_publication', encodeRestoreRequest, input),
     adoptSyncResume: input => outcomeCommand('adopt_sync_resume', encodeAdoptRequest, input),
   };
 }

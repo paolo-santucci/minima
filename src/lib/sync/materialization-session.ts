@@ -24,10 +24,12 @@ import {
   type ProjectRequest,
   type PublicationResult,
   type RemoveRequest,
+  type RestoreRequest,
   type ResumeReview,
   type VerifyRequest,
 } from './materialization-contract';
 import { verifyPublication } from './publications';
+import type { RestoreMutationPlan } from './removed-books';
 import {
   buildResumeReview,
   planResumeAdoption,
@@ -97,6 +99,7 @@ export type MaterializationCommands = Pick<
   | 'verifySyncRecoverability'
   | 'evictSyncContent'
   | 'removeSyncPublication'
+  | 'restoreSyncPublication'
   | 'adoptSyncResume'
 >>;
 
@@ -253,6 +256,8 @@ export class MaterializationSession {
   private readonly resumeReviews = new Map<string, ResumeReview>();
   private readonly consumedLifecycle = new WeakSet<LifecycleConfirmationPlan>();
   private readonly inFlightLifecycle = new Set<string>();
+  private readonly consumedRestores = new WeakSet<RestoreMutationPlan>();
+  private readonly inFlightRestores = new Set<string>();
   private readonly activeVerifications = new Set<ActiveVerification>();
   private readonly defaultFlow: MaterializationFlowControl;
   private transferAbort = new AbortController();
@@ -798,6 +803,101 @@ export class MaterializationSession {
     }
   }
 
+  /**
+   * Restore one removed book by appending a live descendant of its reviewed
+   * tombstones. The plan is consumed before the first await, so a duplicate,
+   * replayed or late call fails closed. The mutation lease, settle/capture and
+   * revision revalidation match global removal; exactly one typed command is sent
+   * and no provider is called. Applied and unchanged outcomes refresh the library.
+   */
+  async restorePublication(
+    plan: RestoreMutationPlan,
+    flowControl?: MaterializationFlowControl,
+  ): Promise<LifecycleSessionResult> {
+    const flow = flowControl ?? this.defaultFlow;
+    const generation = flow.generation();
+    if (!validRestorePlan(plan)) {
+      return outcomeResult({kind: 'refused', reason: 'invalid-selection'});
+    }
+    const key = JSON.stringify({
+      bookId: plan.bookId, revision: plan.revision, reviewedHeads: plan.reviewedHeads,
+    });
+    if (this.consumedRestores.has(plan) || this.inFlightRestores.has(key)) {
+      return outcomeResult({kind: 'refused', reason: 'stale-review'});
+    }
+    this.consumedRestores.add(plan);
+    this.inFlightRestores.add(key);
+    try {
+      if (!flow.isCurrent(generation)) return {kind: 'ignored'};
+      return await this.runRestore(plan, flow, generation);
+    } finally {
+      this.inFlightRestores.delete(key);
+    }
+  }
+
+  private async runRestore(
+    plan: RestoreMutationPlan,
+    flow: MaterializationFlowControl,
+    generation: number,
+  ): Promise<LifecycleSessionResult> {
+    let access: BookAccessReply;
+    try {
+      access = await this.ports.gate.acquire(plan.bookId, 'mutation', this.ports.leases);
+    } catch (error) {
+      return outcomeResult(mappedOutcome(error));
+    }
+    if (access.kind === 'deferred') {
+      return outcomeResult({kind: 'deferred', reason: access.reason});
+    }
+    let committed: LeaseReleaseReport | undefined;
+    try {
+      const prepared = await this.prepare(plan.bookId, flow, generation);
+      if (prepared.kind === 'ignored') return {kind: 'ignored'};
+      if (prepared.kind === 'outcome') return outcomeResult(prepared.outcome);
+      if (prepared.snapshot.revision !== plan.revision) {
+        return outcomeResult({kind: 'refused', reason: 'stale-review'});
+      }
+      if (!flow.isCurrent(generation)) return {kind: 'ignored'};
+      const command = this.ports.commands.restoreSyncPublication;
+      const leaseId = access.lease.leaseId;
+      const operationId = this.resolveOperationId(undefined);
+      if (!command || leaseId === undefined) {
+        return outcomeResult({kind: 'refused', reason: 'unavailable'});
+      }
+      if (operationId === null) {
+        return outcomeResult({kind: 'refused', reason: 'invalid-selection'});
+      }
+      const restore: RestoreRequest = {
+        bookId: plan.bookId,
+        revision: plan.revision,
+        expected: plan.expected,
+        leaseId,
+        reviewedHeads: [...plan.reviewedHeads],
+        operationId,
+      };
+      let outcome: Outcome;
+      try {
+        outcome = decodeOutcome(await command(restore));
+      } catch (error) {
+        return outcomeResult(mappedOutcome(error));
+      }
+      const refresh = outcome.kind === 'unchanged'
+        ? await this.refreshLibrary(plan.bookId)
+        : await this.refreshAfterCommit(plan.bookId, outcome);
+      const settled: Exclude<LifecycleSessionResult, {kind: 'ignored'}> = {kind: 'outcome', outcome, refresh};
+      if (outcome.kind === 'applied') committed = settled;
+      return settled;
+    } finally {
+      try {
+        await access.lease.release();
+      } catch (error) {
+        // A failed release cannot revoke a committed outcome.
+        if (!committed) throw error;
+        committed.leaseReleaseFailed = true;
+      }
+    }
+  }
+
   private async confirmTransfer(
     plan: LifecycleConfirmationPlan,
     flow: MaterializationFlowControl,
@@ -1110,6 +1210,10 @@ export class MaterializationSession {
     outcome: Outcome,
   ): Promise<MaterializationRefreshResult> {
     if (outcome.kind !== 'applied') return {kind: 'not-needed'};
+    return this.refreshLibrary(bookId);
+  }
+
+  private async refreshLibrary(bookId: string): Promise<MaterializationRefreshResult> {
     try {
       await this.ports.refresh(bookId);
       return {kind: 'refreshed'};
@@ -1170,6 +1274,15 @@ function validLifecyclePlan(plan: LifecycleConfirmationPlan): boolean {
         request.reviewedHeads.every((head, index) => head === plan.exactHeads[index]);
   }
   return false;
+}
+
+/** Structural check of a restore plan before any lease or command is touched. */
+function validRestorePlan(plan: RestoreMutationPlan): boolean {
+  return FINGERPRINT.test(plan.bookId) &&
+    Number.isSafeInteger(plan.revision) && plan.revision >= 0 &&
+    isHeadSet(plan.reviewedHeads, true) &&
+    isHeadSet(plan.exactHeads, true) &&
+    sameIdSet(plan.reviewedHeads, plan.exactHeads);
 }
 
 function lifecycleKey(plan: LifecycleConfirmationPlan): string {
@@ -1259,6 +1372,7 @@ function copyResumeReview(review: ResumeReview): ResumeReview {
       deviceHeads: [...candidate.deviceHeads],
       cfi: candidate.cfi,
       declaredReadAt: candidate.declaredReadAt,
+      fraction: candidate.fraction,
     })),
   };
 }
@@ -1300,7 +1414,11 @@ function sameResumeReview(left: ResumeReview, right: unknown): right is ResumeRe
       item.deviceId === candidate.deviceId && item.operationId === candidate.operationId);
     if (match === undefined) return false;
     if (!sameIdSet(candidate.deviceHeads, match.deviceHeads)) return false;
-    if (match.cfi !== candidate.cfi || match.declaredReadAt !== candidate.declaredReadAt) {
+    if (
+      match.cfi !== candidate.cfi ||
+      match.declaredReadAt !== candidate.declaredReadAt ||
+      match.fraction !== candidate.fraction
+    ) {
       return false;
     }
   }

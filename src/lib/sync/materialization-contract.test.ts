@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { BookMetadata, Highlight, ReadingState } from '../model';
+import { strings } from '../strings';
 import {
   APPLIED_MESSAGE,
   ContractError,
@@ -40,6 +41,7 @@ import {
   encodeReadBookRequest,
   encodeReleaseLeaseRequest,
   encodeRemoveRequest,
+  encodeRestoreRequest,
   encodeVerifyRequest,
   encodeWriteLeasedStateRequest,
   outcomeMessage,
@@ -59,6 +61,7 @@ import {
   validateReadBookRequest,
   validateReleaseLeaseRequest,
   validateRemoveRequest,
+  validateRestoreRequest,
   validateVerifyRequest,
   validateWriteLeasedStateRequest,
   type AcquireLeaseRequest,
@@ -87,6 +90,7 @@ import {
   type ReleaseReply,
   type RemoveRequest,
   type ResumeReview,
+  type RestoreRequest,
   type VerifyRequest,
   type WriteLeasedStateReply,
   type WriteLeasedStateRequest,
@@ -203,6 +207,12 @@ const removeRequest: RemoveRequest = {
   operationId: headId(3),
 };
 
+const restoreRequest: RestoreRequest = {
+  ...guard,
+  reviewedHeads: [headId(1), headId(2)],
+  operationId: headId(3),
+};
+
 const adoptRequest: AdoptRequest = {
   ...guard,
   deviceId: DEVICE_ID,
@@ -252,6 +262,7 @@ const resumeReview: ResumeReview = {
       deviceHeads: [headId(6), headId(7)],
       cfi: 'epubcfi(/6/4!/4/2/1:0)',
       declaredReadAt: '2026-12-13T10:00:00Z',
+      fraction: 0.42,
     },
   ],
 };
@@ -336,6 +347,7 @@ describe('round-trip every §5.1 contract shape', () => {
     roundTripEncoded(verifyRequest, encodeVerifyRequest);
     roundTripEncoded(evictRequest, encodeEvictRequest);
     roundTripEncoded(removeRequest, encodeRemoveRequest);
+    roundTripEncoded(restoreRequest, encodeRestoreRequest);
     roundTripEncoded(adoptRequest, encodeAdoptRequest);
 
     expect(validateAcquireLeaseRequest(acquireRequest)).toEqual(acquireRequest);
@@ -349,6 +361,7 @@ describe('round-trip every §5.1 contract shape', () => {
     expect(validateVerifyRequest(verifyRequest)).toEqual(verifyRequest);
     expect(validateEvictRequest(evictRequest)).toEqual(evictRequest);
     expect(validateRemoveRequest(removeRequest)).toEqual(removeRequest);
+    expect(validateRestoreRequest(restoreRequest)).toEqual(restoreRequest);
     expect(validateAdoptRequest(adoptRequest)).toEqual(adoptRequest);
   });
 
@@ -504,7 +517,7 @@ describe('closed reason vocabulary and fixed copy', () => {
       'invalid-locator': 'This reading position cannot be opened.',
       'content-absent': 'Download this book before continuing.',
       'already-present': 'This book is already on this device.',
-      removed: 'This book was removed globally. Restoration is unavailable.',
+      removed: strings.reasonRemoved,
       'book-conflict': 'This book has two versions. Choose one.',
       'not-recoverable': 'No verified remote copy is recorded. Keep the local copy.',
       'evidence-stale': 'Remote-copy verification is out of date. Verify again.',
@@ -540,6 +553,202 @@ describe('closed reason vocabulary and fixed copy', () => {
     );
     expect(outcomeMessage({ kind: 'refused', reason: 'evidence-stale' })).toBe(
       'Remote-copy verification is out of date. Verify again.',
+    );
+  });
+
+  it('sources the removed reason from the catalog with no provider or note text', () => {
+    expect(REASON_MESSAGES.removed).toBe(strings.reasonRemoved);
+    expect(REASON_MESSAGES.removed).toBe(
+      'This book was removed from the library. Restore it in Settings.',
+    );
+    expect(REASON_MESSAGES.removed).not.toMatch(
+      /dropbox|webdav|provider|note|highlight|SELECT|sqlite/i,
+    );
+  });
+});
+
+describe('restore request wire contract', () => {
+  it('round-trips camelCase fields and keeps AdoptRequest and closed vocabularies unchanged', () => {
+    expect(encodeRestoreRequest(JSON.parse(JSON.stringify(restoreRequest)))).toEqual({
+      input: restoreRequest,
+    });
+    const validated = validateRestoreRequest(JSON.parse(JSON.stringify(restoreRequest)));
+    expect(validated).toEqual(restoreRequest);
+    expect(Object.keys(validated).sort()).toEqual([
+      'bookId',
+      'expected',
+      'leaseId',
+      'operationId',
+      'reviewedHeads',
+      'revision',
+    ]);
+    expect(Object.keys(validated.expected).sort()).toEqual([
+      'content',
+      'metadata',
+      'removed',
+      'state',
+    ]);
+
+    expect(Object.keys(adoptRequest).sort()).toEqual([
+      'bookId',
+      'cfi',
+      'deviceHeads',
+      'deviceId',
+      'expected',
+      'leaseId',
+      'progressId',
+      'revision',
+    ]);
+    expect(validateAdoptRequest(adoptRequest)).toEqual(adoptRequest);
+    expect(encodeAdoptRequest(adoptRequest)).toEqual({ input: adoptRequest });
+
+    expect(DEFERRED_REASONS).toHaveLength(6);
+    expect(REFUSED_REASONS).toHaveLength(15);
+    expect(OUTCOME_REASONS).toHaveLength(21);
+  });
+
+  it('accepts 128 unique heads and boundary revisions', () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    const boundary: RestoreRequest = {
+      ...restoreRequest,
+      revision: max,
+      expected: {
+        ...expected,
+        content: { kind: 'present', generation: max, byteLength: 1024 },
+      },
+      reviewedHeads: heads(128),
+      operationId: headId(500),
+    };
+    const validated = validateRestoreRequest(boundary);
+    expect(validated).toEqual(boundary);
+    expect(validated.reviewedHeads).toHaveLength(128);
+    expect(validateRestoreRequest({ ...restoreRequest, revision: 0 }).revision).toBe(0);
+  });
+
+  it('rejects unknown fields, malformed guards, invalid heads and malformed expected', () => {
+    expectFailure(() => validateRestoreRequest({ ...restoreRequest, extra: 123 }), 'invalid-request');
+    expectFailure(
+      () => validateRestoreRequest({ ...restoreRequest, book_id: BOOK }),
+      'invalid-request',
+    );
+    expectFailure(
+      () => validateRestoreRequest({ ...restoreRequest, expected: { ...expected, extra: 123 } }),
+      'invalid-request',
+    );
+
+    const badFingerprints = ['A'.repeat(64), 'a'.repeat(63), 'g'.repeat(64), SENTINELS[0], undefined];
+    for (const bookId of badFingerprints) {
+      expectFailure(
+        () => validateRestoreRequest({ ...restoreRequest, bookId }),
+        'invalid-request',
+      );
+    }
+    const badRevisions = [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, '7', undefined];
+    for (const revision of badRevisions) {
+      expectFailure(
+        () => validateRestoreRequest({ ...restoreRequest, revision }),
+        'invalid-request',
+      );
+    }
+    for (const leaseId of ['not-a-uuid', '', undefined, `${LEASE_ID}x`]) {
+      expectFailure(
+        () => validateRestoreRequest({ ...restoreRequest, leaseId }),
+        'invalid-request',
+      );
+    }
+    for (const operationId of ['not-a-uuid', '', undefined, 42]) {
+      expectFailure(
+        () => validateRestoreRequest({ ...restoreRequest, operationId }),
+        'invalid-request',
+      );
+    }
+
+    expectFailure(
+      () => validateRestoreRequest({ ...restoreRequest, reviewedHeads: [headId(1), headId(1)] }),
+      'invalid-request',
+    );
+    expectFailure(
+      () => validateRestoreRequest({ ...restoreRequest, reviewedHeads: [] }),
+      'invalid-request',
+    );
+    expectFailure(
+      () => validateRestoreRequest({ ...restoreRequest, reviewedHeads: [SENTINELS[0]] }),
+      'invalid-request',
+    );
+    expectFailure(
+      () => validateRestoreRequest({ ...restoreRequest, reviewedHeads: 'not-an-array' }),
+      'invalid-request',
+    );
+
+    const malformedExpected: unknown[] = [
+      undefined,
+      null,
+      { ...expected, removed: 'no' },
+      { metadata: null, state: null, content: null },
+      { ...expected, metadata: { ...metadata, id: OTHER_BOOK } },
+      { ...expected, state: { ...state, id: OTHER_BOOK } },
+      { ...expected, content: { kind: 'present', generation: 1, byteLength: 0 } },
+    ];
+    for (const malformed of malformedExpected) {
+      expectFailure(
+        () => validateRestoreRequest({ ...restoreRequest, expected: malformed }),
+        'invalid-request',
+      );
+    }
+
+    const limit = expectFailure(
+      () => validateRestoreRequest({ ...restoreRequest, reviewedHeads: heads(129) }),
+      'journal-limit',
+    );
+    expect(limit.message).toBe(REASON_MESSAGES['journal-limit']);
+    expectFailure(
+      () => validateRestoreRequest({ ...restoreRequest, revision: -1, reviewedHeads: heads(129) }),
+      'invalid-request',
+    );
+    const missingLease: Record<string, unknown> = { ...restoreRequest };
+    delete missingLease.leaseId;
+    expectFailure(
+      () => validateRestoreRequest({ ...missingLease, reviewedHeads: heads(129) }),
+      'invalid-request',
+    );
+  });
+});
+
+describe('resume review fraction contract', () => {
+  function reviewWithCandidate(candidate: Record<string, unknown>): unknown {
+    return { ...resumeReview, candidates: [candidate] };
+  }
+
+  function candidate(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return { ...resumeReview.candidates[0], ...overrides };
+  }
+
+  it('accepts 0, 0.42, 1 and null fractions', () => {
+    for (const fraction of [0, 0.42, 1, null]) {
+      const review = { ...resumeReview, candidates: [{ ...resumeReview.candidates[0], fraction }] };
+      expect(decodeResumeReview(JSON.parse(JSON.stringify(review)))).toEqual(review);
+    }
+  });
+
+  it('rejects missing, out-of-range, over-precise, malformed and extra fields', () => {
+    const missing = candidate();
+    delete missing.fraction;
+    expectFailure(() => decodeResumeReview(reviewWithCandidate(missing)), 'storage-error');
+    expectFailure(
+      () => decodeResumeReview({ ...resumeReview, candidates: [{ ...candidate(), fraction: undefined }] }),
+      'storage-error',
+    );
+    const invalid = [-0.01, 1.01, 0.1234, Number.NaN, Infinity, '0.42', true, {}];
+    for (const fraction of invalid) {
+      expectFailure(() => decodeResumeReview(reviewWithCandidate(candidate({ fraction }))), 'storage-error');
+    }
+    expectFailure(
+      () => decodeResumeReview(reviewWithCandidate(candidate({ extra: SENTINELS[0] }))),
+      'storage-error',
+    );
+    expectFailure(
+      () => decodeResumeReview({ ...resumeReview, extra: SENTINELS[0] }),
+      'storage-error',
     );
   });
 });

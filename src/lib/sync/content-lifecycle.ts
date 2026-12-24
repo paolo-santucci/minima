@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { strings } from '../strings';
 import {
   DEFERRED_REASONS,
   MAX_HEAD_SET,
@@ -29,38 +30,61 @@ export interface LifecycleControlIntent {
   mutuallyExclusiveWith: 'evict' | 'remove' | null;
 }
 
-/** Confirmation copy fixed per action; never interpolates provider/note text. */
-export const LIFECYCLE_COPY: Readonly<Record<LifecycleAction, {
+/** Confirmation copy for one action, sourced from the en/it catalog. */
+function confirmationCopy(action: LifecycleAction, entry: CatalogAvailabilityEntry): {
   title: string;
   consequence: string;
   confirmLabel: string;
-}>> = {
-  download: {
-    title: 'Download this book?',
-    consequence: 'Download this book to this device? You can then read it offline.',
-    confirmLabel: 'Confirm download',
-  },
-  redownload: {
-    title: 'Download the book again?',
-    consequence: 'Download the book file again? Your highlights, notes and reading history stay on this device.',
-    confirmLabel: 'Confirm redownload',
-  },
-  evict: {
-    title: 'Remove the downloaded copy?',
-    consequence: 'Remove the book file from this device? Your highlights, notes and reading position stay, and minima’s copy in the sync folder is not deleted.',
-    confirmLabel: 'Confirm eviction',
-  },
-  remove: {
-    title: 'Remove this book from the library?',
-    consequence: 'Remove this book from the library on all devices? Your highlights and notes are kept, but minima cannot bring them back yet.',
-    confirmLabel: 'Confirm removal',
-  },
-  'verify-copy': {
-    title: 'Verify the remote copy?',
-    consequence: 'Check that minima’s copy in the sync folder is intact? Nothing is downloaded or deleted, and your library is not synchronized.',
-    confirmLabel: 'Confirm verification',
-  },
-};
+} {
+  switch (action) {
+    case 'download':
+      return {
+        title:strings.lifecycleDownloadTitle,
+        consequence:strings.lifecycleDownloadBody,
+        confirmLabel:strings.lifecycleDownloadConfirm,
+      };
+    case 'redownload':
+      return {
+        title:strings.lifecycleRedownloadTitle,
+        consequence:strings.lifecycleRedownloadBody,
+        confirmLabel:strings.lifecycleRedownloadConfirm,
+      };
+    case 'evict':
+      return {
+        title:strings.lifecycleEvictTitle,
+        consequence:strings.lifecycleEvictBody,
+        confirmLabel:strings.lifecycleEvictConfirm,
+      };
+    case 'remove':
+      return {
+        title:strings.removeTitle(displayTitle(entry) ?? strings.removedLabel),
+        consequence:strings.removeBody,
+        confirmLabel:strings.removeConfirm,
+      };
+    case 'verify-copy':
+      return {
+        title:strings.lifecycleVerifyTitle,
+        consequence:strings.lifecycleVerifyBody,
+        confirmLabel:strings.lifecycleVerifyConfirm,
+      };
+  }
+}
+
+function usableTitle(metadata: {title: string; filename: string}): string | null {
+  if (metadata.title.trim().length > 0) return metadata.title;
+  if (metadata.filename.trim().length > 0) return metadata.filename;
+  return null;
+}
+
+/** Display title of a catalog entry: local metadata first, then the sole
+ * non-null cloud version; the filename is the fallback, and conflicting or
+ * deletion-only identities without one title return null. */
+export function displayTitle(entry: CatalogAvailabilityEntry): string | null {
+  if (entry.localMetadata !== null) return usableTitle(entry.localMetadata);
+  const available = entry.versions.flatMap(version => version.metadata === null ? [] : [version.metadata]);
+  if (available.length !== 1) return null;
+  return usableTitle(available[0]);
+}
 
 export type LifecycleRequestPlan =
   | {
@@ -168,11 +192,12 @@ function contentMatchesExpected(
 }
 
 function expectedMatchesEntry(entry: CatalogAvailabilityEntry, expected: Expected): boolean {
-  const metadataMatches = entry.local === 'native'
-    ? sameBookMetadata(expected.metadata,entry.localMetadata)
-    : expected.metadata === null;
-  return metadataMatches &&
-    contentMatchesExpected(entry.content,expected.content) &&
+  if (entry.local === 'native') {
+    return sameBookMetadata(expected.metadata,entry.localMetadata) &&
+      contentMatchesExpected(entry.content,expected.content) &&
+      expected.removed === entry.removed;
+  }
+  return expected.metadata === null && expected.state === null && expected.content === null &&
     expected.removed === entry.removed;
 }
 
@@ -182,7 +207,7 @@ function confirmation(
   request: LifecycleRequestPlan,
   exactHeads: readonly string[],
 ): LifecycleDecision {
-  const copy = LIFECYCLE_COPY[action];
+  const copy = confirmationCopy(action,input.entry);
   const mutuallyExclusiveWith = action === 'evict' ? 'remove'
     : action === 'remove' ? 'evict' : null;
   return {
@@ -194,7 +219,7 @@ function confirmation(
       title:copy.title,
       consequence:copy.consequence,
       confirmLabel:copy.confirmLabel,
-      cancelLabel:'Cancel',
+      cancelLabel:strings.cancel,
       siblingControl:{
         placement:'outside-row-open-control',
         siblingOfOpen:true,
@@ -254,16 +279,27 @@ function planEviction(input: LifecycleInput): LifecycleDecision {
   return confirmation('evict',input,request,[version.operationId]);
 }
 
-function planRemoval(input: LifecycleInput): LifecycleDecision {
-  const {entry} = input;
-  if (entry.removed) return {kind:'unchanged'};
-  if (entry.local !== 'native') return refused('unavailable');
-  if (entry.status === 'tombstone') return refused('removed');
+function validRemovalHeads(entry: CatalogAvailabilityEntry): LifecycleDecision | string[] {
   if (entry.versions.length === 0) return refused('invalid-selection');
   if (entry.versions.length > MAX_HEAD_SET) return refused('journal-limit');
   const heads = entry.versions.map(version => version.operationId);
   if (new Set(heads).size !== heads.length || heads.some(head => head.length === 0)) {
     return refused('invalid-selection');
+  }
+  return heads;
+}
+
+function planRemoval(input: LifecycleInput): LifecycleDecision {
+  const {entry} = input;
+  if (entry.removed) return {kind:'unchanged'};
+  if (entry.local === 'native' && entry.status === 'tombstone') return refused('removed');
+  const heads = validRemovalHeads(entry);
+  if (!Array.isArray(heads)) return heads;
+  if (entry.local !== 'native') {
+    if (entry.status === 'tombstone' || entry.versions.every(version => version.metadata === null)) {
+      return {kind:'unchanged'};
+    }
+    if (entry.status === 'conflict') return refused('book-conflict');
   }
   const request: LifecycleRequestPlan = {
     command:'remove_sync_publication',

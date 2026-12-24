@@ -43,6 +43,52 @@ export interface LibraryStrings {
   cannotDownloadYet: string; cannotOpen: string; removedBook: string;
   /** A cover tap refused admission; the English is the existing contention sentence. */
   storageBusy: string;
+
+  /** Book-actions sheet heading, also the accessible name of its focus-only trigger. */
+  bookActions: string;
+  /** Row labels that were older app strings; `Export…` is reserved and has none yet. */
+  bookMenuEvict: string; bookMenuRemove: string;
+  /** Sheet header state decided by the shelf entry's origin. */
+  bookStateOnDevice: string; bookStateNotOnDevice: string;
+  /** Named removal confirmation; only the supplied title is interpolated. */
+  removeTitle(title: string): string;
+  removeBody: string;
+  /** Plain confirming verb for removal, drawn in the danger tone. */
+  removeConfirm: string;
+  /** Removal success; says the book can be restored in Settings, never that deletion is final. */
+  removedSuccess: string;
+  /** Title fallback for a removed book with neither metadata title nor filename. */
+  removedLabel: string;
+  /** Plain status label for a review that has been resolved. */
+  resolved: string;
+
+  /** Lifecycle copy moved out of `content-lifecycle.ts` (spec §5.1.5). */
+  lifecycleDownloadTitle: string; lifecycleDownloadBody: string; lifecycleDownloadConfirm: string;
+  lifecycleRedownloadTitle: string; lifecycleRedownloadBody: string; lifecycleRedownloadConfirm: string;
+  lifecycleEvictTitle: string; lifecycleEvictBody: string; lifecycleEvictConfirm: string;
+  lifecycleVerifyTitle: string; lifecycleVerifyBody: string; lifecycleVerifyConfirm: string;
+
+  /** Review dialog headings, choices and in-dialog status/error sentences. */
+  resumeHeading: string; resolveHighlightHeading: string; chooseVersionHeading: string;
+  useThisPosition: string; keepThisDevicePosition: string; startFromBeginning: string;
+  useThisVersion: string; cancel: string;
+  positionSaved: string;
+  /** Progress through the book, e.g. `42% through the book`; the caller owns rounding. */
+  positionThroughBook(percent: number): string;
+  reviewLoading: string; reviewFailed: string;
+  resumeChoosePrompt: string; resumeChecking: string; resumeAdoptFailed: string;
+  annotationChoosePrompt: string; annotationResolving: string;
+  annotationDelete: string; annotationDeletionNote: string;
+  annotationKeepVersion(version: number): string;
+  thisDevice: string; anotherDevice: string;
+  /** Device labels number remote devices only when several exist. */
+  deviceNumbered(device: number): string;
+  readAt(time: string): string;
+
+  /** Plain conflict sentence shown in the library header and sync line. */
+  conflictMessage: string;
+  /** Fixed removed reason; points to restoring in Settings. */
+  reasonRemoved: string;
 }
 
 /** Counted nouns. Only the `one` and `other` plural categories are reachable for library sizes. */
@@ -99,6 +145,64 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     cannotOpen: 'This book can’t be opened. It’s protected or damaged.',
     removedBook: 'You removed this book, so it’s no longer shown.',
     storageBusy: 'Storage is busy. Start a fresh action.',
+
+    bookActions: 'Book actions',
+    bookMenuEvict: 'Remove downloaded copy',
+    bookMenuRemove: 'Remove from library',
+    bookStateOnDevice: 'On this device',
+    bookStateNotOnDevice: 'Not on this device',
+    removeTitle: (title) => `Remove “${title}” from the library on all devices?`,
+    removeBody:
+      'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
+    removeConfirm: 'Remove',
+    removedSuccess:
+      'Book removed. You can restore it in Settings → Synchronization → Removed books.',
+    removedLabel: 'Removed',
+    resolved: 'Resolved',
+
+    lifecycleDownloadTitle: 'Download this book?',
+    lifecycleDownloadBody: 'Download this book to this device? You can then read it offline.',
+    lifecycleDownloadConfirm: 'Confirm download',
+    lifecycleRedownloadTitle: 'Download the book again?',
+    lifecycleRedownloadBody:
+      'Download the book file again? Your highlights, notes and reading history stay on this device.',
+    lifecycleRedownloadConfirm: 'Confirm redownload',
+    lifecycleEvictTitle: 'Remove the downloaded copy?',
+    lifecycleEvictBody:
+      'Remove the book file from this device? Your highlights, notes and reading position stay, and minima’s copy in the sync folder is not deleted.',
+    lifecycleEvictConfirm: 'Remove downloaded copy',
+    lifecycleVerifyTitle: 'Verify the remote copy?',
+    lifecycleVerifyBody:
+      'Check that minima’s copy in the sync folder is intact? Nothing is downloaded or deleted, and your library is not synchronized.',
+    lifecycleVerifyConfirm: 'Confirm verification',
+
+    resumeHeading: 'Resume reading',
+    resolveHighlightHeading: 'Resolve this highlight',
+    chooseVersionHeading: 'Choose a version',
+    useThisPosition: 'Use this position',
+    keepThisDevicePosition: 'Keep this device’s position',
+    startFromBeginning: 'Start from the beginning',
+    useThisVersion: 'Use this version',
+    cancel: 'Cancel',
+    positionSaved: 'Position saved',
+    positionThroughBook: (percent) => `${percent}% through the book`,
+    reviewLoading: 'Loading review…',
+    reviewFailed: 'The review could not be completed. Start a fresh review.',
+    resumeChoosePrompt: 'Choose where to continue. No position is preselected.',
+    resumeChecking: 'Checking the selected position…',
+    resumeAdoptFailed: 'The position could not be adopted. Start a fresh review.',
+    annotationChoosePrompt: 'Choose one alternative. Nothing changes until you confirm.',
+    annotationResolving: 'Resolving…',
+    annotationDelete: 'Delete the highlight',
+    annotationDeletionNote: 'This alternative deletes the highlight.',
+    annotationKeepVersion: (version) => `Keep version ${version}`,
+    thisDevice: 'This device',
+    anotherDevice: 'Another device',
+    deviceNumbered: (device) => `Device ${device}`,
+    readAt: (time) => `Read ${time}`,
+
+    conflictMessage: 'Two versions of a book need your choice. Open Synchronization to choose.',
+    reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
   },
   it: {
     view: 'Vista', close: 'Chiudi', back: 'Indietro', order: 'Ordine',
@@ -136,6 +240,67 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     cannotOpen: 'Questo libro non si può aprire. È protetto o danneggiato.',
     removedBook: 'Hai rimosso questo libro, quindi non viene più mostrato.',
     storageBusy: 'L’archivio è occupato. Ripeti l’azione.',
+
+    bookActions: 'Azioni libro',
+    bookMenuEvict: 'Rimuovi la copia scaricata',
+    bookMenuRemove: 'Rimuovi dalla libreria',
+    bookStateOnDevice: 'Su questo dispositivo',
+    bookStateNotOnDevice: 'Non su questo dispositivo',
+    removeTitle: (title) => `Rimuovere “${title}” dalla libreria su tutti i dispositivi?`,
+    removeBody:
+      'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    removeConfirm: 'Rimuovi',
+    removedSuccess:
+      'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    removedLabel: 'Rimosso',
+    resolved: 'Risolto',
+
+    lifecycleDownloadTitle: 'Scaricare questo libro?',
+    lifecycleDownloadBody:
+      'Scaricare questo libro su questo dispositivo? Potrai poi leggerlo offline.',
+    lifecycleDownloadConfirm: 'Conferma download',
+    lifecycleRedownloadTitle: 'Scaricare di nuovo il libro?',
+    lifecycleRedownloadBody:
+      'Scaricare di nuovo il file del libro? Evidenziazioni, note e cronologia di lettura restano su questo dispositivo.',
+    lifecycleRedownloadConfirm: 'Conferma nuovo download',
+    lifecycleEvictTitle: 'Rimuovere la copia scaricata?',
+    lifecycleEvictBody:
+      'Rimuovere il file del libro da questo dispositivo? Evidenziazioni, note e posizione di lettura restano, e la copia di minima nella cartella di sincronizzazione non viene eliminata.',
+    lifecycleEvictConfirm: 'Rimuovi la copia scaricata',
+    lifecycleVerifyTitle: 'Verificare la copia remota?',
+    lifecycleVerifyBody:
+      'Controllare che la copia di minima nella cartella di sincronizzazione sia intatta? Nulla viene scaricato o eliminato e la tua libreria non viene sincronizzata.',
+    lifecycleVerifyConfirm: 'Conferma verifica',
+
+    resumeHeading: 'Riprendi la lettura',
+    resolveHighlightHeading: 'Risolvi questa evidenziazione',
+    chooseVersionHeading: 'Scegli una versione',
+    useThisPosition: 'Usa questa posizione',
+    keepThisDevicePosition: 'Mantieni la posizione di questo dispositivo',
+    startFromBeginning: 'Inizia dall’inizio',
+    useThisVersion: 'Usa questa versione',
+    cancel: 'Annulla',
+    positionSaved: 'Posizione salvata',
+    positionThroughBook: (percent) => `${percent}% del libro`,
+    reviewLoading: 'Caricamento revisione…',
+    reviewFailed:
+      'Non è stato possibile completare la revisione. Inizia una nuova revisione.',
+    resumeChoosePrompt: 'Scegli da dove continuare. Nessuna posizione è preselezionata.',
+    resumeChecking: 'Controllo della posizione selezionata…',
+    resumeAdoptFailed:
+      'Non è stato possibile adottare la posizione. Inizia una nuova revisione.',
+    annotationChoosePrompt: 'Scegli un’alternativa. Nulla cambia finché non confermi.',
+    annotationResolving: 'Risoluzione…',
+    annotationDelete: 'Elimina l’evidenziazione',
+    annotationDeletionNote: 'Questa alternativa elimina l’evidenziazione.',
+    annotationKeepVersion: (version) => `Mantieni la versione ${version}`,
+    thisDevice: 'Questo dispositivo',
+    anotherDevice: 'Un altro dispositivo',
+    deviceNumbered: (device) => `Dispositivo ${device}`,
+    readAt: (time) => `Letto ${time}`,
+
+    conflictMessage: 'Due versioni di un libro richiedono una scelta. Apri Sincronizzazione per scegliere.',
+    reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
   },
 };
 
@@ -185,6 +350,23 @@ export interface SettingsStrings {
   unreadable: string;
   previewUnavailable: string;
   disconnectFailed: string;
+  /** Back from a sub-page or the Removed books level to the Settings page. */
+  back: string;
+  /** Row title and the Removed books level heading; the detail carries the count. */
+  removedBooks: string;
+  /** Detail line: empty at zero, pluralized when there are removed books. */
+  removedBookCount(count: number): string;
+  removedBooksEmpty: string;
+  restore: string;
+  /** Restore success; follows the next synchronization, never claims instant remote deletion. */
+  restoreSuccess: string;
+  /** Fixed alert when a Restore cannot be applied; nothing changed. */
+  restoreFailed: string;
+  /** Inert sections shown until their increment is built. */
+  placeholderObsidian: string;
+  placeholderBookMap: string;
+  placeholderQuoteExport: string;
+  placeholderNote: string;
 }
 
 export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
@@ -220,6 +402,17 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     unreadable: 'Can’t be read',
     previewUnavailable: 'Synchronization is available in the minima app, not in this preview.',
     disconnectFailed: 'Couldn’t disconnect. Nothing was changed.',
+    back: 'Back',
+    removedBooks: 'Removed books',
+    removedBookCount: (count) => count === 0 ? '' : englishBooks(count),
+    removedBooksEmpty: 'No removed books.',
+    restore: 'Restore',
+    restoreSuccess: 'Book restored. It will appear on all devices after the next synchronization.',
+    restoreFailed: 'Couldn’t restore. Nothing was changed.',
+    placeholderObsidian: 'Obsidian',
+    placeholderBookMap: 'Book map',
+    placeholderQuoteExport: 'Quote export',
+    placeholderNote: 'These settings aren’t available yet.',
   },
   it: {
     settings: 'Impostazioni',
@@ -253,6 +446,17 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     unreadable: 'Non leggibile',
     previewUnavailable: 'La sincronizzazione è disponibile nell’app minima, non in questa anteprima.',
     disconnectFailed: 'Impossibile disconnettere. Non è stato modificato nulla.',
+    back: 'Indietro',
+    removedBooks: 'Libri rimossi',
+    removedBookCount: (count) => count === 0 ? '' : italianBooks(count),
+    removedBooksEmpty: 'Nessun libro rimosso.',
+    restore: 'Ripristina',
+    restoreSuccess: 'Libro ripristinato. Comparirà su tutti i dispositivi dopo la prossima sincronizzazione.',
+    restoreFailed: 'Impossibile ripristinare. Non è stato modificato nulla.',
+    placeholderObsidian: 'Obsidian (non disponibile)',
+    placeholderBookMap: 'Mappa del libro',
+    placeholderQuoteExport: 'Esportazione citazioni',
+    placeholderNote: 'Queste impostazioni non sono ancora disponibili.',
   },
 };
 

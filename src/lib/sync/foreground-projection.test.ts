@@ -17,6 +17,9 @@ const value = { title: 'Title', author: 'Author', filename: 'book.epub' };
 function book(n: number, bookId: string, parents: string[] = []): Operation {
   return { id: id(n), parents, kind: 'book', bookId, value };
 }
+function tombstone(n: number, bookId: string, parents: string[] = []): Operation {
+  return { id: id(n), parents, kind: 'book', bookId, value: null };
+}
 function highlight(n: number, bookId: string): Operation {
   return { id: id(n), parents: [], kind: 'highlight', bookId, highlightId: id(900), value: null };
 }
@@ -96,8 +99,61 @@ describe('projectionCandidates', () => {
     ))).toEqual([]);
   });
 
-  it('reconsiders a removed publication when its book head changes', () => {
-    expect(projectionCandidates(view([book(1, A)], { items: [item(A, true)] }))).toEqual([A]);
+  it('does not reconsider a removed publication for a non-descendant live head', () => {
+    expect(projectionCandidates(view([book(1, A)], { items: [item(A, true)] }))).toEqual([]);
+    expect(projectionCandidates(view([book(1, A)], {
+      items: [item(A, true)],
+      observed: { [A + '/book']: id(10) },
+    }))).toEqual([]);
+    expect(projectionCandidates(view([
+      book(1, A), tombstone(10, A, [id(1)]), book(11, A, [id(1)]),
+    ], {
+      items: [item(A, true)],
+      observed: { [A + '/book']: id(10) },
+    }))).toEqual([]);
+  });
+
+  it('reconsiders a removed publication for a changed live descendant head', () => {
+    const operations = [
+      book(1, A), tombstone(10, A, [id(1)]), book(11, A, [id(10)]),
+    ];
+    expect(projectionCandidates(view(operations, {
+      items: [item(A, true), item(B)],
+      observed: { [A + '/book']: id(10) },
+    }))).toEqual([A]);
+  });
+
+  it('does not reconsider a removed publication for unchanged, tombstone or non-book heads', () => {
+    expect(projectionCandidates(view([book(1, A)], {
+      items: [item(A, true)],
+      observed: { [A + '/book']: id(1) },
+    }))).toEqual([]);
+    expect(projectionCandidates(view([tombstone(10, A)], {
+      items: [item(A, true)],
+      observed: { [A + '/book']: id(10) },
+    }))).toEqual([]);
+    expect(projectionCandidates(view([
+      tombstone(10, A), tombstone(11, A, [id(10)]),
+    ], {
+      items: [item(A, true)],
+      observed: { [A + '/book']: id(10) },
+    }))).toEqual([]);
+    expect(projectionCandidates(view([highlight(2, A)], {
+      items: [item(A, true)],
+    }))).toEqual([]);
+  });
+
+  it('keeps candidate ordering unchanged across removed and live publications', () => {
+    const operations = [
+      book(2, B),
+      book(1, A),
+      tombstone(10, A, [id(1)]),
+      book(11, A, [id(10)]),
+    ];
+    expect(projectionCandidates(view(operations, {
+      items: [item(A, true), item(B)],
+      observed: { [A + '/book']: id(10) },
+    }))).toEqual([A, B]);
   });
 });
 

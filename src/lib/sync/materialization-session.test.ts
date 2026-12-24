@@ -22,9 +22,11 @@ import {
   type ReleaseLeaseRequest,
   type ReleaseReply,
   type RemoveRequest,
+  type RestoreRequest,
   type VerifyRequest,
 } from './materialization-contract';
 import type { ResumeReviewResult, ResumeSelection } from './resume-review';
+import type { RestoreMutationPlan } from './removed-books';
 import { ReaderSessionGate } from './inactive-highlights';
 import {
   CAPTURE_SETTLEMENT_LIMIT,
@@ -36,7 +38,6 @@ import {
 import { formatMaterialization } from './foreground-status';
 import type { CatalogAvailabilityEntry } from './catalog-availability';
 import {
-  LIFECYCLE_COPY,
   planLifecycleConfirmation,
   type LifecycleAction,
   type LifecycleConfirmationPlan,
@@ -48,6 +49,7 @@ import type {
   ForegroundTarget,
 } from './foreground-session';
 import { SelectedBookMaterializer } from './selected-book';
+import { strings } from '../strings';
 
 const nativeHost = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(),
@@ -941,6 +943,10 @@ function lifecycleFixture(options: LifecycleFixtureOptions = {}) {
       log.push('remove');
       return {kind: 'applied', revision: 8};
     }),
+    restoreSyncPublication: vi.fn(async (_input: RestoreRequest): Promise<Outcome> => {
+      log.push('restore');
+      return {kind: 'applied', revision: 8};
+    }),
   };
   const foreground = {
     acquisition: {
@@ -1418,14 +1424,17 @@ describe('verify-copy foreground ticket orchestration', () => {
 
 describe('eviction and global removal orchestration', () => {
   it('uses distinct confirmations and sends exact guarded eviction and removal requests', async () => {
-    expect(LIFECYCLE_COPY.evict.consequence).not.toBe(LIFECYCLE_COPY.remove.consequence);
-    expect(LIFECYCLE_COPY.remove.consequence)
-      .toContain('on all devices');
-    expect(LIFECYCLE_COPY.remove.consequence)
-      .toContain('cannot bring them back');
-
     const eviction = lifecycleFixture();
     const evictPlan = lifecyclePlan('evict');
+    const removalCopy = lifecyclePlan('remove');
+    expect(evictPlan.consequence).toBe(strings.lifecycleEvictBody);
+    expect(removalCopy.consequence).toBe(strings.removeBody);
+    expect(evictPlan.consequence).not.toBe(removalCopy.consequence);
+    expect(evictPlan.title).not.toBe(removalCopy.title);
+    expect(evictPlan.consequence).toContain('copy in the sync folder is not deleted');
+    expect(removalCopy.title).toContain('on all devices');
+    expect(removalCopy.title).toMatch(/^Remove “.+” from the library/);
+    expect(removalCopy.consequence).toContain('You can restore it');
     expect(evictPlan.siblingControl).toEqual({
       placement: 'outside-row-open-control',
       siblingOfOpen: true,
@@ -1881,7 +1890,7 @@ describe('resume review load and adoption orchestration', () => {
       {deviceId: RESUME_LOCAL_DEVICE, heads: [RESUME_LOCAL_HEAD]},
     ]);
     expect(result.keepLocal).toEqual({deviceId: RESUME_LOCAL_DEVICE, cfi: RESUME_CFI_LOCAL});
-    expect(result.requiresChoice).toBe(true);
+    expect(result.offer).toBe('multiple');
     expect(result.review).toMatchObject({
       bookId: f.id,
       revision: 7,
@@ -1896,6 +1905,7 @@ describe('resume review load and adoption orchestration', () => {
         deviceHeads: [RESUME_A_ONE, RESUME_A_TWO],
         cfi: RESUME_CFI_A,
         declaredReadAt: '2026-12-01T10:00:00Z',
+        fraction: null,
       },
       {
         deviceId: RESUME_DEVICE_B,
@@ -1903,6 +1913,7 @@ describe('resume review load and adoption orchestration', () => {
         deviceHeads: [RESUME_B_NULL, RESUME_B_USABLE],
         cfi: RESUME_CFI_B,
         declaredReadAt: '2026-12-04T10:00:00Z',
+        fraction: null,
       },
     ]));
     expect(result.review.candidates.some(candidate => candidate.deviceId === RESUME_DEVICE_C))
@@ -1922,6 +1933,22 @@ describe('resume review load and adoption orchestration', () => {
     expect(f.createLocator).not.toHaveBeenCalled();
     expect(f.ports.refresh).not.toHaveBeenCalled();
     expect(f.gate.tryAcquire(f.id)).not.toBeNull();
+  });
+
+  it('treats a changed candidate fraction as a stale review and copies the fraction', async () => {
+    const f = await resumeFixture();
+    const loaded = reviewFrom(await f.session.loadResumeReview(f.id));
+    const forged = structuredClone(loaded.review);
+    forged.candidates[0].fraction = 0.9;
+    expect(await f.session.confirmResumeAdoption({
+      review: forged,
+      selection: selectionFor(loaded, RESUME_A_TWO),
+    })).toEqual({
+      kind: 'outcome',
+      outcome: {kind: 'refused', reason: 'stale-review'},
+      refresh: {kind: 'not-needed'},
+    });
+    expect(f.commands.adoptSyncResume).not.toHaveBeenCalled();
   });
 
   it('defers pending capture and refuses removed publications without later ports', async () => {
@@ -2743,6 +2770,7 @@ describe('native materialization session factory', () => {
         deviceHeads: [remoteHead],
         cfi: remoteCfi,
         declaredReadAt: '2026-12-01T10:00:00Z',
+        fraction: null,
       },
     ]);
     expect(readProvider).not.toHaveBeenCalled();
@@ -2819,6 +2847,163 @@ describe('native materialization session factory', () => {
     expect(commands).not.toContain('verify_sync_recoverability');
     expect(commands).not.toContain('install_sync_content');
     expect(commands).not.toContain('redownload_sync_content');
+  });
+});
+
+function restorePlan(overrides: Partial<RestoreMutationPlan> = {}): RestoreMutationPlan {
+  return {
+    bookId: BOOK,
+    revision: 7,
+    expected: snapshot().expected,
+    reviewedHeads: [HEAD_ONE, HEAD_TWO],
+    exactHeads: [HEAD_TWO, HEAD_ONE],
+    ...overrides,
+  };
+}
+
+describe('restore orchestration', () => {
+  it('sends one guarded restore under the mutation lease and refreshes', async () => {
+    const f = lifecycleFixture();
+    const plan = restorePlan();
+    const result = await f.session.restorePublication(plan);
+    expect(result).toEqual({
+      kind: 'outcome',
+      outcome: {kind: 'applied', revision: 8},
+      refresh: {kind: 'refreshed'},
+    });
+    expect(f.log).toEqual([
+      'lease-acquire', 'settle', 'capture:' + CAPTURE_SETTLEMENT_LIMIT, 'snapshot',
+      'restore', 'refresh', 'lease-release',
+    ]);
+    expect(f.commands.restoreSyncPublication).toHaveBeenCalledTimes(1);
+    expect(f.commands.restoreSyncPublication).toHaveBeenCalledWith({
+      bookId: BOOK,
+      revision: 7,
+      expected: plan.expected,
+      leaseId: LEASE_ID,
+      reviewedHeads: [HEAD_ONE, HEAD_TWO],
+      operationId: uuid(700),
+    });
+    expect(f.commands.removeSyncPublication).not.toHaveBeenCalled();
+    expect(f.gate.tryAcquire(BOOK)).not.toBeNull();
+  });
+
+  it('refreshes on unchanged and passes deferred or refused outcomes through without refresh', async () => {
+    const unchanged = lifecycleFixture();
+    unchanged.commands.restoreSyncPublication.mockResolvedValueOnce({kind: 'unchanged', revision: 7});
+    expect(await unchanged.session.restorePublication(restorePlan())).toEqual({
+      kind: 'outcome',
+      outcome: {kind: 'unchanged', revision: 7},
+      refresh: {kind: 'refreshed'},
+    });
+    for (const outcome of [
+      {kind: 'deferred', reason: 'pending-capture'},
+      {kind: 'refused', reason: 'stale-review'},
+    ] as const) {
+      const f = lifecycleFixture();
+      f.commands.restoreSyncPublication.mockResolvedValueOnce(outcome);
+      expect(await f.session.restorePublication(restorePlan())).toEqual({
+        kind: 'outcome', outcome, refresh: {kind: 'not-needed'},
+      });
+      expect(f.ports.refresh).not.toHaveBeenCalled();
+    }
+  });
+
+  it('maps a rejected command to a sanitized outcome without retrying and releases the lease', async () => {
+    const f = lifecycleFixture();
+    f.commands.restoreSyncPublication.mockRejectedValueOnce(new Error(SENTINEL));
+    const result = await f.session.restorePublication(restorePlan());
+    expect(JSON.stringify(result)).not.toContain('SENTINEL');
+    expect(result).toMatchObject({kind: 'outcome', outcome: {kind: 'refused'}});
+    expect(f.commands.restoreSyncPublication).toHaveBeenCalledTimes(1);
+    expect(f.leases.releaseBookLease).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a stale revision, pending capture, a busy reader and malformed plans without a command', async () => {
+    const stale = lifecycleFixture({initial: snapshot({revision: 8})});
+    expect(await stale.session.restorePublication(restorePlan())).toEqual({
+      kind: 'outcome',
+      outcome: {kind: 'refused', reason: 'stale-review'},
+      refresh: {kind: 'not-needed'},
+    });
+    const pending = lifecycleFixture({capture: {captured: 1, pending: true}});
+    expect(await pending.session.restorePublication(restorePlan())).toEqual({
+      kind: 'outcome',
+      outcome: {kind: 'deferred', reason: 'pending-capture'},
+      refresh: {kind: 'not-needed'},
+    });
+    const busy = lifecycleFixture();
+    const releaseReader = busy.gate.tryAcquire(BOOK, 'reader');
+    if (!releaseReader) throw new Error('Expected reader ownership');
+    expect(await busy.session.restorePublication(restorePlan())).toEqual({
+      kind: 'outcome',
+      outcome: {kind: 'deferred', reason: 'reader-busy'},
+      refresh: {kind: 'not-needed'},
+    });
+    expect(busy.leases.acquireBookLease).not.toHaveBeenCalled();
+    for (const bad of [
+      restorePlan({reviewedHeads: []}),
+      restorePlan({reviewedHeads: [HEAD_ONE, HEAD_ONE]}),
+      restorePlan({exactHeads: [HEAD_ONE]}),
+      restorePlan({bookId: 'nope'}),
+    ]) {
+      const f = lifecycleFixture();
+      expect(await f.session.restorePublication(bad)).toEqual({
+        kind: 'outcome',
+        outcome: {kind: 'refused', reason: 'invalid-selection'},
+        refresh: {kind: 'not-needed'},
+      });
+      expect(f.leases.acquireBookLease).not.toHaveBeenCalled();
+    }
+    for (const f of [stale, pending]) {
+      expect(f.commands.restoreSyncPublication).not.toHaveBeenCalled();
+      expect(f.leases.releaseBookLease).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('refuses a missing command and a consumed or concurrent duplicate plan', async () => {
+    const f = lifecycleFixture();
+    const plan = restorePlan();
+    const first = f.session.restorePublication(plan);
+    const concurrent = await f.session.restorePublication(restorePlan());
+    expect(concurrent).toMatchObject({outcome: {kind: 'refused', reason: 'stale-review'}});
+    await first;
+    expect(await f.session.restorePublication(plan)).toMatchObject({
+      outcome: {kind: 'refused', reason: 'stale-review'},
+    });
+    expect(f.commands.restoreSyncPublication).toHaveBeenCalledTimes(1);
+
+    const missing = lifecycleFixture();
+    const withoutCommand = new MaterializationSession({
+      ...missing.ports,
+      commands: {...missing.commands, restoreSyncPublication: undefined},
+    });
+    expect(await withoutCommand.restorePublication(restorePlan())).toMatchObject({
+      outcome: {kind: 'refused', reason: 'unavailable'},
+    });
+  });
+
+  it('ignores a call made after dismissal and a result that arrives after dismissal', async () => {
+    const f = lifecycleFixture();
+    const flow = {generation: () => 0, isCurrent: () => false};
+    expect(await f.session.restorePublication(restorePlan(), flow)).toEqual({kind: 'ignored'});
+    expect(f.leases.acquireBookLease).not.toHaveBeenCalled();
+    expect(f.commands.restoreSyncPublication).not.toHaveBeenCalled();
+  });
+
+  it('keeps a committed restore when the lease release fails and rejects otherwise', async () => {
+    const f = lifecycleFixture();
+    f.leases.releaseBookLease.mockRejectedValueOnce(new Error('release failed'));
+    expect(await f.session.restorePublication(restorePlan())).toEqual({
+      kind: 'outcome',
+      outcome: {kind: 'applied', revision: 8},
+      refresh: {kind: 'refreshed'},
+      leaseReleaseFailed: true,
+    });
+    expect(f.commands.restoreSyncPublication).toHaveBeenCalledTimes(1);
+    const stale = lifecycleFixture({initial: snapshot({revision: 8})});
+    stale.leases.releaseBookLease.mockRejectedValueOnce(new Error('release failed'));
+    await expect(stale.session.restorePublication(restorePlan())).rejects.toThrow('release failed');
   });
 });
 

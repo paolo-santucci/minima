@@ -2,7 +2,7 @@
 import type { ProviderKind, Verification } from './provider-session';
 import { APPLIED_MESSAGE, DEFERRED_REASONS, REASON_MESSAGES, REFUSED_REASONS, UNCHANGED_MESSAGE, type MaterializationReport, type OutcomeReason } from './materialization-contract';
 import { messageFor } from './settings';
-import { settingsStrings } from '../strings';
+import { settingsStrings, strings } from '../strings';
 import { whenSynchronized, webdavDestinationLabel } from './sync-section';
 
 /**
@@ -34,7 +34,7 @@ export const FOREGROUND_STATE_LABELS: Record<SyncDisplayState, string> = {
   synchronizing: 'Synchronizing',
   offline: 'Provider unreachable',
   'needs authorization': 'Authorization required',
-  conflict: 'Remote journal conflict; review required',
+  conflict: strings.conflictMessage,
   error: 'Synchronization failed',
 };
 

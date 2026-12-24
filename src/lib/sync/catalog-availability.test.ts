@@ -98,14 +98,19 @@ describe('catalog availability eligibility matrix', () => {
     }))).toEqual({canOpen:false,transfer:{kind:'download',bookHeadId:HEAD}});
   });
 
-  it('offers redownload only for observed absent content with intact metadata', () => {
+  it('offers download or redownload for absent content according to retained metadata', () => {
     const observed = catalogEntryEligibility(facts({
       local:'native',observedOperation:OTHER_HEAD,content:{kind:'absent',generation:2},
     }));
     expect(observed).toEqual({canOpen:false,transfer:{kind:'redownload',bookHeadId:HEAD}});
-    const missingMetadata = catalogEntryEligibility(facts({
+    const restoredCloud = catalogEntryEligibility(facts({
       local:'absent',localMetadata:null,observedOperation:OTHER_HEAD,
       content:{kind:'absent',generation:null},
+    }));
+    expect(restoredCloud).toEqual({canOpen:false,transfer:{kind:'download',bookHeadId:HEAD}});
+    const missingMetadata = catalogEntryEligibility(facts({
+      local:'native',localMetadata:null,observedOperation:OTHER_HEAD,
+      content:{kind:'absent',generation:2},
     }));
     expect(missingMetadata).toMatchObject({canOpen:false,transfer:{kind:'none',reason:'invalid-selection'}});
     const divergentMetadata = catalogEntryEligibility(facts({
@@ -135,6 +140,65 @@ describe('catalog availability eligibility matrix', () => {
 
   it('uses the general invalid-selection copy for non-annotation actions', () => {
     expect(catalogReasonMessage('invalid-selection')).toBe('This selection is invalid. Review again.');
+  });
+});
+
+describe('post-restore catalog availability', () => {
+  it('keeps a restored retained row present and available with configured metadata', async () => {
+    const entries = [{
+      bookId:'book',status:'live' as const,observedOperation:HEAD,
+      versions:[{operationId:HEAD,metadata:book('book')}],
+    }];
+    const result = await listCatalogAvailability(
+      {listRemoteCatalog:async () => ({revision:7,entries})},
+      {listCatalog:async () => ({revision:7,pendingCapture:false,items:[{
+        metadata:book('book'),content:{kind:'present',generation:2,byteLength:10},removed:false,
+        recoverability:{kind:'missing'},
+      }]})},
+    );
+    expect(result?.entries[0]).toMatchObject({
+      local:'native',localMetadata:book('book'),removed:false,
+      content:{kind:'present',generation:2,byteLength:10},canOpen:true,
+      transfer:{kind:'none',reason:'already-present'},canRequestDownload:false,
+    });
+    expect(selectCatalogTransfer(result!, 'book')).toBeNull();
+  });
+
+  it('keeps an absent-content restored identity download-eligible as a cloud card', () => {
+    const retained = makeEntry({
+      local:'native',localMetadata:book('book'),observedOperation:HEAD,
+      content:{kind:'absent',generation:2},removed:false,
+    });
+    expect(retained).toMatchObject({
+      removed:false,canOpen:false,canRequestDownload:true,
+      transfer:{kind:'redownload',bookHeadId:HEAD},
+    });
+
+    for (const observedOperation of [HEAD, OTHER_HEAD]) {
+      const cloud = makeEntry({
+        local:'absent',localMetadata:null,observedOperation,
+        content:{kind:'absent',generation:null},removed:false,
+      });
+      expect(cloud).toMatchObject({
+        removed:false,canOpen:false,canRequestDownload:true,
+        transfer:{kind:'download',bookHeadId:HEAD},
+      });
+      expect(selectCatalogTransfer({revision:7,entries:[cloud]},'book')).toEqual({
+        bookId:'book',revision:7,operationId:HEAD,kind:'download',
+      });
+    }
+  });
+
+  it('leaves removed, tombstone and conflict states unchanged', () => {
+    expect(catalogEntryEligibility(facts({removed:true}))).toMatchObject({
+      canOpen:false,transfer:{kind:'none',reason:'removed'},
+    });
+    expect(catalogEntryEligibility(facts({status:'tombstone'}))).toMatchObject({
+      canOpen:false,transfer:{kind:'none',reason:'removed'},
+    });
+    expect(catalogEntryEligibility(facts({status:'conflict'}))).toMatchObject({
+      canOpen:true,transfer:{kind:'none',reason:'book-conflict'},
+    });
   });
 });
 

@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BookActions, bookMenuRows,
-  type BookActionPorts, type BookMenuRow, type ClearPlan, type FinishedWriter, type HighlightClearer,
+  BookActions, bookActionModel, bookMenuRows,
+  type BookActionPorts, type BookActionSlot, type BookActionsModel,
+  type BookMenuRow, type ClearPlan, type FinishedWriter, type HighlightClearer,
 } from './book-actions';
+import type { LibraryBook } from './library-view';
 import type { BookMarks, ReadingMark } from './reading-marks';
+import type { ShelfEntry } from './shelf';
 import type { BookAccessReply } from './sync/inactive-highlights';
 
 const bookId = 'a'.repeat(64);
@@ -140,5 +144,254 @@ describe('BookActions.planClear', () => {
     const h = harness();
     h.clearPlan.mockResolvedValue(null);
     await expect(h.actions.planClear(bookId)).resolves.toBeNull();
+  });
+});
+
+const shelfBook = (fields: Partial<LibraryBook> = {}): LibraryBook => ({
+  id: bookId,
+  title: 'Emma',
+  titleSort: 'Emma',
+  authors: [{ name: 'Jane Austen', sort: 'Jane Austen' }],
+  published: null,
+  series: null,
+  seriesIndex: null,
+  ...fields,
+});
+
+function shelfEntry(origin: 'local' | 'journal', fields: Partial<LibraryBook> = {}): ShelfEntry {
+  const book = shelfBook(fields);
+  if (origin === 'journal') return { origin, key: book.id, bookId: book.id, book };
+  return {
+    origin,
+    key: book.id,
+    bookId: book.id,
+    book,
+    entry: {
+      id: book.id,
+      title: book.title,
+      author: book.authors[0]?.name ?? '',
+      filename: 'emma.epub',
+      titleSort: null,
+      authors: null,
+      published: null,
+      series: null,
+      seriesIndex: null,
+      language: null,
+    },
+  };
+}
+
+interface ModelCase {
+  name: string;
+  origin: 'local' | 'journal';
+  mark: ReadingMark | undefined;
+  annotated: boolean;
+  lifecycle: { evict: boolean; remove: boolean } | null | undefined;
+  state: BookActionsModel['state'];
+  rows: BookMenuRow[];
+}
+
+describe('bookActionModel', () => {
+  const cases: ModelCase[] = [
+    {
+      name: 'local annotated unfinished with a remote copy',
+      origin: 'local',
+      mark: { kind: 'progress', fraction: 0.4 },
+      annotated: true,
+      lifecycle: { evict: true, remove: true },
+      state: 'on-device',
+      rows: ['finish', 'evict', 'divider', 'clear', 'remove'],
+    },
+    {
+      name: 'local unannotated unfinished with a remote copy',
+      origin: 'local',
+      mark: { kind: 'progress', fraction: 0.4 },
+      annotated: false,
+      lifecycle: { evict: true, remove: true },
+      state: 'on-device',
+      rows: ['finish', 'evict', 'divider', 'remove'],
+    },
+    {
+      name: 'local annotated finished with a remote copy',
+      origin: 'local',
+      mark: { kind: 'finished' },
+      annotated: true,
+      lifecycle: { evict: true, remove: true },
+      state: 'on-device',
+      rows: ['unfinish', 'evict', 'divider', 'clear', 'remove'],
+    },
+    {
+      name: 'local-only annotated (no remote copy, no eviction)',
+      origin: 'local',
+      mark: { kind: 'none' },
+      annotated: true,
+      lifecycle: { evict: false, remove: true },
+      state: 'on-device',
+      rows: ['finish', 'divider', 'clear', 'remove'],
+    },
+    {
+      name: 'local-only finished unannotated',
+      origin: 'local',
+      mark: { kind: 'finished' },
+      annotated: false,
+      lifecycle: { evict: false, remove: true },
+      state: 'on-device',
+      rows: ['unfinish', 'divider', 'remove'],
+    },
+    {
+      name: 'local annotated with removal unavailable still divides before clear',
+      origin: 'local',
+      mark: { kind: 'progress', fraction: 0.2 },
+      annotated: true,
+      lifecycle: { evict: false, remove: false },
+      state: 'on-device',
+      rows: ['finish', 'divider', 'clear'],
+    },
+    {
+      name: 'cloud unfinished unannotated includes removal',
+      origin: 'journal',
+      mark: { kind: 'progress', fraction: 0.5 },
+      annotated: false,
+      lifecycle: { evict: false, remove: true },
+      state: 'not-on-device',
+      rows: ['finish', 'divider', 'remove'],
+    },
+    {
+      name: 'cloud finished annotated includes mark, clear and removal',
+      origin: 'journal',
+      mark: { kind: 'finished' },
+      annotated: true,
+      lifecycle: { evict: false, remove: true },
+      state: 'not-on-device',
+      rows: ['unfinish', 'divider', 'clear', 'remove'],
+    },
+    {
+      name: 'cloud never emits eviction even if lifecycle facts grant it',
+      origin: 'journal',
+      mark: { kind: 'none' },
+      annotated: false,
+      lifecycle: { evict: true, remove: true },
+      state: 'not-on-device',
+      rows: ['finish', 'divider', 'remove'],
+    },
+    {
+      name: 'preview local annotated offers mark and clear only',
+      origin: 'local',
+      mark: { kind: 'progress', fraction: 0.4 },
+      annotated: true,
+      lifecycle: null,
+      state: 'on-device',
+      rows: ['finish', 'divider', 'clear'],
+    },
+    {
+      name: 'preview local finished unannotated offers unfinish only',
+      origin: 'local',
+      mark: { kind: 'finished' },
+      annotated: false,
+      lifecycle: null,
+      state: 'on-device',
+      rows: ['unfinish'],
+    },
+  ];
+
+  it.each(cases)('$name', ({ origin, mark, annotated, lifecycle, state, rows }) => {
+    const model = bookActionModel({
+      entry: shelfEntry(origin),
+      marks: mark === undefined ? undefined : marks(mark, annotated),
+      lifecycle,
+    });
+    expect(model).toMatchObject({ state, rows });
+    expect(model.rows as string[]).not.toContain('export');
+    expect(Object.keys(model).sort()).toEqual(['author', 'rows', 'state', 'title']);
+    expect(model.rows.every(row => typeof row === 'string')).toBe(true);
+  });
+
+  it('takes the header title, author and state from the shelf entry', () => {
+    const local = shelfEntry('local', {
+      title: 'Middlemarch',
+      authors: [{ name: 'George Eliot', sort: 'Eliot' }],
+    });
+    const cloud = shelfEntry('journal', {
+      title: 'Persuasion',
+      authors: [{ name: 'Jane Austen', sort: 'Austen' }],
+    });
+    expect(bookActionModel({ entry: local, marks: undefined, lifecycle: null })).toEqual({
+      title: 'Middlemarch',
+      author: 'George Eliot',
+      state: 'on-device',
+      rows: ['finish'],
+    });
+    expect(bookActionModel({ entry: cloud, marks: undefined, lifecycle: { evict: false, remove: true } })).toEqual({
+      title: 'Persuasion',
+      author: 'Jane Austen',
+      state: 'not-on-device',
+      rows: ['finish', 'divider', 'remove'],
+    });
+  });
+
+  it('uses an empty author when the shelf entry has no author', () => {
+    const model = bookActionModel({
+      entry: shelfEntry('journal', { authors: [] }),
+      marks: undefined,
+      lifecycle: null,
+    });
+    expect(model.author).toBe('');
+  });
+
+  it('reserves the export slot without emitting it', () => {
+    const reserved: BookActionSlot = 'export';
+    expect(reserved).toBe('export');
+    const model = bookActionModel({
+      entry: shelfEntry('local'),
+      marks: marks({ kind: 'finished' }, true),
+      lifecycle: { evict: true, remove: true },
+    });
+    expect(model.rows as string[]).not.toContain('export');
+    expect(model.rows).toEqual(['unfinish', 'evict', 'divider', 'clear', 'remove']);
+  });
+
+  it('does not invent a finished mark or annotations when marks are missing', () => {
+    for (const missing of [undefined, null] as const) {
+      const model = bookActionModel({
+        entry: shelfEntry('local'),
+        marks: missing,
+        lifecycle: { evict: true, remove: true },
+      });
+      expect(model.rows).toEqual(['finish', 'evict', 'divider', 'remove']);
+      expect(model.rows).not.toContain('unfinish');
+      expect(model.rows).not.toContain('clear');
+    }
+  });
+
+  it('builds synchronously with no I/O and does not modify its inputs', () => {
+    const entry = shelfEntry('journal');
+    const bookMarks = marks({ kind: 'finished' }, true);
+    const lifecycle = { evict: false, remove: true };
+    Object.freeze(entry.book.authors);
+    Object.freeze(entry.book);
+    Object.freeze(entry);
+    Object.freeze(bookMarks);
+    Object.freeze(lifecycle);
+    const fetchSpy = vi.fn();
+    const invoke = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+    try {
+      const model = bookActionModel({ entry, marks: bookMarks, lifecycle });
+      expect(model).not.toBeInstanceOf(Promise);
+      expect(model.rows).toEqual(['unfinish', 'divider', 'clear', 'remove']);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('imports no runtime platform or storage module', () => {
+    const source = readFileSync(new URL('./book-actions.ts', import.meta.url), 'utf8');
+    const imports = source.match(/^import .*;$/gm) ?? [];
+    expect(imports.length).toBeGreaterThan(0);
+    expect(imports.every(line => line.startsWith('import type '))).toBe(true);
+    expect(source).not.toMatch(/\b(?:fetch|invoke|localStorage|indexedDB|readFile)\s*\(/);
   });
 });

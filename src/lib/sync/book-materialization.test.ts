@@ -194,7 +194,7 @@ describe('combined publication projection planning',()=>{
     ]);
   });
 
-  it('refuses competing book heads and prevents a later live head restoring removed content',()=>{
+  it('refuses competing book heads and defers a later live head with mismatched retained metadata',()=>{
     const competing = appendChange(
       appendChange(initial(),{kind:'book',bookId:id,value:edited},uuid(2),[uuid(1)]),
       {kind:'book',bookId:id,value:null},uuid(9),[uuid(1)]);
@@ -212,12 +212,105 @@ describe('combined publication projection planning',()=>{
     const removedRows = {...expected(),removed:true};
     const blocked = planPublicationProjection({journal:restored,bookId:id,revision:7,
       expected:removedRows,observed:{[key]:uuid(9)}});
-    expect(blocked.result.outcome).toEqual({kind:'refused',reason:'removed'});
+    expect(blocked.result.outcome).toEqual({kind:'deferred',reason:'local-divergence'});
     expect(blocked.projection).toBeNull();
     expect(blocked.removed).toBe(true);
     expect(blocked.observedUpdates).toEqual({});
     expect(blocked.result.entities.find(entity => entity.entityKey === key)?.outcome)
-      .toEqual({kind:'refused',reason:'removed'});
+      .toEqual({kind:'deferred',reason:'local-divergence'});
+  });
+
+  const tombstoneAndRestored = (value = original) => appendChange(
+    appendChange(initial(),{kind:'book',bookId:id,value:null},uuid(9),[uuid(1)]),
+    {kind:'book',bookId:id,value},uuid(10),[uuid(9)]);
+
+  it('applies a sole live descendant of the observed tombstone with matching metadata',()=>{
+    const state = localState();
+    const rows = {...expected(localMetadata,state),removed:true};
+    const plan = planPublicationProjection({journal:tombstoneAndRestored(),bookId:id,revision:7,
+      expected:rows,observed:{[key]:uuid(9)}});
+    expect(plan.result).toEqual({
+      bookId:id,
+      outcome:{kind:'applied',revision:8},
+      entities:[{entityKey:key,outcome:{kind:'applied',revision:8}}],
+    });
+    expect(plan.projection).toEqual({
+      kind:'live',bookHeadId:uuid(10),highlightHeads:[],
+      nextMetadata:{id,...original},
+      nextState:state,
+    });
+    expect(plan.removed).toBe(false);
+    expect(plan.observedUpdates).toEqual({[key]:uuid(10)});
+    expect(plan.nextMetadata).toEqual({id,...original});
+    expect(plan.nextState).toBe(state);
+    expect(plan.highlightChanges).toEqual([]);
+  });
+
+  it('defers restored descendants with null, mismatched or ancestor-mismatched metadata',()=>{
+    const nullMetadata = planPublicationProjection({
+      journal:tombstoneAndRestored(),bookId:id,revision:7,
+      expected:{...expected(),metadata:null,removed:true},
+      observed:{[key]:uuid(9)},
+    });
+    expect(nullMetadata.result.outcome).toEqual({kind:'deferred',reason:'local-divergence'});
+    expect(nullMetadata.removed).toBe(true);
+    expect(nullMetadata.observedUpdates).toEqual({});
+
+    const ancestorMismatch = planPublicationProjection({
+      journal:tombstoneAndRestored(edited),bookId:id,revision:7,
+      expected:{...expected({id,...edited}),removed:true},
+      observed:{[key]:uuid(9)},
+    });
+    expect(ancestorMismatch.result.outcome).toEqual({kind:'deferred',reason:'local-divergence'});
+    expect(ancestorMismatch.projection).toBeNull();
+    expect(ancestorMismatch.removed).toBe(true);
+    expect(ancestorMismatch.observedUpdates).toEqual({});
+  });
+
+  it('refuses missing, foreign or non-descendant observed tombstones as removed',()=>{
+    const withHighlight = appendChange(tombstoneAndRestored(),
+      {kind:'highlight',bookId:id,highlightId:h1,value:originalOne},uuid(2),[]);
+    for (const observed of [
+      {} as Record<string,string>,
+      {[key]:uuid(77)},
+      {[key]:uuid(2)},
+    ]) {
+      const plan = planPublicationProjection({journal:withHighlight,bookId:id,revision:7,
+        expected:{...expected(),removed:true},observed});
+      expect(plan.result.outcome).toEqual({kind:'refused',reason:'removed'});
+      expect(plan.projection).toBeNull();
+      expect(plan.removed).toBe(true);
+      expect(plan.observedUpdates).toEqual({});
+      expect(plan.result.entities.find(entity => entity.entityKey === key)?.outcome)
+        .toEqual({kind:'refused',reason:'removed'});
+    }
+
+    const liveObserved = planPublicationProjection({journal:changed(),bookId:id,revision:7,
+      expected:{...expected({id,...edited}),removed:true},observed:{[key]:uuid(1)}});
+    expect(liveObserved.result.outcome).toEqual({kind:'refused',reason:'removed'});
+    expect(liveObserved.removed).toBe(true);
+    expect(liveObserved.observedUpdates).toEqual({});
+
+    const noHead = planPublicationProjection({journal:emptyJournal(),bookId:id,revision:7,
+      expected:{...expected(),removed:true},observed:{}});
+    expect(noHead.result.outcome).toEqual({kind:'refused',reason:'removed'});
+    expect(noHead.projection).toBeNull();
+    expect(noHead.removed).toBe(true);
+    expect(noHead.observedUpdates).toEqual({});
+  });
+
+  it('refuses two live book heads without weakening the tombstone rule',()=>{
+    const twoLive = appendChange(
+      appendChange(initial(),{kind:'book',bookId:id,value:edited},uuid(2),[uuid(1)]),
+      {kind:'book',bookId:id,value:{...original,author:'Other'}},uuid(3),[uuid(1)]);
+    const plan = planPublicationProjection({journal:twoLive,bookId:id,revision:7,
+      expected:expected({id,...edited}),observed:{[key]:uuid(1)}});
+    expect(plan.result.outcome).toEqual({kind:'refused',reason:'book-conflict'});
+    expect(plan.projection).toBeNull();
+    expect(plan.removed).toBe(false);
+    expect(plan.observedUpdates).toEqual({});
+    expect(plan.result.entities.find(entity => entity.entityKey === key)?.outcome)
+      .toEqual({kind:'refused',reason:'book-conflict'});
   });
 
   it('reports unchanged only when every observed value already equals its head',()=>{

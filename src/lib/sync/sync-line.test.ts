@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it } from 'vitest';
 import { librarySyncLine, readerSyncState, syncMark, timeAgo } from './sync-line';
-import type { JournalSuccessView, SyncDisplayState } from './foreground-status';
+import { FOREGROUND_STATE_LABELS, type JournalSuccessView, type SyncDisplayState } from './foreground-status';
+import { strings } from '../strings';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
 const success = (minutesAgo: number, kind: 'dropbox' | 'webdav' = 'dropbox'): JournalSuccessView => ({
@@ -40,6 +41,32 @@ describe('library sync line (bible §6.6)', () => {
   it('keeps the full label for states that need the reader', () => {
     expect(line('needs authorization', success(2))).toBe('Authorization required');
     expect(line('error')).toBe('Synchronization failed');
+  });
+  it('shows the plain conflict sentence from the catalog with the attention mark', () => {
+    expect(strings.conflictMessage).toBe(
+      'Two versions of a book need your choice. Open Synchronization to choose.',
+    );
+    expect(line('conflict', success(2))).toBe(strings.conflictMessage);
+    expect(line('conflict', success(2))).toBe(FOREGROUND_STATE_LABELS.conflict);
+    expect(syncMark('conflict', success(2))).toBe('attention');
+  });
+  it('keeps every other state label unchanged', () => {
+    expect(line('authorizing', success(2))).toBe('Authorizing the provider');
+    expect(line('offline', success(2))).toBe('Provider unreachable');
+    expect(line('needs authorization', success(2))).toBe('Authorization required');
+    expect(line('error', success(2))).toBe('Synchronization failed');
+  });
+  it('keeps the line plain prose with no markup or nested control', () => {
+    const states: SyncDisplayState[] = [
+      'disabled', 'authorizing', 'idle', 'pending', 'synchronizing',
+      'offline', 'needs authorization', 'conflict', 'error',
+    ];
+    for (const state of states) {
+      const text = line(state, success(2));
+      if (text === null) continue;
+      expect(text, state).not.toMatch(/[<>]/);
+      expect(text, state).not.toMatch(/\p{Cc}/u);
+    }
   });
 });
 

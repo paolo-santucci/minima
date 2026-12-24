@@ -8,13 +8,16 @@ The Linux lane (cargo library tests, Vitest and mocked Playwright) is recorded s
 
 - Run on the installed package, never on the browser preview, and bind the record to the exact commit that was built.
 - Record the package digest, the runtime (OS, version, architecture, device class, WebView) and the fixture digest. Unobserved fields stay `unknown: <reason>`.
-- Change a record from `blocked` to `pass` only with the verified-release tier and the release environment, after a reviewed run. A browser, simulator-less or Linux result never promotes an installed record.
+- A blocked row never becomes `pass` by editing it. An executed installed run is a new reviewed record, or an explicitly re-pinned policy change in the evidence checker tests, and it carries the tier and environment the validator demands. A browser, simulator-less or Linux result never promotes an installed record.
+- Only an observed `verified-release` / `release` pass that carries the package digest, a null blocker and all eight native steps (`build`, `install`, `launch`, `import`, `open`, `navigate`, `reopen`, `sqlite`) recorded as passed closes an obligation or a gate. Until then all six `m5-*` rows stay `blocked` and AC-01 to AC-08 and AC-14 stay open.
 - Use no real credentials and no live provider. Provider validation belongs to a separate approved probe.
 - Record a failed or partial scenario as `fail` with the observed step. Do not retry silently.
 
 ## Shared fixture
 
-Use the deterministic EPUB fixture and its digest from `docs/evidence/native/` and the malicious-EPUB fixtures from the preflight corpus. Import by the platform file picker only; the WebView must not receive a path.
+Use the deterministic fixture `tests/fixtures/native-smoke/minima-smoke.epub`, SHA-256 `36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46`, the same one the [native smoke protocol](../../native-smoke.md) uses. Import by the platform file picker only; the WebView must not receive a path.
+
+The hostile-EPUB inventory for AC-14 is an owner-blocked prerequisite and does not exist in the repository: the owner supplies and approves the files, and no path is named here until they exist. AC-14 stays open until then.
 
 ## iOS installed scenarios
 
@@ -43,6 +46,35 @@ Run every row of the iOS table with the Android picker, `adb` for install and re
 Prerequisites: Fedora x86_64 host, Flatpak and Flatpak Builder, GNOME Platform and SDK with the required extensions, a disposable app profile.
 
 Run every row of the iOS table through the desktop file portal. Additionally confirm the sandbox grants only the documented permissions and that an export outside the granted folder is refused.
+
+## Owner prerequisites
+
+None of these is available to an agent. Each is supplied by the owner before any scenario runs, and none is recorded in the repository:
+
+- hosts: a macOS Apple Silicon host for iOS, a host with the Android SDK and NDK, and a Fedora x86_64 host for Flatpak;
+- device matrix: which physical devices, OS versions and WebView versions count for each lane;
+- test accounts: a Dropbox test account and a WebDAV test server that the owner controls, never a personal account;
+- app registration and redirect: the Dropbox app registration with its redirect for each platform;
+- owned test folder: a new, empty folder that nothing else uses;
+- `MINIMA_DROPBOX_APP_KEY`: the build-time key, supplied by the owner in the build environment. Never write its value in a record, a log or this repository.
+
+## Milestone S scenarios (not run)
+
+Every scenario below is blocked on the prerequisites above and has not been run. They add no row to the register and close no obligation.
+
+| Scenario | Steps | Expected observation |
+| --- | --- | --- |
+| Settings: Removed books and Restore | Remove a book from the library, open Settings, Synchronization, Removed books, choose Restore | The book returns with its highlights and notes; no remote object was deleted by the removal. |
+| Settings: inert placeholders | Open each Settings row that is not built yet | Each shows the fixed unavailable notice and changes nothing. |
+| Book actions sheet on a local card | Open the sheet on a book held on this device | Local actions are offered; actions that do not apply are left out, not disabled. |
+| Book actions sheet on a cloud card | Open the sheet on a cloud card | Only the actions that apply to a book not on this device are offered. |
+| Single remote offer | Open a book that has one remote position on another device | One offer shows that position with a choice to use it, keep this device's position or start from the beginning. No auto-adopt: nothing changes until the reader chooses. |
+| Cover sync | Synchronize two devices, one holding a book the other does not | The cloud card shows the cover without a download; a thumbnail the device already has is never replaced. |
+| Build key hides the app-key field | Build with `MINIMA_DROPBOX_APP_KEY` set, then without it, and open the sync settings | With the key the app-key field is hidden; without it the field is offered. |
+
+## Flatpak shell checks (not run)
+
+On the installed Flatpak only: confirm the launcher icon shows in the desktop's application grid and launcher, and confirm the document-portal picker label names minima and shows no raw path. Record what is seen; an unobserved check stays `unknown: <reason>`.
 
 ## Device screen-reader walkthroughs
 

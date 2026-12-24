@@ -658,7 +658,7 @@ test('the documents record the reading marks and highlight clear increment', () 
   ]) {
     assert.ok(architecture.includes(name), `docs/architecture.md omits ${name}`);
   }
-  assert.match(architecture, /\b49 registered commands\b/);
+  assert.match(architecture, /\b50 registered commands\b/);
   const sync = read('docs/sync.md');
   assert.match(sync, /\bclear_book_highlights\b/, 'docs/sync.md names the guarded clear');
   assert.match(sync, /\bsetFinished\b/, 'docs/sync.md names the direct finished append');
@@ -689,6 +689,8 @@ test('an installed or live sentence pairing with a pass needs a negation, in eve
     'docs/reading-core.md',
     'docs/development.md',
     'docs/two-device-sync-checklist.md',
+    'packaging/flatpak/README.md',
+    'docs/native-smoke.md',
   ];
   for (const document of documents) {
     for (const sentence of read(document).split(/(?<=[.!?])\s+/)) {
@@ -786,4 +788,351 @@ test('the two-device checklist replaces the discovery checklist and claims no ru
   }
   assert.ok(read('AGENTS.md').includes(checklist), 'AGENTS.md names the two-device checklist');
   assert.ok(text.includes('minima-cover-v1-'), 'the checklist names the cover object');
+});
+
+const BIBLE = 'docs/canon/ui-design-bible.md';
+
+/** The text of one bible section, from its heading to the next heading of the same or higher level. */
+function bibleSection(text, heading) {
+  const start = text.indexOf(`\n${heading}\n`);
+  assert.notEqual(start, -1, `the bible has a "${heading}" section`);
+  const body = text.slice(start + heading.length + 2);
+  const next = body.search(/\n#{2,3} /);
+  return next === -1 ? body : body.slice(0, next);
+}
+
+test('the UI design bible documents the book actions sheet and the milestone S dialogs', () => {
+  const bible = read(BIBLE);
+  const library = bibleSection(bible, '### 6.6 Library (UX-001, UX-002)');
+
+  assert.doesNotMatch(library, /Interim book menu/i, 'the bible still documents the interim anchored book menu');
+  assert.doesNotMatch(library, /no book menu for now/i, 'the bible still excuses cloud cards from the book menu');
+  assert.doesNotMatch(library, /inline confirmation panel/i, 'the bible still documents the inline confirmation panel');
+  assert.doesNotMatch(library, /Confirm eviction|Confirm removal/, 'the bible still names the retired confirmation jargon');
+
+  for (const token of [
+    'Book actions sheet',
+    'On this device',
+    'Not on this device',
+    'Mark as finished',
+    'Mark as unfinished',
+    'Remove downloaded copy',
+    'Clear highlights and notes',
+    'Remove from library',
+    '56 px',
+    '24 px line icon',
+    'left out, not disabled',
+    'page.rule',
+    'chrome.danger',
+    'Remove “Emma” from the library on all devices?',
+    'Clear 42 highlights and 7 notes?',
+    'no confirmation',
+  ]) {
+    assert.ok(library.includes(token), `the bible §6.6 does not name ${token}`);
+  }
+  assert.match(library, /Remove downloaded copy[^.]*no confirmation/i, 'the bible §6.6 states the eviction rule');
+  assert.match(library, /OQ-05/, 'the bible §6.6 records the book actions mockup divergence');
+});
+
+test('the UI design bible documents the dialog, review and Removed books anatomy', () => {
+  const bible = read(BIBLE);
+  const notices = bibleSection(bible, '### 6.7 Notices');
+  const settings = bibleSection(bible, '### 6.8 Sync settings (UX-009)');
+
+  for (const token of [
+    'aria-labelledby',
+    'aria-describedby',
+    'Cancel',
+    'chrome.danger',
+    'Resume reading',
+    'Resolve this highlight',
+    'Choose a version',
+    'Use this position',
+    'Keep this device’s position',
+    'Start from the beginning',
+    'Use this version',
+    'role="status"',
+    'OQ-25',
+  ]) {
+    assert.ok(notices.includes(token), `the bible §6.7 does not name ${token}`);
+  }
+  assert.ok(bible.includes('OQ-24'), 'the bible records the missing canon spec slices (OQ-24)');
+
+  for (const token of [
+    'Removed books',
+    'Restore',
+    'No removed books.',
+    'Obsidian',
+    'Book map',
+    'Quote export',
+    'These settings aren’t available yet.',
+    'OQ-19',
+  ]) {
+    assert.ok(settings.includes(token), `the bible §6.8 does not name ${token}`);
+  }
+
+  const placeholders = settings.indexOf('Obsidian');
+  const bookMap = settings.indexOf('Book map');
+  const quoteExport = settings.indexOf('Quote export');
+  assert.ok(placeholders < bookMap && bookMap < quoteExport, 'the bible §6.8 keeps the placeholder sections in order');
+});
+
+test('the UI design bible lists the milestone S English and Italian strings', () => {
+  const copy = bibleSection(read(BIBLE), '## 10. Copy and localization');
+
+  for (const token of [
+    'Book removed. You can restore it in Settings → Synchronization → Removed books.',
+    'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    'Book restored. It will appear on all devices after the next synchronization.',
+    'Libro ripristinato. Comparirà su tutti i dispositivi dopo la prossima sincronizzazione.',
+    'Couldn’t restore. Nothing was changed.',
+    'Impossibile ripristinare. Non è stato modificato nulla.',
+    'No removed books.',
+    'Nessun libro rimosso.',
+    'These settings aren’t available yet.',
+    'Queste impostazioni non sono ancora disponibili.',
+    'Two versions of a book need your choice. Open Synchronization to choose.',
+    'Due versioni di un libro richiedono una scelta. Apri Sincronizzazione per scegliere.',
+    'This book was removed from the library. Restore it in Settings.',
+    'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
+    'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
+    'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    'Remove “<title>” from the library on all devices?',
+    'Rimuovere “<title>” dalla libreria su tutti i dispositivi?',
+    'Resume reading',
+    'Riprendi la lettura',
+    'Resolve this highlight',
+    'Risolvi questa evidenziazione',
+    'Choose a version',
+    'Scegli una versione',
+    'Use this position',
+    'Usa questa posizione',
+    'Keep this device’s position',
+    'Mantieni la posizione di questo dispositivo',
+    'Start from the beginning',
+    'Inizia dall’inizio',
+    'Use this version',
+    'Usa questa versione',
+    '`Removed` / `Rimosso`',
+    '`Resolved` / `Risolto`',
+  ]) {
+    assert.ok(copy.includes(token), `the bible §10 does not list ${token}`);
+  }
+});
+
+const RUNBOOK = 'docs/evidence/runbooks/m5-installed-runtime.md';
+const NATIVE_SMOKE = 'docs/native-smoke.md';
+const SMOKE_DIGEST = '36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46';
+
+/** Sentences that claim a pass must say it is not (or not yet) observed. */
+function assertNoPassClaim(text, label) {
+  for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
+    if (!/\b(?:passed|passes|verified|validated|succeeded)\b/i.test(sentence)) continue;
+    assert.match(
+      sentence,
+      /\b(?:no|not|never|unverified|pending|only|requires?|until|without|if|before|when)\b/i,
+      `${label} claims a pass: ${sentence.trim()}`,
+    );
+  }
+}
+
+test('the M5 runbook states the validator-consistent promotion rule and keeps every record blocked', () => {
+  const text = read(RUNBOOK);
+  assert.doesNotMatch(
+    text,
+    /Change a record from `blocked` to `pass`/i,
+    'the runbook still instructs promoting a blocked record to pass',
+  );
+  assert.doesNotMatch(text, /blocked to pass/i, 'the runbook mentions a blocked to pass promotion');
+  assert.match(text, /never becomes? `pass`|never promoted|never turns? into `pass`/i, 'the runbook forbids promoting blocked rows');
+  assert.match(text, /new reviewed (?:record|row)/i, 'an executed run is a new reviewed row');
+  assert.match(text, /re-pinned policy change/i, 'the alternative is an explicitly re-pinned policy change');
+  for (const token of ['verified-release', '`release`', 'package digest', 'blocker', 'eight native steps']) {
+    assert.ok(text.includes(token), `the runbook closure rule does not name ${token}`);
+  }
+  for (const id of ['AC-01', 'AC-08', 'AC-14']) {
+    assert.ok(text.includes(id), `the runbook does not name ${id}`);
+  }
+  assert.match(text, /all six `m5-\*` (?:rows|records) (?:stay|remain) `blocked`/i);
+  const register = readRegister();
+  for (const record of register.evidence.filter((item) => item.id.startsWith('m5-') && /runbook|screen-reader|isolation|measurements/.test(item.id) && !/linux/.test(item.id))) {
+    assert.equal(record.disposition, 'blocked', `${record.id} is no longer blocked`);
+  }
+  assertNoPassClaim(text, 'the runbook');
+});
+
+test('the M5 runbook names the real fixture, owner-blocked hostile inventory, S scenarios and prerequisites', () => {
+  const text = read(RUNBOOK);
+  assert.ok(text.includes('tests/fixtures/native-smoke/minima-smoke.epub'), 'the runbook names the real fixture path');
+  assert.ok(text.includes(SMOKE_DIGEST), 'the runbook names the fixture digest');
+  assert.ok(existsSync(path.join(ROOT, 'tests/fixtures/native-smoke/minima-smoke.epub')), 'the named fixture exists');
+  assert.doesNotMatch(text, /docs\/evidence\/native\//, 'the runbook still names a nonexistent fixture directory');
+  assert.doesNotMatch(text, /preflight corpus/i, 'the runbook still names a nonexistent hostile corpus');
+  assert.match(text, /hostile[- ]EPUB inventory[^.]*owner-blocked/i, 'the hostile inventory is an owner-blocked prerequisite');
+
+  for (const token of [
+    'Removed books',
+    'Restore',
+    'inert placeholder',
+    'book actions sheet',
+    'local card',
+    'cloud card',
+    'start from the beginning',
+    'no auto-adopt',
+    'cover',
+    'MINIMA_DROPBOX_APP_KEY',
+    'app-key field',
+    'launcher icon',
+    'document-portal',
+    'picker label',
+    'hosts',
+    'device matrix',
+    'test accounts',
+    'redirect',
+    'owned test folder',
+  ]) {
+    assert.ok(text.toLowerCase().includes(token.toLowerCase()), `the runbook does not name ${token}`);
+  }
+  assert.match(text, /not run/i, 'the runbook states the scenarios are not run');
+  assert.doesNotMatch(text, /MINIMA_DROPBOX_APP_KEY\s*=\s*\S/, 'the runbook carries an app key value');
+  assert.doesNotMatch(text, /\b[A-Za-z0-9]{15}\b.*app key/i, 'the runbook carries an app key value');
+  assert.doesNotMatch(text, /Bearer\s+\S|sl\.[A-Za-z0-9_-]{20,}|-----BEGIN/, 'the runbook carries a secret value');
+});
+
+test('the two-device checklist describes the current base and states a filled checklist is not evidence', () => {
+  const text = read('docs/two-device-sync-checklist.md');
+  assert.match(text, /^Status: not run$/m);
+  assert.match(text, /a filled checklist is not evidence/i, 'the checklist says a filled checklist is not evidence');
+  for (const stale of [/planned for milestone S/i, /There is no `Restore` yet/i, /Settings is not built/i]) {
+    assert.doesNotMatch(text, stale, `the checklist keeps a stale phrase: ${stale}`);
+  }
+  const section = (n) => {
+    const start = text.indexOf(`## Case ${n}:`);
+    assert.notEqual(start, -1, `case ${n} exists`);
+    const rest = text.slice(start + 5);
+    const next = rest.search(/\n## /);
+    return next === -1 ? rest : rest.slice(0, next);
+  };
+  const one = section(1);
+  assert.match(one, /MINIMA_DROPBOX_APP_KEY|app key/i);
+  assert.match(one, /build (?:provides|supplies|includes) the (?:Dropbox )?app key/i, 'case 1 covers build-key hiding');
+  assert.match(one, /(?:does not|doesn.t|no) (?:show|offer)[^.]*app key field|app key field[^.]*(?:hidden|not shown)/i);
+  const four = section(4);
+  assert.match(four, /start from the beginning/i, 'case 4 covers the explicit start-from-beginning choice');
+  assert.match(four, /single|one remote position/i, 'case 4 covers the single remote offer');
+  assert.match(four, /never adopted automatically|no auto-adopt|not adopted automatically/i, 'case 4 states no auto-adopt');
+  const six = section(6);
+  assert.match(six, /Settings → (?:Synchronization → )?Removed books/, 'case 6 uses Settings → Removed books');
+  assert.match(six, /Restore/, 'case 6 covers Restore');
+  assert.match(six, /minima-cover-v1-/, 'case 6 checks the cover object is present');
+  assert.match(six, /minima-book-v1-/, 'case 6 checks the book object is present');
+  const eight = section(8);
+  assert.match(eight, /cloud-only|not downloaded/i, 'case 8 covers covers for cloud-only books');
+  assert.match(eight, /PR #64/, 'case 8 records the cover change it describes');
+  assertNoPassClaim(text, 'the checklist');
+});
+
+test('the native smoke protocol gains only a not-verified annex and keeps its eight steps', () => {
+  const text = read(NATIVE_SMOKE);
+  assert.ok(text.includes(SMOKE_DIGEST), 'the fixture digest is unchanged');
+  const steps = ['build', 'install', 'launch', 'import', 'open', 'navigate', 'reopen', 'sqlite'];
+  const line = '`build`, `install`, `launch`, `import`, `open`, `navigate`, `reopen`, `sqlite`';
+  assert.ok(text.replace(/\s+/g, ' ').includes(line), 'the eight steps keep their order');
+  assert.equal(steps.length, 8);
+  const annex = bibleSection(text, '## Annex: provider and settings scenarios');
+  assert.match(annex, /outside the fixed eight-step protocol/i);
+  assert.match(annex, /not verified/i);
+  assert.match(annex, /m5-installed-runtime\.md/);
+  assert.match(annex, /two-device-sync-checklist\.md/);
+  assertNoPassClaim(text, 'native-smoke');
+});
+
+test('the live documents record the restore action, the single remote offer and the 50 commands (FR-35)', () => {
+  const sync = read('docs/sync.md');
+  assert.match(sync, /\brestore_sync_publication\b/, 'docs/sync.md names the restore command');
+  assert.match(sync, /\bsole live descendant\b/i, 'docs/sync.md states the restore descendant rule');
+  assert.match(sync, /\bclears? the tombstone\b|\btombstone clearing\b/i, 'docs/sync.md states tombstone clearing');
+  assert.match(sync, /\bdeletes? no remote object\b/i, 'docs/sync.md keeps the no remote deletion rule');
+  assert.doesNotMatch(sync, /no restore action exists yet/i);
+  assert.doesNotMatch(sync, /is specified and not built/i);
+
+  const architecture = read('docs/architecture.md');
+  assert.match(architecture, /\bSettings page\b[^\n]{0,200}\bRemoved books\b/i, 'docs/architecture.md records the built Settings page');
+  assert.match(architecture, /\brestore_publication\.rs\b/);
+  assert.doesNotMatch(architecture, /Not built: the Settings page/);
+  assert.doesNotMatch(architecture, /\b49 registered commands\b/);
+
+  const reading = read('docs/reading-core.md');
+  assert.match(reading, /\bexactly one usable position\b/i, 'docs/reading-core.md records the single remote offer rule');
+  assert.doesNotMatch(reading, /When more than one usable position exists, the user keeps/);
+  assert.match(reading, /225 words\/minute/);
+
+  const development = read('docs/development.md');
+  assert.doesNotMatch(development, /canon[\s\S]{0,40}is still absent/i);
+
+  const progress = read('DEVELOPMENT.md');
+  assert.match(progress, /^## Increment: Settings, Removed books and restore \(2026-12-24\)$/m);
+  assert.match(progress, /\b50 since\b[^\n]{0,120}\brestore_sync_publication\b/);
+  assert.match(progress, /\b51 since\b/, 'the historical command-count history stays');
+});
+
+// TASK-31: milestone S documents describe what App.svelte now uses. A document that still says the
+// book actions sheet, the review dialogs or the Settings page are unbuilt, or that BookCard owns a menu,
+// is stale; the checker is proven on seeded sentences before it reads the live documents.
+const STALE_S_ERA_PHRASES = [
+  /belong to milestone S/i,
+  /not described as (?:built|complete)/i,
+  /\bBookCard\.svelte\b[^.\n]*\bits actions menu\b/i,
+  /Not built:[^.\n]*\b(?:Settings page|book actions sheet)\b/i,
+  /\bis specified and not built\b/i,
+];
+const S_ERA_DOCUMENTS = ['docs/architecture.md', 'docs/sync.md', 'docs/reading-core.md', 'docs/development.md'];
+
+function staleSEraPhrases(text) {
+  return STALE_S_ERA_PHRASES.filter((pattern) => pattern.test(text)).map(String);
+}
+
+test('the stale S-era checker rejects seeded sentences and accepts the corrected wording', () => {
+  for (const seeded of [
+    'The book actions sheet and the review dialogs belong to milestone S and are not described as built here.',
+    'BookCard.svelte (one book and its actions menu).',
+    'Not built: the Settings page, export from the library.',
+    'Not built: the full book actions sheet.',
+    'The restore action is specified and not built.',
+  ]) {
+    assert.notDeepEqual(staleSEraPhrases(seeded), [], seeded);
+  }
+  assert.deepEqual(staleSEraPhrases('Not built: export from the library and the Italian UI.'), []);
+  assert.deepEqual(staleSEraPhrases('BookCard.svelte (one book; it reports one gesture and owns no menu).'), []);
+});
+
+test('the live documents carry no stale S-era phrase and describe the wired sheet and dialogs (FR-34, FR-40)', () => {
+  for (const document of S_ERA_DOCUMENTS) {
+    assert.deepEqual(staleSEraPhrases(read(document)), [], `${document} keeps a stale S-era phrase`);
+  }
+  // Only the dated increments of earlier slices keep their own "Not built" lists, as history.
+  const progress = read('DEVELOPMENT.md');
+  const increment = bibleSection(progress, '## Increment: Settings, Removed books and restore (2026-12-24)');
+  assert.deepEqual(staleSEraPhrases(increment), [], 'the S increment keeps a stale S-era phrase');
+  assert.match(increment, /\bbook actions sheet\b/i, 'the S increment names the book actions sheet');
+  assert.match(increment, /\breview dialogs?\b/i, 'the S increment names the review dialogs');
+
+  const architecture = read('docs/architecture.md');
+  for (const component of ['BookActionsSheet.svelte', 'ReviewDialog.svelte', 'RemovedBooks.svelte']) {
+    assert.ok(architecture.includes(component), `docs/architecture.md does not map ${component}`);
+  }
+  assert.match(architecture, /\bBookCard\.svelte\b[^.\n]*\bowns no menu\b/i, 'BookCard is the card, not the menu');
+});
+
+test('the no-pass-claim assertion rejects a seeded claim and accepts a negated one', () => {
+  assert.throws(() => assertNoPassClaim('The installed smoke passed on the Pixel.', 'seed'), /claims a pass/);
+  assert.throws(() => assertNoPassClaim('Flatpak host checks were verified.\nNext line.', 'seed'), /claims a pass/);
+  assert.doesNotThrow(() => assertNoPassClaim('No installed smoke has passed.', 'seed'));
+});
+
+test('the evidence README and the Flatpak README carry no secret value', () => {
+  for (const document of [EVIDENCE_README, 'packaging/flatpak/README.md']) {
+    const text = read(document);
+    assert.doesNotMatch(text, /Bearer\s+\S|sl\.[A-Za-z0-9_-]{20,}|-----BEGIN|(?:ghp|gho|github_pat)_[A-Za-z0-9_]{20,}/, `${document} carries a secret value`);
+  }
 });

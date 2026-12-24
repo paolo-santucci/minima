@@ -766,6 +766,10 @@ function m5PolicyViolations(evidence) {
     if (record.provider !== 'n/a') {
       violations.push(`${record.id}: provider ${record.provider}`);
     }
+    if (!M5_REQUIRED_BLOCKED.includes(record.id)
+      && !['linux-library', 'browser-simulation'].includes(record.environment)) {
+      violations.push(`${record.id}: m5- is reserved for the blocked rows and Linux/browser supporting rows, not ${record.environment}`);
+    }
     if (M5_REQUIRED_BLOCKED.includes(record.id)) {
       if (record.disposition !== 'blocked') {
         violations.push(`${record.id}: disposition ${record.disposition}`);
@@ -829,4 +833,162 @@ test('14: an M5 pass in verified-release or installed-native-smoke is rejected',
   record.disposition = 'pass';
   record.environment = 'installed-native-smoke';
   expectInvalid(edited, 'INVALID_TIER', 'm5-installed-ios-runbook', 'm5-installed-pass-edit');
+});
+
+// V preparation documentation row: allowed only under the non-m5 `v-prep-` prefix, as
+// reviewed source-review evidence bound to a real commit and a repository-file
+// digest (OQ-16). It never carries a provider, a blocker or a native object.
+const V_PREP_TIERS = ['landed-component'];
+const V_PREP_ENVIRONMENTS = ['source-review'];
+const HEX64 = /^[0-9a-f]{64}$/;
+
+function vPrepPolicyViolations(evidence) {
+  const violations = [];
+  for (const record of evidence) {
+    if (typeof record.id !== 'string' || !record.id.startsWith('v-prep-')) {
+      continue;
+    }
+    if (!V_PREP_TIERS.includes(record.tier)) {
+      violations.push(record.id + ': tier ' + record.tier);
+    }
+    if (!V_PREP_ENVIRONMENTS.includes(record.environment)) {
+      violations.push(record.id + ': environment ' + record.environment);
+    }
+    if (record.provider !== 'n/a') {
+      violations.push(record.id + ': provider ' + record.provider);
+    }
+    if (!HEX40.test(record.commit)) {
+      violations.push(record.id + ': commit ' + record.commit);
+    }
+    if (!HEX64.test(record.artifact?.sha256)) {
+      violations.push(record.id + ': artifact digest');
+    }
+    if (record.disposition !== 'pass') {
+      violations.push(record.id + ': disposition ' + record.disposition);
+    }
+    if (record.native !== null || record.blocker !== null) {
+      violations.push(record.id + ': native or blocker object');
+    }
+  }
+  return violations;
+}
+
+function vPrepRow(overrides = {}) {
+  return {
+    id: 'v-prep-synthetic-docs',
+    artifact: { ref: 'docs/evidence/README.md', sha256: SHA },
+    commit: M4_COMMIT,
+    tier: 'landed-component',
+    environment: 'source-review',
+    runtime: { os: 'Linux', version: 'unknown: source review', arch: 'x86_64', deviceClass: 'container', webview: 'unknown: source review did not launch a WebView' },
+    provider: 'n/a',
+    disposition: 'pass',
+    reachedPath: null,
+    blocker: null,
+    native: null,
+    ...overrides
+  };
+}
+
+test('15: a v-prep row passes only as landed-component/source-review with a real commit and digest', () => {
+  assert.deepEqual(vPrepPolicyViolations([vPrepRow()]), []);
+  const bad = [
+    vPrepRow({ commit: 'abc123' }),
+    vPrepRow({ commit: undefined }),
+    vPrepRow({ artifact: { ref: 'docs/evidence/README.md', sha256: null } }),
+    vPrepRow({ artifact: { ref: 'docs/evidence/README.md', sha256: 'deadbeef' } }),
+    vPrepRow({ tier: 'verified-release', environment: 'release' }),
+    vPrepRow({ tier: 'product-wiring' }),
+    vPrepRow({ environment: 'installed-native-smoke' }),
+    vPrepRow({ provider: 'dropbox' }),
+    vPrepRow({ disposition: 'blocked' })
+  ];
+  for (const row of bad) {
+    assert.ok(vPrepPolicyViolations([row]).length > 0, JSON.stringify(row));
+  }
+});
+
+test('16: an m5- source-review pass is rejected and six m5 rows stay blocked', () => {
+  const { register, m5 } = m5Records();
+  const synthetic = {
+    ...structuredClone(register.evidence.find((record) => record.id === 'm5-linux-native-local-import')),
+    id: 'm5-synthetic-source-review',
+    environment: 'source-review'
+  };
+  assert.ok(m5PolicyViolations([synthetic]).some((violation) => /reserved/.test(violation)));
+  assert.deepEqual(m5PolicyViolations(m5), []);
+  const blocked = m5.filter((record) => M5_REQUIRED_BLOCKED.includes(record.id));
+  assert.equal(blocked.length, 6);
+  assert.ok(blocked.every((record) => record.disposition === 'blocked'));
+});
+
+test('17: the register carries no fabricated v-prep, closing or secret evidence', () => {
+  const register = JSON.parse(readFileSync(path.join(ROOT, REGISTER), 'utf8'));
+  assert.deepEqual(vPrepPolicyViolations(register.evidence), []);
+  assert.ok(register.evidence.filter((record) => record.id.startsWith('v-prep-')).length <= 1,
+    'at most one reviewed v-prep row (OQ-16)');
+  for (const gate of register.obligations.filter((item) => item.kind === 'gate')) {
+    assert.deepEqual(gate.closing, [], gate.id + ' stays open');
+  }
+  assert.doesNotMatch(JSON.stringify(register),
+    /(sk-|ghp_|gho_|xoxb-|AKIA)[A-Za-z0-9]{8,}|BEGIN [A-Z ]*PRIVATE KEY|MINIMA_DROPBOX_APP_KEY\s*[=:]\s*\S/);
+
+  const edited = structuredClone(register);
+  edited.evidence.push(vPrepRow({ id: 'v-prep-no-commit', commit: 'not-a-commit' }));
+  expectInvalid(edited, 'INVALID_COMMIT', 'v-prep-no-commit', 'v-prep-no-commit');
+});
+
+test('18: the evidence README documents the M5 section, pending owner checks and clean-checkout artifacts', () => {
+  const readme = readFileSync(path.join(ROOT, 'docs/evidence/README.md'), 'utf8');
+  assert.match(readme, /^## M5 installed-runtime and device milestone rows$/m);
+  for (const id of M5_REQUIRED_BLOCKED) {
+    assert.ok(readme.includes('`' + id + '`'), 'README lists ' + id);
+  }
+  assert.match(readme, /Linux and browser supporting rows/);
+  assert.match(readme, /neither[^.]*installed evidence/i);
+  for (const owner of ['MINIMA_DROPBOX_APP_KEY', 'UT-1', 'screen-reader', 'device matrix', 'launcher icon', 'picker label', 'device measurements']) {
+    assert.ok(readme.includes(owner), 'Pending checks mention ' + owner);
+  }
+  for (const artifact of ['docs/evidence/runbooks/m5-installed-runtime.md', 'docs/evidence/reports/m5-reader-files.md', 'tests/fixtures/native-smoke/minima-smoke.epub', '36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46']) {
+    assert.ok(readme.includes(artifact), 'clean-checkout list names ' + artifact);
+  }
+  assert.match(readme, /^## V preparation documentation row$/m);
+  assert.match(readme, /OQ-16/);
+  assert.match(readme, /no .v-prep-. row/i);
+  assert.doesNotMatch(readme, /MINIMA_DROPBOX_APP_KEY\s*=\s*\S/);
+});
+
+// TASK-31: the seeded violations the validator and the policy must keep rejecting.
+const SECRET_PATTERN = /(sk-|ghp_|gho_|xoxb-|AKIA)[A-Za-z0-9]{8,}|BEGIN [A-Z ]*PRIVATE KEY|MINIMA_DROPBOX_APP_KEY\s*[=:]\s*\S/;
+
+test('19: the validator rejects a fabricated closure, a blocker-less m5 row and a secret-shaped value', () => {
+  const { register } = m5Records();
+
+  const closed = structuredClone(register);
+  const acceptance = closed.obligations.find((item) => item.id === 'AC-01');
+  acceptance.closing = [acceptance.supporting.find((ref) => ref.startsWith('m5-'))];
+  expectInvalid(closed, 'INVALID_CLOSURE', 'AC-01', 'ac-closing-blocked-row');
+
+  const unblocked = structuredClone(register);
+  unblocked.evidence.find((item) => item.id === 'm5-installed-ios-runbook').blocker = null;
+  expectInvalid(unblocked, 'INVALID_BLOCKER', 'm5-installed-ios-runbook', 'm5-no-blocker');
+
+  const fabricated = structuredClone(register);
+  fabricated.evidence.find((item) => item.id === 'm5-installed-ios-runbook').native = { steps: [] };
+  expectInvalid(fabricated, 'MISSING_FIELD', 'm5-installed-ios-runbook', 'm5-fabricated-native');
+
+  assert.match(JSON.stringify({ value: 'ghp_' + 'a'.repeat(20) }), SECRET_PATTERN, 'a token-shaped value is detected');
+  assert.match(JSON.stringify({ value: 'MINIMA_DROPBOX_APP_KEY=abc' }), SECRET_PATTERN, 'an app key value is detected');
+  assert.doesNotMatch(JSON.stringify(register), SECRET_PATTERN, 'the real register carries no secret');
+});
+
+test('20: every acceptance obligation named by the milestone S rules stays open with empty closing', () => {
+  const { register } = m5Records();
+  for (const id of ['AC-01', 'AC-02', 'AC-03', 'AC-04', 'AC-05', 'AC-06', 'AC-07', 'AC-08', 'AC-14']) {
+    const obligation = register.obligations.find((item) => item.id === id);
+    assert.deepEqual([obligation.state, obligation.closing], ['open', []], id);
+    const reopened = structuredClone(register);
+    reopened.obligations.find((item) => item.id === id).state = 'closed';
+    assert.equal(runChecker([writeRegister(reopened, 'closed-' + id)]).status, 1, id + ' closed without evidence is rejected');
+  }
 });

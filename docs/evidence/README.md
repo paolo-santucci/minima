@@ -329,6 +329,54 @@ Neither row is installed, native-smoke or release evidence. `MC-03`, `G1`–`G7`
 and every live/installed prerequisite remain open. The full command log is in
 [the M4 verification report](reports/m4-materialization.md).
 
+## M5 installed-runtime and device milestone rows
+
+M5 records the reader and files work and the installed-runtime runbook
+([`docs/evidence/runbooks/m5-installed-runtime.md`](runbooks/m5-installed-runtime.md)).
+Two groups of `m5-` rows exist and must not be confused. The prefix `m5-` is reserved
+for them; the policy test in `scripts/check-evidence.test.mjs` rejects any other
+`m5-` row recorded as `source-review`, and rejects a pass in `verified-release` or
+`installed-native-smoke`.
+
+**Six blocked rows** (`landed-component`/`source-review`/`blocked`, provider `n/a`). Each names
+the missing host or device and the open IDs it leaves unadvanced:
+
+| Evidence ID | Blocked scenario |
+| --- | --- |
+| `m5-installed-ios-runbook` | installed iOS run |
+| `m5-installed-android-runbook` | installed Android run |
+| `m5-installed-flatpak-runbook` | installed Flatpak run |
+| `m5-device-screen-reader` | device screen-reader walkthrough |
+| `m5-native-publication-isolation` | native publication isolation on a device |
+| `m5-device-measurements` | device measurements |
+
+**Linux and browser supporting rows** (`m5-linux-*`): `m5-linux-reader-save-retry-wiring`, `m5-linux-locator-fallback-wiring`, `m5-linux-typed-file-outcomes-wiring`, `m5-linux-accessibility-wiring`, `m5-linux-measurement-proposal`, `m5-linux-native-local-import` and `m5-linux-native-note-files`.
+They are `linux-library` or `browser-simulation` observations of the reader and file
+paths (see [the M5 report](reports/m5-reader-files.md)).
+
+Neither group is installed evidence. The supporting rows launched no installed
+application and no device WebView; the blocked rows record that nothing ran. A
+blocked row never becomes `pass` by editing it: an executed installed run is a
+new reviewed row, or an explicit re-pinned policy change in the checker tests.
+`AC-01`–`AC-08` and `AC-14` stay `open` with `closing: []`, and `MC-03` and
+`G1`–`G7` stay open. Only an observed `verified-release`/`release` pass with a package
+digest, a null blocker and all eight native steps passed can close one.
+
+## V preparation documentation row
+
+The V preparation work (runbook, two-device checklist, native-smoke annex,
+Flatpak README and this register policy) is documentation. The checker test
+allows one reviewed row for it under the non-`m5-` prefix `v-prep-`, only as
+`landed-component`/`source-review`, provider `n/a`, with a 64-hex artifact digest
+computed from a repository file and a 40-hex commit that really contains it.
+
+**Debt (OQ-16):** that work is not yet committed, so no stable commit and no
+verified artifact digest exist. There is therefore no `v-prep-` row in the register;
+a placeholder commit or digest would be a fabricated record and is refused. The
+row is added, once, after the V preparation commit exists and its artifact
+digest has been computed from that commit. Until then the register's silence is
+not a pass.
+
 ## Pending checks (not evidence)
 
 These checks were not run and have no row. They are recorded here so the
@@ -341,6 +389,19 @@ register's silence is not read as a pass:
 | iOS and Android compilation and devices | No Xcode, iOS simulator, Android SDK/NDK, emulator or device is available here; the plist and the Android fragment were reviewed as source only. |
 | Live Dropbox and WebDAV validation | Requires owner-gated provider credentials and an owned test folder; no live provider request was made. |
 | Any check beyond hosted-runner automation | The branch is pushed at `95f24e7` and its runs succeeded there — CI [49024789516](https://github.com/paolo-santucci/minima/actions/runs/49024789516) (`push`), CI [49024810163](https://github.com/paolo-santucci/minima/actions/runs/49024810163) (`pull_request`) and Container image [49024810165](https://github.com/paolo-santucci/minima/actions/runs/49024810165) (`pull_request`) — but those exercise the hosted-runner containers only: no installed runtime, sandbox, credential-store, device or live-provider check ran. |
+
+These checks are owner-blocked V prerequisites. None has been run and none has a row:
+
+| Check | Owner-blocked prerequisite |
+| --- | --- |
+| Installed iOS, Android and Flatpak runs | Hosts and the device matrix (macOS with Xcode, Android SDK/NDK, a Flatpak host), plus the provider and store accounts the lanes need. |
+| Dropbox build key | `MINIMA_DROPBOX_APP_KEY` is supplied by the owner at build time; its value is never written to the repository, a log or this register. |
+| Flatpak launcher icon and picker label | Observed only on an installed Flatpak. |
+| Two-device synchronization (UT-1) | Two owned devices and an owned test folder; `docs/two-device-sync-checklist.md` is `Status: not run` and a filled checklist is not evidence. |
+| M5 runbook execution | Every scenario in `docs/evidence/runbooks/m5-installed-runtime.md` on an installed package. |
+| Device screen-reader walks | A physical or installed environment with VoiceOver, TalkBack and Orca. |
+| Device measurements | Measured on target devices; the Linux proposal is not a device measurement. |
+| Hostile-EPUB inventory (AC-14) | Supplied and approved by the owner; no fixture path exists yet. |
 
 No installed smoke has passed on any lane. `MC-03` remains unsatisfied and
 `G1`–`G7` stay open with empty `closing`.
@@ -394,6 +455,14 @@ The M3 rows add `src-tauri/src/sync_foreground.rs`,
 
 The M4 rows add `src-tauri/src/materialization_store.rs` and the textual
 `docs/evidence/reports/m4-materialization.md`.
+
+The M5 rows add the textual `docs/evidence/runbooks/m5-installed-runtime.md`,
+`docs/evidence/reports/m5-reader-files.md` and the deterministic fixture
+`tests/fixtures/native-smoke/minima-smoke.epub` (SHA-256
+`36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46`). The V preparation
+artifacts (`docs/two-device-sync-checklist.md`, `docs/native-smoke.md`, `packaging/flatpak/README.md`) join the
+list when the `v-prep-` row is added (see above); none is listed as a register
+artifact today.
 
 The CI run reference is an immutable GitHub Actions run URL and needs no local
 file.

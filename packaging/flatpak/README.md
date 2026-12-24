@@ -261,3 +261,43 @@ When you are done, discard the whole profile: `rm -rf "$profile"`. The
 application, its runtime and every file it wrote go with it. To follow
 [`docs/native-smoke.md`](../../docs/native-smoke.md), record the commit from
 `provenance-build.json` in the artifact.
+
+## Host checks on an installed build
+
+These checks are performed by the owner on a host with the bundle installed.
+No host check is run here or claimed as passed; record each observed result
+with the tested commit from `provenance-build.json`.
+
+- **Launcher icon** — after `fp run com.paolosantucci.minima`, record whether
+  the minima launcher icon appears in the desktop shell and application menu
+  instead of a generic placeholder. The manifest installs the 512×512 icon
+  under the app ID.
+- **Document-portal picker label** — open the document picker through the
+  document portal and record the picker label shown in the dialog. Record the
+  observed label; do not treat its casing as a failure.
+- **App-key field visibility** — in Settings → Synchronization, record whether
+  the Dropbox app-key field is hidden or shown. A bundle built with the Dropbox
+  app key embedded (host `VITE_MINIMA_DROPBOX_APP_KEY` set for `build`, or the
+  `Flatpak bundle` workflow supplied from the `MINIMA_DROPBOX_APP_KEY`
+  repository secret) hides the app-key field. A bundle built without it shows
+  the field for manual entry. Record which build was checked and never record
+  the key value.
+
+## Owner-blocked prerequisites and pending decisions
+
+These items are owner-blocked prerequisites or pending owner decisions,
+not failures of the lane or the build:
+
+- **Hosts** — a prepared Fedora x86_64 host with Flatpak, flatpak-builder and
+  the GNOME 51 runtime, plus the device hosts in the native-smoke and two-device
+  checklists, are owner-provided prerequisites.
+- **Accounts** — live provider accounts, the owned test folder and any signing
+  or store accounts are owner-provided prerequisites.
+- **`MINIMA_DROPBOX_APP_KEY` secret** — the repository secret that supplies the
+  build-time Dropbox app key is an owner-blocked prerequisite. Until it is set,
+  the workflow builds without the embedded key and the app-key field stays
+  shown. No secret value or key material is recorded in this README, the
+  manifest, provenance or logs.
+- **Lowercase desktop-entry `Name` casing** — the desktop entry currently
+  declares `Name=Minima`; lowercase project-name casing is a pending owner
+  decision (`productName`), not a host-check failure.

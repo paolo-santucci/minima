@@ -241,3 +241,7 @@ Signed artifacts, physical devices, final package upgrade/data survival, live
 Dropbox/WebDAV and all other M6 acceptance remain outside this protocol. A
 passing smoke here does not close `G1`–`G7`, and `MC-03` stays open until all
 three installed lanes pass.
+
+## Annex: provider and settings scenarios
+
+Scenarios for providers, Settings, Removed books, the book actions sheet, remote position offers and cover sync are outside the fixed eight-step protocol above, which stays exactly as written. They are not verified: none has been run on an installed build. They are listed, still not run, in the [M5 runbook](evidence/runbooks/m5-installed-runtime.md) and the [two-device checklist](two-device-sync-checklist.md); neither is evidence until it is run and reviewed.

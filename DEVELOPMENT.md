@@ -38,7 +38,7 @@ Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md
 
 ## Owner decisions (2026-12-17) — M5
 
-- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19, 50 since `list_reading_marks` of 2026-12-19, 51 since `clear_book_highlights` of 2026-12-19, 58 since the shelf reads, the object download and the two cancel commands of 2026-12-20, 47 since the removal of remote discovery of 2026-12-22, 49 since the cover objects of 2026-12-22) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
+- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19, 50 since `list_reading_marks` of 2026-12-19, 51 since `clear_book_highlights` of 2026-12-19, 58 since the shelf reads, the object download and the two cancel commands of 2026-12-20, 47 since the removal of remote discovery of 2026-12-22, 49 since the cover objects of 2026-12-22, 50 since `restore_sync_publication` of 2026-12-24) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
 - Reader and library controls have a 48 CSS px minimum touch target on every platform.
 - The native app never reads, imports or deletes IndexedDB data. Books, highlights or notes that exist only there are no longer shown by the native app; the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded" instead of "Possible legacy copy". Browser preview is unchanged.
 - No installed-runtime, physical-device or live-provider evidence is claimed for these changes. Rubric v1 values are unchanged.
@@ -126,6 +126,10 @@ See the [specification](docs/specs/sp-20261221-app-owned-storage-spec.md) and th
 - The two-device checklist for UT-1 is [docs/two-device-sync-checklist.md](docs/two-device-sync-checklist.md); it replaces the remote discovery live checklist and has not been run.
 - Not verified: no physical device, installed-runtime smoke or live provider run. Automated coverage uses fakes, injected transports and mocked IPC.
 - Rubric v1 values are unchanged: a removal does not raise them.
+
+## Increment: Settings, Removed books and restore (2026-12-24)
+
+Milestone S, live documents. Native: `restore_sync_publication` (`restore_publication.rs`) restores a removed publication from the journal alone, with no provider request and no remote deletion; the command count is 50. Frontend: the Settings page and the Removed books list, the book actions sheet (`BookActionsSheet.svelte`) and the modal review dialogs (`ReviewDialog.svelte`) are built and used by `App.svelte`, and the restore adapter is in `native-repository.ts`. The resume review offers a single remote position when this device has none. Evidence: deterministic unit and docs-policy tests only. No installed, device or live-provider run has passed, and none is claimed. Rubric v1 unchanged: a documentation update does not raise product progress.
 
 ## Work remaining
 

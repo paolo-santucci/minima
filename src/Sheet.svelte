@@ -8,14 +8,18 @@
    * edge from 600 px. It opens when mounted; its owner removes it in `onclose` and then
    * restores the focus. The close button and Escape both end in the native `close` event.
    */
-  let { title, closeLabel, onclose, children }: {
+  let { title, subtitle = null, closeLabel, onclose, children }: {
     title: string;
+    /** An optional line under the title, as the book actions sheet has (bible §6.6). */
+    subtitle?: string | null;
     closeLabel: string;
     onclose: () => void;
     children: Snippet;
   } = $props();
 
+  // $props.id() may be called once per component; the subtitle id derives from it.
   const titleId = $props.id();
+  const subtitleId = `${titleId}-subtitle`;
   let dialog = $state<HTMLDialogElement>();
 
   // Modal, so everything behind is inert and Tab cannot reach it.
@@ -28,11 +32,14 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog class="sheet" bind:this={dialog} aria-labelledby={titleId} {onclose} {onkeydown}>
+<dialog class="sheet" bind:this={dialog} aria-labelledby={titleId} aria-describedby={subtitle ? subtitleId : undefined} {onclose} {onkeydown}>
   <span class="grab-handle" aria-hidden="true"></span>
   <header>
     <h2 id={titleId}>{title}</h2>
     <button class="icon-button" aria-label={closeLabel} onclick={() => dialog?.close()}><Icon name="close" /></button>
   </header>
+  {#if subtitle}
+    <p class="sheet-subtitle" id={subtitleId}>{subtitle}</p>
+  {/if}
   {@render children()}
 </dialog>

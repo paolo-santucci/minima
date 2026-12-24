@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 
-<!-- CANON GAP: the canonical UI bible is absent, so this review panel traces to the
-     existing transient confirmation sections and to the shared button, input and focus
-     rules of src/style.css. The per-device position list has no baseline. -->
+<!-- The resume review (bible §6.7, review anatomy): a modal ReviewDialog with one radio row per
+     position, nothing preselected, and the identifiers behind a disclosure. -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
+  import ReviewDialog from './ReviewDialog.svelte';
+  import { strings } from './lib/strings';
+  import { deviceLabels, positionText, type ResumeReviewResult, type ResumeSelection } from './lib/sync/resume-review';
 
   let {
     result,
@@ -16,18 +17,21 @@
     result: ResumeReviewResult;
     /** Null means the flow ended elsewhere and the result must be ignored. */
     confirm: (selection: ResumeSelection) => Promise<{ message: string } | null>;
+    /** The device keeps its own position, or starts from the beginning when it has none. */
     keepLocal: () => void;
+    /** The dialog was dismissed: the owner removes it and restores the focus. */
     cancel: () => void;
   } = $props();
 
   let choice = $state('');
   let pending = $state(false);
   let consumed = $state(false);
-  let message = $state('Choose where to continue. No position is preselected.');
-  let panel = $state<HTMLElement>();
+  let message = $state(strings.resumeChoosePrompt);
+  let cancelButton = $state<HTMLButtonElement>();
   let alive = true;
 
   const local = $derived(result.keepLocal);
+  const labels = $derived(deviceLabels(result.review, strings));
   const devices = $derived(result.deviceHeads
     .map(device => ({
       ...device,
@@ -35,17 +39,7 @@
     }))
     .filter(device => device.candidates.length > 0));
 
-  onMount(() => {
-    panel?.focus();
-    return () => { alive = false; };
-  });
-
-  /** Other devices are numbered when there is more than one, so their choices read differently. */
-  function nameOf(deviceId: string): string {
-    if (deviceId === local.deviceId) return 'This device (keep local)';
-    const others = devices.filter(device => device.deviceId !== local.deviceId);
-    return others.length > 1 ? 'Device ' + (others.findIndex(device => device.deviceId === deviceId) + 2) : 'Another device';
-  }
+  onMount(() => () => { alive = false; });
 
   /** The time as the reader writes it; the recorded text where it is not a date. */
   function when(recorded: string): string {
@@ -57,7 +51,7 @@
     const candidate = result.review.candidates.find(item => item.operationId === choice);
     if (!candidate || pending || consumed) return;
     pending = true;
-    message = 'Checking the selected position…';
+    message = strings.resumeChecking;
     let next: { message: string } | null;
     try {
       next = await confirm({
@@ -67,7 +61,7 @@
         cfi: candidate.cfi,
       });
     } catch {
-      next = { message: 'The position could not be adopted. Start a fresh review.' };
+      next = { message: strings.resumeAdoptFailed };
     }
     if (!alive || next === null) return;
     // A refused review is consumed: only a fresh one may write.
@@ -75,55 +69,48 @@
     consumed = true;
     pending = false;
     await tick();
-    panel?.focus();
-  }
-
-  function onKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    cancel();
+    cancelButton?.focus();
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="review-panel" aria-label="Resume position review" tabindex="-1" bind:this={panel} onkeydown={onKeydown}>
-  <h3>Resume position review</h3>
-  <p role="status">{message}</p>
-  <ul>
-    {#each devices as device (device.deviceId)}
-      <li>
-        <p>{nameOf(device.deviceId)}</p>
-        <ul>
-          {#each device.candidates as candidate (candidate.operationId)}
-            <li>
-              {#if !consumed && (candidate.deviceId !== local.deviceId || candidate.cfi !== local.cfi)}
-                <label>
-                  <input type="radio" name="position" value={candidate.operationId} bind:group={choice} disabled={pending} />
-                  {nameOf(device.deviceId)}, read {when(candidate.declaredReadAt)}
-                </label>
-              {:else}
-                <p>Read {when(candidate.declaredReadAt)}</p>
-              {/if}
-              <details>
-                <summary>Technical details</summary>
-                <p>Device {device.deviceId}</p>
-                <p>Position {candidate.cfi}</p>
-                <p>Declared metadata, snapshot time: {candidate.declaredReadAt}</p>
-                <p>Head operations: {device.heads.join(', ')}</p>
-                <p>Journal revision {result.review.revision}</p>
-                <p>Current local position: {local.cfi ?? 'none'}</p>
-              </details>
-            </li>
-          {/each}
-        </ul>
-      </li>
-    {/each}
-  </ul>
-  <div class="actions">
-    {#if !consumed}
-      <button class="filled-button" onclick={submit} disabled={!choice || pending}>Adopt selected position</button>
-    {/if}
-    <button class="text-button" onclick={keepLocal} disabled={pending}>Keep local position</button>
-    <button class="text-button" onclick={cancel}>Cancel</button>
-  </div>
-</section>
+<ReviewDialog title={strings.resumeHeading} {pending} status={message} ondismiss={() => { alive = false; cancel(); }}>
+  {#snippet children(dismiss)}
+    <ul class="review-list">
+      {#each devices as device (device.deviceId)}
+        {#each device.candidates as candidate (candidate.operationId)}
+          <li>
+            {#if !consumed && (candidate.deviceId !== local.deviceId || candidate.cfi !== local.cfi)}
+              <label class="review-choice">
+                <input type="radio" name="position" value={candidate.operationId} bind:group={choice} disabled={pending} />
+                <span>
+                  {labels[device.deviceId]}
+                  <small>{positionText(candidate.fraction, strings)} · {strings.readAt(when(candidate.declaredReadAt))}</small>
+                </span>
+              </label>
+            {:else}
+              <p>{labels[device.deviceId]}: {positionText(candidate.fraction, strings)} · {strings.readAt(when(candidate.declaredReadAt))}</p>
+            {/if}
+            <details>
+              <summary>Technical details</summary>
+              <p>Device {device.deviceId}</p>
+              <p>Position {candidate.cfi}</p>
+              <p>Declared metadata, snapshot time: {candidate.declaredReadAt}</p>
+              <p>Head operations: {device.heads.join(', ')}</p>
+              <p>Journal revision {result.review.revision}</p>
+              <p>Current local position: {local.cfi ?? 'none'}</p>
+            </details>
+          </li>
+        {/each}
+      {/each}
+    </ul>
+    <div class="confirm-actions">
+      {#if !consumed}
+        <button class="filled-button" onclick={submit} disabled={!choice || pending}>{strings.useThisPosition}</button>
+      {/if}
+      <!-- A refused review is consumed, so only the confirmation goes. Keeping this device's position (or starting
+           from the beginning) writes nothing, and it is the way on when the chosen position cannot be opened. -->
+      <button class="confirm-cancel" onclick={keepLocal} disabled={pending}>{local.cfi !== null ? strings.keepThisDevicePosition : strings.startFromBeginning}</button>
+      <button class="confirm-cancel" bind:this={cancelButton} onclick={dismiss} disabled={pending}>{strings.cancel}</button>
+    </div>
+  {/snippet}
+</ReviewDialog>

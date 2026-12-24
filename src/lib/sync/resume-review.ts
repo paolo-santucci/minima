@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { emptyState, type ReadingState } from '../model';
+import type { LibraryStrings } from '../strings';
 import { heads, mergeJournals, type Journal, type Operation } from './journal';
 import {
   MAX_HEAD_SET,
@@ -34,9 +35,16 @@ export interface ResumeReviewResult {
   review: ResumeReview;
   deviceHeads: DeviceHeadFacts[];
   keepLocal: { deviceId: string; cfi: string | null };
-  /** True only when more than one usable position exists. */
-  requiresChoice: boolean;
+  /**
+   * What the resume dialog may offer; never a ranking or a preselection.
+   * 'multiple': more than one usable position. 'single-remote': this device has no
+   * position and exactly one usable position, from another device, exists.
+   */
+  offer: ResumeOffer;
 }
+
+/** Closed set of resume offers. */
+export type ResumeOffer = 'none' | 'single-remote' | 'multiple';
 
 /** Explicit choice of one displayed review candidate. */
 export interface ResumeSelection {
@@ -234,6 +242,7 @@ export function buildResumeReview(input: ResumeReviewInput): ResumeReviewResult 
         deviceHeads: [...completeHeads],
         cfi,
         declaredReadAt: operation.value.readAt,
+        fraction: operation.value.fraction ?? null,
       });
     }
   }
@@ -250,8 +259,44 @@ export function buildResumeReview(input: ResumeReviewInput): ResumeReviewResult 
     },
     deviceHeads,
     keepLocal: { deviceId: input.localDeviceId, cfi: input.localCfi },
-    requiresChoice: candidates.length > 1,
+    offer: resumeOffer(input.localCfi, input.localDeviceId, candidates),
   };
+}
+
+function resumeOffer(
+  localCfi: string | null,
+  localDeviceId: string,
+  candidates: ResumeReview['candidates'],
+): ResumeOffer {
+  if (candidates.length > 1) return 'multiple';
+  if (localCfi !== null || candidates.length === 0) return 'none';
+  return candidates[0].deviceId === localDeviceId ? 'none' : 'single-remote';
+}
+
+/** Position line for a candidate; the fraction is rounded to a whole percent here. */
+export function positionText(fraction: number | null, strings: LibraryStrings): string {
+  if (fraction === null) return strings.positionSaved;
+  return strings.positionThroughBook(Math.round(fraction * 100));
+}
+
+/**
+ * Label per candidate device. Remote devices are numbered in first-appearance order
+ * only when several exist, so a sole remote is never "Device 2".
+ */
+export function deviceLabels(
+  review: Pick<ResumeReview, 'localDeviceId' | 'candidates'>,
+  strings: LibraryStrings,
+): Record<string, string> {
+  const remote = [...new Set(review.candidates
+    .map(candidate => candidate.deviceId)
+    .filter(deviceId => deviceId !== review.localDeviceId))];
+  const labels: Record<string, string> = {};
+  for (const { deviceId } of review.candidates) {
+    if (deviceId === review.localDeviceId) labels[deviceId] = strings.thisDevice;
+    else if (remote.length === 1) labels[deviceId] = strings.anotherDevice;
+    else labels[deviceId] = strings.deviceNumbered(remote.indexOf(deviceId) + 1);
+  }
+  return labels;
 }
 
 function reviewDeviceHeads(

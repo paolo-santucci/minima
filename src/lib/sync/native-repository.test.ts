@@ -12,6 +12,7 @@ import type {
   PublicationResult,
   ReleaseLeaseRequest,
   RemoveRequest,
+  RestoreRequest,
   VerifyRequest,
   WriteLeasedStateRequest,
 } from './materialization-contract';
@@ -132,6 +133,8 @@ const removeRequest: RemoveRequest = {
   reviewedHeads: [headId(1), headId(2)],
   operationId: headId(3),
 };
+
+const restoreRequest: RestoreRequest = { ...removeRequest };
 
 const adoptRequest: AdoptRequest = {
   ...guard,
@@ -329,6 +332,12 @@ describe('materialization IPC adapter', () => {
         command: 'remove_sync_publication',
         call: adapter => adapter.removeSyncPublication(removeRequest),
         request: removeRequest,
+        reply: { kind: 'applied', revision: 10 },
+      },
+      {
+        command: 'restore_sync_publication',
+        call: adapter => adapter.restoreSyncPublication(restoreRequest),
+        request: restoreRequest,
         reply: { kind: 'applied', revision: 10 },
       },
       {

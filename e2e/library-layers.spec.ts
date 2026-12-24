@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { settingsPage } from './support/sync-ui';
+import { bookActionsSheet, confirmDialog, openBookActions, settingsPage, sheetRow } from './support/sync-ui';
+import { BOOK_ACTIONS } from './support/names';
 
 /**
  * Layer order of the library (spec FR-32, FR-33, EC-15, EC-24): Escape and the Android Back
@@ -14,8 +15,8 @@ const book = (index: number, title: string, series: string | null) => ({
   authors: [{ name: 'Test Author', sort: 'Author, Test' }], published: '2001-01-01',
   series, seriesIndex: series ? index : null, language: 'en',
 });
-/** Two books of one series (one folder card), and one loose book. */
-const BOOKS = [book(1, 'Alpha', 'Saga'), book(2, 'Bravo', 'Saga'), book(3, 'Charlie', null)];
+/** Two books of one series (one folder card), and two loose books. */
+const BOOKS = [book(1, 'Alpha', 'Saga'), book(2, 'Bravo', 'Saga'), book(3, 'Charlie', null), book(4, 'Delta', null)];
 const highlight = (serial: number) => ({
   id: '10000000-0000-4000-8000-' + String(serial).padStart(12, '0'), cfi: 'epubcfi(/6/4!/4/2/' + serial * 2 + ')',
   section: 0, chapter: 'Chapter 1', offset: serial, text: 'passage ' + serial, note: '', createdAt: '2026-01-02T03:04:05.000Z',
@@ -26,7 +27,7 @@ declare global {
   interface Window { __layers: { commands: string[]; back?: Backed } }
 }
 
-/** Installs the native mock: the library, one highlighted book to clear, and the Android Back listener. */
+/** Installs the native mock: the library, a highlighted book in the folder and one loose, and the Android Back listener. */
 async function installNative(page: Page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(({ books, mark }) => {
@@ -39,11 +40,12 @@ async function installNative(page: Page) {
       mock.commands.push(command);
       switch (command) {
         case 'list_library': return books;
-        // The menu offers Clear only for a book the marks say has highlights.
-        case 'list_reading_marks': return { items: [{ bookId: books[2].id, positioned: true, fraction: 0.4, highlights: 1 }] };
+        // The sheet offers Clear only for a book the marks say has highlights: Alpha (in the folder) and Charlie.
+        case 'list_reading_marks':
+          return { items: [books[0], books[2]].map(held => ({ bookId: held.id, positioned: true, fraction: 0.4, highlights: 1 })) };
         case 'read_reading_state_v2':
-          return args.input.bookId === books[2].id
-            ? { id: books[2].id, cfi: 'epubcfi(/6/4)', highlights: [mark], wordsPerMinute: 225, fraction: 0.4 }
+          return [books[0].id, books[2].id].includes(args.input.bookId)
+            ? { id: args.input.bookId, cfi: 'epubcfi(/6/4)', highlights: [mark], wordsPerMinute: 225, fraction: 0.4 }
             : null;
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
         case 'supports_obsidian_file_export': return false;
@@ -65,7 +67,7 @@ async function installNative(page: Page) {
     Object.assign(window, { isTauri: true, __layers: mock, __TAURI_INTERNALS__: { invoke, transformCallback: () => 0 } });
   }, { books: BOOKS, mark: highlight(1) });
   await page.goto('/');
-  await expect(page.getByRole('list', { name: 'Library' }).locator('.book')).toHaveCount(2);
+  await expect(page.getByRole('list', { name: 'Library' }).locator('.book')).toHaveCount(3);
 }
 
 const folderCard = (page: Page) => page.getByRole('button', { name: 'Saga, 2 books', exact: true });
@@ -75,9 +77,10 @@ const cloudButton = (page: Page) => page.getByRole('button', { name: 'Synchroniz
 const gearButton = (page: Page) => page.getByRole('button', { name: 'Settings', exact: true });
 const cloudPanel = (page: Page) => page.locator('div.sync-panel');
 const reviewList = (page: Page) => page.getByRole('heading', { name: 'Synchronized books', exact: true });
-const confirmDialog = (page: Page) => page.locator('dialog.confirm-dialog');
-const bookMenu = (page: Page) => page.locator('.book-menu');
 const looseCard = (page: Page) => page.locator('.library-row .book').filter({ has: page.locator('strong', { hasText: 'Charlie' }) });
+const otherCard = (page: Page) => page.locator('.library-row .book').filter({ has: page.locator('strong', { hasText: 'Delta' }) });
+const folderMember = (page: Page) => folder(page).locator('.book').first();
+const actionsSheet = bookActionsSheet;
 
 /**
  * The two ways to close the topmost layer. The Android Back action is fed through the listener
@@ -147,15 +150,66 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
       await expect(cloudButton(page)).toBeFocused();
     });
 
-    test('the clear confirmation closes before the book menu under it', async ({ page }) => {
+    test('the clear confirmation closes before the book-actions sheet under it, then the sheet', async ({ page }) => {
       await installNative(page);
-      await looseCard(page).first().click({ button: 'right' });
-      await expect(bookMenu(page)).toBeVisible();
-      await bookMenu(page).getByRole('button', { name: 'Clear highlights and notes', exact: true }).click();
+      await openBookActions(page, looseCard(page));
+      await sheetRow(page, BOOK_ACTIONS.clear).click();
       await expect(confirmDialog(page)).toBeVisible();
 
       await closeTop(page);
       await expect(confirmDialog(page)).toHaveCount(0);
+      await expect(actionsSheet(page)).toBeVisible();
+      await expect(sheetRow(page, BOOK_ACTIONS.clear)).toBeFocused();
+
+      await closeTop(page);
+      await expect(actionsSheet(page)).toHaveCount(0);
+      await expect(looseCard(page)).toBeFocused();
+    });
+
+    test('from a series folder the confirmation, the sheet and the folder close one layer at a time', async ({ page }) => {
+      await installNative(page);
+      await folderCard(page).click();
+      await expect(folder(page)).toBeVisible();
+      await openBookActions(page, folderMember(page));
+      await sheetRow(page, BOOK_ACTIONS.clear).click();
+      await expect(confirmDialog(page)).toBeVisible();
+
+      await closeTop(page);
+      await expect(confirmDialog(page)).toHaveCount(0);
+      await expect(actionsSheet(page)).toBeVisible();
+      await expect(folder(page)).toBeVisible();
+
+      await closeTop(page);
+      await expect(actionsSheet(page)).toHaveCount(0);
+      await expect(folder(page)).toBeVisible();
+      await expect(folderMember(page)).toBeFocused();
+
+      await closeTop(page);
+      await expect(folder(page)).toHaveCount(0);
+      await expect(folderCard(page)).toBeFocused();
+    });
+
+    test('the sheet closes before the series folder under it and returns the focus to the member that asked', async ({ page }) => {
+      await installNative(page);
+      await folderCard(page).click();
+      await openBookActions(page, folderMember(page));
+
+      await closeTop(page);
+      await expect(actionsSheet(page)).toHaveCount(0);
+      await expect(folder(page)).toBeVisible();
+      await expect(folderMember(page)).toBeFocused();
+    });
+
+    test('one sheet at a time: a second trigger opens nothing and closing the first returns the focus to its card', async ({ page }) => {
+      await installNative(page);
+      await openBookActions(page, looseCard(page));
+      await otherCard(page).dispatchEvent('contextmenu');
+      await expect(actionsSheet(page)).toHaveCount(1);
+      await expect(actionsSheet(page)).toHaveAccessibleName('Charlie');
+
+      await closeTop(page);
+      await expect(actionsSheet(page)).toHaveCount(0);
+      await expect(looseCard(page)).toBeFocused();
     });
 
     test('with nothing open it does nothing', async ({ page }) => {
@@ -171,6 +225,35 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
     });
   });
 }
+
+test.describe('the sheet is held back by the layers above or around it', () => {
+  test('an open Settings page holds it back', async ({ page }) => {
+    await installNative(page);
+    await gearButton(page).click();
+    await expect(settingsPage(page)).toBeVisible();
+    await otherCard(page).dispatchEvent('contextmenu');
+    await expect(actionsSheet(page)).toHaveCount(0);
+  });
+
+  test('an open View sheet holds it back', async ({ page }) => {
+    await installNative(page);
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await expect(viewSheet(page)).toBeVisible();
+    await otherCard(page).dispatchEvent('contextmenu');
+    await expect(actionsSheet(page)).toHaveCount(0);
+    await expect(viewSheet(page)).toBeVisible();
+  });
+
+  test('an open clear confirmation holds a second sheet back', async ({ page }) => {
+    await installNative(page);
+    await openBookActions(page, looseCard(page));
+    await sheetRow(page, BOOK_ACTIONS.clear).click();
+    await expect(confirmDialog(page)).toBeVisible();
+    await otherCard(page).dispatchEvent('contextmenu');
+    await expect(actionsSheet(page)).toHaveCount(1);
+    await expect(actionsSheet(page)).toHaveAccessibleName('Charlie');
+  });
+});
 
 test.describe('the gear while the cloud panel is open', () => {
   test('closes the panel, opens Settings, and closing Settings focuses the gear', async ({ page }) => {

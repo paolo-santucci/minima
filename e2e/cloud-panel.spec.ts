@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
-import { closeSettings, openSyncPanel, openSyncSetup } from './support/sync-ui';
+import {
+  bookActionsSheet, closeSettings, confirmButton, confirmDialog, openBookActions, openRemovedBooks, openSyncPanel, openSyncSetup,
+  removedBookRows, sheetRow,
+} from './support/sync-ui';
+import { BOOK_ACTIONS, LIBRARY, SETTINGS } from './support/names';
 
 /**
  * The header cloud panel (spec FR-24 to FR-28, EC-23): the status, Synchronize now, the
@@ -38,6 +42,10 @@ interface MockOptions {
   gateProvider?: boolean;
   /** The native credential replacement is held until the test releases it. */
   deferReauthorize?: boolean;
+  /** The catalog lists the library book as downloaded and verified, so the sheet offers the lifecycle rows. */
+  catalogBook?: boolean;
+  /** The shelf holds no copy: the journal book is a cloud card. */
+  cloudOnly?: boolean;
 }
 
 declare global {
@@ -60,8 +68,17 @@ async function installNative(page: Page, options: MockOptions = {}) {
     const provider = options.provider === undefined ? null : options.provider;
     const consent = provider ? { destination: provider.destination, disclosureVersion: 4, categories } : null;
     let revision = 1;
+    const bookOperation = '00000000-0000-4000-8000-000000000011';
+    const journalBook = options.catalogBook || options.cloudOnly;
     let documentText = JSON.stringify({
-      version: 1, deviceId: '00000000-0000-4000-8000-000000000001', observed: {}, journal: { version: 1, operations: [] },
+      version: 1, deviceId: '00000000-0000-4000-8000-000000000001',
+      observed: journalBook ? { [book.id + '/book']: bookOperation } : {},
+      journal: {
+        version: 1,
+        operations: journalBook
+          ? [{ id: bookOperation, kind: 'book', bookId: book.id, parents: [], value: { title: book.title, author: book.author, filename: book.filename } }]
+          : [],
+      },
     });
     let providerGate: Promise<void> | null = options.gateProvider
       ? new Promise<void>(resolve => { mock.releaseProvider = resolve; })
@@ -72,16 +89,43 @@ async function installNative(page: Page, options: MockOptions = {}) {
     let runActive = false;
     let pendingLeft = options.pending ? 130 : 0;
     let lease: string | null = null;
+    let removedBook = false;
+    let evictedBook = false;
     const bytes = () => Uint8Array.from(atob(fixtureBase64), char => char.charCodeAt(0)).buffer;
     const scope = { configurationId: 'configuration-1', kind: provider?.kind ?? 'webdav', destination: provider?.destination ?? destination };
     const invoke = async (command: string, args: any = {}): Promise<unknown> => {
       mock.commands.push(command);
       switch (command) {
         case 'list_reading_marks': return { items: [] };
-        case 'list_library': return [book];
+        case 'list_library': return options.cloudOnly || removedBook || evictedBook ? [] : [book];
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
         case 'supports_obsidian_file_export': return false;
-        case 'list_materialization_catalog': return { revision, pendingCapture: false, items: [] };
+        case 'list_materialization_catalog':
+          return {
+            revision, pendingCapture: false,
+            items: options.catalogBook || options.cloudOnly
+              ? [{
+                  metadata: { id: book.id, title: book.title, author: book.author, filename: book.filename },
+                  content: options.cloudOnly || evictedBook ? { kind: 'absent', generation: 2 } : { kind: 'present', generation: 1, byteLength: 10 },
+                  removed: removedBook,
+                  recoverability: { kind: 'verified', evidenceId: '00000000-0000-4000-8000-0000000000ee' },
+                }]
+              : [],
+          };
+        case 'remove_sync_publication': {
+          // Native removal appends one tombstone over the book's live heads, as the journal repository reads it back.
+          const held = JSON.parse(documentText);
+          held.journal.operations.push({ id: '00000000-0000-4000-8000-000000000012', kind: 'book', bookId: book.id, parents: [bookOperation], value: null });
+          held.observed[book.id + '/book'] = '00000000-0000-4000-8000-000000000012';
+          documentText = JSON.stringify(held);
+          removedBook = true;
+          revision += 1;
+          return { kind: 'applied', revision };
+        }
+        case 'evict_sync_content':
+          evictedBook = true;
+          revision += 1;
+          return { kind: 'applied', revision };
         case 'read_cover_thumbnail':
         case 'write_cover_thumbnail': return null;
         case 'read_sync_settings':
@@ -147,8 +191,12 @@ async function installNative(page: Page, options: MockOptions = {}) {
     Object.assign(window, { isTauri: true, __panel: mock, __TAURI_INTERNALS__: { invoke, transformCallback: () => 0 } });
   }, { options, book: BOOK, fixtureBase64: FIXTURE.toString('base64'), destination: DESTINATION, categories: CATEGORIES });
   await page.goto('/');
-  await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeVisible();
+  // A cloud card is drawn only once the catalog has been read, which the tests below trigger themselves.
+  if (!options.cloudOnly) await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeVisible();
 }
+
+/** Every native command that reaches the provider, or could delete or move a remote object. */
+const PROVIDER_COMMANDS = ['sync_provider_request', 'sync_provider_binary', 'upload_cover_object', 'download_remote_object', 'download_cover_object'];
 
 const cloudButton = (page: Page) => page.getByRole('button', { name: 'Synchronization', exact: true });
 const panel = (page: Page) => page.locator('div.sync-panel');
@@ -222,6 +270,77 @@ test.describe('the cloud panel contents', () => {
   }
 });
 
+/** The six audit strings that must not appear anywhere in the app (FR-33). */
+const AUDIT_STRINGS = ['Confirm eviction', 'Confirm removal', 'Adopt selected position', 'Deletion record', 'Remote journal conflict; review required', 'Confirm resolution'];
+
+/** A run that meets a contended journal: the state the library header reports as two versions needing a choice. */
+async function conflicted(page: Page, appearance?: 'paper' | 'night' | 'eink') {
+  if (appearance) {
+    await page.addInitScript(name => localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: name, followSystem: false })), appearance);
+  }
+  await installNative(page, { provider: WEBDAV, pending: true, providerFailure: 'conflict' });
+  await openSyncPanel(page);
+  await synchronizeNow(page).click();
+  await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'conflict');
+}
+
+test.describe('the conflict hint (FR-31)', () => {
+  test('the header line says in plain words that two versions need a choice and points to Synchronization', async ({ page }) => {
+    await conflicted(page);
+    await expect(page.locator('#sync-line')).toHaveText(LIBRARY.conflictMessage);
+    await expect(page.locator('#sync-line')).toContainText('Synchronization');
+  });
+
+  test('the sync icon keeps the attention shape, which is a mark and not a colour', async ({ page }) => {
+    await conflicted(page);
+    await expect(cloudButton(page)).toHaveAttribute('data-sync-mark', 'attention');
+  });
+
+  test('the line holds no control, so the sentence is not a nested button', async ({ page }) => {
+    await conflicted(page);
+    await expect(page.locator('#sync-line').locator('button, a, input, [role=button]')).toHaveCount(0);
+  });
+
+  test('none of the six audit strings is on the page in the conflict state', async ({ page }) => {
+    await conflicted(page);
+    await reviewTrigger(page).click();
+    for (const text of AUDIT_STRINGS) await expect(page.locator('body')).not.toContainText(text);
+  });
+
+  test('the sync button still opens the panel where Synchronized books can be reached', async ({ page }) => {
+    await conflicted(page);
+    await cloudButton(page).click();
+    await expect(panel(page)).toBeHidden();
+    await cloudButton(page).click();
+    await expect(panel(page)).toBeVisible();
+    await expect(reviewTrigger(page)).toBeEnabled();
+    await reviewTrigger(page).click();
+    await expect(panel(page).getByRole('heading', { name: 'Synchronized books', exact: true })).toBeVisible();
+  });
+
+  for (const appearance of ['paper', 'night', 'eink'] as const) {
+    test('the conflict line and its mark stay whole at 200% text on a 390 px screen in ' + appearance, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await conflicted(page, appearance);
+      await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+      const line = page.locator('#sync-line');
+      await expect(line).toHaveText(LIBRARY.conflictMessage);
+      const layout = await line.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return { inside: box.left >= -0.5 && box.right <= window.innerWidth + 0.5, clipped: el.scrollWidth > el.clientWidth + 1, pageOverflow: document.documentElement.scrollWidth > window.innerWidth };
+      });
+      expect(layout).toEqual({ inside: true, clipped: false, pageOverflow: false });
+      await expect(cloudButton(page)).toHaveAttribute('data-sync-mark', 'attention');
+    });
+  }
+
+  test('the conflict mark runs no animation under reduced motion', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await conflicted(page, 'eink');
+    expect(await page.locator('header').evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+  });
+});
+
 test.describe('Synchronize now', () => {
   test('issues exactly one foreground run when no transition is running', async ({ page }) => {
     await installNative(page, { provider: WEBDAV });
@@ -270,6 +389,26 @@ test.describe('the Synchronized books list', () => {
   });
 });
 
+test.describe('Settings opened beside the cloud panel (NFR-01)', () => {
+  test('the Removed books level opens empty and adds no native command', async ({ page }) => {
+    await installNative(page, { provider: WEBDAV });
+    // Wait until the startup reads have finished, so the commands counted below are the ones the page opening causes.
+    for (let stable = 0, last = -1; stable < 3;) {
+      const length = await page.evaluate(() => window.__panel.commands.length);
+      stable = length === last ? stable + 1 : 0;
+      last = length;
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    }
+    const before = await page.evaluate(() => window.__panel.commands.length);
+
+    await openRemovedBooks(page);
+    await expect(page.getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
+    await closeSettings(page);
+
+    expect(await page.evaluate(() => window.__panel.commands.length)).toBe(before);
+  });
+});
+
 test.describe('the reader', () => {
   test('still offers Synchronize now in its own sync panel and has no gear', async ({ page }) => {
     await installNative(page, { provider: WEBDAV });
@@ -283,5 +422,66 @@ test.describe('the reader', () => {
     await readerTitle.click();
 
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeVisible();
+  });
+});
+
+test.describe('the book-actions sheet beside the cloud panel (FR-18 to FR-22)', () => {
+  const card = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ });
+  const providerCalls = (page: Page) => page.evaluate(
+    names => window.__panel.commands.filter(command => names.includes(command) || /delete/i.test(command)),
+    PROVIDER_COMMANDS,
+  );
+  /** Opens the synchronized-books list so the catalog the sheet reads its rows from is loaded, then closes the panel. */
+  async function loadCatalog(page: Page) {
+    await openSyncPanel(page);
+    await reviewTrigger(page).click();
+    await expect(panel(page).getByRole('heading', { name: 'Synchronized books', exact: true })).toBeVisible();
+    await cloudButton(page).click();
+  }
+
+  test('a downloaded book evicts at once, with no dialog, and its card then says Not on this device', async ({ page }) => {
+    await installNative(page, { provider: WEBDAV, catalogBook: true });
+    await loadCatalog(page);
+    const before = await providerCalls(page);
+    await openBookActions(page, card(page));
+    await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device');
+
+    await sheetRow(page, BOOK_ACTIONS.evict).click();
+
+    await expect(confirmDialog(page)).toHaveCount(0);
+    await expect(bookActionsSheet(page)).toHaveCount(0);
+    expect(await commandCount(page, 'evict_sync_content')).toBe(1);
+    expect(await providerCalls(page)).toEqual(before);
+  });
+
+  test('a cloud card opens a sheet that says Not on this device and offers only Mark as finished and Remove from library', async ({ page }) => {
+    await installNative(page, { provider: WEBDAV, cloudOnly: true });
+    await loadCatalog(page);
+    await expect(card(page)).toBeVisible();
+    await openBookActions(page, card(page));
+
+    await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · Not on this device');
+    await expect(bookActionsSheet(page).locator('.sheet-row')).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.remove]);
+    expect(await commandCount(page, 'acquire_book_lease')).toBe(0);
+  });
+
+  test('removing a cloud card is a journal-only removal: no provider call, no remote delete, listed in Removed books for Restore', async ({ page }) => {
+    await installNative(page, { provider: WEBDAV, cloudOnly: true });
+    await loadCatalog(page);
+    const before = await providerCalls(page);
+    await openBookActions(page, card(page));
+    await sheetRow(page, BOOK_ACTIONS.remove).click();
+    await expect(confirmDialog(page)).toHaveAccessibleName('Remove “Minima Fixture” from the library on all devices?');
+    await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
+
+    await expect(confirmDialog(page)).toHaveCount(0);
+    await expect(card(page)).toHaveCount(0);
+    expect(await commandCount(page, 'remove_sync_publication')).toBe(1);
+    expect(await providerCalls(page)).toEqual(before);
+
+    await openRemovedBooks(page);
+    const listed = removedBookRows(page).filter({ hasText: 'Minima Fixture' });
+    await expect(listed).toHaveCount(1);
+    await expect(listed.getByRole('button', { name: SETTINGS.restore, exact: true })).toBeVisible();
   });
 });

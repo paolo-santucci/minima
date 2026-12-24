@@ -2,7 +2,7 @@
 
 Status: not run
 
-A manual script for the owner, for the first hands-on pause (UT-1 in the [re-plan](plans/lp-20261221-app-owned-storage-replan-plan.md)). Automated tests use fakes and a mocked native layer, so nothing here has been observed against a live Dropbox or WebDAV server, in an installed build or on a second device. Filling in this file records what you saw; it is not evidence until it has been run, and a case left blank was not run.
+A manual script for the owner, for the first hands-on pause (UT-1 in the [re-plan](plans/lp-20261221-app-owned-storage-replan-plan.md)). Automated tests use fakes and a mocked native layer, so nothing here has been observed against a live Dropbox or WebDAV server, in an installed build or on a second device. Filling in this file records what you saw; it is not evidence until it has been run, and a case left blank was not run. A filled checklist is not evidence of a passing release either: it records an owner's observation and changes no row of the evidence register.
 
 The sync folder is minima's own storage (owner decision D18): only minima writes there, and minima never lists the folder or reads a file it did not write. Do not put, rename or delete files in it yourself, except where case 7 asks you to.
 
@@ -23,6 +23,8 @@ The only files that should ever appear in the folder are `minima-journal-v2.json
 3. Do the same on device B.
 
 Expected: the disclosure lists five kinds of content, in this order: library metadata, highlights and notes, per-device progress, referenced EPUB files, cover images of your books. It says nothing about listing the folder or about a file that disappears. A connection recorded under version 3 or earlier offers no synchronization and sends nothing until you reconnect. After confirming, nothing is uploaded until you synchronize.
+
+If the build provides the Dropbox app key at build time (`MINIMA_DROPBOX_APP_KEY`, owner supplied), the Dropbox setup does not show the app key field; a build without it still offers the field. Do not write the key into this file.
 
 Result:
 
@@ -53,7 +55,7 @@ Result:
 2. On device B, synchronize, download that book if needed and open it.
 3. On device B, move further on, add another highlight, synchronize; then synchronize on device A and open the book there.
 
-Expected: B shows A's highlight and note; A then shows B's highlight. Note whether B offers A's reading position: offering a remote position to a device that has none is planned for milestone S, so record what you see rather than a failure. Each device keeps its own position until you choose to resume from the other. After a sync on both devices there is one book and no conflict. A position or highlight changed on both devices between two syncs shows as a conflict to resolve, never as a silent choice.
+Expected: B shows A's highlight and note; A then shows B's highlight. Open the book on B before any local reading: if A has one remote position, B offers that single position, with a choice to use it, keep this device's position or start from the beginning. The position is never adopted automatically (no auto-adopt): record that nothing moves until you choose. Each device keeps its own position until you choose to resume from the other. After a sync on both devices there is one book and no conflict. A position or highlight changed on both devices between two syncs shows as a conflict to resolve, never as a silent choice.
 
 Result:
 
@@ -72,7 +74,10 @@ Result:
 2. Look at the folder.
 3. On device B, synchronize.
 
-Expected: the book leaves A's library and, after B synchronizes, B's library too. Its `minima-book-v1-<sha256>.epub` object is still in the folder: removal publishes a tombstone in the journal and deletes no remote object (owner decision OD-3). There is no `Restore` yet; Settings is not built.
+Expected: the book leaves A's library and, after B synchronizes, B's library too. Its `minima-book-v1-<sha256>.epub` object is still in the folder: removal publishes a tombstone in the journal and deletes no remote object (owner decision OD-3). 
+4. On device A or B, open Settings → Synchronization → Removed books, choose Restore for that book and synchronize both devices.
+
+After step 4 the book returns with its highlights and notes on both devices. Restore works from the journal alone: the `minima-book-v1-<sha256>.epub` and `minima-cover-v1-<sha256>` objects are still in the folder, and nothing is uploaded or deleted for it.
 
 Result:
 
@@ -88,13 +93,13 @@ Result:
 
 ## Case 8: covers
 
-1. Use a build with cover objects (R3). On device A, open each of the three books once, so that each has its cover thumbnail, then synchronize. If one of your EPUBs declares no cover, note which.
+1. Use a build with cover objects (R3) and the cloud-only cover change (PR #64). On device A, open each of the three books once, so that each has its cover thumbnail, then synchronize. If one of your EPUBs declares no cover, note which.
 2. Look at the folder.
 3. On device B, synchronize and look at the cloud cards before downloading anything.
 4. With the provider's own tools, delete the `minima-cover-v1-<sha256>` of one book that B has not downloaded. Import a fifth EPUB on device A, open it, synchronize on A, then synchronize on B.
 5. On device B, download one book and open it, so that B has a thumbnail it made itself. Synchronize on A, then twice on B.
 
-Expected: after step 1 the folder holds one `minima-cover-v1-<sha256>` per book with a cover, named after the book's SHA-256. On B the cloud cards show the same covers as A after one synchronization; a book without a cover keeps the typographic cover. After step 4 the fifth book's cover appears on B; nothing replaces the deleted cover, no error is shown and the card keeps the cover it already had (or the typographic one if it had none). In step 5 the book's cover stays as it was, with no flicker or change: a synchronization never overwrites a thumbnail the device already has, whether it made it or downloaded it. A cloud card needs no downloaded book or catalog row for its cover to be stored; record whether a cover appears on B only after a second synchronization. A deleted or unreadable cover is asked for again only after one day, so it does not come back within this run of the checklist.
+Expected: after step 1 the folder holds one `minima-cover-v1-<sha256>` per book with a cover, named after the book's SHA-256. On B the cloud cards show the same covers as A after one synchronization; a book without a cover keeps the typographic cover. After step 4 the fifth book's cover appears on B; nothing replaces the deleted cover, no error is shown and the card keeps the cover it already had (or the typographic one if it had none). In step 5 the book's cover stays as it was, with no flicker or change: a synchronization never overwrites a thumbnail the device already has, whether it made it or downloaded it. A cloud-only card (a book not downloaded) needs no downloaded book or catalog row for its cover to be stored, as PR #64 changed; record whether a cover appears on B only after a second synchronization. A deleted or unreadable cover is asked for again only after one day, so it does not come back within this run of the checklist.
 
 Result:
 

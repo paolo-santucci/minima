@@ -2,9 +2,29 @@
 import { readFileSync } from 'node:fs';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
-import Icon from './Icon.svelte';
+import Icon, { type IconName } from './Icon.svelte';
+import { cssVariables } from './lib/appearance';
 
 const source = readFileSync(new URL('./Icon.svelte', import.meta.url), 'utf8');
+
+/** Renders one glyph by name. The name is typed, so a name outside the union is a type error. */
+const icon = (name: IconName): string => render(Icon, { props: { name } }).body;
+
+/** Renders a name the union does not allow, to pin the mark the component still draws for it. */
+const outside = (name: string): string => render(Icon, { props: { name: name as IconName } }).body;
+
+/** The strokes a glyph draws, in document order. */
+const strokes = (body: string): string[] =>
+  [...body.matchAll(/<path\b[^>]*?\bd="([^"]*)"/g)].map((match) => match[1]);
+
+/** Every name the family already had, so a new glyph can be compared with the whole set. */
+const FAMILY = [
+  'library', 'contents', 'highlights', 'appearance', 'export', 'import', 'obsidian',
+  'settings', 'sync', 'close', 'view', 'back', 'forward', 'check',
+] as const satisfies readonly IconName[];
+
+/** The three sheet-row icons of the book actions (spec §5.1.5, bible §6.6). */
+const SHEET_ICONS = ['trash', 'cloud-off', 'clear'] as const satisfies readonly IconName[];
 const sync = (mark: 'none' | 'synced' | 'syncing' | 'attention') => render(Icon, { props: { name: 'sync', mark } }).body;
 /** The path data the mark adds inside the cloud, which every other state lacks. */
 const markPaths = (mark: 'synced' | 'syncing' | 'attention') =>
@@ -68,5 +88,64 @@ describe('forward chevron (bible §5)', () => {
     const outline = body.match(/<path d="([^"]*)"/)?.[1] ?? '';
     expect(outline.match(/ L\d+\.\d+ \d+\.\d+ Q/g)?.length).toBeGreaterThanOrEqual(6);
     expect(body).toContain('<circle');
+  });
+});
+
+describe('book action sheet icons (bible §5, §6.6)', () => {
+  it('draws each sheet icon as one 24 px line drawing in currentColor, hidden from assistive technology', () => {
+    for (const name of SHEET_ICONS) {
+      const body = icon(name);
+      expect(body.match(/<svg /g)).toHaveLength(1);
+      expect(body).toContain('width="24"');
+      expect(body).toContain('height="24"');
+      expect(body).toContain('viewBox="0 0 24 24"');
+      expect(body).toContain('stroke="currentColor"');
+      expect(body).toContain('fill="none"');
+      expect(body).toContain('aria-hidden="true"');
+    }
+  });
+
+  it('draws them as strokes only, with no text of their own', () => {
+    for (const name of SHEET_ICONS) {
+      const body = icon(name);
+      expect(body).not.toContain('<text');
+      // Nothing but the strokes survives once the tags are gone.
+      expect(body.replace(/<[^>]*>/g, '').trim()).toBe('');
+    }
+  });
+
+  it('gives each sheet icon its own strokes, different from every other glyph in the family', () => {
+    for (const name of SHEET_ICONS) {
+      const mine = strokes(icon(name));
+      expect(mine.length).toBeGreaterThan(0);
+      for (const other of [...FAMILY, ...SHEET_ICONS]) {
+        if (other === name) continue;
+        const theirs = strokes(icon(other));
+        expect(mine.join('|'), `${name} must differ from ${other}`).not.toBe(theirs.join('|'));
+        for (const stroke of mine) {
+          expect(theirs, `${name} must not reuse a stroke of ${other}`).not.toContain(stroke);
+        }
+      }
+    }
+  });
+
+  it('takes the stroke width from the appearance, so E-ink draws it at 1.9 px', () => {
+    expect(cssVariables('eink')['--icon-stroke']).toBe('1.9');
+    expect(cssVariables('paper')['--icon-stroke']).toBe('1.5');
+    expect(cssVariables('night')['--icon-stroke']).toBe('1.5');
+    // The glyphs carry no width of their own, so the appearance decides it.
+    const style = source.slice(source.indexOf('<style>'));
+    expect(style).toContain('stroke-width: var(--icon-stroke, 1.5)');
+    for (const name of SHEET_ICONS) expect(icon(name)).not.toContain('stroke-width');
+  });
+
+  it('leaves the existing names drawing what they drew', () => {
+    for (const name of FAMILY) expect(icon(name).length).toBeGreaterThan(0);
+    expect(icon('close')).toContain('M7 7l10 10M17 7L7 17');
+    expect(icon('sync')).toContain('M7 18.5h10a4 4 0 0 0 .6-7.95');
+  });
+
+  it('keeps the union closed: a name outside it still draws the close mark', () => {
+    expect(outside('not-a-glyph')).toBe(icon('close'));
   });
 });

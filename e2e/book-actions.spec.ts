@@ -2,11 +2,13 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { PAGE_TOKENS, contrastRatio } from '../src/lib/appearance';
+import { BOOK_ACTIONS } from './support/names';
+import { bookActionsSheet, confirmDialog, openBookActions, sheetRow } from './support/sync-ui';
 
 /**
- * The book menu's finished rows and the mark made by turning past the last page (bible §6.6).
- * The menu cases run over a fake `__TAURI_INTERNALS__` (frontend only); the past-the-end cases
- * run in the browser preview over IndexedDB.
+ * The book-actions sheet (bible §6.3.1, §6.6), its confirmations (§6.7) and the mark made by turning past
+ * the last page. The sheet cases run over a fake `__TAURI_INTERNALS__` (frontend only); the past-the-end
+ * cases run in the browser preview over IndexedDB.
  */
 
 const sentence = '<p>A quiet page holds a few plain words.</p>';
@@ -51,7 +53,9 @@ interface Mock {
   rejectWrites: boolean;
   /** Local highlights by book id, as `read_reading_state_v2` returns them. */
   states: Record<string, any>;
-  clear: 'applied' | 'deferred' | 'rejected';
+  /** `held` keeps the write pending until `releaseClear`, then applies it. */
+  clear: 'applied' | 'deferred' | 'rejected' | 'held';
+  releaseClear(): void;
   cleared: any[];
 }
 interface Setup {
@@ -70,7 +74,7 @@ async function installNative(page: Page, setup: Setup = {}) {
     const states = Object.fromEntries(Object.entries(local).map(([id, items]) =>
       [id, { id, cfi: 'epubcfi(/6/4)', highlights: items, wordsPerMinute: 225, fraction: 0.42 }]));
     const mock: Window['__actions'] = {
-      commands: [], commits: 0, lease: 'acquired', rejectWrites: false, states, clear: 'applied', cleared: [],
+      commands: [], commits: 0, lease: 'acquired', rejectWrites: false, states, clear: 'applied', cleared: [], releaseClear: () => {},
       document: JSON.stringify({ version: 1, deviceId: '00000000-0000-4000-8000-000000000010', observed: {}, journal: { version: 2, operations } }),
     };
     let revision = 1;
@@ -88,6 +92,7 @@ async function installNative(page: Page, setup: Setup = {}) {
           mock.cleared.push(input);
           if (mock.clear === 'rejected') throw { code: 'storage-error' };
           if (mock.clear === 'deferred') return { outcome: 'deferred', reason: 'local-divergence' };
+          if (mock.clear === 'held') await new Promise<void>(resolve => { mock.releaseClear = resolve; });
           if (mock.states[input.bookId]) mock.states[input.bookId] = { ...mock.states[input.bookId], highlights: [] };
           for (const item of marks) if (item.bookId === input.bookId) item.highlights = 0;
           mock.document = input.document;
@@ -153,39 +158,64 @@ async function installNative(page: Page, setup: Setup = {}) {
 
 const card = (page: Page, title: string) =>
   page.locator('.library-row .book').filter({ has: page.locator('strong', { hasText: title }) });
-const menu = (page: Page) => page.locator('.book-menu');
-const item = (page: Page, name: string) => menu(page).getByRole('button', { name, exact: true });
+const sheet = bookActionsSheet;
+const item = sheetRow;
+/** The action rows of the open sheet, in the order they are drawn; the divider is not a row. */
+const rows = (page: Page) => sheet(page).locator('.sheet-row');
 const status = (page: Page) => page.locator('[data-lifecycle-status]');
-const openMenu = (page: Page, title: string) => card(page, title).click({ button: 'right' });
+const openMenu = (page: Page, title: string) => openBookActions(page, card(page, title));
 /** Commands that reach a provider or transfer content; marking must use none. */
 const providerCalls = (page: Page) => page.evaluate(() => window.__actions.commands.filter(name => /provider|_http|publication|verify|dropbox|webdav/.test(name)));
+
+const dialog = confirmDialog;
+const button = (page: Page, name: string) => dialog(page).getByRole('button', { name, exact: true });
+const closeIcon = (page: Page) => sheet(page).getByRole('button', { name: 'Close', exact: true });
+const rgb = (hex: string) => 'rgb(' + [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ') + ')';
+const clearCalls = (page: Page) => page.evaluate(() => window.__actions.cleared);
+/** Opens the sheet of a card and chooses Clear, so the counted question is open over the sheet. */
+async function askClear(page: Page, title = 'Alpha') {
+  await openMenu(page, title);
+  await item(page, BOOK_ACTIONS.clear).click();
+  await expect(dialog(page)).toBeVisible();
+}
+/** The box of every control is read from the rendered page, not from the CSS that asks for it. */
+async function expectTargets(controls: Locator, minimum: number) {
+  const all = await controls.all();
+  expect(all.length).toBeGreaterThan(0);
+  for (const control of all) {
+    const box = (await control.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(minimum);
+    expect(box.height).toBeGreaterThanOrEqual(minimum);
+  }
+}
 
 test.describe('the finished rows', () => {
   test('Mark as finished draws the disc at once; Mark as unfinished restores the bar', async ({ page }) => {
     await installNative(page);
     await openMenu(page, 'Alpha');
-    await item(page, 'Mark as finished').click();
+    await item(page, BOOK_ACTIONS.finish).click();
     await expect(card(page, 'Alpha')).toHaveAccessibleName(/finished/);
     await expect(card(page, 'Alpha').locator('.read-disc')).toHaveCount(1);
-    await expect(menu(page)).toHaveCount(0);
+    await expect(sheet(page)).toHaveCount(0);
     await expect(card(page, 'Alpha')).toBeFocused();
-    await expect(page.locator('dialog, [data-lifecycle-confirmation]')).toHaveCount(0);
+    // Marking asks nothing: neither the sheet nor a confirmation stays open.
+    await expect(page.locator('dialog')).toHaveCount(0);
     await expect(status(page)).toHaveCount(0);
 
     await openMenu(page, 'Alpha');
-    await item(page, 'Mark as unfinished').click();
+    await item(page, BOOK_ACTIONS.unfinish).click();
     await expect(card(page, 'Alpha')).toHaveAccessibleName(/42% read/);
     await expect(card(page, 'Alpha').locator('.read-bar')).toHaveCount(1);
     expect(await page.evaluate(() => window.__actions.commits)).toBe(2);
-    // Only the journal was written: no position or highlight command ran.
+    // Only the journal was written: no position or highlight command ran, so the reading position is unchanged.
     expect(await page.evaluate(() => window.__actions.commands.filter(name => /reading_state|highlight/.test(name)))).toEqual([]);
     expect(await providerCalls(page)).toEqual([]);
   });
 
   for (const failure of [
-    { name: 'a busy book', title: 'Alpha', choose: 'Mark as finished', line: '“Alpha” is in use. Try again in a moment.', mark: /42% read/ },
-    { name: 'a rejected write', title: 'Alpha', choose: 'Mark as finished', line: 'That didn’t work. Nothing was changed.', mark: /42% read/ },
-    { name: 'a stale basis', title: 'Bravo', choose: 'Mark as unfinished', line: '“Bravo” changed. Nothing was changed. Try again.', mark: /finished/ },
+    { name: 'a busy book', title: 'Alpha', choose: BOOK_ACTIONS.finish, line: '“Alpha” is in use. Try again in a moment.', mark: /42% read/ },
+    { name: 'a rejected write', title: 'Alpha', choose: BOOK_ACTIONS.finish, line: 'That didn’t work. Nothing was changed.', mark: /42% read/ },
+    { name: 'a stale basis', title: 'Bravo', choose: BOOK_ACTIONS.unfinish, line: '“Bravo” changed. Nothing was changed. Try again.', mark: /finished/ },
   ]) {
     test(failure.name + ' announces its line once and leaves the marks', async ({ page }) => {
       await installNative(page);
@@ -203,52 +233,157 @@ test.describe('the finished rows', () => {
       await item(page, failure.choose).click();
       await expect(status(page)).toHaveText(failure.line);
       await expect(page.getByRole('status').filter({ hasText: failure.line })).toHaveCount(1);
-      await expect(menu(page)).toHaveCount(0);
+      await expect(sheet(page)).toHaveCount(0);
       await expect(card(page, failure.title)).toBeFocused();
       await expect(card(page, failure.title)).toHaveAccessibleName(failure.mark);
       expect(await page.evaluate(() => window.__actions.commits)).toBe(0);
       expect(await providerCalls(page)).toEqual([]);
     });
   }
+});
 
-  test('the rows are 48 px targets and work from the keyboard', async ({ page }) => {
+test.describe('the book-actions sheet', () => {
+  test('the header names the book, its author and where the book is', async ({ page }) => {
     await installNative(page);
-    const toggle = page.getByRole('button', { name: 'Book actions', exact: true }).first();
+    await openMenu(page, 'Alpha');
+    await expect(sheet(page)).toHaveAccessibleName('Alpha');
+    await expect(sheet(page).getByRole('heading', { level: 2 })).toHaveText('Alpha');
+    await expect(sheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device');
+    await expect(sheet(page)).toHaveAccessibleDescription('Test Author · On this device');
+  });
+
+  test('the Book actions button opens it from the keyboard, takes the focus on Close and names the book it opens', async ({ page }) => {
+    await installNative(page);
+    const toggle = page.getByRole('button', { name: BOOK_ACTIONS.sheet, exact: true }).first();
+    await expect(toggle).toHaveAttribute('aria-haspopup', 'dialog');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toHaveAccessibleDescription('Alpha');
     await toggle.press('Enter');
-    await expect(item(page, 'Mark as finished')).toBeFocused();
-    await expect(menu(page).getByRole('button')).toHaveText(['Mark as finished', 'Clear highlights and notes', 'Cancel']);
-    for (const button of await menu(page).getByRole('button').all()) {
-      const box = (await button.boundingBox())!;
-      expect(box.width).toBeGreaterThanOrEqual(48);
-      expect(box.height).toBeGreaterThanOrEqual(48);
-    }
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(closeIcon(page)).toBeFocused();
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
+    await item(page, BOOK_ACTIONS.finish).focus();
     await page.keyboard.press('Enter');
     await expect(card(page, 'Alpha')).toHaveAccessibleName(/finished/);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('the rows follow the library order, omit Export and are never disabled', async ({ page }) => {
+    await installNative(page, { source: { verified: true } });
+    await openMenu(page, 'Alpha');
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.evict, BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
+    // The divider sits between the safe rows and the two that are hard to undo, in the order they are drawn.
+    const layout = await sheet(page).locator('.sheet-rows').evaluate(group =>
+      [...group.children].map(child => child.tagName === 'HR' ? 'divider' : child.textContent!.trim()));
+    expect(layout).toEqual([BOOK_ACTIONS.finish, BOOK_ACTIONS.evict, 'divider', BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
+    await expect(sheet(page).getByText(/Export/)).toHaveCount(0);
+    for (const row of await rows(page).all()) {
+      await expect(row).toBeEnabled();
+      await expect(row).not.toHaveAttribute('aria-disabled', /.*/);
+    }
+  });
+
+  test('a row is at least 56 px tall with a 24 px line icon and the label', async ({ page }) => {
+    await installNative(page, { source: { verified: true } });
+    await openMenu(page, 'Alpha');
+    for (const row of await rows(page).all()) {
+      const box = (await row.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(56);
+      const icon = (await row.locator('svg').boundingBox())!;
+      expect([icon.width, icon.height]).toEqual([24, 24]);
+      expect((await row.innerText()).trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  test('Escape closes the sheet and returns the focus to the card that asked', async ({ page }) => {
+    await installNative(page);
+    await openMenu(page, 'Alpha');
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(card(page, 'Alpha')).toBeFocused();
+  });
+
+  test('the Close icon closes the sheet and returns the focus to the card that asked', async ({ page }) => {
+    await installNative(page);
+    await openMenu(page, 'Alpha');
+    await closeIcon(page).click();
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(card(page, 'Alpha')).toBeFocused();
+  });
+
+  test('at 200% text on a 390 px screen no label is clipped and nothing overflows sideways', async ({ page }) => {
+    await installNative(page, { source: { verified: true } });
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    await openMenu(page, 'Alpha');
+    const faults = await sheet(page).evaluate(root => {
+      const found: string[] = [];
+      if (root.scrollWidth > root.clientWidth) found.push('sheet scrolls sideways');
+      for (const element of root.querySelectorAll<HTMLElement>('.sheet-row, h2, .sheet-subtitle')) {
+        if (element.scrollWidth > element.clientWidth) found.push('clipped: ' + element.textContent!.trim());
+      }
+      return found;
+    });
+    expect(faults).toEqual([]);
+    await expect(rows(page)).toHaveCount(4);
+    for (const row of await rows(page).all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(56);
   });
 });
 
-const dialog = (page: Page) => page.locator('dialog.confirm-dialog');
-const button = (page: Page, name: string) => dialog(page).getByRole('button', { name, exact: true });
-async function askClear(page: Page, title = 'Alpha') {
-  await openMenu(page, title);
-  await item(page, 'Clear highlights and notes').click();
-  await expect(dialog(page)).toBeVisible();
-}
-const clearCalls = (page: Page) => page.evaluate(() => window.__actions.cleared);
+test.describe('the book-actions sheet in every appearance', () => {
+  for (const appearance of ['paper', 'night', 'eink'] as const) {
+    test(appearance + ': the danger rows are chrome.danger after a page.rule divider, the other rows are ink', async ({ page }) => {
+      const tokens = PAGE_TOKENS[appearance];
+      await page.addInitScript(name => localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: name, followSystem: false })), appearance);
+      await installNative(page, { source: { verified: true } });
+      await openMenu(page, 'Alpha');
+      await page.mouse.move(0, 0);
+      const colour = (name: string) => item(page, name).evaluate(element => getComputedStyle(element).color);
+      for (const name of [BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]) expect(await colour(name)).toBe(rgb(tokens.danger));
+      for (const name of [BOOK_ACTIONS.finish, BOOK_ACTIONS.evict]) expect(await colour(name)).toBe(rgb(tokens.ink));
+      const divider = sheet(page).locator('hr.sheet-divider');
+      await expect(divider).toHaveCount(1);
+      expect(await divider.evaluate(element => getComputedStyle(element).borderTopColor)).toBe(rgb(tokens.rule));
+      expect(await sheet(page).evaluate(element => getComputedStyle(element).backgroundColor)).toBe(rgb(tokens.card));
+      // State is never colour alone: the danger rows keep their words, and E-ink sets them bold.
+      if (appearance === 'eink') expect(await item(page, BOOK_ACTIONS.remove).evaluate(element => getComputedStyle(element).fontWeight)).toBe('700');
+      if (appearance === 'eink') {
+        const motion = await sheet(page).evaluate(element => getComputedStyle(element).transitionDuration + '/' + getComputedStyle(element).animationName);
+        expect(motion).toBe('0s/none');
+      }
+    });
+  }
+});
 
 test.describe('a downloaded book', () => {
   for (const [name, source] of [
     ['without a verified copy', { verified: false }],
     ['with a verified copy', { verified: true }],
   ] as const) {
-    test(`offers Remove downloaded copy ${name}`, async ({ page }) => {
+    test('offers Remove downloaded copy and Remove from library ' + name, async ({ page }) => {
       await installNative(page, { source });
       await expect.poll(() => page.evaluate(() => window.__actions.commands.includes('list_materialization_catalog'))).toBe(true);
       await openMenu(page, 'Alpha');
-      await expect(item(page, 'Remove from library')).toBeVisible();
-      await expect(item(page, 'Remove downloaded copy')).toHaveCount(1);
+      await expect(item(page, BOOK_ACTIONS.remove)).toBeVisible();
+      await expect(item(page, BOOK_ACTIONS.evict)).toHaveCount(1);
     });
   }
+
+  test('Remove from library asks by name with Cancel first and focused, and Cancel writes nothing', async ({ page }) => {
+    await installNative(page, { source: { verified: true } });
+    await openMenu(page, 'Alpha');
+    await item(page, BOOK_ACTIONS.remove).click();
+    await expect(dialog(page)).toHaveAccessibleName('Remove “Alpha” from the library on all devices?');
+    await expect(dialog(page)).toHaveAccessibleDescription('Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.');
+    await expect(dialog(page).getByRole('button')).toHaveText([BOOK_ACTIONS.cancel, BOOK_ACTIONS.removeConfirm]);
+    await expect(button(page, BOOK_ACTIONS.cancel)).toBeFocused();
+    await expect(sheet(page)).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(dialog(page)).toHaveCount(0);
+    // The sheet stays open under the question and takes the focus back on the row that asked.
+    await expect(sheet(page)).toBeVisible();
+    await expect(item(page, BOOK_ACTIONS.remove)).toBeFocused();
+    expect(await page.evaluate(() => window.__actions.commands.filter(name => /remove|evict|snapshot/.test(name) && name !== 'read_sync_snapshot'))).toEqual([]);
+  });
 });
 
 test.describe('clear highlights and notes', () => {
@@ -257,19 +392,23 @@ test.describe('clear highlights and notes', () => {
     await askClear(page);
     await expect(dialog(page)).toHaveAccessibleName('Clear 42 highlights and 7 notes?');
     await expect(dialog(page).locator('p')).toHaveText('They are removed from “Alpha” on all your devices. This can’t be undone. Your reading position stays.');
-    await expect(button(page, 'Cancel')).toBeFocused();
-    await expect(menu(page)).toHaveCount(0);
-    for (const control of await dialog(page).getByRole('button').all()) {
-      const box = (await control.boundingBox())!;
-      expect(box.width).toBeGreaterThanOrEqual(48);
-      expect(box.height).toBeGreaterThanOrEqual(48);
-    }
+    await expect(dialog(page).getByRole('button')).toHaveText([BOOK_ACTIONS.cancel, BOOK_ACTIONS.clearConfirm]);
+    await expect(button(page, BOOK_ACTIONS.cancel)).toBeFocused();
+    await expectTargets(dialog(page).getByRole('button'), 48);
+    // The question is a layer above the sheet, which stays open under it.
+    await expect(sheet(page)).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(dialog(page)).toHaveCount(0);
-    await expect(card(page, 'Alpha')).toBeFocused();
-    await askClear(page);
+    await expect(sheet(page)).toBeVisible();
+    await expect(item(page, BOOK_ACTIONS.clear)).toBeFocused();
+
+    await item(page, BOOK_ACTIONS.clear).click();
+    await expect(dialog(page)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);
+    await expect(sheet(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toHaveCount(0);
     await expect(card(page, 'Alpha')).toBeFocused();
     expect(await clearCalls(page)).toEqual([]);
     await expect(status(page)).toHaveCount(0);
@@ -282,6 +421,12 @@ test.describe('clear highlights and notes', () => {
     await expect(dialog(page).locator('p')).toContainText('It is removed from “Alpha”');
   });
 
+  test('one highlight with one note names both in the singular', async ({ page }) => {
+    await installNative(page, { highlights: { [id(1)]: highlights(1, 1) } });
+    await askClear(page);
+    await expect(dialog(page)).toHaveAccessibleName('Clear 1 highlight and 1 note?');
+  });
+
   test('the row is absent without highlights and present for journal-only ones', async ({ page }) => {
     const journalOnly = highlight(9, '');
     await installNative(page, {
@@ -291,10 +436,23 @@ test.describe('clear highlights and notes', () => {
       }],
     });
     await openMenu(page, 'Bravo');
-    await expect(menu(page).getByRole('button')).toHaveText(['Mark as unfinished', 'Cancel']);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.unfinish]);
+    await expect(sheet(page).locator('hr')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await askClear(page);
     await expect(dialog(page)).toHaveAccessibleName('Clear 1 highlight?');
+  });
+
+  test('a clear with nothing left to count asks nothing, writes nothing and closes the sheet', async ({ page }) => {
+    // The marks still say Alpha has highlights, but the stored state and the journal hold none.
+    await installNative(page, { highlights: {} });
+    await openMenu(page, 'Alpha');
+    await item(page, BOOK_ACTIONS.clear).click();
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(card(page, 'Alpha')).toBeFocused();
+    expect(await clearCalls(page)).toEqual([]);
+    expect(await page.evaluate(() => window.__actions.commits)).toBe(0);
   });
 
   test('Clear removes the counted highlights and keeps position, finished state and other books', async ({ page }) => {
@@ -303,8 +461,9 @@ test.describe('clear highlights and notes', () => {
       marks: [MARKS[0], { ...MARKS[1], highlights: 3 }],
     });
     await askClear(page);
-    await button(page, 'Clear').click();
+    await button(page, BOOK_ACTIONS.clearConfirm).click();
     await expect(dialog(page)).toHaveCount(0);
+    await expect(sheet(page)).toHaveCount(0);
     await expect(card(page, 'Alpha')).toBeFocused();
     await expect(card(page, 'Alpha')).toHaveAccessibleName(/42% read/);
     await expect(card(page, 'Bravo')).toHaveAccessibleName(/finished/);
@@ -313,12 +472,35 @@ test.describe('clear highlights and notes', () => {
     expect(input).toMatchObject({ bookId: id(1), leaseId: '00000000-0000-4000-8000-0000000000ee' });
     expect(input.expected).toMatchObject({ cfi: 'epubcfi(/6/4)', fraction: 0.42 });
     await openMenu(page, 'Alpha');
-    await expect(menu(page).getByRole('button')).toHaveText(['Mark as finished', 'Cancel']);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
     await page.keyboard.press('Escape');
     await askClear(page, 'Bravo');
     await expect(dialog(page)).toHaveAccessibleName('Clear 3 highlights?');
     await expect(status(page)).toHaveCount(0);
     expect(await providerCalls(page)).toEqual([]);
+  });
+
+  test('while the clear is pending Escape, Cancel and a second Clear do nothing and the focus stays in the dialog', async ({ page }) => {
+    await installNative(page);
+    await page.evaluate(() => { window.__actions.clear = 'held'; });
+    await askClear(page);
+    await button(page, BOOK_ACTIONS.clearConfirm).click();
+    await expect.poll(() => clearCalls(page).then(calls => calls.length)).toBe(1);
+    await expect(button(page, BOOK_ACTIONS.clearConfirm)).toHaveAttribute('aria-disabled', 'true');
+    await expect(button(page, BOOK_ACTIONS.cancel)).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Escape');
+    // An aria-disabled button is held, not removed, so a click that reaches it must still change nothing.
+    await button(page, BOOK_ACTIONS.cancel).dispatchEvent('click');
+    await button(page, BOOK_ACTIONS.clearConfirm).dispatchEvent('click');
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page).locator(':focus')).toHaveCount(1);
+    expect(await clearCalls(page)).toHaveLength(1);
+
+    await page.evaluate(() => window.__actions.releaseClear());
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(card(page, 'Alpha')).toBeFocused();
+    expect(await clearCalls(page)).toHaveLength(1);
   });
 
   for (const failure of [
@@ -334,16 +516,17 @@ test.describe('clear highlights and notes', () => {
         if (name === 'a busy book') mock.lease = 'deferred';
         else mock.clear = name === 'a deferred clear' ? 'deferred' : 'rejected';
       }, failure.name);
-      await button(page, 'Clear').click();
+      await button(page, BOOK_ACTIONS.clearConfirm).click();
       await expect(status(page)).toHaveText(failure.line);
       await expect(page.getByRole('status').filter({ hasText: failure.line })).toHaveCount(1);
       await expect(dialog(page)).toHaveCount(0);
+      await expect(sheet(page)).toHaveCount(0);
       await expect(card(page, 'Alpha')).toBeFocused();
       expect(await page.evaluate(() => window.__actions.states['1'.padStart(64, '0')].highlights.length)).toBe(2);
     });
   }
 
-  test('Escape inside a series folder closes only the dialog', async ({ page }) => {
+  test('Escape inside a series folder closes the dialog, then the sheet, then the folder, one layer each', async ({ page }) => {
     const series = BOOKS.map((book, index) => ({ ...book, series: 'Saga', seriesIndex: index + 1 }));
     await installNative(page, { books: series as any });
     await page.locator('.series-card').click();
@@ -351,8 +534,14 @@ test.describe('clear highlights and notes', () => {
     await askClear(page);
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);
+    await expect(sheet(page)).toBeVisible();
+    await expect(page.locator('dialog.series-folder')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toHaveCount(0);
     await expect(page.locator('dialog.series-folder')).toBeVisible();
     await expect(card(page, 'Alpha')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog.series-folder')).toHaveCount(0);
   });
 
   test('a title with markup is shown as text', async ({ page }) => {
@@ -361,6 +550,7 @@ test.describe('clear highlights and notes', () => {
     await askClear(page, title);
     await expect(dialog(page).locator('p')).toContainText('“' + title + '”');
     await expect(dialog(page).locator('img')).toHaveCount(0);
+    await expect(sheet(page).locator('img')).toHaveCount(0);
   });
 });
 
@@ -413,10 +603,10 @@ test.describe('clearing in the browser preview', () => {
     await expect(dialog(page)).toHaveCount(0);
     // The row leaves with the reloaded marks, so the write is done before the page reloads.
     await openMenu(page, 'Alpha');
-    await expect(menu(page).getByRole('button')).toHaveText(['Mark as finished', 'Cancel']);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
     await page.reload();
     await openMenu(page, 'Alpha');
-    await expect(menu(page).getByRole('button')).toHaveText(['Mark as finished', 'Cancel']);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
   });
 });
 
@@ -515,7 +705,6 @@ test.describe('the browser preview in every appearance', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   const BLACK_AND_WHITE = ['rgb(0, 0, 0)', 'rgb(255, 255, 255)'];
-  const rgb = (hex: string) => 'rgb(' + [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ') + ')';
   const hexOf = (value: string) => '#' + value.match(/\d+/g)!.slice(0, 3).map(part => Number(part).toString(16).padStart(2, '0')).join('');
   /** The colours an element paints: text, fill and edge, and those of its drawn pseudo-element. */
   const painted = (target: Locator) => target.evaluateAll(elements => elements.flatMap(element =>
@@ -525,12 +714,6 @@ test.describe('the browser preview in every appearance', () => {
       if (parseFloat(style.borderTopWidth) > 0) colours.push(style.borderTopColor);
       return colours.filter(colour => colour !== 'rgba(0, 0, 0, 0)');
     })));
-  async function expectTargets(controls: Locator) {
-    for (const control of await controls.all()) {
-      const box = (await control.boundingBox())!;
-      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(48);
-    }
-  }
   /** Gives the one stored book a partly read position and two highlights, one with a note. */
   const seed = (page: Page) => page.evaluate(items => new Promise<void>((resolve, reject) => {
     const open = indexedDB.open('minima-poc');
@@ -576,11 +759,12 @@ test.describe('the browser preview in every appearance', () => {
       expect(contrastRatio(hexOf(await background(bar.locator('i'))), tokens.sheet)).toBeGreaterThanOrEqual(3);
 
       await openMenu(page, 'Alpha');
-      await expect(menu(page).getByRole('button')).toHaveText(['Mark as finished', 'Clear highlights and notes', 'Cancel']);
+      // The preview offers only what it can do: mark and clear, and no row that needs the sync folder.
+      await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
       await page.mouse.move(0, 0);
-      await expectBibleColours(page.locator('.book-menu, .book-menu button, .book-menu hr'));
-      await expectTargets(menu(page).getByRole('button'));
-      await item(page, 'Mark as finished').click();
+      await expectBibleColours(page.locator('dialog.sheet, dialog.sheet :is(h2, .sheet-subtitle, .sheet-row, .grab-handle)'));
+      await expectTargets(rows(page), 56);
+      await item(page, BOOK_ACTIONS.finish).click();
       const disc = card(page, 'Alpha').locator('.read-disc');
       await expect(disc).toHaveCount(1);
       await expectBibleColours(disc);
@@ -590,7 +774,7 @@ test.describe('the browser preview in every appearance', () => {
       await expect(card(page, 'Alpha')).toHaveAccessibleName(/finished/);
 
       await openMenu(page, 'Alpha');
-      await item(page, 'Mark as unfinished').click();
+      await item(page, BOOK_ACTIONS.unfinish).click();
       await expect(card(page, 'Alpha')).toHaveAccessibleName(/42% read/);
       await page.reload();
       await expect(card(page, 'Alpha')).toHaveAccessibleName(/42% read/);
@@ -598,14 +782,14 @@ test.describe('the browser preview in every appearance', () => {
       await askClear(page);
       await page.mouse.move(0, 0);
       await expectBibleColours(page.locator('dialog.confirm-dialog, dialog.confirm-dialog :is(h2, p, button)'));
-      await expectTargets(dialog(page).getByRole('button'));
+      await expectTargets(dialog(page).getByRole('button'), 48);
       await button(page, 'Clear').click();
       await expect(dialog(page)).toHaveCount(0);
       await openMenu(page, 'Alpha');
-      await expect(menu(page).getByRole('button')).toHaveText(['Mark as finished', 'Cancel']);
+      await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
       await page.reload();
       await openMenu(page, 'Alpha');
-      await expect(menu(page).getByRole('button')).toHaveText(['Mark as finished', 'Cancel']);
+      await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
       expect(remote).toEqual([]);
     });
   }

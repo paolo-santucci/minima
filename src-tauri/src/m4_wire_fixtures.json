@@ -301,6 +301,48 @@
       "operationId": "00000000-0000-4000-8000-000000000006"
     }
   },
+  "restore_sync_publication": {
+    "input": {
+      "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "expected": {
+        "metadata": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "Title",
+          "author": "Author",
+          "filename": "book.epub"
+        },
+        "state": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "cfi": "epubcfi(/6/4!/4/2)",
+          "highlights": [
+            {
+              "id": "00000000-0000-4000-8000-000000000020",
+              "cfi": "epubcfi(/6/4!/4/2)",
+              "section": 1,
+              "chapter": "Chapter",
+              "offset": 3,
+              "text": "Quoted passage",
+              "note": "Note",
+              "createdAt": "2026-12-14T10:00:00.000Z"
+            }
+          ],
+          "wordsPerMinute": 240
+        },
+        "content": {
+          "kind": "present",
+          "generation": 0,
+          "byteLength": 4
+        },
+        "removed": false
+      },
+      "leaseId": "00000000-0000-4000-8000-000000000099",
+      "reviewedHeads": [
+        "00000000-0000-4000-8000-000000000001"
+      ],
+      "operationId": "00000000-0000-4000-8000-000000000006"
+    }
+  },
   "adopt_sync_resume": {
     "input": {
       "bookId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

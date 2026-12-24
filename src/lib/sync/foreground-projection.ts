@@ -8,7 +8,8 @@
  * stage itself reads no publication bytes and never downloads, resolves,
  * adopts, evicts or removes.
  */
-import { heads, type Journal } from './journal';
+import { causallyDescendsFrom } from './book-materialization';
+import { heads, type Journal, type Operation } from './journal';
 import type { CatalogReply, MaterializationReport, PublicationResult } from './materialization-contract';
 import type { MaterializationSession, ProjectionSessionResult } from './materialization-session';
 
@@ -42,20 +43,46 @@ export interface ForegroundProjectionResult {
  * Publications already in this device's catalog that have a book or highlight
  * head differing from the observed version, or concurrent heads to report.
  * Remote-only publications stay a download choice. A removed publication is
- * reconsidered only when its book head changes, because nothing else of it may
- * be applied. Progress and finished marks are never projected: they are only read.
+ * reconsidered only when its sole live book head causally descends from the
+ * observed tombstone, because nothing else of it may be applied. Progress and
+ * finished marks are never projected: they are only read.
  */
 export function projectionCandidates(view: ProjectionView): string[] {
   const removed = new Map(view.items.map(item => [item.metadata.id, item.removed]));
+  const byId = new Map(view.journal.operations.map(operation => [operation.id, operation]));
   const pending = new Set<string>();
   for (const [key, versions] of heads(view.journal)) {
     const head = versions[0];
     if (!head || head.kind === 'progress' || head.kind === 'finished') continue;
     const isRemoved = removed.get(head.bookId);
-    if (isRemoved === undefined || (isRemoved && head.kind !== 'book')) continue;
+    if (isRemoved === undefined) continue;
+    if (isRemoved) {
+      if (isVerifiedRestoreHead(head, versions, key, view.observed, byId)) pending.add(head.bookId);
+      continue;
+    }
     if (versions.length > 1 || view.observed[key] !== head.id) pending.add(head.bookId);
   }
   return [...pending].sort();
+}
+
+/** A removed publication is reconsidered only for a sole live book head that
+ * causally descends from its observed tombstone head. */
+function isVerifiedRestoreHead(
+  head: Operation,
+  versions: readonly Operation[],
+  bookKey: string,
+  observed: Readonly<Record<string, string>>,
+  byId: ReadonlyMap<string, Operation>,
+): boolean {
+  if (versions.length !== 1 || head.kind !== 'book' || head.value === null) return false;
+  const observedId = observed[bookKey];
+  if (observedId === undefined || observedId === head.id) return false;
+  const tombstone = byId.get(observedId);
+  if (!tombstone || tombstone.kind !== 'book' || tombstone.bookId !== head.bookId ||
+      tombstone.value !== null) {
+    return false;
+  }
+  return causallyDescendsFrom(head, tombstone.id, byId);
 }
 
 /**

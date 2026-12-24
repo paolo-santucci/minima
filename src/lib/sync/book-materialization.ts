@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata, ReadingState } from '../model';
-import { bookMetadataOf, heads, mergeJournals, type Journal } from './journal';
+import { bookMetadataOf, heads, mergeJournals, type Journal, type Operation } from './journal';
 import {
   sameBookMetadata,
   type EntityResult,
@@ -128,14 +128,87 @@ function blockedPublicationPlan(
   };
 }
 
+/** Whether `head` reaches the operation `ancestorId` through causal parents.
+ * Shared by publication projection and foreground candidate selection so a
+ * removed identity is reconsidered only for a verified causal restore head. */
+export function causallyDescendsFrom(
+  head: Operation,
+  ancestorId: string,
+  byId: ReadonlyMap<string, Operation>,
+): boolean {
+  const pending = [...head.parents];
+  const seen = new Set<string>();
+  while (pending.length > 0) {
+    const id = pending.pop() as string;
+    if (id === ancestorId) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const operation = byId.get(id);
+    if (!operation) throw new Error('Missing or unrelated sync parent');
+    for (const parent of operation.parents) pending.push(parent);
+  }
+  return false;
+}
+
+/** Unique metadata of the nearest causal live book ancestors of `head`, mirroring
+ * the native tombstone ancestry search. Null when absent or conflicting. */
+function nearestCausalLiveAncestorMetadata(
+  head: Operation,
+  byId: ReadonlyMap<string, Operation>,
+  bookId: string,
+): BookMetadata | null {
+  const distances = new Map<string, number>();
+  const queue: string[] = [];
+  for (const parent of head.parents) {
+    distances.set(parent, 1);
+    queue.push(parent);
+  }
+  let best: number | null = null;
+  const candidates: BookMetadata[] = [];
+  for (let index = 0; index < queue.length; index += 1) {
+    const id = queue[index] as string;
+    const distance = distances.get(id) as number;
+    if (best !== null && distance > best) continue;
+    const operation = byId.get(id);
+    if (!operation) throw new Error('Missing or unrelated sync parent');
+    if (operation.kind !== 'book' || operation.bookId !== bookId) continue;
+    if (operation.value !== null) {
+      const metadata = bookMetadataOf(bookId, operation.value);
+      if (best === null) {
+        best = distance;
+        candidates.push(metadata);
+      } else if (distance < best) {
+        best = distance;
+        candidates.length = 0;
+        candidates.push(metadata);
+      } else if (distance === best) {
+        candidates.push(metadata);
+      }
+      continue;
+    }
+    if (best !== null && distance >= best) continue;
+    for (const parent of operation.parents) {
+      if (!distances.has(parent)) {
+        distances.set(parent, distance + 1);
+        queue.push(parent);
+      }
+    }
+  }
+  const first = candidates[0];
+  if (!first) return null;
+  return candidates.every(candidate => sameBookMetadata(candidate, first)) ? first : null;
+}
+
 /** Plan one publication's metadata and every annotation as a single unit.
  * A live plan preserves local CFI, pace and unrelated highlights and never
  * materializes remote progress. Any ambiguous, divergent, mismatched or
  * omitted changed highlight blocks the whole publication without advancing an
  * observation. A sole book tombstone retains metadata, bytes and reading state;
- * competing heads refuse with `book-conflict` and a later live head can never
- * restore an already removed identity. Apply the plan only behind an atomic
- * native revision, outbox, row and causal guard.
+ * competing heads refuse with `book-conflict`. A sole live book head can restore
+ * an already removed identity only when it causally descends from the observed
+ * tombstone and its metadata matches the retained row and any unique nearest
+ * causal live ancestor. Apply the plan only behind an atomic native revision,
+ * outbox, row and causal guard.
  */
 export function planPublicationProjection(
   input: PublicationProjectionInput,
@@ -159,6 +232,14 @@ export function planPublicationProjection(
   const bookCandidates = versions.get(bookKey);
 
   if (!bookCandidates) {
+    if (expected.removed) {
+      return blockedPublicationPlan(
+        bookId,
+        expected,
+        { kind: 'refused', reason: 'removed' },
+        entityKeys,
+      );
+    }
     const hasHighlights = entityKeys.some(key => key.startsWith(bookId + '/highlight/'));
     if (hasHighlights) {
       return blockedPublicationPlan(
@@ -266,17 +347,47 @@ export function planPublicationProjection(
     };
   }
 
-  if (expected.removed) {
-    return blockedPublicationPlan(
-      bookId,
-      expected,
-      { kind: 'refused', reason: 'removed' },
-      entityKeys,
-    );
-  }
-
+  const nextMetadata: BookMetadata = bookMetadataOf(bookId, head.value);
   let bookChanged: boolean;
-  if (bookPreviousId !== undefined) {
+  if (expected.removed) {
+    if (bookPreviousId === undefined) {
+      return blockedPublicationPlan(
+        bookId,
+        expected,
+        { kind: 'refused', reason: 'removed' },
+        entityKeys,
+      );
+    }
+    const observedTombstone = byId.get(bookPreviousId);
+    if (!observedTombstone || observedTombstone.kind !== 'book' ||
+        observedTombstone.bookId !== bookId || observedTombstone.value !== null ||
+        !causallyDescendsFrom(head, observedTombstone.id, byId)) {
+      return blockedPublicationPlan(
+        bookId,
+        expected,
+        { kind: 'refused', reason: 'removed' },
+        entityKeys,
+      );
+    }
+    if (expected.metadata === null || !sameBookMetadata(expected.metadata, nextMetadata)) {
+      return blockedPublicationPlan(
+        bookId,
+        expected,
+        { kind: 'deferred', reason: 'local-divergence' },
+        entityKeys,
+      );
+    }
+    const ancestorMetadata = nearestCausalLiveAncestorMetadata(observedTombstone, byId, bookId);
+    if (ancestorMetadata !== null && !sameBookMetadata(ancestorMetadata, nextMetadata)) {
+      return blockedPublicationPlan(
+        bookId,
+        expected,
+        { kind: 'deferred', reason: 'local-divergence' },
+        entityKeys,
+      );
+    }
+    bookChanged = true;
+  } else if (bookPreviousId !== undefined) {
     const previous = byId.get(bookPreviousId);
     if (!previous || previous.kind !== 'book' || previous.bookId !== bookId) {
       return blockedPublicationPlan(
@@ -316,7 +427,6 @@ export function planPublicationProjection(
     bookChanged = true;
   }
 
-  const nextMetadata: BookMetadata = bookMetadataOf(bookId, head.value);
   const highlightPlan = planHighlightProjection(
     validated,
     bookId,
@@ -357,7 +467,7 @@ export function planPublicationProjection(
       projection: null,
       nextMetadata: expected.metadata ?? nextMetadata,
       nextState: highlightPlan.state,
-      removed: expected.removed,
+      removed: false,
       highlightChanges: [],
       observedUpdates: {},
     };
@@ -378,7 +488,7 @@ export function planPublicationProjection(
     },
     nextMetadata,
     nextState: highlightPlan.state,
-    removed: expected.removed,
+    removed: false,
     highlightChanges: highlightPlan.changes,
     observedUpdates,
   };

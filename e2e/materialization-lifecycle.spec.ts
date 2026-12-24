@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
-import { confirmDisconnect, openSyncPanel } from './support/sync-ui';
+import {
+  bookActionsSheet, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openRemovedBooks, openSyncPanel,
+  removedBookRows, settingsPage, sheetRow,
+} from './support/sync-ui';
+import { BOOK_ACTIONS, LIBRARY, SETTINGS } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -602,50 +606,42 @@ test('a conflicted, tombstoned or pending-capture publication suppresses every t
   await expect(row.getByText('Some changes are not synchronized yet. Synchronize, then try again.')).toBeVisible();
 });
 
-test('eviction and global removal are separate confirmations with distinct consequence copy', async ({ page }) => {
-  await installNativeMock(page, {
-    items: [
-      {
-        id: FINGERPRINT,
-        title: METADATA.title,
-        author: METADATA.author,
-        filename: METADATA.filename,
-        content: { kind: 'present', generation: 1, byteLength: FIXTURE.length },
-        recoverability: { kind: 'verified', evidenceId: LEASE },
-      },
-    ],
-    library: [{ id: FINGERPRINT, ...METADATA }],
-    operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
-    observed: { [`${FINGERPRINT}/book`]: OPERATION },
-  });
+test('Remove downloaded copy in the synchronized list evicts at once with no confirmation', async ({ page }) => {
+  const external = await watchExternalRequests(page);
+  await installNativeMock(page, observedOptions());
   await page.goto('/');
   await openCatalog(page);
 
-  const row = page.locator('[data-catalog-row]');
-  const evict = row.getByRole('button', { name: 'Remove downloaded copy', exact: true });
-  const remove = row.getByRole('button', { name: 'Remove from synchronized library', exact: true });
-  await expect(evict).toBeVisible();
-  await expect(remove).toBeVisible();
+  await page.locator('[data-catalog-row]').getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
+  await expect(page.locator('[data-lifecycle-status]')).toHaveText('Downloaded copy removed from this device.');
+  await expect(confirmDialog(page)).toHaveCount(0);
+  expect(await commandCount(page, 'evict_sync_content')).toBe(1);
+  expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
+  expect(external).toEqual([]);
+});
 
-  await evict.click();
-  await expect(page.getByRole('heading', { name: 'Remove the downloaded copy?' })).toBeVisible();
-  await expect(page.getByText('Remove the book file from this device?')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Confirm eviction', exact: true })).toBeVisible();
+test('Remove from library asks by name with Cancel first and focused, and Cancel writes nothing', async ({ page }) => {
+  await installNativeMock(page, observedOptions());
+  await page.goto('/');
+  await openCatalog(page);
+
+  const remove = page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true });
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(confirmDialog(page)).toHaveAccessibleName('Remove “Minima Fixture” from the library on all devices?');
+  await expect(confirmDialog(page)).toHaveAccessibleDescription('Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.');
+  await expect(confirmDialog(page).getByRole('button')).toHaveText([BOOK_ACTIONS.cancel, BOOK_ACTIONS.removeConfirm]);
+  await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
+  await expect(confirmDialog(page)).not.toContainText(/cannot bring|unavailable/i);
   // Cancelling writes nothing and returns the focus to the invoking control.
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Remove the downloaded copy?' })).toHaveCount(0);
-  await expect(evict).toBeFocused();
-  expect(await commandCount(page, 'evict_sync_content')).toBe(0);
-
-  await remove.click();
-  await expect(page.getByRole('heading', { name: 'Remove this book from the library?' })).toBeVisible();
-  await expect(page.getByText('on all devices')).toBeVisible();
-  await expect(page.getByText('cannot bring them back')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Confirm removal', exact: true })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(confirmDialog(page)).toHaveCount(0);
+  await expect(remove).toBeFocused();
   expect(await commandCount(page, 'remove_sync_publication')).toBe(0);
 });
 
-test('a globally removed publication keeps a labelled record without any transfer control', async ({ page }) => {
+test('a globally removed publication keeps a labelled record that points to Settings, without any transfer control', async ({ page }) => {
   await installNativeMock(page, {
     items: [
       {
@@ -665,17 +661,18 @@ test('a globally removed publication keeps a labelled record without any transfe
 
   const row = page.locator('[data-catalog-row]');
   await expect(row.getByText('Removed from the library on all devices')).toBeVisible();
-  await expect(row.getByText('This book was removed globally. Restoration is unavailable.')).toBeVisible();
+  await expect(row.getByText(LIBRARY.reasonRemoved, { exact: true })).toBeVisible();
+  await expect(row).not.toContainText(/Restoration is unavailable|cannot bring/i);
   await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: 'Remove downloaded copy', exact: true })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: BOOK_ACTIONS.evict, exact: true })).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Remove from synchronized library', exact: true })).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0);
   // The retained note text and the publication bytes stay out of the catalog surface.
   await expect(page.getByText('A committed note.')).toHaveCount(0);
 });
 
-test('confirmed global removal does not contact the provider and removes the library opening control', async ({ page }) => {
+test('confirmed removal publishes one tombstone, contacts no provider, deletes no remote object and hides the card', async ({ page }) => {
   const external = await watchExternalRequests(page);
   await installNativeMock(page, {
     items: [{ id: FINGERPRINT, ...METADATA, content: {kind: 'present', generation: 1, byteLength: FIXTURE.length} }],
@@ -685,14 +682,30 @@ test('confirmed global removal does not contact the provider and removes the lib
   });
   await page.goto('/');
   await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', {name:'Remove from synchronized library'}).click();
-  await page.getByRole('button', {name:'Confirm removal'}).click();
-  await expect(page.locator('[data-lifecycle-status]')).toContainText('Book removed from the synchronized library.');
-  await expect(page.getByRole('button', {name:/Minima Fixture/})).toHaveCount(0);
+  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true }).click();
+  await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
+  await expect(page.locator('[data-lifecycle-status]')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(0);
   await expect(page.locator('[data-catalog-row]')).toContainText('Removed from the library on all devices');
   expect(await commandCount(page, 'remove_sync_publication')).toBe(1);
-  expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
+  for (const command of REMOTE_COMMANDS) expect(await commandCount(page, command)).toBe(0);
+  expect((await nativeCommands(page)).filter(command => /delete|remove_remote/i.test(command))).toEqual([]);
   expect(external).toEqual([]);
+});
+
+test('the removal success says the book can be restored in Settings and never that it is deleted', async ({ page }) => {
+  await installNativeMock(page, {
+    items: [{ id: FINGERPRINT, ...METADATA, content: {kind: 'present', generation: 1, byteLength: FIXTURE.length} }],
+    library: [{ id: FINGERPRINT, ...METADATA }],
+    operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
+    observed: { [`${FINGERPRINT}/book`]: OPERATION },
+  });
+  await page.goto('/');
+  await openCatalog(page);
+  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true }).click();
+  await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
+  await expect(page.locator('[data-lifecycle-status]')).toHaveText(BOOK_ACTIONS.removedSuccess);
+  await expect(page.locator('[data-lifecycle-status]')).not.toContainText(/delet|permanent|cannot bring/i);
 });
 
 test('the verification of the remote copy is explicit and fails with fixed copy', async ({ page }) => {
@@ -744,9 +757,15 @@ test('disconnect waits for an admitted verification to cancel and settle', async
   await page.getByRole('button', {name:'Synchronization', exact:true}).click();
   await openCatalog(page);
   await page.locator('[data-catalog-row]').getByRole('button', {name:'Verify remote copy'}).click();
-  await page.getByRole('button', {name:'Confirm verification'}).click();
+  await confirmButton(page, LIBRARY.lifecycleVerifyConfirm).click();
   await expect.poll(() => commandCount(page, 'verify_sync_recoverability')).toBe(1);
-  await confirmDisconnect(page);
+  // The admitted verification holds its confirmation open and modal, so a pointer cannot reach the gear.
+  await expect(confirmDialog(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true }).click({ timeout: 1000, trial: true })).rejects.toThrow(/intercepts pointer events|Timeout/);
+  // Disconnect still waits for the run when it is reached another way (here: a programmatic activation of the gear).
+  await page.getByRole('button', { name: 'Settings', exact: true }).evaluate(gear => (gear as HTMLElement).click());
+  await settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Disconnect WebDAV?' }).getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect.poll(() => commandCount(page, 'cancel_sync_run')).toBeGreaterThan(0);
   expect(await commandCount(page, 'disconnect_sync_provider')).toBe(0);
   await page.evaluate(() => (window as unknown as {__releaseVerification: () => void}).__releaseVerification());
@@ -774,8 +793,11 @@ test('listing, reviewing and removing issue no provider request', async ({ page 
   });
   await page.goto('/');
   await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const row = page.locator('[data-catalog-row]');
+  await row.getByRole('button', { name: 'Remove from synchronized library', exact: true }).click();
+  await confirmButton(page, BOOK_ACTIONS.cancel).click();
+  await row.getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
+  await expect(page.locator('[data-lifecycle-status]')).toBeVisible();
 
   expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
   expect(await commandCount(page, 'sync_provider_request')).toBe(0);
@@ -792,39 +814,40 @@ test('the synchronization status keeps the journal-only row and adds independent
   await expect(status.locator('[data-sync-materialization-row="summary"]')).toHaveText('Not evaluated');
 
   await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm eviction', exact: true }).click();
+  await page.locator('[data-catalog-row]').getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
   await expect(status.locator('[data-sync-materialization-row="publication"]')).toHaveText('Applied.');
   // The M3 rows are untouched by the M4 region.
   await expect(status.locator('[data-sync-outcome="journal"]')).toHaveCount(0);
 });
 
-test('the confirmation is keyboard operable, dismissible and returns the focus', async ({ page }) => {
+test('the removal question is keyboard operable, dismissible and returns the focus', async ({ page }) => {
   await installNativeMock(page, observedOptions());
   await page.goto('/');
   await openCatalog(page);
 
-  const evict = page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true });
-  await evict.focus();
+  const remove = page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true });
+  await remove.focus();
   await page.keyboard.press('Enter');
-  const panel = page.locator('[data-lifecycle-confirmation]');
-  await expect(panel).toBeVisible();
-  await expect(panel).toBeFocused();
-  await expect(panel).toHaveAttribute('aria-label', /\?$/);
-  // The panel announces its outcome in a live region.
-  await expect(panel.locator('[data-lifecycle-status]')).toHaveCount(0);
+  const dialog = confirmDialog(page);
+  await expect(dialog).toBeVisible();
+  // Cancel is first in the page order and has the focus; the dialog is labelled and described.
+  await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
+  await expect(dialog).toHaveAttribute('aria-labelledby', /.+/);
+  await expect(dialog).toHaveAttribute('aria-describedby', /.+/);
+  // The outcome is read from a live region outside the closing dialog.
+  await expect(dialog.locator('[data-lifecycle-status]')).toHaveCount(0);
   await page.keyboard.press('Tab');
-  const confirm = page.getByRole('button', { name: 'Confirm eviction', exact: true });
+  const confirm = confirmButton(page, BOOK_ACTIONS.removeConfirm);
   await expect(confirm).toBeFocused();
   expect(await confirm.evaluate(element => element.matches(':focus-visible'))).toBe(true);
   await expect(confirm).toHaveCSS('outline-style', 'solid');
   await expect(confirm).toHaveCSS('outline-width', '2px');
 
   await page.keyboard.press('Escape');
-  await expect(panel).toHaveCount(0);
-  await expect(evict).toBeFocused();
-  // A dismissed confirmation writes nothing.
-  expect(await commandCount(page, 'evict_sync_content')).toBe(0);
+  await expect(dialog).toHaveCount(0);
+  await expect(remove).toBeFocused();
+  // A dismissed question writes nothing.
+  expect(await commandCount(page, 'remove_sync_publication')).toBe(0);
 });
 
 test('a failing catalog never renders provider, path or database text', async ({ page }) => {
@@ -908,17 +931,17 @@ test('an evicted publication can be redownloaded from its card with the keyboard
   await expect(libraryRow(page)).toBeFocused();
 });
 
-test('a confirmed eviction keeps the record, ignores the legacy copy and can be undone', async ({ page }) => {
+test('an eviction keeps the record, ignores the legacy copy and can be undone', async ({ page }) => {
   await installNativeMock(page, { ...observedOptions(), activeProvider: true });
   await page.goto('/');
   await seedLegacyRow(page);
   await openCatalog(page);
 
   const row = page.locator('[data-catalog-row]');
-  await row.getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm eviction', exact: true }).click();
+  await row.getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
   const status = page.locator('[data-lifecycle-status]');
   await expect(status).toHaveText('Downloaded copy removed from this device.');
+  await expect(confirmDialog(page)).toHaveCount(0);
   // The raising control is gone and the book stays on the shelf as one not on this device,
   // so its card takes the focus; the status only announces the result (spec §5.1.10).
   await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
@@ -953,10 +976,10 @@ test('a downloaded book without evidence is refused as not recoverable', async (
   await installNativeMock(page, observedOptions({ origin: 'download', recoverability: { kind: 'missing' } }));
   await page.goto('/');
   await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
+  await page.locator('[data-catalog-row]').getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
   await expect(page.locator('[data-lifecycle-status]'))
     .toHaveText('No verified remote copy is recorded. Keep the local copy.');
-  await expect(page.locator('[data-lifecycle-confirmation]')).toHaveCount(0);
+  await expect(confirmDialog(page)).toHaveCount(0);
   expect(await commandCount(page, 'evict_sync_content')).toBe(0);
 });
 
@@ -964,24 +987,22 @@ test('a lease release failure after a committed eviction is not reported as a fa
   await installNativeMock(page, { ...observedOptions(), releaseFailure: true });
   await page.goto('/');
   await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm eviction', exact: true }).click();
+  await page.locator('[data-catalog-row]').getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
   const status = page.locator('[data-lifecycle-status]');
   await expect(status).toContainText('Downloaded copy removed from this device.');
   await expect(status).toContainText('the book could not be released');
   await expect(status).not.toContainText('did not complete');
 });
 
-test('every other lifecycle control is disabled while a confirmation is open', async ({ page }) => {
+test('every other lifecycle control is disabled while the removal question is open', async ({ page }) => {
   await installNativeMock(page, observedOptions());
   await page.goto('/');
   await openCatalog(page);
-  // The library row's actions live behind its Actions menu (bible §6.6); open it so both rows' controls exist.
-  await page.getByRole('button', { name: 'Book actions', exact: true }).press('Enter');
   const controls = page.locator('.lifecycle-actions button');
-  await expect(controls).toHaveCount(5);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove downloaded copy', exact: true }).click();
-  await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
+  const count = await controls.count();
+  expect(count).toBeGreaterThan(1);
+  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true }).click();
+  await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
   for (const control of await controls.all()) await expect(control).toBeDisabled();
   await page.keyboard.press('Escape');
   for (const control of await controls.all()) await expect(control).toBeEnabled();
@@ -1031,6 +1052,100 @@ test('the journal-only success stays shown alongside the materialization rows', 
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await openSyncPanel(page);
   await expect(journal).toHaveText('Synchronized (journal only)');
+});
+
+/** The sheet's lifecycle rows come from the catalog the synchronized list loads; the panel is closed again so the shelf is as the reader has it. */
+async function loadRowActions(page: Page): Promise<void> {
+  await openCatalog(page);
+  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+}
+const REMOTE_COMMANDS = ['sync_provider_request', 'sync_provider_binary', 'upload_cover_object', 'download_cover_object', 'download_remote_object', 'acquire_sync_session'];
+const sheetRows = (page: Page) => bookActionsSheet(page).locator('.sheet-row');
+
+
+test('Remove downloaded copy in the book-actions sheet evicts at once and the card then says it is not on this device', async ({ page }) => {
+  const external = await watchExternalRequests(page);
+  await installNativeMock(page, observedOptions());
+  await page.goto('/');
+  await loadRowActions(page);
+  await openBookActions(page, libraryRow(page));
+  await expect(sheetRows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.evict, BOOK_ACTIONS.remove]);
+  await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device');
+
+  await sheetRow(page, BOOK_ACTIONS.evict).click();
+  await expect(confirmDialog(page)).toHaveCount(0);
+  await expect(bookActionsSheet(page)).toHaveCount(0);
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
+  await expect(libraryRow(page)).toBeFocused();
+  await expect(page.locator('[data-lifecycle-status]')).toHaveText('Downloaded copy removed from this device.');
+  expect(await commandCount(page, 'evict_sync_content')).toBe(1);
+  for (const command of REMOTE_COMMANDS) expect(await commandCount(page, command)).toBe(0);
+
+  // The same book's sheet now says where it is and no longer offers the eviction.
+  await openBookActions(page, libraryRow(page));
+  await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · Not on this device');
+  await expect(sheetRow(page, BOOK_ACTIONS.evict)).toHaveCount(0);
+  expect(external).toEqual([]);
+});
+
+test('Remove from library in the sheet asks by name, Cancel changes nothing, and confirming hides the card and lists it for Restore', async ({ page }) => {
+  const external = await watchExternalRequests(page);
+  await installNativeMock(page, observedOptions());
+  await page.goto('/');
+  await loadRowActions(page);
+  await openBookActions(page, libraryRow(page));
+  await sheetRow(page, BOOK_ACTIONS.remove).click();
+  await expect(confirmDialog(page)).toHaveAccessibleName('Remove “Minima Fixture” from the library on all devices?');
+  await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
+
+  await confirmButton(page, BOOK_ACTIONS.cancel).click();
+  await expect(confirmDialog(page)).toHaveCount(0);
+  await expect(bookActionsSheet(page)).toBeVisible();
+  await expect(sheetRow(page, BOOK_ACTIONS.remove)).toBeFocused();
+  expect(await commandCount(page, 'remove_sync_publication')).toBe(0);
+
+  await sheetRow(page, BOOK_ACTIONS.remove).click();
+  await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
+  await expect(confirmDialog(page)).toHaveCount(0);
+  await expect(bookActionsSheet(page)).toHaveCount(0);
+  await expect(libraryRow(page)).toHaveCount(0);
+  await expect(page.locator('[data-lifecycle-status]')).toBeVisible();
+  // The focus lands on a control that is still there, never on the card that left.
+  await expect.poll(() => page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body && document.activeElement.isConnected)).toBe(true);
+  expect(await commandCount(page, 'remove_sync_publication')).toBe(1);
+  for (const command of REMOTE_COMMANDS) expect(await commandCount(page, command)).toBe(0);
+  expect((await nativeCommands(page)).filter(command => /delete|remove_remote/i.test(command))).toEqual([]);
+
+  await openRemovedBooks(page);
+  const listed = removedBookRows(page).filter({ hasText: 'Minima Fixture' });
+  await expect(listed).toHaveCount(1);
+  await expect(listed.getByRole('button', { name: SETTINGS.restore, exact: true })).toBeVisible();
+  expect(external).toEqual([]);
+});
+
+test('a card that is not on this device is removed through the journal alone and listed for Restore', async ({ page }) => {
+  const external = await watchExternalRequests(page);
+  await installNativeMock(page, { operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }] });
+  await page.goto('/');
+  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
+  await loadRowActions(page);
+  await openBookActions(page, libraryRow(page));
+  await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · Not on this device');
+  await expect(sheetRows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.remove]);
+  await sheetRow(page, BOOK_ACTIONS.remove).click();
+  await expect(confirmDialog(page)).toHaveAccessibleName('Remove “Minima Fixture” from the library on all devices?');
+  await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
+  await expect(libraryRow(page)).toHaveCount(0);
+  expect(await commandCount(page, 'remove_sync_publication')).toBe(1);
+  // Nothing was installed, read or sent: the removal is one tombstone in the journal.
+  for (const command of [...REMOTE_COMMANDS, 'install_sync_content', 'read_publication_v2']) expect(await commandCount(page, command), command).toBe(0);
+  expect((await nativeCommands(page)).filter(command => /delete|remove_remote/i.test(command))).toEqual([]);
+
+  await openRemovedBooks(page);
+  const listed = removedBookRows(page).filter({ hasText: 'Minima Fixture' });
+  await expect(listed).toHaveCount(1);
+  await expect(listed.getByRole('button', { name: SETTINGS.restore, exact: true })).toBeVisible();
+  expect(external).toEqual([]);
 });
 
 test('native mock answers local import and note file commands with typed shapes only', async ({ page }) => {

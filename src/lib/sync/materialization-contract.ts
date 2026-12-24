@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata, Highlight, ReadingState } from '../model';
+import { strings } from '../strings';
 import { messageFor } from './settings';
 
 /** Explicit content availability, independent of metadata and causal status. */
@@ -116,6 +117,8 @@ export type ResumeReview = BookReview & {
     deviceHeads: string[];
     cfi: string;
     declaredReadAt: string;
+    /** Progress fraction 0..1 with at most three decimals, or null for legacy progress. */
+    fraction: number | null;
   }[];
 };
 
@@ -156,6 +159,9 @@ export type EvictRequest = Guard & { evidenceId: string };
 
 /** Guarded global-removal tombstone request. */
 export type RemoveRequest = Guard & { reviewedHeads: string[]; operationId: string };
+
+/** Guarded restore request appending a live descendant of the reviewed tombstones. */
+export type RestoreRequest = Guard & { reviewedHeads: string[]; operationId: string };
 
 /** Guarded locator-only resume adoption request. */
 export type AdoptRequest = Guard & {
@@ -247,7 +253,7 @@ export const REASON_MESSAGES: Readonly<Record<OutcomeReason, string>> = {
   'invalid-locator': 'This reading position cannot be opened.',
   'content-absent': 'Download this book before continuing.',
   'already-present': 'This book is already on this device.',
-  removed: 'This book was removed globally. Restoration is unavailable.',
+  removed: strings.reasonRemoved,
   'book-conflict': 'This book has two versions. Choose one.',
   'not-recoverable': 'No verified remote copy is recorded. Keep the local copy.',
   'evidence-stale': 'Remote-copy verification is out of date. Verify again.',
@@ -304,9 +310,45 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 const MAX_PUBLICATION_BYTES = 50 * 1024 * 1024;
 const MAX_ENCODED_LENGTH = Math.ceil(MAX_PUBLICATION_BYTES / 3) * 4;
 const LEASE_DEFERRED_REASONS = ['reader-busy', 'contention'] as const;
+const RESTORE_REQUEST_KEYS = [
+  'bookId',
+  'revision',
+  'expected',
+  'leaseId',
+  'reviewedHeads',
+  'operationId',
+] as const;
+const EXPECTED_KEYS = ['metadata', 'state', 'content', 'removed'] as const;
+const RESUME_REVIEW_KEYS = [
+  'bookId',
+  'revision',
+  'heads',
+  'expected',
+  'localDeviceId',
+  'localCfi',
+  'candidates',
+] as const;
+const RESUME_CANDIDATE_KEYS = [
+  'deviceId',
+  'operationId',
+  'deviceHeads',
+  'cfi',
+  'declaredReadAt',
+  'fraction',
+] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function rejectUnknownKeys(
+  record: Record<string, unknown>,
+  allowed: readonly string[],
+  reject: Reject,
+): void {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) return reject('structure');
+  }
 }
 
 function parseRecord(value: unknown, reject: Reject): Record<string, unknown> {
@@ -409,6 +451,14 @@ function parseHighlight(value: unknown, reject: Reject): Highlight {
 function parseStoredFraction(value: unknown): number | undefined {
   if (typeof value !== 'number' || !(value >= 0 && value <= 1)) return undefined;
   return Math.round(value * 1000) / 1000 === value ? value : undefined;
+}
+
+/** A review candidate fraction is required: null or 0..1 with at most three decimals. */
+function parseFraction(value: unknown, reject: Reject): number | null {
+  if (value === null) return null;
+  if (typeof value !== 'number' || !(value >= 0 && value <= 1)) return reject('structure');
+  if (Math.round(value * 1000) / 1000 !== value) return reject('structure');
+  return value;
 }
 
 function parseReadingState(value: unknown, reject: Reject): ReadingState {
@@ -601,6 +651,7 @@ function parseAnnotationReview(value: unknown, reject: Reject): AnnotationReview
 
 function parseResumeReview(value: unknown, reject: Reject): ResumeReview {
   const record = parseRecord(value, reject);
+  rejectUnknownKeys(record, RESUME_REVIEW_KEYS, reject);
   const base = parseBookReviewFields(record, reject);
   const localDeviceId = parseUuid(record.localDeviceId, reject);
   const localCfi = parseNullableText(record.localCfi, reject, 8192);
@@ -609,13 +660,15 @@ function parseResumeReview(value: unknown, reject: Reject): ResumeReview {
   const candidates: ResumeReview['candidates'] = [];
   for (const item of rawCandidates) {
     const entry = parseRecord(item, reject);
+    rejectUnknownKeys(entry, RESUME_CANDIDATE_KEYS, reject);
     const deviceId = parseUuid(entry.deviceId, reject);
     const operationId = parseUuid(entry.operationId, reject);
     const deviceHeads = parseHeadArray(entry.deviceHeads, reject);
     const cfi = parseText(entry.cfi, reject, 8192);
     const declaredReadAt = parseTimestamp(entry.declaredReadAt, reject);
+    const fraction = parseFraction(entry.fraction, reject);
     deviceHeadArrays.push(deviceHeads);
-    candidates.push({ deviceId, operationId, deviceHeads, cfi, declaredReadAt });
+    candidates.push({ deviceId, operationId, deviceHeads, cfi, declaredReadAt, fraction });
   }
   enforceHeadLimit(base.heads, reject);
   for (const deviceHeads of deviceHeadArrays) enforceHeadLimit(deviceHeads, reject);
@@ -717,6 +770,18 @@ function parseRemoveRequest(value: unknown, reject: Reject): RemoveRequest {
   const record = parseRecord(value, reject);
   const base = parseGuardFields(record, reject);
   const reviewedHeads = parseHeadArray(record.reviewedHeads, reject);
+  const operationId = parseUuid(record.operationId, reject);
+  enforceHeadLimit(reviewedHeads, reject);
+  return { ...base, reviewedHeads, operationId };
+}
+
+function parseRestoreRequest(value: unknown, reject: Reject): RestoreRequest {
+  const record = parseRecord(value, reject);
+  rejectUnknownKeys(record, RESTORE_REQUEST_KEYS, reject);
+  rejectUnknownKeys(parseRecord(record.expected, reject), EXPECTED_KEYS, reject);
+  const base = parseGuardFields(record, reject);
+  const reviewedHeads = parseHeadArray(record.reviewedHeads, reject);
+  if (reviewedHeads.length === 0) return reject('structure');
   const operationId = parseUuid(record.operationId, reject);
   enforceHeadLimit(reviewedHeads, reject);
   return { ...base, reviewedHeads, operationId };
@@ -938,6 +1003,16 @@ export function validateRemoveRequest(value: unknown): RemoveRequest {
 /** Encodes a guarded global-removal request inside the `{input}` IPC envelope. */
 export function encodeRemoveRequest(value: unknown): { input: RemoveRequest } {
   return { input: validateRemoveRequest(value) };
+}
+
+/** Validates a guarded restore request. */
+export function validateRestoreRequest(value: unknown): RestoreRequest {
+  return parseRestoreRequest(value, rejectRequest);
+}
+
+/** Encodes a guarded restore request inside the `{input}` IPC envelope. */
+export function encodeRestoreRequest(value: unknown): { input: RestoreRequest } {
+  return { input: validateRestoreRequest(value) };
 }
 
 /** Validates a guarded locator-only resume adoption request. */

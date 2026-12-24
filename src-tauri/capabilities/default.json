@@ -39,6 +39,7 @@
     "allow-verify-sync-recoverability",
     "allow-evict-sync-content",
     "allow-remove-sync-publication",
+    "allow-restore-sync-publication",
     "allow-adopt-sync-resume",
     "allow-read-cover-thumbnail",
     "allow-write-cover-thumbnail",

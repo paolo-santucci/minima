@@ -12,6 +12,7 @@ import {
   type MaterializationReport,
 } from './materialization-contract';
 import {
+  FOREGROUND_STATE_LABELS,
   LOCAL_RETENTION_COPY,
   MATERIALIZATION_ERROR_MESSAGE,
   MATERIALIZATION_NOT_EVALUATED,
@@ -33,6 +34,7 @@ import {
   type StatusReason,
   type SyncDisplayState,
 } from './foreground-status';
+import { strings } from '../strings';
 
 const SCOPE: JournalScope = {
   configurationId: 'config-opaque-7f3a',
@@ -818,6 +820,44 @@ describe('fixed foreground copy', () => {
       'error',
     ]);
   });
+
+  it('uses the plain catalog sentence for conflict and leaves every other state label unchanged', () => {
+    expect(strings.conflictMessage).toBe(
+      'Two versions of a book need your choice. Open Synchronization to choose.',
+    );
+    expect(FOREGROUND_STATE_LABELS).toEqual({
+      disabled: 'Synchronization disabled',
+      authorizing: 'Authorizing the provider',
+      idle: 'Ready to synchronize',
+      pending: 'Pending changes',
+      synchronizing: 'Synchronizing',
+      offline: 'Provider unreachable',
+      'needs authorization': 'Authorization required',
+      conflict: strings.conflictMessage,
+      error: 'Synchronization failed',
+    });
+  });
+
+  it('keeps conflict as the journal-contention state and drops the old jargon from the source', () => {
+    const failed = mapForegroundStatus(
+      snapshot({
+        run: {
+          phase: 'finished',
+          outcome: {
+            ...outcome({ terminal: 'failed', journal: 'incomplete' }),
+            reason: 'journal-contention',
+          } as unknown as ForegroundOutcomeView,
+        },
+      }),
+    );
+    expect(failed).toMatchObject({ state: 'conflict', reason: 'journal-contention' });
+    expect(FOREGROUND_STATE_LABELS[failed.state]).toBe(strings.conflictMessage);
+
+    const source = readFileSync(new URL('./foreground-status.ts', import.meta.url), 'utf8').toLowerCase();
+    for (const phrase of [['journal', 'conflict'].join(' '), ['review', 'required'].join(' ')]) {
+      expect(source).not.toContain(phrase);
+    }
+  });
 });
 
 describe('purity', () => {
@@ -829,7 +869,7 @@ describe('purity', () => {
     expect(source).toMatch(/^import .* from '\.\/materialization-contract';$/m);
     expect(source).toMatch(/^import \{ messageFor \} from '\.\/settings';$/m);
     // Pure copy and pure formatting only: neither module reaches the platform or a provider.
-    expect(source).toMatch(/^import \{ settingsStrings \} from '\.\.\/strings';$/m);
+    expect(source).toMatch(/^import \{ settingsStrings, strings \} from '\.\.\/strings';$/m);
     expect(source).toMatch(/^import \{ whenSynchronized, webdavDestinationLabel \} from '\.\/sync-section';$/m);
     const specifiers = [...source.matchAll(/from '([^']+)'/g)].map(match => match[1]);
     expect(specifiers).toEqual([

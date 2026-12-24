@@ -5,9 +5,25 @@
  * contract.
  */
 import type { BookMarks } from './reading-marks';
+import type { ShelfEntry } from './shelf';
 import type { BookAccessReply } from './sync/inactive-highlights';
 
-export type BookMenuRow = 'finish' | 'unfinish' | 'evict' | 'divider' | 'clear' | 'remove';
+/**
+ * The LIB-013 action slots. `export` is reserved for milestone E and is never emitted by
+ * `bookActionModel`; the divider is a layout row rather than an action.
+ */
+export type BookActionSlot = 'finish' | 'unfinish' | 'evict' | 'export' | 'clear' | 'remove';
+export type BookMenuRow = Exclude<BookActionSlot, 'export'> | 'divider';
+
+/** Header facts and ordered rows of the book-actions sheet. */
+export interface BookActionsModel {
+  title: string;
+  author: string;
+  state: 'on-device' | 'not-on-device';
+  rows: BookMenuRow[];
+}
+
+const NO_MARKS: BookMarks = { mark: { kind: 'none' }, annotated: false, finishedBasis: [] };
 
 // <!-- CANON GAP: bible §6.6 "Interim book menu" lists no mark or clear rows (spec OQ-02); the
 // order here follows its "Book actions" paragraph. -->
@@ -23,6 +39,29 @@ export function bookMenuRows({ marks, lifecycle }: {
   if (lifecycle?.remove) danger.push('remove');
   if (danger.length > 0) rows.push('divider', ...danger);
   return rows;
+}
+
+/**
+ * The sheet model for one shelf entry. It derives only from the shelf entry, the book's
+ * marks and the caller's lifecycle facts and performs no read: missing marks add no
+ * finished mark or annotation, and a null lifecycle (browser preview or no lifecycle
+ * support) omits eviction and removal. Eviction additionally requires a local entry;
+ * removal follows the lifecycle facts for both local and cloud entries.
+ */
+export function bookActionModel({ entry, marks, lifecycle }: {
+  entry: ShelfEntry;
+  marks?: BookMarks | null;
+  lifecycle?: { evict: boolean; remove: boolean } | null;
+}): BookActionsModel {
+  const lifecycleFacts = lifecycle
+    ? { evict: entry.origin === 'local' && lifecycle.evict, remove: lifecycle.remove }
+    : null;
+  return {
+    title: entry.book.title,
+    author: entry.book.authors[0]?.name ?? '',
+    state: entry.origin === 'local' ? 'on-device' : 'not-on-device',
+    rows: bookMenuRows({ marks: marks ?? NO_MARKS, lifecycle: lifecycleFacts }),
+  };
 }
 
 /** `busy`: the book is in use; `changed`: it moved under the caller; `storage`: a port threw. */

@@ -398,6 +398,86 @@ test('README documents commit-bound inputs, caches, outputs and isolation', () =
   assert.match(text, /personal/i);
 });
 
+function readmeSection(text, heading) {
+  const match = new RegExp(`^## ${heading}[^\\n]*\\n`, 'm').exec(text);
+  assert.ok(match, `README has a ${heading} section`);
+  const rest = text.slice(match.index + match[0].length);
+  const end = rest.search(/^## /m);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+function assertReadmeHostChecks(text) {
+  const hostChecks = readmeSection(text, 'Host checks');
+  assert.match(hostChecks, /launcher icon/i, 'host checks name the launcher icon');
+  assert.match(hostChecks, /document[- ]portal/i, 'host checks name the document portal');
+  assert.match(hostChecks, /picker label/i, 'host checks name the picker label');
+  assert.match(hostChecks, /app-key field/i, 'host checks name the app-key field');
+  assert.match(hostChecks, /hidden/i, 'host checks record the hidden field state');
+  assert.match(hostChecks, /shown/i, 'host checks record the shown field state');
+  assert.match(hostChecks, /manual entry/i, 'host checks describe the no-key field state');
+  assert.match(hostChecks, /built|embedded/i, 'host checks tie hiding to the built key');
+  assert.match(hostChecks, /VITE_MINIMA_DROPBOX_APP_KEY/, 'host checks name the build-time variable');
+  assert.match(hostChecks, /MINIMA_DROPBOX_APP_KEY/, 'host checks name the repository secret');
+  assert.match(hostChecks, /no host/i, 'host checks claim no pass');
+
+  const prerequisites = readmeSection(text, 'Owner-blocked prerequisites');
+  assert.match(prerequisites, /owner-blocked prerequisites?/i);
+  assert.match(prerequisites, /\bhosts?\b/i, 'prerequisites name hosts');
+  assert.match(prerequisites, /\baccounts?\b/i, 'prerequisites name accounts');
+  assert.match(prerequisites, /MINIMA_DROPBOX_APP_KEY/, 'prerequisites name the app-key secret');
+  assert.match(prerequisites, /\bsecret\b/i, 'prerequisites identify the secret');
+  assert.match(prerequisites, /desktop[- ]entry/i, 'prerequisites name the desktop entry');
+  assert.match(prerequisites, /`Name`|Name=/, 'prerequisites name the desktop-entry Name');
+  assert.match(prerequisites, /lowercase/i, 'prerequisites mention lowercase casing');
+  assert.match(prerequisites, /pending owner decision/i, 'prerequisites record a pending owner decision');
+  assert.match(prerequisites, /not failures?/i, 'prerequisites are not failures');
+
+  assert.match(text, /no secret value or key material/i);
+  assert.doesNotMatch(
+    text,
+    /\b(?:MINIMA_DROPBOX_APP_KEY|VITE_MINIMA_DROPBOX_APP_KEY)\s*[:=]\s*["']?[A-Za-z0-9_-]{8,}/,
+  );
+  assert.doesNotMatch(
+    text,
+    /\b(?:secret|token|password|app[_-]?key|api[_-]?key)\s*[:=]\s*["']?[A-Za-z0-9_./+-]{8,}/i,
+  );
+  for (const pattern of [
+    /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/,
+    /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+    /\bsk-[A-Za-z0-9]{16,}\b/,
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  ]) {
+    assert.doesNotMatch(text, pattern, `README contains a secret value matching ${pattern}`);
+  }
+
+  const subject = /\b(?:host checks?|launcher icon|picker label|app-key field|installed (?:smoke|run|build|application)|live provider)\b/i;
+  const claim = /\b(?:passed|passes|verified|validated|confirmed)\b/i;
+  const negation = /\b(?:no|not|never|unverified|pending|blocked|open|without)\b/i;
+  for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+    if (!subject.test(sentence) || !claim.test(sentence)) continue;
+    assert.match(sentence, negation, `README claims an unverified check: ${sentence.trim()}`);
+  }
+}
+
+test('README documents host checks and owner-blocked prerequisites without claiming a pass', () => {
+  assertReadmeHostChecks(readFileSync(README, 'utf8'));
+});
+
+test('the README host-checks assertion rejects a seeded README without the section', () => {
+  const text = readFileSync(README, 'utf8');
+  const match = /^## Host checks[^\n]*\n/m.exec(text);
+  const seeded = (() => {
+    if (match === null) return text;
+    const rest = text.slice(match.index + match[0].length);
+    const end = rest.search(/^## /m);
+    return text.slice(0, match.index) + (end === -1 ? '' : rest.slice(end));
+  })();
+  assert.throws(
+    () => assertReadmeHostChecks(seeded),
+    /README has a Host checks section/,
+  );
+});
+
 // The documented sandbox must match the manifest exactly. The seven granted
 // arguments are listed, the desktop sync rationale is stated, and every denied
 // family stays described as denied: a sentence that names a forbidden grant
@@ -991,4 +1071,21 @@ test('the manifest installs a real icon at the size its hicolor path declares', 
   assert.match(manifest, new RegExp(`src-tauri/icons/icon\\.png /app/share/icons/hicolor/512x512/apps/${APP_ID}\\.png`));
   // flatpak refuses to export icons over 512 px, and the washi SVG declares 1254.
   assert.doesNotMatch(manifest, /hicolor\/scalable/);
+});
+
+test('the README host-checks assertion rejects a seeded pass claim and a seeded secret value', () => {
+  const text = readFileSync(README, 'utf8');
+  assert.throws(
+    () => assertReadmeHostChecks(text + '\nThe launcher icon check passed on Fedora.\n'),
+    /README claims an unverified check/,
+  );
+  assert.throws(
+    () => assertReadmeHostChecks(text + '\nVITE_MINIMA_DROPBOX_APP_KEY=abcdefgh12345678\n'),
+    /expected to not match/,
+  );
+  assert.throws(
+    () => assertReadmeHostChecks(text + '\nghp_' + 'a'.repeat(24) + '\n'),
+    /secret value matching/,
+  );
+  assert.doesNotThrow(() => assertReadmeHostChecks(text));
 });

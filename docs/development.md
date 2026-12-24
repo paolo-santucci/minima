@@ -196,7 +196,6 @@ The following are **pending**, with the environment reason:
 across the repository on the inherited tree, so only the files a change touches
 are formatted; a repo-wide formatting pass is not a gate this milestone
 satisfies. The UI design canon
-(`docs/canon/ui-design-bible.md`) is still absent, so canon-token assertions for
-the settings panel are deferred (OQ-22); the panel traces to the existing
-`RemoteCatalog.svelte` shape and the shared input/select rule in
-`src/style.css` instead.
+(`docs/canon/ui-design-bible.md`) is present and binding for UI work;
+canon-token assertions for the Settings page live in
+`src/lib/settings-page.policy.test.ts`.

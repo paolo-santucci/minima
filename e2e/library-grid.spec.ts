@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { confirmDisconnect, openSyncPanel } from './support/sync-ui';
+import { bookActionsSheet, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openSyncPanel, sheetRow } from './support/sync-ui';
+import { BOOK_ACTIONS, REVIEWS } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -340,7 +341,10 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
 
 const shelf = (page: Page) => page.getByRole('list', { name: 'Library' });
 const cover = (page: Page, index: number) => shelf(page).locator('.book').nth(index);
-const menu = (page: Page) => page.locator('.book-menu');
+const actionsSheet = bookActionsSheet;
+/** The action rows of the open book-actions sheet; the divider is not a row. */
+const actionRows = (page: Page) => actionsSheet(page).locator('.sheet-row');
+const closeIcon = (page: Page) => actionsSheet(page).getByRole('button', { name: 'Close', exact: true });
 const actionsToggle = (page: Page, index: number) => shelf(page).locator('.book-actions').nth(index);
 /** Opening a book is observable as the first command of the open flow. */
 const opened = (page: Page) => page.evaluate(() => window.__mock.commands.filter(name => name === 'read_reading_state_v2' || name === 'acquire_book_lease').length);
@@ -357,14 +361,14 @@ async function openLibrary(page: Page) {
   await expect(shelf(page).locator('.book-actions')).toHaveCount(BOOKS.length);
 }
 
-/** Holds the pointer past the long press, then releases over the menu that opened under it. */
+/** Holds the pointer past the long press, then releases over the sheet that opened under it. */
 async function mouseLongPress(page: Page, target: Locator) {
   await target.scrollIntoViewIfNeeded();
   const box = (await target.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await expect(menu(page)).toBeVisible();
-  const over = (await menu(page).getByRole('button', { name: 'Cancel' }).boundingBox())!;
+  await expect(actionsSheet(page)).toBeVisible();
+  const over = (await closeIcon(page).boundingBox())!;
   await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
   await page.mouse.up();
 }
@@ -394,19 +398,68 @@ test.describe('Android Back (bible §2)', () => {
     await expect.poll(() => listening(page)).toBe(false);
 
     await cover(page, 0).click({ button: 'right' });
-    await expect(menu(page)).toBeVisible();
+    await expect(actionsSheet(page)).toBeVisible();
     await back(page);
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await expect.poll(() => listening(page)).toBe(false);
   });
 });
 
-test.describe('book menu', () => {
-  test('a mouse long press released over the menu does not swallow the next click', async ({ page }) => {
+/** A press on the card, as the pointer makes it: the pointer moves onto the card and goes down. */
+async function pressCard(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded();
+  const box = (await target.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+}
+
+/** The page clock is paused once the library is drawn, so a press is held for exactly the time a test runs it. */
+async function openLibraryOnClock(page: Page) {
+  await page.clock.install();
+  await installNativeMock(page);
+  await openLibrary(page);
+  await page.clock.pauseAt(new Date(Date.now() + 10_000));
+}
+
+test.describe('the book-actions sheet gestures', () => {
+  test('a press held for 500 ms opens the sheet and its release opens no book', async ({ page }) => {
+    await openLibraryOnClock(page);
+    const before = await opened(page);
+    await pressCard(page, cover(page, 0));
+    await page.clock.runFor(499);
+    await expect(actionsSheet(page)).toHaveCount(0);
+    await page.clock.runFor(1);
+    await expect(actionsSheet(page)).toBeVisible();
+    await page.mouse.up();
+    await expect(actionsSheet(page)).toBeVisible();
+    expect(await opened(page)).toBe(before);
+  });
+
+  for (const [drift, opens] of [[12, false], [4, true]] as const) {
+    test('a press that drifts ' + drift + ' px ' + (opens ? 'still opens the sheet' : 'is a scroll and opens no sheet'), async ({ page }) => {
+      await openLibraryOnClock(page);
+      const box = (await cover(page, 0).boundingBox())!;
+      await pressCard(page, cover(page, 0));
+      await page.mouse.move(box.x + box.width / 2 + drift, box.y + box.height / 2);
+      await page.clock.runFor(600);
+      await expect(actionsSheet(page)).toHaveCount(opens ? 1 : 0);
+    });
+  }
+
+  test('a press that is cancelled opens no sheet', async ({ page }) => {
+    await openLibraryOnClock(page);
+    await cover(page, 0).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0 });
+    await page.clock.runFor(300);
+    await cover(page, 0).dispatchEvent('pointercancel', { pointerType: 'touch', isPrimary: true });
+    await page.clock.runFor(600);
+    await expect(actionsSheet(page)).toHaveCount(0);
+  });
+
+  test('a mouse long press released over the sheet does not swallow the next click', async ({ page }) => {
     await installNativeMock(page);
     await openLibrary(page);
     await mouseLongPress(page, cover(page, 0));
-    await menu(page).getByRole('button', { name: 'Cancel' }).click();
+    await closeIcon(page).click();
     const before = await opened(page);
     await cover(page, 1).click();
     await expect.poll(() => opened(page)).toBeGreaterThan(before);
@@ -419,64 +472,84 @@ test.describe('book menu', () => {
       await installNativeMock(page);
       await openLibrary(page);
       await cover(page, 0).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0 });
-      await expect(menu(page)).toBeVisible();
-      await menu(page).getByRole('button', { name: 'Cancel' }).tap();
+      await expect(actionsSheet(page)).toBeVisible();
+      await closeIcon(page).tap();
       const before = await opened(page);
       await cover(page, 1).tap();
       await expect.poll(() => opened(page)).toBeGreaterThan(before);
     });
   });
 
-  test('the menu takes focus and Escape returns it to the cover', async ({ page }) => {
+  test('a tap only opens the book and never the sheet', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    const before = await opened(page);
+    await cover(page, 1).click();
+    await expect.poll(() => opened(page)).toBeGreaterThan(before);
+    await expect(actionsSheet(page)).toHaveCount(0);
+  });
+
+  for (const [name, press] of [['the menu key', 'ContextMenu'], ['Shift+F10', 'Shift+F10']] as const) {
+    test(name + ' on a focused cover opens the sheet and Escape returns the focus to it', async ({ page }) => {
+      await installNativeMock(page);
+      await openLibrary(page);
+      await cover(page, 2).focus();
+      await page.keyboard.press(press);
+      await expect(actionsSheet(page)).toBeVisible();
+      await expect(actionsSheet(page)).toHaveAccessibleName('Charlie');
+      await page.keyboard.press('Escape');
+      await expect(actionsSheet(page)).toHaveCount(0);
+      await expect(cover(page, 2)).toBeFocused();
+    });
+  }
+
+  test('no action button is drawn in the grid; Book actions shows only while it has the focus', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await expect(actionsToggle(page, 0)).toHaveCount(1);
+    for (const toggle of await shelf(page).locator('.book-actions').all()) expect(await toggle.isVisible()).toBe(false);
+    // A key press first, so the script focus that follows is drawn as a keyboard focus.
+    await page.keyboard.press('Tab');
+    await actionsToggle(page, 0).focus();
+    await expect(actionsToggle(page, 0)).toBeVisible();
+    await expect(actionsToggle(page, 0)).toHaveAttribute('aria-haspopup', 'dialog');
+    await expect(actionsToggle(page, 0)).toHaveAttribute('aria-expanded', 'false');
+    await expect(actionsToggle(page, 0)).toHaveAccessibleDescription('Alpha');
+  });
+
+  test('the sheet takes the focus on Close and Escape returns it to the cover', async ({ page }) => {
     await installNativeMock(page);
     await openLibrary(page);
     await cover(page, 1).click({ button: 'right' });
-    await expect(menu(page).getByRole('button', { name: 'Mark as finished' })).toBeFocused();
+    await expect(closeIcon(page)).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await expect(cover(page, 1)).toBeFocused();
   });
 
-  test('with every action disabled the menu focuses Cancel', async ({ page }) => {
-    await installNativeMock(page);
-    await openLibrary(page);
-    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-    await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove downloaded copy' }).click();
-    await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
-    await cover(page, 1).click({ button: 'right' });
-    await expect(menu(page).getByRole('button', { name: 'Remove downloaded copy' })).toBeDisabled();
-    await expect(menu(page).getByRole('button', { name: 'Remove from library' })).toBeDisabled();
-    await expect(menu(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
-  });
-
-  test('an outside tap closes only the menu and the following click opens', async ({ page }) => {
+  test('a click outside the modal sheet neither closes it nor opens the book behind it', async ({ page }) => {
     await installNativeMock(page);
     await openLibrary(page);
     await cover(page, 0).click({ button: 'right' });
-    await expect(menu(page)).toBeVisible();
+    await expect(actionsSheet(page)).toBeVisible();
     const before = await opened(page);
-    await cover(page, 2).click();
-    await expect(menu(page)).toHaveCount(0);
-    await expect(cover(page, 0)).toBeFocused();
+    await page.mouse.click(4, 4);
+    await expect(actionsSheet(page)).toBeVisible();
     expect(await opened(page)).toBe(before);
-    await cover(page, 2).click();
-    await expect.poll(() => opened(page)).toBeGreaterThan(before);
   });
 
-  test('Escape after Tab left the menu closes it and focuses the cover', async ({ page }) => {
+  test('Escape closes the sheet while the focus is on a row and returns it to the cover', async ({ page }) => {
     await installNativeMock(page);
     await openLibrary(page);
     await cover(page, 0).click({ button: 'right' });
-    // WebKit does not Tab to buttons, so the focus is moved outside the menu directly.
-    await cover(page, 3).focus();
-    await expect(menu(page)).toBeVisible();
+    await actionRows(page).first().focus();
     await page.keyboard.press('Escape');
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await expect(cover(page, 0)).toBeFocused();
   });
 
   for (const width of [360, 390, 900]) {
-    test(`at ${width} px the menu stays inside the viewport, also after a scroll`, async ({ page }) => {
+    test('at ' + width + ' px the sheet stays inside the viewport with 56 px rows, also after a scroll', async ({ page }) => {
       await page.setViewportSize({ width, height: 640 });
       await installNativeMock(page);
       await openLibrary(page);
@@ -491,7 +564,7 @@ test.describe('book menu', () => {
         await page.locator('.library').evaluate(element => element.scrollBy(0, -200));
         await expectInside(page);
         await page.keyboard.press('Escape');
-        await expect(menu(page)).toHaveCount(0);
+        await expect(actionsSheet(page)).toHaveCount(0);
       }
       await page.setViewportSize({ width: width - 20, height: 400 });
       await cover(page, 0).click({ button: 'right' });
@@ -499,33 +572,66 @@ test.describe('book menu', () => {
     });
   }
 
-  test('right-click and Book actions offer the same actions', async ({ page }) => {
+  test('right-click and Book actions offer the same rows, none disabled', async ({ page }) => {
     await installNativeMock(page);
     await openLibrary(page);
-    const offered = () => menu(page).getByRole('button').evaluateAll(buttons =>
+    const offered = () => actionRows(page).evaluateAll(buttons =>
       buttons.map(button => [button.textContent?.trim(), (button as HTMLButtonElement).disabled]));
-    const expected = [['Mark as finished', false], ['Remove downloaded copy', false], ['Remove from library', false], ['Cancel', false]];
+    const expected = [[BOOK_ACTIONS.finish, false], [BOOK_ACTIONS.evict, false], [BOOK_ACTIONS.remove, false]];
     await cover(page, 0).click({ button: 'right' });
-    expect(await offered()).toEqual(expected);
+    // The rows are drawn after the sheet opens, so they are polled, not sampled once.
+    await expect.poll(offered).toEqual(expected);
+    await expect(actionsSheet(page).locator('hr.sheet-divider')).toHaveCount(1);
     await page.keyboard.press('Escape');
+    // The first sheet is gone and the focus is back on the cover before the second gesture starts.
+    await expect(actionsSheet(page)).toHaveCount(0);
+    await expect(cover(page, 0)).toBeFocused();
     await actionsToggle(page, 0).press('Enter');
     await expect(actionsToggle(page, 0)).toHaveAttribute('aria-expanded', 'true');
-    expect(await offered()).toEqual(expected);
-    await menu(page).getByRole('button', { name: 'Remove from library' }).click();
-    await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toBeVisible();
+    await expect.poll(offered).toEqual(expected);
+    await sheetRow(page, BOOK_ACTIONS.remove).click();
+    await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
+    // The question is above the sheet, which stays open under it.
+    await expect(actionsSheet(page)).toBeVisible();
+  });
+
+  test('the header names the book and says it is on this device', async ({ page }) => {
+    await installNativeMock(page);
+    await openLibrary(page);
+    await cover(page, 0).click({ button: 'right' });
+    await expect(actionsSheet(page)).toHaveAccessibleName('Alpha');
+    await expect(actionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device');
+  });
+
+  test('no gesture opens a second sheet while one is open, and a folder gesture opens none', async ({ page }) => {
+    await installNativeMock(page, { books: SERIES });
+    await page.goto('/');
+    await folderCard(page).click();
+    await expect(folder(page)).toBeVisible();
+    await folder(page).locator('.book').first().click({ button: 'right' });
+    await expect(actionsSheet(page)).toHaveCount(1);
+    const name = await actionsSheet(page).getAttribute('aria-labelledby');
+    await folder(page).locator('.book').nth(1).dispatchEvent('contextmenu');
+    await expect(actionsSheet(page)).toHaveCount(1);
+    expect(await actionsSheet(page).getAttribute('aria-labelledby')).toBe(name);
   });
 });
 
-/** The menu box stays one margin inside the viewport, adds no horizontal scroll and keeps 48 px targets. */
+/** The sheet stays inside the viewport, adds no horizontal scroll and keeps 56 px rows and 48 px targets (bible 6.6). */
 async function expectInside(page: Page) {
-  await expect.poll(() => menu(page).evaluate(element => {
+  await expect.poll(() => actionsSheet(page).evaluate(element => {
     const box = element.getBoundingClientRect();
     const library = document.querySelector('.library')!;
     const faults: string[] = [];
-    if (box.left < 16 || box.right > innerWidth - 16) faults.push('inline ' + box.left + ' ' + box.right);
-    if (box.top < 16 || box.bottom > innerHeight - 16) faults.push('block ' + box.top + ' ' + box.bottom);
-    if (library.scrollWidth > library.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth) faults.push('overflow');
+    if (box.left < -0.5 || box.right > innerWidth + 0.5) faults.push('inline ' + box.left + ' ' + box.right);
+    if (box.top < -0.5 || box.bottom > innerHeight + 0.5) faults.push('block ' + box.top + ' ' + box.bottom);
+    if (element.scrollWidth > element.clientWidth || library.scrollWidth > library.clientWidth
+      || document.documentElement.scrollWidth > document.documentElement.clientWidth) faults.push('overflow');
+    for (const row of element.querySelectorAll('.sheet-row')) {
+      const target = row.getBoundingClientRect();
+      if (target.height < 56) faults.push('row ' + target.width + 'x' + target.height);
+    }
     for (const button of element.querySelectorAll('button')) {
       const target = button.getBoundingClientRect();
       if (target.width < 48 || target.height < 48) faults.push('target ' + target.width + 'x' + target.height);
@@ -545,11 +651,11 @@ const title = (page: Page, name: string) => shelf(page).locator('strong').getByT
 const focusIsConnected = (page: Page) =>
   page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body && document.activeElement.isConnected);
 
-/** Asks to remove the book at this position through its card menu and confirms. */
+/** Asks to remove the book at this position through its actions sheet and confirms by name. */
 async function removeBook(page: Page, index: number) {
-  await cover(page, index).click({ button: 'right' });
-  await menu(page).getByRole('button', { name: 'Remove from library' }).click();
-  await page.getByRole('button', { name: 'Confirm removal', exact: true }).click();
+  await openBookActions(page, cover(page, index));
+  await sheetRow(page, BOOK_ACTIONS.remove).click();
+  await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
 }
 
 async function closeReader(page: Page, shelfShown = true) {
@@ -670,7 +776,7 @@ test.describe('library refresh', () => {
     for (const remaining of [BOOKS.length - 1, BOOKS.length - 2]) {
       await removeBook(page, 1);
       await expect(shelf(page).locator('.book')).toHaveCount(remaining);
-      await expect(page.locator('[data-lifecycle-confirmation]')).toHaveCount(0);
+      await expect(confirmDialog(page)).toHaveCount(0);
     }
     expect(await count(page, 'backfill_catalog_metadata')).toBe(1);
     await release(page, 'backfill_catalog_metadata');
@@ -698,7 +804,7 @@ test.describe('library refresh', () => {
     await release(page, 'list_library', 1);
     await expect(title(page, 'Bravo')).toHaveCount(0);
     await release(page, 'list_library', 0);
-    await expect(page.locator('[data-lifecycle-confirmation]')).toHaveCount(0);
+    await expect(confirmDialog(page)).toHaveCount(0);
     await expect(title(page, 'Bravo')).toHaveCount(0);
     await expect(shelf(page).locator('.book')).toHaveCount(2);
   });
@@ -717,9 +823,9 @@ test.describe('library refresh', () => {
     await release(page, 'backfill_catalog_metadata');
     await expect.poll(() => pending(page, 'list_library')).toBe(2);
     await release(page, 'list_library', 0);
-    await expect(page.locator('[data-lifecycle-confirmation]')).toBeVisible();
+    await expect(confirmDialog(page)).toBeVisible();
     await release(page, 'list_library', 0);
-    await expect(page.locator('[data-lifecycle-confirmation]')).toHaveCount(0);
+    await expect(confirmDialog(page)).toHaveCount(0);
     await expect(title(page, 'Bravo')).toHaveCount(0);
     await expect.poll(() => focusIsConnected(page)).toBe(true);
   });
@@ -751,7 +857,7 @@ test.describe('library refresh', () => {
     await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     const before = await count(page, 'list_library');
     await page.getByRole('button', { name: 'Review this version' }).click();
-    await page.getByRole('button', { name: 'Confirm selected version' }).click();
+    await page.getByRole('button', { name: REVIEWS.useThisVersion, exact: true }).click();
     await expect(title(page, 'Reviewed title')).toHaveAttribute('lang', 'en');
     // One listing by the resolver for its own comparison, one for the shelf.
     expect(await count(page, 'list_library')).toBe(before + 2);
@@ -1084,11 +1190,13 @@ test.describe('view sheet', () => {
     await openLibrary(page);
     await expect(viewButton(page)).toBeEnabled();
     await cover(page, 0).click({ button: 'right' });
-    await menu(page).getByRole('button', { name: 'Remove from library' }).click();
-    await expect(page.getByRole('button', { name: 'Confirm removal', exact: true })).toBeVisible();
+    await sheetRow(page, BOOK_ACTIONS.remove).click();
+    await expect(confirmButton(page, BOOK_ACTIONS.removeConfirm)).toBeVisible();
     await expect(viewButton(page)).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(viewButton(page)).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(actionsSheet(page)).toHaveCount(0);
   });
 
   for (const [width, height] of [[390, 844], [900, 700]]) {
@@ -1269,13 +1377,13 @@ test.describe('series folder', () => {
     // Longer than the 500 ms long press of a book card.
     await page.waitForTimeout(600);
     await folderCard(page).dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true, button: 0 });
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await folderCard(page).click();
     await expect(folder(page)).toBeVisible();
   });
 
-  test('a book in the folder offers the same actions and disabled rules as in the grid', async ({ page }) => {
+  test('a book in the folder offers the same rows as in the grid, and none while a confirmation is open', async ({ page }) => {
     const books = [...SERIES, row(9, 'Zadig', 'Voltaire', '1747')];
     await installNativeMock(page, { books });
     await page.goto('/');
@@ -1284,23 +1392,23 @@ test.describe('series folder', () => {
     await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
     // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
     await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-    const offered = () => menu(page).getByRole('button').evaluateAll(buttons =>
-      buttons.map(button => [button.textContent?.trim(), (button as HTMLButtonElement).disabled]));
     await folderCard(page).click();
     await folder(page).locator('.book').first().click({ button: 'right' });
-    expect(await offered()).toEqual([['Mark as finished', false], ['Remove downloaded copy', false], ['Remove from library', false], ['Cancel', false]]);
-    // The menu takes the first Escape and the folder the second.
+    await expect(actionRows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.evict, BOOK_ACTIONS.remove]);
+    for (const row of await actionRows(page).all()) await expect(row).toBeEnabled();
+    // The sheet takes the first Escape and the folder the second.
     await page.keyboard.press('Escape');
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await expect(folder(page).locator('.book').first()).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    // A confirmation raised from the synchronized list holds the sheet back: no gesture opens one under it.
     await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-    await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove downloaded copy' }).click();
-    await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
-    await folderCard(page).click();
-    await folder(page).locator('.book').first().click({ button: 'right' });
-    expect(await offered()).toEqual([['Mark as finished', true], ['Remove downloaded copy', true], ['Remove from library', true], ['Cancel', false]]);
+    await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove from synchronized library' }).click();
+    await expect(confirmDialog(page)).toBeVisible();
+    await shelf(page).getByRole('button', { name: /^Zadig/ }).dispatchEvent('contextmenu');
+    await expect(actionsSheet(page)).toHaveCount(0);
+    await expect(confirmDialog(page)).toHaveCount(1);
   });
 
   test('the folder card is disabled while an operation is pending', async ({ page }) => {
@@ -1331,9 +1439,9 @@ test.describe('series folder', () => {
 
 /** What a book in an open folder raises is shown, and answered, inside that folder (FR-30, FR-31, FR-33). */
 test.describe('flows over a series folder', () => {
-  const confirmation = (page: Page) => page.locator('[data-lifecycle-confirmation]');
+  const confirmation = confirmDialog;
   const status = (page: Page) => page.locator('[data-lifecycle-status]');
-  const review = (page: Page) => page.getByRole('region', { name: 'Resume position review' });
+  const review = (page: Page) => page.getByRole('dialog', { name: REVIEWS.resumeHeading });
   const card = (page: Page, index: number) => folder(page).locator('.book').nth(index);
   const syncButton = (page: Page) => page.locator('[aria-label="Synchronization"]');
 
@@ -1355,32 +1463,44 @@ test.describe('flows over a series folder', () => {
   }
 
   async function askRemoval(page: Page, index = 0) {
-    await card(page, index).click({ button: 'right' });
-    await menu(page).getByRole('button', { name: 'Remove from library' }).click();
-    await expect(confirmation(page)).toBeFocused();
+    await openBookActions(page, card(page, index));
+    await sheetRow(page, BOOK_ACTIONS.remove).click();
+    await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
   }
 
-  test('a removal asked in the folder is confirmed inside it, and its status shows there once', async ({ page }) => {
+  test('a removal asked in the folder is confirmed by name over it, and its status shows in the folder once', async ({ page }) => {
     await enterFolder(page);
+    const name = await card(page, 0).locator('strong').innerText();
     await askRemoval(page);
-    await expect(folder(page).locator('[data-lifecycle-confirmation]')).toBeInViewport();
+    await expect(confirmation(page)).toBeInViewport();
     await expect(confirmation(page)).toHaveCount(1);
-    await folder(page).getByRole('button', { name: 'Confirm removal', exact: true }).click();
+    await expect(confirmation(page)).toHaveAccessibleName('Remove “' + name + '” from the library on all devices?');
+    await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
     await expect(folder(page).locator('.book')).toHaveCount(SERIES_ORDER.length - 1);
-    await expect(folder(page).locator('[data-lifecycle-status]')).toHaveText('Book removed from the synchronized library.');
     await expect(folder(page).locator('[data-lifecycle-status]')).toBeInViewport();
     await expect(status(page)).toHaveCount(1);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await folder(page).getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(status(page)).toHaveCount(1);
   });
 
-  test('Escape closes the menu, then the folder, and leaves the sync panel open', async ({ page }) => {
+  test('the removal success says the book can be restored in Settings and never that it is deleted', async ({ page }) => {
+    await enterFolder(page);
+    await askRemoval(page);
+    await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
+    await expect(status(page)).toHaveText(BOOK_ACTIONS.removedSuccess);
+    await expect(status(page)).not.toContainText(/delet|permanent|cannot bring/i);
+    // Removal publishes the tombstone through the journal alone: no object is deleted and no provider is asked.
+    expect(await page.evaluate(names => window.__mock.commands.filter(name => names.includes(name)), PROVIDER_COMMANDS)).toEqual([]);
+  });
+
+  test('Escape closes the sheet, then the folder, and leaves the sync panel open', async ({ page }) => {
     await enterFolder(page, { sync: true });
     await card(page, 0).click({ button: 'right' });
-    await expect(menu(page)).toBeVisible();
+    await expect(actionsSheet(page)).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await expect(folder(page)).toBeVisible();
     await expect(card(page, 0)).toBeFocused();
     await page.keyboard.press('Escape');
@@ -1388,40 +1508,41 @@ test.describe('flows over a series folder', () => {
     await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
   });
 
-  test('Escape after Tab left a menu in the folder closes the menu only', async ({ page }) => {
+  test('Escape with the focus on a row of the sheet closes the sheet only', async ({ page }) => {
     await enterFolder(page);
     await card(page, 0).click({ button: 'right' });
-    await expect(menu(page)).toBeVisible();
-    // WebKit does not Tab to buttons, so the focus is moved outside the menu directly.
-    await card(page, 3).focus();
-    await expect(menu(page)).toBeVisible();
+    await actionRows(page).last().focus();
     await page.keyboard.press('Escape');
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await expect(folder(page)).toBeVisible();
     await expect(card(page, 0)).toBeFocused();
   });
 
-  for (const where of ['the confirmation', 'a book card']) {
-    test(`Escape with focus on ${where} cancels the pending removal only`, async ({ page }) => {
-      await enterFolder(page);
-      await askRemoval(page);
-      if (where === 'a book card') await card(page, 2).focus();
-      await page.keyboard.press('Escape');
-      await expect(confirmation(page)).toHaveCount(0);
-      await expect(folder(page)).toBeVisible();
-      await expect(card(page, 0)).toBeFocused();
-      await expect(folder(page).locator('[data-lifecycle-status]')).toBeVisible();
-      await expect(status(page)).toHaveCount(1);
-      expect(await count(page, 'remove_sync_publication')).toBe(0);
-    });
-  }
+  test('Escape on the confirmation cancels the pending removal only, then the sheet, then the folder', async ({ page }) => {
+    await enterFolder(page);
+    await askRemoval(page);
+    await page.keyboard.press('Escape');
+    await expect(confirmation(page)).toHaveCount(0);
+    // The sheet stays under the question and takes the focus back on the row that asked; nothing is announced.
+    await expect(actionsSheet(page)).toBeVisible();
+    await expect(sheetRow(page, BOOK_ACTIONS.remove)).toBeFocused();
+    await expect(status(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(actionsSheet(page)).toHaveCount(0);
+    await expect(folder(page)).toBeVisible();
+    await expect(card(page, 0)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(await count(page, 'remove_sync_publication')).toBe(0);
+  });
 
   test('while the removal runs Escape does nothing, and a failed one is reported once in the folder', async ({ page }) => {
     await enterFolder(page, { sync: true });
     await askRemoval(page);
     await hold(page, 'remove_sync_publication');
-    await folder(page).getByRole('button', { name: 'Confirm removal', exact: true }).click();
+    await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
     await expect.poll(() => pending(page, 'remove_sync_publication')).toBe(1);
+    await expect(confirmButton(page, BOOK_ACTIONS.removeConfirm)).toHaveAttribute('aria-disabled', 'true');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await expect(folder(page)).toBeVisible();
@@ -1431,6 +1552,7 @@ test.describe('flows over a series folder', () => {
     await expect(confirmation(page)).toHaveCount(0);
     await expect(folder(page).locator('[data-lifecycle-status]')).toBeVisible();
     await expect(status(page)).toHaveCount(1);
+    await expect(card(page, 0)).toBeFocused();
     await expect(folder(page).locator('.book')).toHaveCount(SERIES_ORDER.length);
     expect(await count(page, 'remove_sync_publication')).toBe(1);
     await folder(page).getByRole('button', { name: 'Back', exact: true }).click();
@@ -1464,18 +1586,15 @@ test.describe('flows over a series folder', () => {
   const pair = [{ ...member(1, 'First', '1868', 1), id: FINGERPRINT }, member(2, 'Second', '1869', 2)];
   const conflicted = () => ({ books: pair, resume: true, name: 'Little Women, 2 books' });
 
-  for (const how of ['Cancel', 'Escape on the review', 'Escape on the page']) {
-    test(`a resume review raised in the folder is shown in it; ${how} keeps the folder`, async ({ page }) => {
+  for (const how of ['Cancel', 'Escape']) {
+    test(`a resume review raised in the folder is a dialog over it; ${how} keeps the folder`, async ({ page }) => {
       await enterFolder(page, conflicted());
       await card(page, 0).click();
-      await expect(folder(page).getByRole('region', { name: 'Resume position review' })).toBeInViewport();
-      await expect(review(page)).toBeFocused();
+      await expect(review(page)).toBeInViewport();
       await expect(review(page)).toHaveCount(1);
-      if (how === 'Cancel') await review(page).getByRole('button', { name: 'Cancel' }).click();
-      else {
-        if (how === 'Escape on the page') await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-        await page.keyboard.press('Escape');
-      }
+      await expect(review(page).locator(':focus')).toHaveCount(1);
+      if (how === 'Cancel') await review(page).getByRole('button', { name: REVIEWS.cancel, exact: true }).click();
+      else await page.keyboard.press('Escape');
       await expect(review(page)).toHaveCount(0);
       await expect(folder(page)).toBeVisible();
       await expect(card(page, 0)).toBeFocused();
@@ -1488,7 +1607,7 @@ test.describe('flows over a series folder', () => {
     await enterFolder(page, conflicted());
     await card(page, 0).click();
     await review(page).getByRole('radio').check();
-    await review(page).getByRole('button', { name: 'Adopt selected position' }).click();
+    await review(page).getByRole('button', { name: REVIEWS.useThisPosition, exact: true }).click();
     await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
@@ -1516,13 +1635,15 @@ test.describe('focus restore', () => {
   await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
   }
 
+  /** Chooses a row of the target's sheet; the removal asks its named question, the eviction asks nothing. */
   async function ask(page: Page, target: Locator, action: 'Remove from library' | 'Remove downloaded copy' = 'Remove from library') {
-    await target.click({ button: 'right' });
-    await menu(page).getByRole('button', { name: action }).click();
-    await expect(page.locator('[data-lifecycle-confirmation]')).toBeFocused();
+    await openBookActions(page, target);
+    await sheetRow(page, action).click();
+    if (action === 'Remove from library') await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
+    else await expect(confirmDialog(page)).toHaveCount(0);
   }
 
-  const confirmAction = (page: Page, action = 'Confirm removal') => page.getByRole('button', { name: action, exact: true }).click();
+  const confirmAction = (page: Page) => confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
 
   /** Confirms a removal and counts every focus move made once its answer arrives. */
   async function confirmCountingFocus(page: Page) {
@@ -1535,7 +1656,8 @@ test.describe('focus restore', () => {
       document.addEventListener('focusin', () => { moves.count += 1; });
     });
     await release(page, 'remove_sync_publication');
-    await expect(status(page)).toHaveText('Book removed from the synchronized library.');
+    // The status is set once the flows are where they will stay, so its arrival ends the focus counting.
+    await expect(status(page)).toHaveCount(1);
   }
   const focusMoves = (page: Page) => page.evaluate(() => (window as unknown as { __focusMoves: { count: number } }).__focusMoves.count);
 
@@ -1553,7 +1675,6 @@ test.describe('focus restore', () => {
     await start(page, duo, { cloud: {} });
     await folderCard(page, folderName(duo)).click();
     await ask(page, card(page, 'First'), 'Remove downloaded copy');
-    await confirmAction(page, 'Confirm eviction');
     await expect(card(page, 'First')).toHaveAccessibleName(/not on this device$/);
     await expect(card(page, 'First')).toBeFocused();
     await expect(folder(page).locator('.book')).toHaveCount(2);
@@ -1706,15 +1827,18 @@ test.describe('focus restore', () => {
     await expect(folder(page).getByRole('button', { name: 'Back', exact: true })).toBeFocused();
   });
 
-  test('a menu is cleared when its book leaves and the focus moves to View', async ({ page }) => {
+  test('a sheet is cleared when its book leaves and the focus moves to View', async ({ page }) => {
     await start(page, loose, { held: ['backfill_catalog_metadata'], backfill: ['fail'] });
     await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
     await gridCard(page, 'Alpha').click({ button: 'right' });
-    await expect(menu(page)).toBeVisible();
+    await expect(actionsSheet(page)).toBeVisible();
     await page.evaluate(id => window.__mock.drop(id), loose[0].id);
     await release(page, 'backfill_catalog_metadata');
-    await expect(menu(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(0);
     await expect(viewButton(page)).toBeFocused();
+    // The sheet that ended with its book leaves nothing behind that holds the next one back.
+    await gridCard(page, 'Bravo').click({ button: 'right' });
+    await expect(actionsSheet(page)).toHaveAccessibleName('Bravo');
   });
 });
 
@@ -1754,7 +1878,8 @@ async function audit(surface: Locator, eink: boolean): Promise<string[]> {
         if (ratio < 4.5) faults.push('contrast ' + ratio.toFixed(2) + ' ' + name);
       }
       if (!eink) continue;
-      const colors = [['text', style.color], ['background', style.backgroundColor]];
+      // The colour of an element with no text of its own paints nothing (a rule keeps the user agent's grey), so only its fill and edges count.
+      const colors = text ? [['text', style.color], ['background', style.backgroundColor]] : [['background', style.backgroundColor]];
       for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
         if (style[`border${side}Style`] !== 'none' && parseFloat(style[`border${side}Width`]) > 0) colors.push(['border', style[`border${side}Color`]]);
       }
@@ -1777,7 +1902,7 @@ const edgeOf = (surface: Locator) => surface.evaluate(element => {
 const EINK_EDGE = 'rgb(255, 255, 255) | solid | rgb(0, 0, 0) | 1.5px solid #000000';
 
 const overflow = (page: Page) => page.evaluate(() => Array.from(
-  document.querySelectorAll('html, .library, dialog[open], .book-menu'),
+  document.querySelectorAll('html, .library, dialog[open], .sheet, .confirm-dialog'),
   element => element.scrollWidth > element.clientWidth ? element.tagName + '.' + element.className : null,
 ).filter(Boolean));
 
@@ -1829,13 +1954,24 @@ for (const appearance of ['paper', 'night', 'eink']) {
       if (eink) expect(await edgeOf(folder(page))).toBe(EINK_EDGE);
     });
 
-    test('book menu has 48 px targets and readable text', async ({ page }) => {
+    test('book-actions sheet has 56 px rows and readable text', async ({ page }) => {
       await installNativeMock(page);
       await openLibrary(page);
       await cover(page, 0).click({ button: 'right' });
-      await expect(menu(page)).toBeVisible();
-      expect(await audit(menu(page), eink)).toEqual([]);
-      if (eink) expect(await edgeOf(menu(page))).toBe(EINK_EDGE);
+      await expect(actionsSheet(page)).toBeVisible();
+      expect(await audit(actionsSheet(page), eink)).toEqual([]);
+      for (const row of await actionRows(page).all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(56);
+      if (eink) expect(await edgeOf(actionsSheet(page))).toBe(EINK_EDGE);
+    });
+
+    test('the removal question has 48 px targets and readable text', async ({ page }) => {
+      await installNativeMock(page);
+      await openLibrary(page);
+      await cover(page, 0).click({ button: 'right' });
+      await sheetRow(page, BOOK_ACTIONS.remove).click();
+      await expect(confirmDialog(page)).toBeVisible();
+      expect(await audit(confirmDialog(page), eink)).toEqual([]);
+      if (eink) expect(await edgeOf(confirmDialog(page))).toBe(EINK_EDGE);
     });
   });
 }
@@ -1985,14 +2121,21 @@ test.describe('one shelf', () => {
     await expect(card(page, 'Cloud Book').locator('.typographic')).toBeVisible();
   });
 
-  test('a card not on this device has no menu and is never disabled', async ({ page }) => {
+  test('a card not on this device opens a sheet that says so, offers the mark and removal rows, and is never disabled', async ({ page }) => {
     await openShelf(page);
-    await expect(shelf(page).locator('.book-actions')).toHaveCount(2);
-    for (const title of ['Cloud Book', 'Done Book']) {
-      await card(page, title).click({ button: 'right' });
-      await expect(menu(page)).toHaveCount(0);
+    await expect(shelf(page).locator('.book-actions')).toHaveCount(4);
+    for (const [title, mark] of [['Cloud Book', BOOK_ACTIONS.finish], ['Done Book', BOOK_ACTIONS.unfinish]]) {
       await expect(card(page, title)).toBeEnabled();
+      await card(page, title).click({ button: 'right' });
+      await expect(actionsSheet(page)).toHaveAccessibleName(title);
+      await expect(actionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · Not on this device');
+      await expect(actionRows(page)).toHaveText([mark, BOOK_ACTIONS.remove]);
+      await expect(sheetRow(page, BOOK_ACTIONS.evict)).toHaveCount(0);
+      for (const row of await actionRows(page).all()) await expect(row).toBeEnabled();
+      await page.keyboard.press('Escape');
+      await expect(card(page, title)).toBeFocused();
     }
+    // Asking for the actions needs no lease and no provider; only a tap would download.
     expect(await page.evaluate(() => window.__mock.commands)).not.toContain('acquire_book_lease');
     expect(await providerCalls(page)).toEqual([]);
   });

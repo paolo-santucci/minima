@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { confirmDisconnect, openSyncPanel } from './support/sync-ui';
+import { closeSettings, confirmDisconnect, openSyncPanel } from './support/sync-ui';
+import { LIBRARY, REVIEWS } from './support/names';
+import { EINK_PAINTS, paintedBy, structuralViolations, textLayout, undersizedControls } from './support/dialog-checks';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -41,9 +43,9 @@ const SENTINEL = 'SQLITE_SELECT_secret_provider_path';
 const DECLARED = '2026-02-03T04:05:06.000Z';
 
 const bookOp = { id: uuid(1), parents: [], kind: 'book', bookId: BOOK, value: METADATA };
-const progress = (id: number, deviceId: string, cfi: string | null, parents: string[] = []) => ({
+const progress = (id: number, deviceId: string, cfi: string | null, parents: string[] = [], fraction?: number) => ({
   id: uuid(id), parents, kind: 'progress', bookId: BOOK, deviceId,
-  value: { cfi, wordsPerMinute: 225, readAt: DECLARED },
+  value: { cfi, wordsPerMinute: 225, readAt: DECLARED, ...(fraction === undefined ? {} : { fraction }) },
 });
 const highlight = (note: string) => ({
   id: HIGHLIGHT, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:7)', section: 0, chapter: 'Chapter 1', offset: 0,
@@ -68,6 +70,10 @@ interface MockOptions {
   connected?: boolean;
   /** Serve the pre-paginated publication instead of the reflowable one. */
   fixed?: boolean;
+  /** The device's own reading state: a saved locator (default), a row with a null locator, or no row at all. */
+  localState?: 'cfi' | 'null-cfi' | 'absent';
+  /** The stored appearance of the device. */
+  appearance?: 'paper' | 'night' | 'eink';
 }
 
 /** Strict native mock: every command the surfaces reach is listed, anything else throws. */
@@ -79,7 +85,7 @@ async function installMock(page: Page, options: MockOptions = {}) {
     requests.push(route.request().url());
     return route.abort();
   });
-  await page.addInitScript(({ options, encoded, book, metadata, localCfi, bookOperation }) => {
+  await page.addInitScript(({ options, encoded, book, metadata, localCfi, bookOperation, SENTINEL_TEXT }) => {
     const calls: { command: string; input?: unknown }[] = [];
     let revision = 7;
     const operations: unknown[] = [bookOperation, ...(options.operations ?? [])];
@@ -88,18 +94,41 @@ async function installMock(page: Page, options: MockOptions = {}) {
       operations.push({ id: '00000000-0000-4000-8000-000000000900', kind: 'book', bookId: book,
         parents: [(bookOperation as { id: string }).id], value: null });
     }
-    let state = { id: book, cfi: localCfi, wordsPerMinute: 225, highlights: options.highlights ?? [] };
+    const initial = { id: book, cfi: localCfi, wordsPerMinute: 225, highlights: options.highlights ?? [] };
+    // A progress value that carries a fraction belongs to a version 2 journal, whose book values and progress values are complete.
+    const journalV2 = operations.some(operation => {
+      const value = (operation as { value: Record<string, unknown> | null }).value;
+      return value !== null && 'fraction' in value;
+    });
+    if (journalV2) {
+      operations.forEach((operation, index) => {
+        const op = operation as { kind: string; value: Record<string, unknown> | null };
+        if (op.value === null) return;
+        if (op.kind === 'progress') op.value = { ...op.value, fraction: op.value.fraction ?? null };
+        if (op.kind === 'book') {
+          operations[index] = { ...op, value: {
+            subtitle: null, titleSort: op.value.title, authors: [{ name: op.value.author, sort: op.value.author }], published: null,
+            series: null, seriesIndex: null, publisher: null, language: null, isbn10: null, isbn13: null, subjects: [], pages: null, ...op.value,
+          } };
+        }
+      });
+    }
+    let state: typeof initial | null = options.localState === 'absent' ? null
+      : { ...initial, cfi: options.localState === 'null-cfi' ? (null as unknown as string) : localCfi };
     const release: (() => void)[] = [];
     const hold = () => new Promise<void>(resolve => { release.push(resolve); });
     let held = options.holdBody === true;
     let heldCommand = '';
+    let failedCommand = '';
     let provider = options.connected ? {
       kind: 'dropbox', destination: '/', verification: 'verified', active: true,
       appKey: 'key', webdavAuthMode: null, credentialPresent: false,
     } : null;
+    if (options.appearance) localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: options.appearance, followSystem: false }));
     const settings = () => ({ secureStorage: 'available', provider });
     Object.assign(window, {
       __holdNext: (command: string) => { heldCommand = command; },
+      __failNext: (command: string) => { failedCommand = command; },
       __calls: calls,
       __release: () => { held = false; release.splice(0).forEach(resolve => resolve()); },
       __addOperation: (operation: unknown) => { operations.push(operation); revision += 1; },
@@ -110,6 +139,7 @@ async function installMock(page: Page, options: MockOptions = {}) {
           calls.push({ command, input: args.input });
           const bytes = () => Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer;
           if (command === heldCommand) { heldCommand = ''; await hold(); }
+          if (command === failedCommand) { failedCommand = ''; throw new Error(SENTINEL_TEXT); }
           switch (command) {
             case 'list_reading_marks': return { items: [] };
             case 'list_library': return options.removed ? [] : [{ id: book, ...metadata }];
@@ -122,7 +152,7 @@ async function installMock(page: Page, options: MockOptions = {}) {
               revision,
               document: JSON.stringify({
                 version: 1, deviceId: '00000000-0000-4000-8000-000000000010',
-                observed: options.observed ?? {}, journal: { version: 1, operations },
+                observed: options.observed ?? {}, journal: { version: journalV2 ? 2 : 1, operations },
               }),
               pending: null,
             };
@@ -138,9 +168,9 @@ async function installMock(page: Page, options: MockOptions = {}) {
             case 'read_publication_v2':
               if (held) await hold();
               return bytes();
-            case 'read_reading_state_v2': return structuredClone(state);
+            case 'read_reading_state_v2': return state === null ? null : structuredClone(state);
             case 'write_leased_reading_state':
-              state = structuredClone((args.input as unknown as { state: typeof state }).state);
+              state = structuredClone((args.input as unknown as { state: typeof initial }).state);
               return { saved: true };
             case 'acquire_book_lease': return { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' };
             case 'release_book_lease': return { released: true };
@@ -148,14 +178,14 @@ async function installMock(page: Page, options: MockOptions = {}) {
               if (options.holdAdopt) await hold();
               if (options.adoptFailure) throw new Error('SQLITE_SELECT_secret_provider_path');
               if (options.adoptRefusal) return { kind: 'refused', reason: options.adoptRefusal };
-              state = { ...state, cfi: String(args.input?.cfi) };
+              state = { ...(state ?? initial), cfi: String(args.input?.cfi) };
               revision += 1;
               return { kind: 'applied', revision };
             }
             case 'resolve_sync_annotation': {
               if (options.resolveFailure) throw new Error('SQLITE_SELECT_secret_provider_path');
               const resolution = args.input?.resolution as { value: unknown };
-              state = { ...state, highlights: resolution.value === null ? [] : [resolution.value] };
+              state = { ...(state ?? initial), highlights: resolution.value === null ? [] : [resolution.value] };
               revision += 1;
               return { kind: 'applied', revision };
             }
@@ -209,7 +239,7 @@ async function installMock(page: Page, options: MockOptions = {}) {
       },
     });
   }, { options, encoded: fixture.toString('base64'), book: bookId, metadata: METADATA,
-    localCfi: options.fixed ? FIXED_LOCAL_CFI : LOCAL_CFI, bookOperation: { ...bookOp, bookId } });
+    localCfi: options.fixed ? FIXED_LOCAL_CFI : LOCAL_CFI, bookOperation: { ...bookOp, bookId }, SENTINEL_TEXT: SENTINEL });
   return requests;
 }
 
@@ -244,18 +274,26 @@ async function disconnectProvider(page: Page) {
 }
 
 const bookRow = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ }).first();
-const resumePanel = (page: Page) => page.getByRole('region', { name: 'Resume position review' });
-const annotationPanel = (page: Page) => page.getByRole('region', { name: 'Annotation review' });
+const resumePanel = (page: Page) => page.getByRole('dialog', { name: REVIEWS.resumeHeading, exact: true });
+const annotationPanel = (page: Page) => page.getByRole('dialog', { name: REVIEWS.resolveHighlightHeading, exact: true });
+const dismissButton = (dialog: Locator) => dialog.getByRole('button', { name: REVIEWS.cancel, exact: true });
+const usePosition = (dialog: Locator) => dialog.getByRole('button', { name: REVIEWS.useThisPosition, exact: true });
+const keepPosition = (dialog: Locator) => dialog.getByRole('button', { name: REVIEWS.keepThisDevicePosition, exact: true });
+const startFromBeginning = (dialog: Locator) => dialog.getByRole('button', { name: REVIEWS.startFromBeginning, exact: true });
+const useVersion = (dialog: Locator) => dialog.getByRole('button', { name: REVIEWS.useThisVersion, exact: true });
 const reader = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
 
+/** A review is a labelled modal dialog (bible 6.7): modal, focus inside, one message line, no nested controls. */
 async function expectPanelShape(panel: Locator) {
-  await expect(panel).toBeFocused();
-  await expect(panel).toHaveAttribute('tabindex', '-1');
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate(node => node.matches(':modal'))).toBe(true);
+  await expect(panel.locator(':focus')).toHaveCount(1);
   await expect(panel.getByRole('status')).toHaveCount(1);
   await expect(panel.locator('button button, button input, a button, button a, label button')).toHaveCount(0);
 }
-async function openAnnotation(page: Page) {
+async function openAnnotation(page: Page, afterLoad?: () => Promise<void>) {
   await page.goto('/');
+  await afterLoad?.();
   await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronized books' }).click();
   const trigger = page.getByRole('button', { name: 'Review annotation conflict' });
@@ -264,8 +302,9 @@ async function openAnnotation(page: Page) {
   await expectPanelShape(annotationPanel(page));
   return trigger;
 }
-async function openResume(page: Page) {
+async function openResume(page: Page, afterLoad?: () => Promise<void>) {
   await page.goto('/');
+  await afterLoad?.();
   await bookRow(page).focus();
   await page.keyboard.press('Enter');
   await expectPanelShape(resumePanel(page));
@@ -295,17 +334,22 @@ test('annotation review lists complete facts without preselection and resolves b
   await expect(panel).toContainText(`Declared creation time: ${DECLARED}`);
   await expect(panel).toContainText('Declared creation time: none (deletion)');
   await expect(panel).toContainText('Causal parents: none');
+  // The identifiers stay behind the disclosure; what shows is the version and what it says.
+  await expect(panel.getByRole('heading', { name: REVIEWS.resolveHighlightHeading })).toBeVisible();
+  await expect(panel.getByText(`Highlight heads: ${uuid(51)}`).first()).toBeHidden();
+  await expect(panel.getByRole('radio', { name: new RegExp(LIBRARY.annotationKeepVersion(1)) })).toBeVisible();
+  await expect(panel.getByRole('radio', { name: new RegExp(LIBRARY.annotationDelete) })).toBeVisible();
   const alternatives = panel.locator('[data-operation]');
   await expect(alternatives).toHaveCount(2);
   await expect(alternatives.nth(0)).toHaveAttribute('data-operation', uuid(51));
   await expect(panel.locator('input:checked')).toHaveCount(0);
   await expect(panel.locator('textarea, input[type=text], [contenteditable]')).toHaveCount(0);
-  const confirm = panel.getByRole('button', { name: 'Confirm resolution' });
+  const confirm = useVersion(panel);
   await expect(confirm).toBeDisabled();
   expect(await writes(page)).toEqual([]);
 
-  await page.keyboard.press('Tab');
-  await expect(panel.getByRole('radio').first()).toBeFocused();
+  // The dialog took the focus while it loaded, so the first choice is reached by keyboard from there.
+  await panel.getByRole('radio').first().focus();
   await page.keyboard.press('Space');
   await expect(confirm).toBeEnabled();
   // Each choice keeps its own facts behind a disclosure, which Tab passes on the way to the button.
@@ -373,7 +417,7 @@ test('annotation Escape and Cancel write nothing and return focus to the trigger
   await expect(trigger).toBeFocused();
   await expect(page.getByRole('region', { name: 'Synchronized books' }).getByRole('heading')).toBeVisible();
   await trigger.click();
-  await annotationPanel(page).getByRole('button', { name: 'Cancel' }).click();
+  await dismissButton(annotationPanel(page)).click();
   await expect(trigger).toBeFocused();
   expect(await writes(page)).toEqual([]);
   expect(requests).toEqual([]);
@@ -386,12 +430,12 @@ test('a stale annotation review is refused and needs a fresh review', async ({ p
   await panel.getByRole('radio').first().check();
   await page.evaluate(operation =>
     (window as unknown as { __addOperation(o: unknown): void }).__addOperation(operation), highlightOp(53, 'third note'));
-  await panel.getByRole('button', { name: 'Confirm resolution' }).click();
+  await useVersion(panel).click();
   await expect(panel.getByRole('status')).toHaveText('This review is out of date. Review again.');
-  await expect(panel.getByRole('button', { name: 'Confirm resolution' })).toHaveCount(0);
+  await expect(useVersion(panel)).toHaveCount(0);
   await expect(panel.getByRole('radio')).toHaveCount(0);
   expect(await count(page, 'resolve_sync_annotation')).toBe(0);
-  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await dismissButton(panel).click();
   await page.getByRole('button', { name: 'Review annotation conflict' }).click();
   await expect(panel).toContainText('Journal revision 8');
   await expect(panel.locator('[data-operation]')).toHaveCount(3);
@@ -402,9 +446,9 @@ test('a failed resolution shows fixed copy only', async ({ page }) => {
   await openAnnotation(page);
   const panel = annotationPanel(page);
   await panel.getByRole('radio').first().check();
-  await panel.getByRole('button', { name: 'Confirm resolution' }).click();
+  await useVersion(panel).click();
   await expect(panel.getByRole('status')).not.toHaveText('');
-  await expect(panel.getByRole('button', { name: 'Confirm resolution' })).toHaveCount(0);
+  await expect(useVersion(panel)).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(SENTINEL);
 });
 
@@ -431,12 +475,14 @@ test('resume review lists device sessions, blocks opening and adopts a point CFI
   // The complete head set keeps the unusable head of the same device.
   await expect(panel).toContainText(`Head operations: ${uuid(62)}, ${uuid(63)}`);
   await expect(panel).not.toContainText(OTHER);
-  await expect(panel).toContainText('This device (keep local)');
+  await expect(panel.getByText(new RegExp('^' + LIBRARY.thisDevice)).first()).toBeVisible();
+  await expect(panel.getByText(new RegExp('^' + LIBRARY.anotherDevice)).first()).toBeVisible();
+  await expect(panel.getByText(`Position ${POINT_CFI}`)).toBeHidden();
   await expect(panel.getByRole('radio')).toHaveCount(1);
   await expect(panel.locator('input:checked')).toHaveCount(0);
   await expect(reader(page)).toHaveCount(0);
   await expect(bookRow(page)).toBeDisabled();
-  const confirm = panel.getByRole('button', { name: 'Adopt selected position' });
+  const confirm = usePosition(panel);
   await expect(confirm).toBeDisabled();
   expect(await writes(page)).toEqual([]);
 
@@ -465,7 +511,7 @@ test('resume adoption resolves a real range CFI offline', async ({ page }) => {
   await installMock(page, positions(RANGE_CFI));
   await openResume(page);
   await resumePanel(page).getByRole('radio').check();
-  await resumePanel(page).getByRole('button', { name: 'Adopt selected position' }).click();
+  await usePosition(resumePanel(page)).click();
   await expect(reader(page)).toBeVisible();
   expect(await count(page, 'adopt_sync_resume')).toBe(1);
 });
@@ -481,10 +527,10 @@ for (const [name, cfi] of [
     await openResume(page);
     const panel = resumePanel(page);
     await panel.getByRole('radio').check();
-    await panel.getByRole('button', { name: 'Adopt selected position' }).click();
+    await usePosition(panel).click();
     await expect(panel.getByRole('status')).toHaveText('This reading position cannot be opened.');
     await expect(panel.getByRole('radio')).toHaveCount(0);
-    await expect(panel.getByRole('button', { name: 'Keep local position' })).toBeEnabled();
+    await expect(keepPosition(panel)).toBeEnabled();
     await expect(reader(page)).toHaveCount(0);
     expect(await writes(page)).toEqual([]);
     expect(requests).toEqual([]);
@@ -498,11 +544,11 @@ test('keep local opens the reader without adopting; Cancel and Escape write noth
   await expect(resumePanel(page)).toHaveCount(0);
   await expect(bookRow(page)).toBeFocused();
   await bookRow(page).click();
-  await resumePanel(page).getByRole('button', { name: 'Cancel' }).click();
+  await dismissButton(resumePanel(page)).click();
   await expect(bookRow(page)).toBeFocused();
   expect(await writes(page)).toEqual([]);
   await bookRow(page).click();
-  await resumePanel(page).getByRole('button', { name: 'Keep local position' }).click();
+  await keepPosition(resumePanel(page)).click();
   await readingText(page, 'Reading is the quiet beginning.');
   expect(await count(page, 'adopt_sync_resume')).toBe(0);
   expect(requests).toEqual([]);
@@ -513,7 +559,7 @@ test('a pending adoption disables duplicate confirmation and reports a refusal',
   await openResume(page);
   const panel = resumePanel(page);
   await panel.getByRole('radio').check();
-  const confirm = panel.getByRole('button', { name: 'Adopt selected position' });
+  const confirm = usePosition(panel);
   await confirm.click();
   await expect.poll(() => count(page, 'adopt_sync_resume')).toBe(1);
   await expect(confirm).toBeDisabled();
@@ -529,31 +575,45 @@ test('a rejected adoption shows fixed copy only', async ({ page }) => {
   await openResume(page);
   const panel = resumePanel(page);
   await panel.getByRole('radio').check();
-  await panel.getByRole('button', { name: 'Adopt selected position' }).click();
-  await expect(panel.getByRole('button', { name: 'Adopt selected position' })).toHaveCount(0);
+  await usePosition(panel).click();
+  await expect(usePosition(panel)).toHaveCount(0);
   await expect(panel.getByRole('status')).not.toHaveText('');
   await expect(page.locator('body')).not.toContainText(SENTINEL);
   await expect(reader(page)).toHaveCount(0);
 });
 
 for (const [name, dismiss] of [
-  ['Cancel', (page: Page) => resumePanel(page).getByRole('button', { name: 'Cancel' }).click()],
-  ['Escape', (page: Page) => resumePanel(page).press('Escape')],
+  ['Cancel', async (page: Page) => { await expect(dismissButton(resumePanel(page))).toBeDisabled(); }],
+  ['Escape', (page: Page) => page.keyboard.press('Escape')],
 ] as const) {
-  test(`a late validation after ${name} never adopts or reopens`, async ({ page }) => {
+  test(`${name} is held while the position is being checked, so a late check can neither be dismissed nor reopen the review`, async ({ page }) => {
     await installMock(page, { ...positions(), holdBody: true });
     await openResume(page);
     const panel = resumePanel(page);
     await panel.getByRole('radio').check();
-    await panel.getByRole('button', { name: 'Adopt selected position' }).click();
+    await usePosition(panel).click();
     await expect.poll(() => count(page, 'read_publication_v2')).toBe(1);
     await dismiss(page);
-    await release(page);
-    await expect.poll(() => count(page, 'release_book_lease')).toBe(2);
-    await expect(panel).toHaveCount(0);
-    await expect(reader(page)).toHaveCount(0);
+    await expect(panel).toBeVisible();
+    await expect(dismissButton(panel)).toBeDisabled();
+    await expect(usePosition(panel)).toBeDisabled();
+    await expect(panel.getByRole('radio')).toBeDisabled();
     expect(await count(page, 'adopt_sync_resume')).toBe(0);
+    await release(page);
+    await readingText(page, 'Another quiet page.');
+    await expect(panel).toHaveCount(0);
+    expect(await count(page, 'adopt_sync_resume')).toBe(1);
   });
+}
+
+/**
+ * A modal dialog keeps the page behind it inert, so a person cannot reach Settings while a check runs. The
+ * application still guards that path (the gear stays enabled during an adoption), so it is driven here by
+ * dispatching the click, which an inert element still receives, and the Settings page, which sits above the
+ * dialog, is then used as a person would.
+ */
+async function openSettingsBehindModal(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).dispatchEvent('click');
 }
 
 test('a late validation after a settings change never adopts or reopens', async ({ page }) => {
@@ -561,40 +621,42 @@ test('a late validation after a settings change never adopts or reopens', async 
   await openResume(page);
   const panel = resumePanel(page);
   await panel.getByRole('radio').check();
-  await panel.getByRole('button', { name: 'Adopt selected position' }).click();
+  await usePosition(panel).click();
   await expect.poll(() => count(page, 'read_publication_v2')).toBe(1);
+  await openSettingsBehindModal(page);
   await disconnectProvider(page);
   await release(page);
   await expect.poll(() => count(page, 'release_book_lease')).toBe(2);
-  await openSyncPanel(page);
+  await closeSettings(page);
   await expect(panel.getByRole('status')).toHaveText('Action cancelled. Nothing was committed.');
+  await expect(dismissButton(panel)).toBeEnabled();
   await expect(reader(page)).toHaveCount(0);
   expect(await count(page, 'adopt_sync_resume')).toBe(0);
 });
 
-test('a settings change during annotation resolution shows a cancelled outcome', async ({ page }) => {
+test('a settings change during annotation resolution closes the dialog and commits nothing', async ({ page }) => {
   await installMock(page, { ...conflict(), connected: true });
   await openAnnotation(page);
   const panel = annotationPanel(page);
   await panel.getByRole('radio').first().check();
   await page.evaluate(() =>
     (window as unknown as { __holdNext(c: string): void }).__holdNext('acquire_book_lease'));
-  await panel.getByRole('button', { name: 'Confirm resolution' }).click();
+  await useVersion(panel).click();
+  await expect(dismissButton(panel)).toBeDisabled();
+  await openSettingsBehindModal(page);
   await disconnectProvider(page);
   await release(page);
   await openSyncPanel(page);
-  await expect(panel.getByRole('status')).toHaveText('Action cancelled. Nothing was committed.');
-  await expect(panel.getByRole('button', { name: 'Cancel' })).toBeEnabled();
-  expect(await count(page, 'resolve_sync_annotation')).toBe(0);
-  await panel.getByRole('button', { name: 'Cancel' }).click();
   await expect(panel).toHaveCount(0);
+  await expect.poll(() => count(page, 'release_book_lease')).toBeGreaterThan(0);
+  expect(await count(page, 'resolve_sync_annotation')).toBe(0);
 });
 
 test('fixed-layout resume adopts a bare spine locator and the reader restores it', async ({ page }) => {
   await installMock(page, fixedPositions());
   await openResume(page);
   await resumePanel(page).getByRole('radio').check();
-  await resumePanel(page).getByRole('button', { name: 'Adopt selected position' }).click();
+  await usePosition(resumePanel(page)).click();
   await readingText(page, 'Fixed page two.');
   const adopt = (await calls(page)).find(c => c.command === 'adopt_sync_resume');
   expect(adopt?.input).toMatchObject({ cfi: FIXED_REMOTE_CFI });
@@ -603,7 +665,7 @@ test('fixed-layout resume adopts a bare spine locator and the reader restores it
 test('fixed-layout keep local restores the local bare spine locator', async ({ page }) => {
   await installMock(page, fixedPositions());
   await openResume(page);
-  await resumePanel(page).getByRole('button', { name: 'Keep local position' }).click();
+  await keepPosition(resumePanel(page)).click();
   await readingText(page, 'Fixed page one.');
   expect(await count(page, 'adopt_sync_resume')).toBe(0);
 });
@@ -615,6 +677,283 @@ test('one usable position opens the reader without a choice', async ({ page }) =
   await readingText(page, 'Reading is the quiet beginning.');
   await expect(resumePanel(page)).toHaveCount(0);
 });
+
+// ---- The resume offer (FR-26 to FR-29): who is asked, what the dialog says and what each choice writes. ----
+
+const remoteOnly = (localState: 'absent' | 'null-cfi', fraction: number | undefined = 0.42) => ({
+  operations: [progress(62, REMOTE, POINT_CFI, [], fraction)],
+  localState,
+});
+const LOCAL_STATES = [
+  ['no saved reading state', 'absent'],
+  ['a saved reading state with a null locator', 'null-cfi'],
+] as const;
+
+for (const [name, localState] of LOCAL_STATES) {
+  test(`the only position is another device's and this device has ${name}: a labelled modal dialog offers it, preselecting nothing`, async ({ page }) => {
+    const requests = await installMock(page, remoteOnly(localState));
+    await openResume(page);
+    const dialog = resumePanel(page);
+    await expect(dialog.getByRole('heading', { name: REVIEWS.resumeHeading })).toBeVisible();
+    await expect(dialog.getByRole('radio')).toHaveCount(1);
+    await expect(dialog.locator('input:checked')).toHaveCount(0);
+    await expect(usePosition(dialog)).toBeDisabled();
+    await expect(startFromBeginning(dialog)).toBeEnabled();
+    await expect(keepPosition(dialog)).toHaveCount(0);
+    // Nothing happened by itself: no adoption, no reader, no provider request.
+    await expect(reader(page)).toHaveCount(0);
+    expect(await count(page, 'adopt_sync_resume')).toBe(0);
+    expect(await writes(page)).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  test(`the only offered position is one 48 px radio row and its device is not numbered (${name})`, async ({ page }) => {
+    await installMock(page, remoteOnly(localState));
+    await openResume(page);
+    const dialog = resumePanel(page);
+    await expect(dialog.getByText(new RegExp('^' + LIBRARY.anotherDevice)).first()).toBeVisible();
+    await expect(dialog.getByText(/^Device \d/).locator('visible=true')).toHaveCount(0);
+    await expect(dialog.getByText(/\blocal\b/i).locator('visible=true')).toHaveCount(0);
+    await expectRadioRows(page, dialog);
+  });
+
+  test(`Use this position adopts the offered locator through the unchanged request (${name})`, async ({ page }) => {
+    const requests = await installMock(page, remoteOnly(localState));
+    await openResume(page);
+    const dialog = resumePanel(page);
+    await dialog.getByRole('radio').check();
+    await usePosition(dialog).click();
+    await readingText(page, 'Another quiet page.');
+    await expect(dialog).toHaveCount(0);
+    const adopt = (await calls(page)).filter(c => c.command === 'adopt_sync_resume');
+    expect(adopt).toHaveLength(1);
+    expect(adopt[0].input).toMatchObject({
+      bookId: BOOK, revision: 7, deviceId: REMOTE, progressId: uuid(62), deviceHeads: [uuid(62)], cfi: POINT_CFI,
+    });
+    // The fraction is presentation only: it never reaches the native request.
+    expect(adopt[0].input).not.toHaveProperty('fraction');
+    expect(requests).toEqual([]);
+  });
+
+  test(`Start from the beginning opens the book with no adoption write (${name})`, async ({ page }) => {
+    const requests = await installMock(page, remoteOnly(localState));
+    await openResume(page);
+    await startFromBeginning(resumePanel(page)).click();
+    await readingText(page, 'Reading is the quiet beginning.');
+    await expect(resumePanel(page)).toHaveCount(0);
+    expect(await count(page, 'adopt_sync_resume')).toBe(0);
+    expect(await count(page, 'resolve_sync_annotation')).toBe(0);
+    expect(requests).toEqual([]);
+  });
+
+  for (const how of ['Escape', 'Cancel'] as const) {
+    test(`${how} on the offer changes no position, opens no book and returns the focus to the card (${name})`, async ({ page }) => {
+      const requests = await installMock(page, remoteOnly(localState));
+      await openResume(page);
+      if (how === 'Escape') await page.keyboard.press('Escape');
+      else await dismissButton(resumePanel(page)).click();
+      await expect(resumePanel(page)).toHaveCount(0);
+      await expect(bookRow(page)).toBeFocused();
+      await expect(reader(page)).toHaveCount(0);
+      expect(await writes(page)).toEqual([]);
+      expect(requests).toEqual([]);
+    });
+  }
+}
+
+const NO_OFFER: readonly (readonly [string, Partial<MockOptions>])[] = [
+  ['there is no position anywhere', { localState: 'absent', operations: [] }],
+  ['the only position is this device\'s own', { localState: 'absent', operations: [progress(61, LOCAL, LOCAL_CFI)] }],
+  ['the only remote locator is malformed', { localState: 'absent', operations: [progress(62, REMOTE, 'nonsense')] }],
+  ['the only remote position has a null locator', { localState: 'absent', operations: [progress(62, REMOTE, null)] }],
+  ['this device already has a saved locator and one remote position exists', { localState: 'cfi', operations: [progress(62, REMOTE, POINT_CFI)] }],
+];
+for (const [name, options] of NO_OFFER) {
+  test(`the book opens with no dialog and no adoption when ${name}`, async ({ page }) => {
+    const requests = await installMock(page, options);
+    await page.goto('/');
+    await bookRow(page).click();
+    await readingText(page, 'Reading is the quiet beginning.');
+    await expect(resumePanel(page)).toHaveCount(0);
+    expect(await count(page, 'adopt_sync_resume')).toBe(0);
+    expect(requests).toEqual([]);
+  });
+}
+
+test('with several remote positions the dialog numbers the devices, shows the fraction or a fixed fallback and offers Start from the beginning', async ({ page }) => {
+  await installMock(page, {
+    localState: 'absent',
+    operations: [progress(62, REMOTE, POINT_CFI, [], 0.42), progress(64, OTHER, RANGE_CFI)],
+  });
+  await openResume(page);
+  const dialog = resumePanel(page);
+  await expect(dialog.getByRole('radio')).toHaveCount(2);
+  await expect(dialog.locator('input:checked')).toHaveCount(0);
+  await expect(dialog.getByText(/^Device 1/).first()).toBeVisible();
+  await expect(dialog.getByText(/^Device 2/).first()).toBeVisible();
+  await expect(dialog.getByText(LIBRARY.positionThroughBook(42)).first()).toBeVisible();
+  await expect(dialog.getByText(LIBRARY.positionSaved).first()).toBeVisible();
+  await expect(startFromBeginning(dialog)).toBeVisible();
+  await expect(keepPosition(dialog)).toHaveCount(0);
+});
+
+test('the identifiers, locators and heads stay behind a disclosure until it is opened', async ({ page }) => {
+  await installMock(page, remoteOnly('absent'));
+  await openResume(page);
+  const dialog = resumePanel(page);
+  const locator = dialog.getByText(`Position ${POINT_CFI}`);
+  const heads = dialog.getByText(`Head operations: ${uuid(62)}`);
+  await expect(locator).toBeHidden();
+  await expect(heads).toBeHidden();
+  await expect(dialog.getByText(REMOTE)).toBeHidden();
+  await dialog.getByText('Technical details').click();
+  await expect(locator).toBeVisible();
+  await expect(heads).toBeVisible();
+});
+
+test('a pending adoption holds Escape, Cancel and a second confirmation, then keeps the message inside with the focus', async ({ page }) => {
+  await installMock(page, { ...remoteOnly('absent'), holdAdopt: true, adoptRefusal: 'stale-review' });
+  await openResume(page);
+  const dialog = resumePanel(page);
+  await dialog.getByRole('radio').check();
+  await usePosition(dialog).click();
+  await expect.poll(() => count(page, 'adopt_sync_resume')).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(dismissButton(dialog)).toBeDisabled();
+  await expect(startFromBeginning(dialog)).toBeDisabled();
+  await usePosition(dialog).dispatchEvent('click');
+  await release(page);
+  await expect(dialog.getByRole('status')).toHaveText('This review is out of date. Review again.');
+  await expect(dismissButton(dialog)).toBeFocused();
+  expect(await count(page, 'adopt_sync_resume')).toBe(1);
+  await dismissButton(dialog).click();
+  await expect(bookRow(page)).toBeFocused();
+  await expect(reader(page)).toHaveCount(0);
+});
+
+// ---- Appearances, text size, motion and focus of the review dialogs (NFR-02, NFR-06, NFR-07). ----
+
+const APPEARANCES = ['paper', 'night', 'eink'] as const;
+const DIALOGS = [
+  ['resume', (page: Page, afterLoad?: () => Promise<void>) => openResume(page, afterLoad).then(() => resumePanel(page)), () => positions()],
+  ['highlight', (page: Page, afterLoad?: () => Promise<void>) => openAnnotation(page, afterLoad).then(() => annotationPanel(page)), () => conflict()],
+] as const;
+
+for (const [name, open, options] of DIALOGS) {
+  for (const appearance of APPEARANCES) {
+    test(`the ${name} dialog fits a 390 px screen, names every control and keeps 48 px targets in ${appearance}`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await installMock(page, { ...options(), appearance });
+      const dialog = await open(page);
+      await expect(page.locator('main')).toHaveAttribute('data-appearance', appearance);
+      const box = (await dialog.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+      expect(await structuralViolations(dialog)).toEqual([]);
+      expect(await undersizedControls(dialog)).toEqual([]);
+    });
+
+    test(`the ${name} dialog shows a focus ring on the control a key reaches in ${appearance}`, async ({ page }) => {
+      await installMock(page, { ...options(), appearance });
+      const dialog = await open(page);
+      for (let step = 0; step < 8 && !(await dismissButton(dialog).evaluate(node => node === document.activeElement)); step += 1) await page.keyboard.press('Tab');
+      await expect(dismissButton(dialog)).toBeFocused();
+      const ring = await dismissButton(dialog).evaluate(node => {
+        const style = getComputedStyle(node);
+        return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+      });
+      expect(ring.style).toBe('solid');
+      expect(ring.width).toBeGreaterThanOrEqual(2);
+    });
+  }
+
+  test(`the ${name} dialog paints only black and white with no shadow in E-ink`, async ({ page }) => {
+    await installMock(page, { ...options(), appearance: 'eink' });
+    const dialog = await open(page);
+    const painted = await paintedBy(dialog);
+    expect(painted.colours.filter(colour => !EINK_PAINTS.includes(colour))).toEqual([]);
+    expect(painted.shadows).toEqual([]);
+  });
+
+  test(`the ${name} dialog keeps its text whole and its buttons reachable at 200% text size`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installMock(page, options());
+    const dialog = await open(page, async () => { await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; }); });
+    expect(await textLayout(dialog)).toEqual({ clipped: [], outside: [], pageOverflow: false });
+    await dismissButton(dialog).scrollIntoViewIfNeeded();
+    await expect(dismissButton(dialog)).toBeInViewport();
+  });
+
+  test(`the ${name} dialog runs no animation under reduced motion`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await installMock(page, options());
+    const dialog = await open(page);
+    expect(await dialog.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+  });
+}
+
+// ---- The highlight review dialog: loading, failure and a late result. ----
+
+test('a loading highlight review is a dialog that can be cancelled, and its late result changes nothing', async ({ page }) => {
+  const requests = await installMock(page, conflict());
+  await page.goto('/');
+  await openSyncPanel(page);
+  await page.getByRole('button', { name: 'Synchronized books' }).click();
+  const trigger = page.getByRole('button', { name: 'Review annotation conflict' });
+  await page.evaluate(() => (window as unknown as { __holdNext(c: string): void }).__holdNext('read_sync_snapshot'));
+  await trigger.click();
+  const dialog = annotationPanel(page);
+  await expect(dialog.getByRole('status')).toHaveText(LIBRARY.reviewLoading);
+  await expect(useVersion(dialog)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await release(page);
+  await expect(dialog).toHaveCount(0);
+  expect(await writes(page)).toEqual([]);
+  expect(requests).toEqual([]);
+});
+
+test('a highlight review that cannot load says so inside the dialog with fixed copy and offers only Cancel', async ({ page }) => {
+  await installMock(page, conflict());
+  await page.goto('/');
+  await openSyncPanel(page);
+  await page.getByRole('button', { name: 'Synchronized books' }).click();
+  await page.evaluate(() => (window as unknown as { __failNext(c: string): void }).__failNext('read_sync_snapshot'));
+  await page.getByRole('button', { name: 'Review annotation conflict' }).click();
+  const dialog = annotationPanel(page);
+  // A failed read is shown as one of the closed fixed sentences, never as the thrown text.
+  await expect(dialog.getByRole('status')).toHaveText(/\.$/);
+  await expect(dialog.getByRole('status')).not.toHaveText(LIBRARY.reviewLoading);
+  await expect(page.locator('body')).not.toContainText(SENTINEL);
+  await expect(useVersion(dialog)).toHaveCount(0);
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+  await expect(dismissButton(dialog)).toBeEnabled();
+  expect(await writes(page)).toEqual([]);
+});
+
+test('a pending highlight resolution holds Escape and Cancel, and a review needs an explicit choice before Use this version', async ({ page }) => {
+  await installMock(page, conflict());
+  await openAnnotation(page);
+  const dialog = annotationPanel(page);
+  await expect(dialog.locator('input:checked')).toHaveCount(0);
+  await expect(useVersion(dialog)).toBeDisabled();
+  await dialog.getByRole('radio').first().check();
+  await expect(useVersion(dialog)).toBeEnabled();
+  await page.evaluate(() => (window as unknown as { __holdNext(c: string): void }).__holdNext('acquire_book_lease'));
+  await useVersion(dialog).click();
+  await expect(dismissButton(dialog)).toBeDisabled();
+  // The button that was pressed is disabled now, so Chromium drops the focus to the body at the next frame. The
+  // key is sent after that frame so the outcome does not depend on how fast the page is.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await release(page);
+  await expect(dialog).toHaveCount(0);
+  expect(await count(page, 'resolve_sync_annotation')).toBe(1);
+});
+
 
 test('native mock answers local import and note file commands with typed shapes only', async ({ page }) => {
   await installMock(page);

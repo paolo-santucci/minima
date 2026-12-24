@@ -279,6 +279,18 @@ describe('settings string catalog', () => {
     expect(it_.disconnectFailed).toBe('Impossibile disconnettere. Non è stato modificato nulla.');
   });
 
+  it('says the provider is disconnected when only the stored credential is left, and never claims nothing changed', () => {
+    expect(settingsStrings.disconnectCredentialKept).toBe(
+      'Disconnected. The saved sign-in couldn’t be removed from secure storage, but minima no longer uses it.',
+    );
+    expect(it_.disconnectCredentialKept).toBe(
+      'Disconnesso. Non è stato possibile rimuovere l’accesso salvato dall’archivio sicuro, ma minima non lo usa più.',
+    );
+    expect(settingsStrings.disconnectCredentialKept).not.toMatch(/nothing was changed/i);
+    expect(it_.disconnectCredentialKept).not.toMatch(/non è stato modificato nulla/i);
+    expect(settingsStrings.disconnectFailed).toMatch(/nothing was changed/i);
+  });
+
   it('stays English', () => {
     expect(settingsStrings).toBe(SETTINGS_CATALOG.en);
   });

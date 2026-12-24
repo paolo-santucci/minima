@@ -675,24 +675,23 @@ impl FlowRegistry {
         }
     }
 
-    /// Bind the loopback listener, then launch the external browser once.
+    /// Take the single pending-flow slot and bind the loopback listener,
+    /// without opening the browser.
     ///
-    /// The listener is live before `launch` runs. A bind or entropy failure
-    /// happens before the launch, so no browser window opens without a server.
-    /// The returned handle owns the listener, the pending verifier and the
-    /// registration; dropping it without calling [`PendingAuthorization::wait`]
-    /// still releases all three.
+    /// Reserving first is what makes the gate (EC-09) precede the caller's
+    /// other setup work, while [`PendingAuthorization::launch`] lets the caller
+    /// open the browser only once that work succeeded. The returned handle owns
+    /// the listener, the pending verifier and the registration; dropping it
+    /// without calling [`PendingAuthorization::wait`] still releases all three.
     ///
     /// # Errors
     ///
     /// Returns [`BeginError::AuthorizationInProgress`] when a flow is already
     /// pending, [`BeginError::PortUnavailable`] when the fixed port cannot be
-    /// bound, [`BeginError::Entropy`] when PKCE generation fails, and
-    /// [`BeginError::LaunchFailed`] when the injected launcher fails.
-    pub(crate) fn begin(
+    /// bound and [`BeginError::Entropy`] when PKCE generation fails.
+    pub(crate) fn reserve(
         self: &Arc<Self>,
         app_key: &str,
-        launch: impl FnOnce(&str) -> Result<(), ()>,
     ) -> Result<PendingAuthorization, BeginError> {
         let mut slot = match self.pending.lock() {
             Ok(guard) => guard,
@@ -713,24 +712,20 @@ impl FlowRegistry {
         *slot = Some(Registration {
             cancel: Arc::clone(&cancel),
         });
-        // Release the slot before launching: a launcher may call back into the
-        // registry (for example an injected test launcher delivering the
-        // callback), and no lock is held across that work.
+        // The slot lock is not held past the registration: a launcher may call
+        // back into the registry (for example an injected test launcher
+        // delivering the callback).
         drop(slot);
 
-        let pending = PendingAuthorization {
+        Ok(PendingAuthorization {
             registry: Arc::clone(self),
             listener,
             flow,
+            url,
             cancel,
             start: self.clock.now(),
             clock: Arc::clone(&self.clock),
-        };
-        if launch(&url).is_err() {
-            // `pending` drops here, clearing the registration and the listener.
-            return Err(BeginError::LaunchFailed);
-        }
-        Ok(pending)
+        })
     }
 
     /// Whether one authorization is currently pending.
@@ -790,12 +785,30 @@ pub(crate) struct PendingAuthorization {
     registry: Arc<FlowRegistry>,
     listener: TcpListener,
     flow: PendingFlow,
+    url: String,
     cancel: Arc<AtomicBool>,
     start: Instant,
     clock: Arc<dyn MonotonicClock>,
 }
 
 impl PendingAuthorization {
+    /// Open the authorization URL once through `launch`.
+    ///
+    /// The listener is already live, so a callback cannot outrun the server.
+    /// No registry lock is held while `launch` runs. On failure the handle
+    /// stays owned by the caller, which drops it to release the slot, the
+    /// listener and the verifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeginError::LaunchFailed`] when the launcher fails.
+    pub(crate) fn launch(
+        &self,
+        launch: impl FnOnce(&str) -> Result<(), ()>,
+    ) -> Result<(), BeginError> {
+        launch(&self.url).map_err(|()| BeginError::LaunchFailed)
+    }
+
     /// Wait for at most one callback and run `exchange` at most once.
     ///
     /// On a matching callback the verifier is consumed from the pending flow
@@ -1044,6 +1057,27 @@ mod tests {
 
     fn flow_registry(clock: Arc<ManualClock>) -> Arc<FlowRegistry> {
         Arc::new(FlowRegistry::new(clock))
+    }
+
+    /// Reserve then launch in one step, the shape these listener tests drive.
+    trait BeginAndLaunch {
+        fn begin(
+            &self,
+            app_key: &str,
+            launch: impl FnOnce(&str) -> Result<(), ()>,
+        ) -> Result<super::PendingAuthorization, BeginError>;
+    }
+
+    impl BeginAndLaunch for Arc<FlowRegistry> {
+        fn begin(
+            &self,
+            app_key: &str,
+            launch: impl FnOnce(&str) -> Result<(), ()>,
+        ) -> Result<super::PendingAuthorization, BeginError> {
+            let pending = self.reserve(app_key)?;
+            pending.launch(launch)?;
+            Ok(pending)
+        }
     }
 
     fn authorization_state(url: &str) -> String {

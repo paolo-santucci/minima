@@ -1939,21 +1939,35 @@ impl BrowserLauncher for SystemBrowser {
 
 /// The single-pending-flow registry plus the bounded token exchange.
 ///
-/// The production implementation binds `127.0.0.1:53682`, opens the browser
-/// after a successful bind and exchanges the callback once. It exists as a
+/// The production implementation binds `127.0.0.1:53682` on `begin`, opens the
+/// browser on a later `launch` and exchanges the callback once. It exists as a
 /// seam so the lifecycle and its gates are unit-tested without a listener or a
 /// browser; the listener, callback parsing and exchange bounds are covered by
 /// their own module tests.
 pub(crate) trait AuthorizationFlow: Send + Sync {
     type Pending: PendingFlow;
 
-    /// Refuse a second flow, bind the listener, launch the browser.
+    /// Refuse a second flow, take the pending slot and bind the listener,
+    /// without opening the browser.
+    ///
+    /// Dropping the returned handle releases the slot and the listener.
     ///
     /// # Errors
     ///
     /// Returns the typed reason the flow could not start. A refused flow
     /// consumes nothing and writes nothing.
     fn begin(&self, app_key: &str) -> Result<Self::Pending, BeginError>;
+
+    /// Open the authorization in the browser for a flow `begin` returned.
+    ///
+    /// The lifecycle calls this only after its own setup writes succeeded, so
+    /// a failed approval never opens a browser. The caller drops `pending` on
+    /// failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeginError::LaunchFailed`] when no browser could be started.
+    fn launch(&self, pending: &Self::Pending) -> Result<(), BeginError>;
 
     /// Whether one authorization is currently pending.
     fn is_pending(&self) -> bool;
@@ -1988,14 +2002,16 @@ where
     type Pending = LoopbackPending<T>;
 
     fn begin(&self, app_key: &str) -> Result<Self::Pending, BeginError> {
-        let pending = self
-            .registry
-            .begin(app_key, |url| self.launcher.open(url))?;
+        let pending = self.registry.reserve(app_key)?;
         Ok(LoopbackPending {
             pending,
             sender: Arc::clone(&self.sender),
             app_key: app_key.to_string(),
         })
+    }
+
+    fn launch(&self, pending: &Self::Pending) -> Result<(), BeginError> {
+        pending.pending.launch(|url| self.launcher.open(url))
     }
 
     fn is_pending(&self) -> bool {
@@ -2351,6 +2367,8 @@ where
                 return Err(error);
             }
         };
+        // Every early return below drops `pending`, which releases the slot and
+        // the listener; no browser has been opened by then.
         let observed = match self.current_row(ProviderKind::Dropbox) {
             Ok(observed) => observed,
             Err(error) => {
@@ -2373,6 +2391,13 @@ where
                 return Err(error);
             }
         };
+        // The browser opens only now: the approval row exists and this attempt
+        // owns it, so the user is never sent to authorize a setup that already
+        // failed locally.
+        if let Err(error) = self.launch_flow(&pending) {
+            self.abandon_address(&address, &owner);
+            return Err(error);
+        }
         let response = match self.complete_flow(pending).await {
             Ok(response) => response,
             Err(error) => {
@@ -2527,6 +2552,10 @@ where
                 return Err(error);
             }
         };
+        if let Err(error) = self.launch_flow(&pending) {
+            self.abandon_address(&address, &owner);
+            return Err(self.compensated(&previous, &current, error));
+        }
         let response = match self.complete_flow(pending).await {
             Ok(response) => response,
             Err(error) => {
@@ -2639,14 +2668,21 @@ where
         error
     }
 
-    /// Bind the flow and open the browser. The registry slot is held until the
-    /// returned handle is waited on or dropped.
+    /// Take the registry slot and bind the listener; the browser stays closed.
+    /// The slot is held until the returned handle is waited on or dropped.
     ///
-    /// This is the short half of the flow — one listener bind and one process
-    /// launch; the bounded 300 s callback wait and the exchange run on the
-    /// blocking pool in [`Self::complete_flow`].
+    /// The slot is the single-pending-flow gate, so callers take it before
+    /// their own durable writes and call [`Self::launch_flow`] only after those
+    /// writes succeeded. The bounded 300 s callback wait and the exchange run on
+    /// the blocking pool in [`Self::complete_flow`].
     fn begin_flow(&self, app_key: &str) -> Result<F::Pending, SyncError> {
         self.seams.flow.begin(app_key).map_err(begin_error)
+    }
+
+    /// Open the browser for a flow `begin_flow` returned. On failure the caller
+    /// drops `pending`, which releases the slot and the listener.
+    fn launch_flow(&self, pending: &F::Pending) -> Result<(), SyncError> {
+        self.seams.flow.launch(pending).map_err(begin_error)
     }
 
     /// Wait for the single callback on the blocking pool and map its outcome.
@@ -3538,6 +3574,8 @@ pub(crate) mod fake {
         TimedOut,
         /// The flow could not start at all.
         Refused(BeginError),
+        /// The listener bound but the browser could not be opened.
+        LaunchFails,
     }
 
     /// Scripted authorization flow: no listener, no browser, no provider.
@@ -3550,6 +3588,7 @@ pub(crate) mod fake {
         pending: AtomicBool,
         cancelled: AtomicBool,
         begins: AtomicUsize,
+        launches: AtomicUsize,
         cancels: AtomicUsize,
     }
 
@@ -3561,6 +3600,7 @@ pub(crate) mod fake {
                 pending: AtomicBool::new(false),
                 cancelled: AtomicBool::new(false),
                 begins: AtomicUsize::new(0),
+                launches: AtomicUsize::new(0),
                 cancels: AtomicUsize::new(0),
             }))
         }
@@ -3573,12 +3613,18 @@ pub(crate) mod fake {
                 pending: AtomicBool::new(false),
                 cancelled: AtomicBool::new(false),
                 begins: AtomicUsize::new(0),
+                launches: AtomicUsize::new(0),
                 cancels: AtomicUsize::new(0),
             }))
         }
 
         pub(crate) fn begins(&self) -> usize {
             self.0.begins.load(Ordering::SeqCst)
+        }
+
+        /// How many times the scripted browser was opened.
+        pub(crate) fn launches(&self) -> usize {
+            self.0.launches.load(Ordering::SeqCst)
         }
 
         pub(crate) fn cancels(&self) -> usize {
@@ -3615,6 +3661,14 @@ pub(crate) mod fake {
                 state: Arc::clone(&self.0),
                 step,
             })
+        }
+
+        fn launch(&self, pending: &Self::Pending) -> Result<(), BeginError> {
+            self.0.launches.fetch_add(1, Ordering::SeqCst);
+            match pending.step {
+                FlowStep::LaunchFails => Err(BeginError::LaunchFailed),
+                _ => Ok(()),
+            }
         }
 
         fn is_pending(&self) -> bool {
@@ -3654,8 +3708,11 @@ pub(crate) mod fake {
                     AuthOutcome::Completed(Ok(token_response(access, refresh)))
                 }
                 FlowStep::Rejected(error) => AuthOutcome::Completed(Err(*error)),
-                // `begin` refuses a `Refused` step, so it never reaches a wait.
-                FlowStep::Denied | FlowStep::Refused(_) => AuthOutcome::Denied,
+                // `begin` refuses a `Refused` step and `launch` a `LaunchFails` one,
+                // so neither reaches a wait.
+                FlowStep::Denied | FlowStep::Refused(_) | FlowStep::LaunchFails => {
+                    AuthOutcome::Denied
+                }
                 FlowStep::Cancelled => AuthOutcome::Cancelled,
                 FlowStep::TimedOut => AuthOutcome::TimedOut,
             }
@@ -5280,6 +5337,7 @@ mod tests {
         assert_eq!(session.destination, DROPBOX_FOLDER);
         assert_eq!(session.session, generation + 1);
         assert_eq!(setup.flow.begins(), 1, "exactly one authorization flow");
+        assert_eq!(setup.flow.launches(), 1, "the browser opens exactly once");
         assert!(!setup.flow.is_pending(), "the flow slot is released");
 
         // The probe authenticates with the short-lived access token.
@@ -5376,6 +5434,101 @@ mod tests {
             assert_eq!(setup.session.current(), 1);
             assert!(!setup.flow.is_pending());
         }
+    }
+
+    #[test]
+    fn connect_dropbox_with_a_failed_approval_opens_no_browser() {
+        let (setup, backend) = fake::plain(
+            "connect-dropbox-approval-fails",
+            fake::ScriptedProbes::new(Vec::new()),
+            fake::ScriptedFlow::new(vec![fake::FlowStep::Granted {
+                access: ACCESS,
+                refresh: REFRESH,
+            }]),
+        );
+        // A trigger makes the approval insert fail the way a storage fault
+        // would, after the address was reserved and the flow slot taken.
+        Connection::open(&setup.path)
+            .expect("second connection")
+            .execute_batch(
+                "CREATE TRIGGER refuse_approval BEFORE INSERT ON sync_provider
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .expect("trigger");
+
+        let error = fake::block(setup.lifecycle.connect(ConnectInput::Dropbox {
+            destination: DROPBOX_FOLDER.to_string(),
+            app_key: APP_KEY.to_string(),
+        }))
+        .expect_err("a failed approval must not continue");
+
+        assert_eq!(error.code, SyncErrorCode::StorageError);
+        assert_eq!(setup.flow.launches(), 0, "no browser before the approval");
+        assert!(!setup.flow.is_pending(), "the flow slot is released");
+        assert!(rows(&setup.path).is_empty());
+        assert_eq!(backend.writes(), 0);
+        let reservations: i64 = Connection::open(&setup.path)
+            .expect("second connection")
+            .query_row("SELECT count(*) FROM sync_retired_credential", [], |row| {
+                row.get(0)
+            })
+            .expect("ledger count");
+        assert_eq!(reservations, 0, "the reservation is abandoned");
+    }
+
+    #[test]
+    fn connect_dropbox_launch_failure_releases_the_slot_and_the_reservation() {
+        let (setup, backend) = fake::plain(
+            "connect-dropbox-launch-fails",
+            fake::ScriptedProbes::new(Vec::new()),
+            fake::ScriptedFlow::new(vec![fake::FlowStep::LaunchFails]),
+        );
+
+        let error = fake::block(setup.lifecycle.connect(ConnectInput::Dropbox {
+            destination: DROPBOX_FOLDER.to_string(),
+            app_key: APP_KEY.to_string(),
+        }))
+        .expect_err("a browser that cannot open ends the setup");
+
+        assert_eq!(error.code, SyncErrorCode::AuthorizationDenied);
+        assert_eq!(setup.flow.launches(), 1);
+        assert!(!setup.flow.is_pending(), "the flow slot is released");
+        assert!(!row(&setup.path, ProviderKind::Dropbox).active);
+        assert_eq!(backend.writes(), 0);
+    }
+
+    #[test]
+    fn reauthorize_dropbox_launch_failure_restores_the_previous_row() {
+        let (setup, _backend) = fake::plain(
+            "reauthorize-dropbox-launch-fails",
+            fake::ScriptedProbes::new(Vec::new()),
+            fake::ScriptedFlow::new(vec![fake::FlowStep::LaunchFails]),
+        );
+        seed_verified(
+            &setup.path,
+            ProviderKind::Dropbox,
+            DROPBOX_FOLDER,
+            Some(APP_KEY),
+        );
+        let address = seed_secret(
+            &setup,
+            ProviderKind::Dropbox,
+            &SecretCredential::DropboxRefreshToken(REFRESH.to_string()),
+        );
+
+        let error = fake::block(setup.lifecycle.reauthorize(ReauthorizeInput::Dropbox))
+            .expect_err("a browser that cannot open ends the reauthorization");
+
+        assert_eq!(error.code, SyncErrorCode::AuthorizationDenied);
+        assert!(!setup.flow.is_pending(), "the flow slot is released");
+        let restored = row(&setup.path, ProviderKind::Dropbox);
+        assert_eq!(restored.verification, Verification::Verified);
+        assert!(restored.active);
+        assert_eq!(grant_address(&restored), address);
+        assert_eq!(
+            setup.secrets.load(&address),
+            SecretOutcome::Loaded(SecretCredential::DropboxRefreshToken(REFRESH.to_string()))
+        );
     }
 
     #[test]
@@ -5479,6 +5632,7 @@ mod tests {
         .expect_err("a second setup is refused while one flow is pending");
         assert_eq!(second.code, SyncErrorCode::AuthorizationInProgress);
         assert_eq!(backend.writes(), 0, "the refusal wrote nothing");
+        assert_eq!(flow.launches(), 1, "the refused setup opened no browser");
 
         gate.release();
         let session = first.join().expect("thread").expect("first flow completes");

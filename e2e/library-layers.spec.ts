@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { bookActionsSheet, confirmDialog, openBookActions, settingsPage, sheetRow } from './support/sync-ui';
+import { bookActionsSheet, confirmDialog, openBookActions, settingsPage, sheetRow, syncDetails } from './support/sync-ui';
 import { BOOK_ACTIONS } from './support/names';
 
 /**
@@ -73,7 +73,7 @@ async function installNative(page: Page) {
 const folderCard = (page: Page) => page.getByRole('button', { name: 'Saga, 2 books', exact: true });
 const folder = (page: Page) => page.getByRole('dialog', { name: 'Saga' });
 const viewSheet = (page: Page) => page.getByRole('dialog', { name: 'View' });
-const cloudButton = (page: Page) => page.getByRole('button', { name: 'Synchronization', exact: true });
+const detailsButton = (page: Page) => syncDetails(page);
 const gearButton = (page: Page) => page.getByRole('button', { name: 'Settings', exact: true });
 const cloudPanel = (page: Page) => page.locator('div.sync-panel');
 const reviewList = (page: Page) => page.getByRole('heading', { name: 'Synchronized books', exact: true });
@@ -117,7 +117,7 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
 
     test('the series folder closes before the cloud panel under it, then the panel', async ({ page }) => {
       await installNative(page);
-      await cloudButton(page).click();
+      await detailsButton(page).click();
       await expect(cloudPanel(page)).toBeVisible();
       await folderCard(page).click();
       await expect(folder(page)).toBeVisible();
@@ -132,12 +132,12 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
 
       await closeTop(page);
       await expect(cloudPanel(page)).toBeHidden();
-      await expect(cloudButton(page)).toHaveAttribute('aria-expanded', 'false');
+      await expect(detailsButton(page)).toHaveAttribute('aria-expanded', 'false');
     });
 
     test('an expanded review list collapses first, then the panel closes with focus on the cloud button', async ({ page }) => {
       await installNative(page);
-      await cloudButton(page).click();
+      await detailsButton(page).click();
       await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
       await expect(reviewList(page)).toBeVisible();
 
@@ -147,7 +147,7 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
 
       await closeTop(page);
       await expect(cloudPanel(page)).toBeHidden();
-      await expect(cloudButton(page)).toBeFocused();
+      await expect(detailsButton(page)).toBeFocused();
     });
 
     test('the clear confirmation closes before the book-actions sheet under it, then the sheet', async ({ page }) => {
@@ -220,7 +220,7 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
       else expect(await page.evaluate(() => window.__layers.back)).toBeUndefined();
 
       await expect(page.locator('dialog[open]')).toHaveCount(0);
-      await expect(cloudButton(page)).toHaveAttribute('aria-expanded', 'false');
+      await expect(detailsButton(page)).toHaveAttribute('aria-expanded', 'false');
       expect(await page.evaluate(() => window.__layers.commands.length)).toBe(before);
     });
   });
@@ -258,12 +258,12 @@ test.describe('the sheet is held back by the layers above or around it', () => {
 test.describe('the gear while the cloud panel is open', () => {
   test('closes the panel, opens Settings, and closing Settings focuses the gear', async ({ page }) => {
     await installNative(page);
-    await cloudButton(page).click();
-    await expect(cloudButton(page)).toHaveAttribute('aria-expanded', 'true');
+    await detailsButton(page).click();
+    await expect(detailsButton(page)).toHaveAttribute('aria-expanded', 'true');
 
     await gearButton(page).click();
     await expect(settingsPage(page)).toBeVisible();
-    await expect(cloudButton(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(detailsButton(page)).toHaveAttribute('aria-expanded', 'false');
     await expect(cloudPanel(page)).toBeHidden();
 
     await page.keyboard.press('Escape');

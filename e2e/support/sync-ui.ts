@@ -24,7 +24,7 @@ function settingsDialog(page: Page): Locator {
   return page.locator('dialog.settings-page');
 }
 
-/** The cloud status panel behind the header icon; it is hidden, not unmounted, while closed. */
+/** The status panel behind the header's sync line; it is hidden, not unmounted, while closed. */
 function cloudPanel(page: Page): Locator {
   return page.locator('div.sync-panel');
 }
@@ -115,14 +115,24 @@ export async function openSyncSetup(page: Page): Promise<void> {
   await expect(syncPanel(page)).toBeVisible();
 }
 
+/** The library's sync line, or the reader's title: the words that open the sync details (bible 6.2, 6.6). */
+export function syncDetails(page: Page): Locator {
+  return page.getByRole('button', { name: /Show synchronization status$/ });
+}
+
+/** The cloud in the library header and in the reader's top bar: a tap synchronizes (bible 6.2, 6.6). */
+export function syncNow(page: Page): Locator {
+  return page.getByRole('button', { name: 'Synchronize now', exact: true });
+}
+
 /**
- * Opens the synchronization status panel: the header cloud button. It shows the
+ * Opens the synchronization status panel: the line under the library header. It shows the
  * status line and the synchronized-books list, never the setup. The Settings page is
  * modal, so it is closed first when open. It is idempotent when the panel is already open.
  */
 export async function openSyncPanel(page: Page): Promise<void> {
   if (await settingsDialog(page).isVisible()) await closeSettings(page);
-  const trigger = page.getByRole('button', { name: 'Synchronization', exact: true });
+  const trigger = syncDetails(page);
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
   await expect(cloudPanel(page)).toBeVisible();
 }

@@ -59,3 +59,5 @@ re-render it here in the same commit as the bible change.
 On 2026-12-18 the owner also decided that Export is not a reading-bar item: the bar has three items ([reading-controls-three](reading-controls-three-paper.png) supersedes the bar shown in the older `controls-*` renders), and Export opens from the book map header and the library book actions.
 
 Later on 2026-12-18 the library, series, book actions and settings renders gained the reading-progress bar, the finished check, `Mark as finished` and the default note template with the metadata placeholders (LIB-014, LIB-015, OBS-010). The owner approved them the same day.
+
+On 2026-12-24 the owner decided that the sync cloud synchronizes on a tap and that the reader has it too. The images are not re-rendered: `library-*` shows the sync line without its chevron, and `reading-controls-three-*` shows an empty trailing corner in the top bar, where the sync cloud now is (bible §6.2, §6.6).

@@ -2,7 +2,7 @@
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import {
   bookActionsSheet, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openRemovedBooks, openSyncPanel,
-  removedBookRows, settingsPage, sheetRow,
+  removedBookRows, settingsPage, sheetRow, syncDetails,
 } from './support/sync-ui';
 import { BOOK_ACTIONS, LIBRARY, SETTINGS } from './support/names';
 import { createHash } from 'node:crypto';
@@ -754,7 +754,7 @@ test('disconnect waits for an admitted verification to cancel and settle', async
     deferVerification: true,
   });
   await page.goto('/');
-  await page.getByRole('button', {name:'Synchronization', exact:true}).click();
+  await syncDetails(page).click();
   await openCatalog(page);
   await page.locator('[data-catalog-row]').getByRole('button', {name:'Verify remote copy'}).click();
   await confirmButton(page, LIBRARY.lifecycleVerifyConfirm).click();
@@ -1015,7 +1015,7 @@ test('disconnect cancels an in-flight download instead of waiting for its body',
     holdObject: true,
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await syncDetails(page).click();
   await libraryRow(page).click();
   await expect.poll(() => commandCount(page, 'download_remote_object')).toBe(1);
 
@@ -1057,7 +1057,7 @@ test('the journal-only success stays shown alongside the materialization rows', 
 /** The sheet's lifecycle rows come from the catalog the synchronized list loads; the panel is closed again so the shelf is as the reader has it. */
 async function loadRowActions(page: Page): Promise<void> {
   await openCatalog(page);
-  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await syncDetails(page).click();
 }
 const REMOTE_COMMANDS = ['sync_provider_request', 'sync_provider_binary', 'upload_cover_object', 'download_cover_object', 'download_remote_object', 'acquire_sync_session'];
 const sheetRows = (page: Page) => bookActionsSheet(page).locator('.sheet-row');

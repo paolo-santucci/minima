@@ -3,7 +3,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import {
   closeSettings, confirmDisconnect, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, removedBookRows,
-  removedBooksLevel, restoreRemoved, settingsPage, syncPanel,
+  removedBooksLevel, restoreRemoved, settingsPage, syncPanel, syncNow,
 } from './support/sync-ui';
 import { PLACEHOLDER_SECTIONS, REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './support/names';
 
@@ -489,12 +489,12 @@ async function expectTabStaysInside(page: Page, container: Locator, presses = 8)
 }
 
 test.describe('the gear', () => {
-  test('the gear follows Synchronization and Import EPUB in the header, in DOM and Tab order', async ({ page }) => {
+  test('the gear follows Synchronize now and Import EPUB in the header, in DOM and Tab order', async ({ page }) => {
     await start(page, { snapshot: NONE });
 
     const labels = await page.locator('header button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
-    expect(labels).toEqual(['Synchronization', 'Import EPUB', 'Settings']);
-    await page.getByRole('button', { name: 'Synchronization', exact: true }).focus();
+    expect(labels).toEqual(['Synchronize now', 'Import EPUB', 'Settings']);
+    await syncNow(page).focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(gear(page)).toBeFocused();

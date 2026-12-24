@@ -201,7 +201,7 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     deviceNumbered: (device) => `Device ${device}`,
     readAt: (time) => `Read ${time}`,
 
-    conflictMessage: 'Two versions of a book need your choice. Open Synchronization to choose.',
+    conflictMessage: 'Two versions of a book need your choice. Choose in Synchronized books.',
     reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
   },
   it: {
@@ -299,7 +299,7 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     deviceNumbered: (device) => `Dispositivo ${device}`,
     readAt: (time) => `Letto ${time}`,
 
-    conflictMessage: 'Due versioni di un libro richiedono una scelta. Apri Sincronizzazione per scegliere.',
+    conflictMessage: 'Due versioni di un libro richiedono una scelta. Scegli in Libri sincronizzati.',
     reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
   },
 };

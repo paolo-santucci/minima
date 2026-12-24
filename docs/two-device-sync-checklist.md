@@ -12,14 +12,14 @@ The sync folder is minima's own storage (owner decision D18): only minima writes
 - Device A and device B need separate, fresh libraries: two machines, two user accounts or a virtual machine. Android cannot store a credential yet, so it cannot be either device.
 - Developer database: a database created by a disclosure version 2 or 3 build needs no reset, but its consent no longer counts (case 1). A database created by a disclosure version 1 build must be deleted (`minima.sqlite3` in the app data directory).
 - Use three DRM-free test EPUBs under 50 MiB, one of them close to that size so that a download lasts long enough to cancel. Keep the originals outside the test folder and note their SHA-256 (`sha256sum *.epub`).
-- Nothing synchronizes by itself. Every step that says "synchronize" means choosing "Synchronize now" behind the sync icon.
+- Nothing synchronizes by itself. Every step that says "synchronize" means tapping the sync cloud, in the library header or in the reader's top bar.
 
 The only files that should ever appear in the folder are `minima-journal-v2.json`, `minima-book-v1-<sha256>.epub` (one per imported book), `minima-cover-v1-<sha256>` (one per book that has a cover, no extension) and, briefly during setup, a `minima-probe-...` object. Treat anything else as a finding.
 
 ## Case 1: connect with consent version 4
 
 1. On device A, open the sync settings and connect the test folder. Read the disclosure before you confirm.
-2. If device A was connected under an earlier build, open the sync panel first and note whether "Synchronize now" is offered. Then choose "Disconnect", then "Switch provider or destination", enter the folder or app key and credentials again, and read the confirmation.
+2. If device A was connected under an earlier build, tap the line under the library header first and note whether the sync cloud is available or the details give a reason. Then choose "Disconnect", then "Switch provider or destination", enter the folder or app key and credentials again, and read the confirmation.
 3. Do the same on device B.
 
 Expected: the disclosure lists five kinds of content, in this order: library metadata, highlights and notes, per-device progress, referenced EPUB files, cover images of your books. It says nothing about listing the folder or about a file that disappears. A connection recorded under version 3 or earlier offers no synchronization and sends nothing until you reconnect. After confirming, nothing is uploaded until you synchronize.

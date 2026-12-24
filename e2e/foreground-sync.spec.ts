@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { openSyncPanel } from './support/sync-ui';
+import { openSyncPanel, syncDetails, syncNow } from './support/sync-ui';
 import { zipSync, strToU8 } from 'fflate';
 
 
@@ -394,14 +394,14 @@ test.describe('foreground synchronization session', () => {
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
 
-    // Closing and reopening the panel behind the sync icon neither cancels nor restarts the run.
+    // Closing and reopening the details behind the sync line neither cancels nor restarts the run.
     await page.keyboard.press('Escape');
     await expect(page.locator('div.sync-panel')).toBeHidden();
-    await expect(page.getByRole('button', { name: 'Synchronization', exact: true })).toBeFocused();
+    await expect(syncDetails(page)).toBeFocused();
     await expect(page.locator('#sync-line')).toHaveText('Syncing…');
     // The icon says the same in a shape, not in colour alone (bible §1, §5).
-    await expect(page.getByRole('button', { name: 'Synchronization', exact: true })).toHaveAttribute('data-sync-mark', 'syncing');
-    await expect(page.getByRole('button', { name: 'Synchronization', exact: true }).locator('path')).toHaveCount(2);
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'syncing');
+    await expect(syncNow(page).locator('path')).toHaveCount(2);
     await openSyncPanel(page);
     await expect(region).toHaveAttribute('data-sync-state', 'synchronizing');
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
@@ -411,7 +411,7 @@ test.describe('foreground synchronization session', () => {
       (window as unknown as { __minimaReleaseProvider: () => void }).__minimaReleaseProvider(),
     );
     await expect(region).toHaveAttribute('data-sync-state', 'idle');
-    await expect(page.getByRole('button', { name: 'Synchronization', exact: true })).toHaveAttribute('data-sync-mark', 'synced');
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'synced');
     await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
     await expect(page.locator('[data-sync-outcome="content"]')).toHaveText(
       'New references verified only (0 objects)',
@@ -569,7 +569,7 @@ test.describe('foreground synchronization session', () => {
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'offline');
-    await expect(page.locator('#sync-status-reason')).toContainText(
+    await expect(page.locator('.sync-reason')).toContainText(
       'The provider is unreachable; check the connection and retry, and offline reading remains available.',
     );
     await expect(page.locator('[data-sync-outcome="application"]')).toHaveText('Not applied');
@@ -582,7 +582,7 @@ test.describe('foreground synchronization session', () => {
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'conflict');
-    await expect(page.locator('#sync-status-reason')).toContainText(
+    await expect(page.locator('.sync-reason')).toContainText(
       'The remote journal changed during synchronization; review the conflict and retry.',
     );
     await expect(page.locator('[data-sync-last-success]')).toHaveCount(0);
@@ -595,7 +595,7 @@ test.describe('foreground synchronization session', () => {
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'error');
-    await expect(page.locator('#sync-status-reason')).toContainText(
+    await expect(page.locator('.sync-reason')).toContainText(
       'The provider request failed; check the connection and retry.',
     );
   });
@@ -616,7 +616,7 @@ test.describe('foreground synchronization session', () => {
     await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(page.locator('#sync-status-reason')).toContainText(
+    await expect(page.locator('.sync-reason')).toContainText(
       'The provider is disconnected; connect it before syncing.',
     );
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
@@ -630,7 +630,7 @@ test.describe('foreground synchronization session', () => {
     await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(page.locator('#sync-status-reason')).toContainText(
+    await expect(page.locator('.sync-reason')).toContainText(
       'Synchronization is unavailable in this runtime; no provider request was sent.',
     );
     expect(await nativeCommands(page)).toEqual([]);

@@ -174,7 +174,7 @@ The owner approved covers in the grid, grouping, sorting and series folders on 2
 
 ### 4.1 Information architecture
 
-The library is the entry point when no publication is open. The primary navigation path is library → book → reading. There is no permanent tab bar inside the reader. A book contains transient reader controls, contents, highlights, typography and export operations. Sync setup and status should live at library level, rather than compete with the reading surface: the library header's sync icon (named Synchronization) opens the full synchronization status and the explicit "Synchronize now" action, provider setup lives in the Settings view (UX-017) opened by the header's Settings button, and one muted line under the header names the synchronization state once a provider is set up (UI design bible §6.6).
+The library is the entry point when no publication is open. The primary navigation path is library → book → reading. There is no permanent tab bar inside the reader. A book contains transient reader controls, contents, highlights, typography and export operations. Sync setup and status should live at library level, rather than compete with the reading surface: the library header's sync cloud (named Synchronize now) starts the explicit synchronization and opens nothing, the reader's top bar holds the same cloud among its transient controls (owner decision, 2026-12-24), provider setup lives in the Settings view (UX-017) opened by the header's Settings button, and one muted line under the header names the synchronization state and opens the full synchronization status (UI design bible §6.6).
 
 ```mermaid
 stateDiagram-v2
@@ -214,7 +214,7 @@ This diagram describes target states. The current implementation keeps much of t
 | UX-006 | Contents | One full-screen book map: the nested TOC in publication order, read, current and unread chapters, the highlights under their chapters, and filters Everything, Chapters and Highlights; navigate to the correct location. In E-ink the map is paged, each page ending on a whole entry. | A |
 | UX-007 | Highlights | The book map filtered to highlights: quotes and notes under their chapters; jump to passage, edit note, delete highlight. | A/I |
 | UX-008 | Typography | Present bounded preferences and reset action; reflow without losing location or highlights. | A for persistence; native/reflow corpus pending |
-| UX-009 | Sync settings | Choose provider, authorize, view status, trigger synchronization and disconnect. Provider setup is the Synchronization section of Settings (UX-017); the header sync icon keeps the status and "Synchronize now". | N |
+| UX-009 | Sync settings | Choose provider, authorize, view status, trigger synchronization and disconnect. Provider setup is the Synchronization section of Settings (UX-017); the sync cloud in the library header and the reader's top bar is "Synchronize now", and the line under the header opens the status. | N |
 | UX-010 | Conflict review | Present alternatives and explicit resolution without automatic destructive overwrite. | N (domain preserves versions) |
 | UX-017 | Settings | Full-screen settings page from the library header: Synchronization, Obsidian, Book map, Quote export (§4.5). | N |
 | UX-018 | Library view sheet | Group by, Sort by and order, beside the grid (§4.5). | N |
@@ -261,7 +261,7 @@ This diagram describes target states. The current implementation keeps much of t
 
 **UX-017 (new, owner decision 2026-12-18) — Settings view.** The library header gains a `Settings` icon button (gear, 24 px line icon, accessible name `Settings`) after sync and import. It opens a full-screen settings page in the UI design bible §6.8 style (chrome tokens, plain form, full sentences), with a back action. Sections, in order:
 
-1. **Synchronization** — today's UX-009 content (provider choice, authorization, folder, status, disconnect) moves here. The header sync icon stays: it shows the state and opens a small panel with the full status and `Synchronize now` (§4.1).
+1. **Synchronization** — today's UX-009 content (provider choice, authorization, folder, status, disconnect) moves here. The header sync icon stays: it shows the state and synchronizes on a tap; the line under it opens a small panel with the full status (§4.1).
 2. **Obsidian** — `Vault folder` (system picker; shows the folder name or `Not chosen`), `Notes folder`, `Covers folder` (empty = do not export covers), `Note title template`, `Note template`.
 3. **Book map** — `Canvas folder`, `Covers folder`, `Canvas title template`.
 4. **Quote export** (called "Export" by the owner) — `Quotes folder` (default: same as notes), `Quote title template`, `Quote template`.

@@ -11,7 +11,7 @@
 # Named provisional refs: org.gnome.Platform//51, org.gnome.Sdk//51,
 # org.freedesktop.Sdk.Extension.rust-stable//26.08 and
 # org.freedesktop.Sdk.Extension.node22//26.08. No implicit branch selection.
-id: com.paolosantucci.minima
+id: io.github.paolosantucci.minima
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
@@ -39,8 +39,8 @@ modules:
       - MINIMA_FOLIATE_SOURCE=/run/build/minima/inputs/foliate.tar.gz npm ci --offline --no-audit --no-fund --cache /run/build/minima/inputs/npm-cache
       - npm run tauri -- build --no-bundle -- --locked
       - install -Dm755 src-tauri/target/release/minima /app/bin/minima
-      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.paolosantucci.minima.png
-      - printf '%s\n' '[Desktop Entry]' 'Name=Minima' 'Comment=Distraction-free EPUB reader' 'Exec=minima' 'Icon=com.paolosantucci.minima' 'Terminal=false' 'Type=Application' 'Categories=Office;Viewer;' > /app/share/applications/com.paolosantucci.minima.desktop
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/io.github.paolosantucci.minima.png
+      - printf '%s\n' '[Desktop Entry]' 'Name=Minima' 'Comment=Distraction-free EPUB reader' 'Exec=minima' 'Icon=io.github.paolosantucci.minima' 'Terminal=false' 'Type=Application' 'Categories=Office;Viewer;' > /app/share/applications/io.github.paolosantucci.minima.desktop
     sources:
       - type: dir
         path: app

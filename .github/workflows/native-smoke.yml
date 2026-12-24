@@ -253,7 +253,7 @@ jobs:
           # and is left installed for the manual smoke.
           if [ "$TARGET" = 'flatpak' ]; then
             export MINIMA_FLATPAK_REPO="$GITHUB_WORKSPACE"
-            export MINIMA_FLATPAK_BUNDLE="$OUT_ROOT/build/com.paolosantucci.minima.flatpak"
+            export MINIMA_FLATPAK_BUNDLE="$OUT_ROOT/build/io.github.paolosantucci.minima.flatpak"
             export MINIMA_NPM_CACHE="$HOME/.npm"
             export MINIMA_CARGO_CACHE="${CARGO_HOME:-$HOME/.cargo}"
             if [ -n "$FLATPAK_PROFILE" ]; then

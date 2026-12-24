@@ -110,7 +110,7 @@ jobs:
           export MINIMA_FLATPAK_REPO="$GITHUB_WORKSPACE"
           export MINIMA_NPM_CACHE="$HOME/.npm"
           export MINIMA_CARGO_CACHE="${CARGO_HOME:-$HOME/.cargo}"
-          export MINIMA_FLATPAK_BUNDLE="$out/build/com.paolosantucci.minima.flatpak"
+          export MINIMA_FLATPAK_BUNDLE="$out/build/io.github.paolosantucci.minima.flatpak"
           for stage in preflight generate build; do
             mkdir -p "$out/$stage"
             scripts/native/flatpak.sh "$stage" "$out/$stage"
@@ -136,6 +136,6 @@ jobs:
         run: |
           {
             echo "### Flatpak bundle"
-            echo "Artifact \`minima-flatpak\`: \`com.paolosantucci.minima.flatpak\` for commit \`$GITHUB_SHA\`."
+            echo "Artifact \`minima-flatpak\`: \`io.github.paolosantucci.minima.flatpak\` for commit \`$GITHUB_SHA\`."
             echo "Install and test it on your machine: packaging/flatpak/README.md, \"Test a CI build on your machine\"."
           } >> "$GITHUB_STEP_SUMMARY"

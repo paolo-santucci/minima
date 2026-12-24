@@ -21,7 +21,7 @@ const FIXTURE_SOURCE = fileURLToPath(
   new URL('../../tests/fixtures/native-smoke/minima-smoke.epub', import.meta.url),
 );
 const COMMIT = '60eca289b480d88ba0f8c3fdc6ca11f464786148';
-const APP_ID = 'com.paolosantucci.minima';
+const APP_ID = 'io.github.paolosantucci.minima';
 const FIXTURE_SHA = '36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46';
 const UDID = '12345678-1234-1234-1234-123456789ABC';
 const APP_DIR = 'src-tauri/gen/apple/build/arm64-sim/Minima.app';
@@ -530,7 +530,7 @@ test('static policy: no direct Xcode build, scaffold writer, dev URL, IPC or lic
   const source = readFileSync(IOS, 'utf8');
 
   assert.match(source, /^#!\/usr\/bin\/env bash/);
-  assert.match(source, /com\.paolosantucci\.minima/);
+  assert.match(source, /io\.github\.paolosantucci\.minima/);
   assert.match(source, /ios init --ci --skip-targets-install/);
   assert.match(source, /ios build --debug --target aarch64-sim --no-sign --ci -- --locked/);
   assert.match(source, /aarch64-apple-ios-sim/);

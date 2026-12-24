@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const SCRIPT = fileURLToPath(new URL('./flatpak.sh', import.meta.url));
 const REAL_MANIFEST = fileURLToPath(
-  new URL('../../packaging/flatpak/com.paolosantucci.minima.yml', import.meta.url),
+  new URL('../../packaging/flatpak/io.github.paolosantucci.minima.yml', import.meta.url),
 );
 const README = fileURLToPath(
   new URL('../../packaging/flatpak/README.md', import.meta.url),
@@ -32,9 +32,9 @@ const README = fileURLToPath(
 const WORKFLOW = fileURLToPath(
   new URL('../../.github/workflows/flatpak.yml', import.meta.url),
 );
-const APP_ID = 'com.paolosantucci.minima';
+const APP_ID = 'io.github.paolosantucci.minima';
 const BUNDLE = `${APP_ID}.flatpak`;
-const MANIFEST_REL = 'packaging/flatpak/com.paolosantucci.minima.yml';
+const MANIFEST_REL = 'packaging/flatpak/io.github.paolosantucci.minima.yml';
 const FAKE_COMMIT = 'c'.repeat(64);
 const REQUIRED_REFS = [
   'org.gnome.Platform//51',
@@ -290,7 +290,7 @@ function finishArgs(text) {
 test('manifest pins the provisional GNOME 51 target and narrow sandbox', () => {
   const text = readFileSync(REAL_MANIFEST, 'utf8');
 
-  assert.match(text, /^id: com\.paolosantucci\.minima$/m);
+  assert.match(text, /^id: io\.github\.paolosantucci\.minima$/m);
   assert.match(text, /^runtime: org\.gnome\.Platform$/m);
   assert.match(text, /^runtime-version: '51'$/m);
   assert.match(text, /^sdk: org\.gnome\.Sdk$/m);

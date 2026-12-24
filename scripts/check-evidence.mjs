@@ -52,7 +52,11 @@ const PROVIDERS = ['n/a', 'dropbox', 'webdav'];
 const NATIVE_STEPS = [
   'build', 'install', 'launch', 'import', 'open', 'navigate', 'reopen', 'sqlite'
 ];
-const APP_ID = 'com.paolosantucci.minima';
+// The application id was renamed on 2026-12-24. Rows recorded under the old id
+// are bound to historical commits and artifact digests and stay valid; new rows
+// use the current id.
+const APP_ID = 'io.github.paolosantucci.minima';
+const LEGACY_APP_ID = 'com.paolosantucci.minima';
 const HEX40 = /^[0-9a-f]{40}$/i;
 const HEX64 = /^[0-9a-f]{64}$/i;
 const SHA256_REF = /^sha256:[0-9a-f]{64}$/i;
@@ -310,8 +314,8 @@ function validateNative(native, id, errors) {
   if (!requireEnum(native.target, TARGETS, id, 'native.target', errors)) {
     // keep validating the remaining fields for actionable diagnostics
   }
-  if (native.appId !== APP_ID) {
-    errors.push(makeError('INVALID_NATIVE', id, `native.appId must be ${APP_ID}`));
+  if (native.appId !== APP_ID && native.appId !== LEGACY_APP_ID) {
+    errors.push(makeError('INVALID_NATIVE', id, `native.appId must be ${APP_ID} (or the legacy ${LEGACY_APP_ID} on rows recorded before the rename)`));
   }
   if (native.package !== null) {
     validateArtifact(native.package, id, 'native.package', errors, { requireDigest: true });

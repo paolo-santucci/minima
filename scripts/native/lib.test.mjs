@@ -224,7 +224,7 @@ test('installed-smoke evidence stays pending while manual steps are not-run', (t
     `source "$1"
 native_parse_args android build "$2" "$3"
 native_init
-native_enable_native com.paolosantucci.minima "${FIXTURE}"
+native_enable_native io.github.paolosantucci.minima "${FIXTURE}"
 native_mark_step build pass
 native_mark_step install pass
 native_mark_step launch pass
@@ -257,7 +257,7 @@ native_set_generation "npm run tauri -- android build --debug -- --locked"
 native_add_input package-lock.json null
 native_set_lock_proof src-tauri/Cargo.lock "${SHA}"
 native_set_runner "local:fedora-42"
-native_enable_native com.paolosantucci.minima "${FIXTURE}"
+native_enable_native io.github.paolosantucci.minima "${FIXTURE}"
 native_set_package app-universal-debug.apk "${SHA}"
 native_mark_step build pass
 native_mark_step install pass
@@ -299,7 +299,7 @@ test('all-pass steps without a registered package digest are malformed', (t) => 
 native_parse_args android install "$2" "$3"
 native_init
 native_set_evidence product-wiring installed-native-smoke "library/reader"
-native_enable_native com.paolosantucci.minima "${FIXTURE}"
+native_enable_native io.github.paolosantucci.minima "${FIXTURE}"
 native_mark_step build pass
 native_mark_step install pass
 native_mark_step launch pass
@@ -354,7 +354,7 @@ test('a skipped smoke step is not a disposition and is rejected', (t) => {
     `source "$1"
 native_parse_args android build "$2" "$3"
 native_init
-native_enable_native com.paolosantucci.minima "${FIXTURE}"
+native_enable_native io.github.paolosantucci.minima "${FIXTURE}"
 native_mark_step build skipped`,
     [out, COMMIT],
   );

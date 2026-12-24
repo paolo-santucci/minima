@@ -14,7 +14,7 @@
 # Output lifecycle: every action requires its own fresh, empty output directory
 # (or a path that does not exist yet). Existing content is never deleted or
 # overwritten. `build` writes a unique flatpak-stage.* tree and publishes
-# <output>/com.paolosantucci.minima.flatpak; `install` and `launch` take that
+# <output>/io.github.paolosantucci.minima.flatpak; `install` and `launch` take that
 # explicit file through MINIMA_FLATPAK_BUNDLE and write only their own fresh
 # output directory.
 #
@@ -41,10 +41,10 @@ FLATPAK_SCRIPT_REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 source "$FLATPAK_SCRIPT_REPO/scripts/native/lib.sh"
 
 FLATPAK_REPO=${MINIMA_FLATPAK_REPO:-$FLATPAK_SCRIPT_REPO}
-FLATPAK_MANIFEST_REL=packaging/flatpak/com.paolosantucci.minima.yml
-FLATPAK_APP_ID=com.paolosantucci.minima
+FLATPAK_MANIFEST_REL=packaging/flatpak/io.github.paolosantucci.minima.yml
+FLATPAK_APP_ID=io.github.paolosantucci.minima
 FLATPAK_ARCH=x86_64
-FLATPAK_BUNDLE=com.paolosantucci.minima.flatpak
+FLATPAK_BUNDLE=io.github.paolosantucci.minima.flatpak
 FLATPAK_RUNTIME_REF=org.gnome.Platform//51
 FLATPAK_SDK_REF=org.gnome.Sdk//51
 FLATPAK_RUST_EXT=org.freedesktop.Sdk.Extension.rust-stable//26.08

@@ -142,7 +142,7 @@ test('shared protocol covers import, navigate, terminate, reopen and read-only S
     'Minima Native Smoke',
     'tests/fixtures/native-smoke/minima-smoke.epub',
     FIXTURE_SHA256,
-    'com.paolosantucci.minima',
+    'io.github.paolosantucci.minima',
     'minima.sqlite3',
     'books',
     'reading_states',

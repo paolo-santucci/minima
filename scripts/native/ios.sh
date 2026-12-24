@@ -50,7 +50,7 @@ fi
 # shellcheck source=scripts/native/lib.sh
 source "$IOS_SCRIPT_DIR/lib.sh"
 
-readonly IOS_APP_ID="com.paolosantucci.minima"
+readonly IOS_APP_ID="io.github.paolosantucci.minima"
 readonly IOS_FIXTURE="tests/fixtures/native-smoke/minima-smoke.epub"
 readonly IOS_PROJECT="src-tauri/gen/apple/minima.xcodeproj"
 readonly IOS_SCHEME="${IOS_PROJECT}/xcshareddata/xcschemes/minima_iOS.xcscheme"

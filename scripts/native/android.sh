@@ -41,8 +41,8 @@ ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 # shellcheck disable=SC1091  # the path is resolved at runtime; -x cannot follow it here
 source "$SCRIPT_DIR/lib.sh"
 
-APP_ID=com.paolosantucci.minima
-APP_ACTIVITY=com.paolosantucci.minima/.MainActivity
+APP_ID=io.github.paolosantucci.minima
+APP_ACTIVITY=io.github.paolosantucci.minima/.MainActivity
 LOCAL_CLI_REL=node_modules/.bin/tauri
 APK_REL=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 SDK_PLATFORM=android-37.0

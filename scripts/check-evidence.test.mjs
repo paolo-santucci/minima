@@ -25,7 +25,7 @@ const M4_COMMIT = 'd8fe2669282649193e9c45ad3a89a75807ab7980';
 const HEX40 = /^[0-9a-f]{40}$/;
 const SHA = '4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38';
 const RUN_URL = 'https://github.com/paolo-santucci/minima/actions/runs/48957737097';
-const APP_ID = 'com.paolosantucci.minima';
+const APP_ID = 'io.github.paolosantucci.minima';
 
 const work = mkdtempSync(path.join(tmpdir(), 'minima-evidence-'));
 let counter = 0;
@@ -381,6 +381,22 @@ test('3: duplicate IDs, dangling references, missing artifacts, enums, commit an
       target: 'android', appId: APP_ID, package: null, fixtureSha256: SHA, steps: {}
     };
     expectInvalid(register, 'MISSING_FIELD', 'baseline-ci', 'wrong-native-members');
+  }
+  {
+    const register = validRegister();
+    register.evidence[0].native = nativeEvidence('android', true);
+    register.evidence[0].native.appId = 'com.example.other';
+    expectInvalid(register, 'INVALID_NATIVE', 'baseline-ci', 'foreign-native-app-id');
+  }
+  {
+    const register = validRegister();
+    register.evidence[0].native = nativeEvidence('android', true);
+    register.evidence[0].native.appId = 'com.paolosantucci.minima';
+    const result = runChecker([writeRegister(register, 'legacy-app-id')]);
+    assert.ok(
+      !result.json.errors.some((error) => /native\.appId/.test(error.message ?? '')),
+      `the pre-rename app id must still pass the appId check: ${JSON.stringify(result.json.errors)}`
+    );
   }
   {
     const register = validRegister();

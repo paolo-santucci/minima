@@ -200,7 +200,7 @@ did not touch it is also the working-tree digest.
 | `native-webdav-consent-check` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_verify.rs` |
 | `native-verification-gate` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_verify.rs` |
 | `native-settings-surface` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/src/sync_provider.rs` |
-| `native-flatpak-three-grants` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `packaging/flatpak/com.paolosantucci.minima.yml` |
+| `native-flatpak-three-grants` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `packaging/flatpak/io.github.paolosantucci.minima.yml` |
 | `native-capability-file` | `5e41b45` | `landed-component` | `source-review` | `pass` | `src-tauri/capabilities/default.json` |
 | `native-platform-wiring` | `a65cdb2` | `landed-component` | `source-review` | `pass` | `src-tauri/Info.ios.plist` |
 | `native-config-tooling-test` | `5e41b45` | `landed-component` | `source-review` | `pass` | `scripts/native-config.test.mjs` |
@@ -358,6 +358,8 @@ Neither group is installed evidence. The supporting rows launched no installed
 application and no device WebView; the blocked rows record that nothing ran. A
 blocked row never becomes `pass` by editing it: an executed installed run is a
 new reviewed row, or an explicit re-pinned policy change in the checker tests.
+
+**Application id rename (2026-12-24).** The id changed from `com.paolosantucci.minima` to `io.github.paolosantucci.minima`. `scripts/check-evidence.mjs` now accepts both in `native.appId`: existing rows and the preflight reports under `native/` are bound to historical commits and artifact digests so they keep the id they were recorded with; new rows use the new id. The one exception is the artifact of `native-flatpak-three-grants` (a `source-review` row at `a65cdb2`): the checker requires the artifact to resolve to a repository file, so its `ref` follows the renamed manifest (`packaging/flatpak/io.github.paolosantucci.minima.yml`) and its `sha256` was re-pinned to the renamed file. The row's content (three grants) and commit are unchanged; the old manifest's digest was `60d16b3dc4579a8cc976f5920a4de841fb67eeb15ed3a137a9c072c4cc78d428`. The checker tests pin both and reject any other id.
 `AC-01`–`AC-08` and `AC-14` stay `open` with `closing: []`, and `MC-03` and
 `G1`–`G7` stay open. Only an observed `verified-release`/`release` pass with a package
 digest, a null blocker and all eight native steps passed can close one.
@@ -445,7 +447,7 @@ The milestone rows additionally reference these committed sources:
 `src-tauri/src/sync_http.rs`, `src-tauri/src/sync_provider.rs`,
 `src-tauri/src/sync_secret.rs`, `src-tauri/src/sync_auth/core.rs`,
 `src-tauri/src/sync_auth.rs`, `src-tauri/src/sync_verify.rs`,
-`packaging/flatpak/com.paolosantucci.minima.yml`, `src-tauri/Info.ios.plist`,
+`packaging/flatpak/io.github.paolosantucci.minima.yml`, `src-tauri/Info.ios.plist`,
 `src-tauri/capabilities/default.json` and `scripts/native-config.test.mjs`.
 
 The M3 rows add `src-tauri/src/sync_foreground.rs`,

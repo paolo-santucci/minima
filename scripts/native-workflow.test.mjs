@@ -326,7 +326,7 @@ test('one shared lane step calls the adapter for the dispatched target only', ()
 
 test('the Flatpak lane hands the bundle and only an operator-provided profile', () => {
   const lane = stepNamed('Run the native lane');
-  assert.match(lane.run, /export MINIMA_FLATPAK_BUNDLE="\$OUT_ROOT\/build\/com\.paolosantucci\.minima\.flatpak"/);
+  assert.match(lane.run, /export MINIMA_FLATPAK_BUNDLE="\$OUT_ROOT\/build\/io\.github\.paolosantucci\.minima\.flatpak"/);
   assert.match(lane.run, /export MINIMA_FLATPAK_REPO="\$GITHUB_WORKSPACE"/);
   assert.match(lane.run, / {2}if \[ -n "\$FLATPAK_PROFILE" \]; then\n {4}export MINIMA_FLATPAK_PROFILE="\$FLATPAK_PROFILE"/);
   assert.match(lane.run, /export MINIMA_NPM_CACHE=/);

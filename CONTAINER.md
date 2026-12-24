@@ -379,7 +379,7 @@ bubblewrap sandbox, which a container can only offer with its seccomp and
 `/proc` confinement relaxed. CI builds it instead: the `Flatpak bundle`
 workflow (`.github/workflows/flatpak.yml`) runs `scripts/native/flatpak.sh`
 on every push to `main`, on pull requests and on demand, and keeps
-`com.paolosantucci.minima.flatpak` as the `minima-flatpak` artifact. To
+`io.github.paolosantucci.minima.flatpak` as the `minima-flatpak` artifact. To
 download it and test it on your machine, in a disposable Flatpak profile:
 [packaging/flatpak/README.md](packaging/flatpak/README.md#test-a-ci-build-on-your-machine).
 

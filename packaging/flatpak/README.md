@@ -1,6 +1,6 @@
 # Flatpak packaging (provisional)
 
-`com.paolosantucci.minima.yml` is the single provisional Flatpak manifest for
+`io.github.paolosantucci.minima.yml` is the single provisional Flatpak manifest for
 minima on **Fedora x86_64** (owner proposal OQ-06). It targets
 `org.gnome.Platform//51` with `org.gnome.Sdk//51`, the Freedesktop SDK 26.08
 `rust-stable` and `node22` extensions, and the WebKitGTK 4.1 stack shipped by
@@ -21,7 +21,7 @@ contains it (default: this checkout). Both the application source and the
 manifest are read from that commit object:
 
 - the app tree comes from `git archive <commit>`;
-- the manifest comes from `git show <commit>:packaging/flatpak/com.paolosantucci.minima.yml`;
+- the manifest comes from `git show <commit>:packaging/flatpak/io.github.paolosantucci.minima.yml`;
 - the tracked npm/Cargo locks and their provenance digests are read from the
   same commit.
 
@@ -112,15 +112,15 @@ writes only lane-owned files into that fresh directory:
 - `manifest.yml` from the tested commit (`preflight`, `generate`);
 - one unique `flatpak-stage.XXXXXX/` tree (`build`) containing the staged app,
   inputs and the commit manifest;
-- `com.paolosantucci.minima.flatpak` (`build`).
+- `io.github.paolosantucci.minima.flatpak` (`build`).
 
 ```sh
 # Each step gets its own fresh output directory.
 scripts/native/flatpak.sh preflight  /tmp/minima-fp-preflight
 scripts/native/flatpak.sh build      /tmp/minima-fp-build
-MINIMA_FLATPAK_BUNDLE=/tmp/minima-fp-build/com.paolosantucci.minima.flatpak \
+MINIMA_FLATPAK_BUNDLE=/tmp/minima-fp-build/io.github.paolosantucci.minima.flatpak \
   scripts/native/flatpak.sh install  /tmp/minima-fp-install
-MINIMA_FLATPAK_BUNDLE=/tmp/minima-fp-build/com.paolosantucci.minima.flatpak \
+MINIMA_FLATPAK_BUNDLE=/tmp/minima-fp-build/io.github.paolosantucci.minima.flatpak \
   scripts/native/flatpak.sh launch   /tmp/minima-fp-launch
 ```
 
@@ -155,7 +155,7 @@ invocation.
   --noninteractive --no-deps`. The profile must already contain the same
   `org.gnome.Platform//51` runtime, provisioned once on the prepared host; a
   missing runtime is a blocker, not a reason to fetch it during the lane.
-- `launch` — launches the installed `com.paolosantucci.minima` in that profile
+- `launch` — launches the installed `io.github.paolosantucci.minima` in that profile
   and requires a **new instance** that was absent from the pre-launch
   `flatpak ps` snapshot. An already running instance with the same app ID can
   never satisfy launch; a bounded observation that sees no new instance leaves
@@ -200,6 +200,10 @@ prerequisite. The build sandbox itself stays offline; npm and Cargo run with
 The list above is the documented permission set, not a sandbox observation: no
 Flatpak sandbox run or installed-sync result is claimed here.
 
+## Application id rename
+
+The application id changed on 2026-12-24 from `com.paolosantucci.minima` to `io.github.paolosantucci.minima`, in the manifest (its file name, `id`, the icon and the desktop entry, which Flatpak requires to be prefixed with the id), the Tauri `identifier` and the scripts. The data directory derives from the id, so it is now `~/.var/app/io.github.paolosantucci.minima`: an existing install of the old id keeps its data in the old directory, nothing migrates, and the new app starts empty and needs the provider reconnected. Remove the old Flatpak with `flatpak uninstall com.paolosantucci.minima`. No build, install or launch under the new id is claimed here.
+
 ## Isolation and personal data
 
 `install` and `launch` require an absolute, fresh `MINIMA_FLATPAK_PROFILE` and
@@ -222,7 +226,7 @@ the operator must use a fresh disposable profile.
 The `Flatpak bundle` workflow (`.github/workflows/flatpak.yml`) runs the lane's
 `preflight`, `generate` and `build` on every push to `main`, on every pull
 request and on demand, and keeps the result as the `minima-flatpak` artifact
-for 30 days: `com.paolosantucci.minima.flatpak` plus the provenance and logs
+for 30 days: `io.github.paolosantucci.minima.flatpak` plus the provenance and logs
 of the three actions. The development container does not build Flatpaks:
 flatpak-builder's bubblewrap sandbox would need a container with its seccomp
 and `/proc` confinement relaxed.
@@ -253,8 +257,8 @@ fp() {
 }
 fp --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 fp --user install --noninteractive flathub org.gnome.Platform//51
-fp --user install --noninteractive ~/Downloads/minima-flatpak/com.paolosantucci.minima.flatpak
-fp run com.paolosantucci.minima
+fp --user install --noninteractive ~/Downloads/minima-flatpak/io.github.paolosantucci.minima.flatpak
+fp run io.github.paolosantucci.minima
 ```
 
 When you are done, discard the whole profile: `rm -rf "$profile"`. The
@@ -268,7 +272,7 @@ These checks are performed by the owner on a host with the bundle installed.
 No host check is run here or claimed as passed; record each observed result
 with the tested commit from `provenance-build.json`.
 
-- **Launcher icon** — after `fp run com.paolosantucci.minima`, record whether
+- **Launcher icon** — after `fp run io.github.paolosantucci.minima`, record whether
   the minima launcher icon appears in the desktop shell and application menu
   instead of a generic placeholder. The manifest installs the 512×512 icon
   under the app ID.

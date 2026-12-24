@@ -307,7 +307,7 @@ native_malformed() {
 }
 
 native_validate_pass_facts() {
-  [[ $NATIVE_APP_ID == com.paolosantucci.minima ]] ||
+  [[ $NATIVE_APP_ID == io.github.paolosantucci.minima ]] ||
     native_malformed "installed evidence requires the minima app ID"
   [[ $NATIVE_FIXTURE_SHA =~ ^[0-9a-f]{64}$ ]] ||
     native_malformed "installed evidence requires the fixture SHA-256"

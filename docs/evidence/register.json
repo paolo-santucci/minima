@@ -1023,8 +1023,8 @@
     {
       "id": "native-flatpak-three-grants",
       "artifact": {
-        "ref": "packaging/flatpak/com.paolosantucci.minima.yml",
-        "sha256": "60d16b3dc4579a8cc976f5920a4de841fb67eeb15ed3a137a9c072c4cc78d428"
+        "ref": "packaging/flatpak/io.github.paolosantucci.minima.yml",
+        "sha256": "67f27189c3536c9cb77145d573523e95ee24849beb4677ba86f1bdd9429a2343"
       },
       "commit": "a65cdb292655d27f00f18d78502a51b07acba34e",
       "tier": "landed-component",

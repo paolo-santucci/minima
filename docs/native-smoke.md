@@ -80,9 +80,9 @@ database; they do not change the logic. Keep one profile throughout: never clear
 app data between the two snapshots.
 
 1. Record the environment: exact commit, package digest, fixture SHA-256, app ID
-   `com.paolosantucci.minima`, OS/API version, device class, architecture and
+   `io.github.paolosantucci.minima`, OS/API version, device class, architecture and
    WebView version. Use an explicit `unknown: <reason>` rather than inventing one.
-   Set `APP=com.paolosantucci.minima`, `ID=<fixture SHA-256>`, `SMOKE_OUT` to a
+   Set `APP=io.github.paolosantucci.minima`, `ID=<fixture SHA-256>`, `SMOKE_OUT` to a
    disposable output directory, and `SNAPSHOT_A`/`SNAPSHOT_B` to two new
    subdirectories of it.
 2. **Absence before import.** Locate app-owned `minima.sqlite3` on the disposable
@@ -131,7 +131,7 @@ Debug builds permit `run-as`. Resolve the path once, then copy it into each
 snapshot directory:
 
 ```sh
-APP=com.paolosantucci.minima
+APP=io.github.paolosantucci.minima
 SERIAL=<serial>   # operator sets the emulator serial; always quote uses
 DEST="$SNAPSHOT_A"
 mkdir -p "$DEST"
@@ -152,7 +152,7 @@ Resolve the terminated app's data container, then copy the database and any
 siblings into the snapshot directory:
 
 ```sh
-APP=com.paolosantucci.minima
+APP=io.github.paolosantucci.minima
 UDID=<UDID>   # operator sets the selected booted simulator; always quote uses
 DATA=$(xcrun simctl get_app_container "$UDID" "$APP" data)
 DEST="$SNAPSHOT_A"
@@ -165,7 +165,7 @@ find "$DATA" -name 'minima.sqlite3*' -exec cp {} "$DEST/" \;
 The sandbox's app data is isolated under the per-app host directory:
 
 ```sh
-DATA_DIR="$HOME/.var/app/com.paolosantucci.minima/data"
+DATA_DIR="$HOME/.var/app/io.github.paolosantucci.minima/data"
 DEST="$SNAPSHOT_A"
 mkdir -p "$DEST"
 find "$DATA_DIR" -name 'minima.sqlite3*' -exec cp {} "$DEST/" \;
@@ -181,7 +181,7 @@ Run these after Snapshots A and B exist. `digest` selects the host's SHA-256 too
 so the same steps work on Linux and macOS.
 
 ```sh
-APP=com.paolosantucci.minima
+APP=io.github.paolosantucci.minima
 ID=36e00433e53813441865618a52204d44a7576f74654a44e25ab5080dbd80fa46
 SNAPSHOT_A="$SMOKE_OUT/snapshot-a"
 SNAPSHOT_B="$SMOKE_OUT/snapshot-b"

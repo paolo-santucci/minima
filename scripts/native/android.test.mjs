@@ -26,7 +26,7 @@ const FIXTURE = fileURLToPath(
   new URL('../../tests/fixtures/native-smoke/minima-smoke.epub', import.meta.url),
 );
 const COMMIT = '60eca289b480d88ba0f8c3fdc6ca11f464786148';
-const APP_ID = 'com.paolosantucci.minima';
+const APP_ID = 'io.github.paolosantucci.minima';
 const APK_REL =
   'src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk';
 const DEVICE_LABEL =
@@ -301,7 +301,7 @@ function setup(t, options = {}) {
     writeExecutable(
       join(sdk, 'build-tools', '36.0.0', 'aapt2'),
       `printf 'aapt2 %s\\n' "$*" >>"\${MINIMA_TEST_ARGV_LOG}"
-echo "package: name='\${MINIMA_TEST_AAPT2_PACKAGE:-com.paolosantucci.minima}' versionCode='1'"
+echo "package: name='\${MINIMA_TEST_AAPT2_PACKAGE:-io.github.paolosantucci.minima}' versionCode='1'"
 exit 0`,
     );
   }
@@ -891,8 +891,8 @@ test('install and launch use the selected emulator, am start -W and pidof with r
   report = provenance(harness);
   assert.equal(report.result.native.steps.launch, 'pass');
   const calls = argv(harness);
-  assert.match(calls, /-s emulator-5554 shell am start -W -n com\.paolosantucci\.minima\/\.MainActivity/);
-  assert.match(calls, /-s emulator-5554 shell pidof com\.paolosantucci\.minima/);
+  assert.match(calls, /-s emulator-5554 shell am start -W -n io\.github\.paolosantucci\.minima\/\.MainActivity/);
+  assert.match(calls, /-s emulator-5554 shell pidof io\.github\.paolosantucci\.minima/);
   raw = JSON.stringify(report);
   assert.ok(!raw.includes('emulator-5554'));
   assert.ok(!logText(harness, 'launch').includes('emulator-5554'));
@@ -907,7 +907,7 @@ test('launch fails when pidof exposes no process', (t) => {
   assert.equal(report.result.disposition, 'fail');
   assert.equal(report.result.native.steps.launch, 'not-run');
   assert.match(argv(harness), /shell am start -W/);
-  assert.match(argv(harness), /shell pidof com\.paolosantucci\.minima/);
+  assert.match(argv(harness), /shell pidof io\.github\.paolosantucci\.minima/);
 });
 
 test('missing MINIMA_NATIVE_COMMIT and invalid action exit 2 without provenance', (t) => {
@@ -972,7 +972,7 @@ test('static policy: checkout-local CLI, emulator checks, redaction and no widen
   assert.match(source, /android-37/);
   assert.match(source, /36\.0\.0/);
   assert.match(source, /29\.0\.13846066/);
-  assert.match(source, /com\.paolosantucci\.minima/);
+  assert.match(source, /io\.github\.paolosantucci\.minima/);
   assert.match(source, /app-universal-debug\.apk/);
   assert.match(source, /android build --ci --debug --target x86_64 --apk -- --locked/);
   assert.match(source, /tauri-cli 2\.13\.0/);

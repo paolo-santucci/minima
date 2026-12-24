@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { bookActionsSheet, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openSyncPanel, sheetRow } from './support/sync-ui';
+import { bookActionsSheet, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openSyncPanel, sheetRow, syncDetails, syncNow } from './support/sync-ui';
 import { BOOK_ACTIONS, REVIEWS } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
@@ -357,7 +357,7 @@ async function openLibrary(page: Page) {
   await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
   await expect(page.locator('[data-catalog-row]')).toHaveCount(BOOKS.length);
   // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
-  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await syncDetails(page).click();
   await expect(shelf(page).locator('.book-actions')).toHaveCount(BOOKS.length);
 }
 
@@ -752,8 +752,7 @@ test.describe('library refresh', () => {
     await installNativeMock(page, { books: [], remote: true });
     await page.goto('/');
     await expect.poll(() => count(page, 'backfill_catalog_metadata')).toBe(1);
-    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
+    await syncNow(page).click();
     await expect(title(page, 'Remote Book (filled)')).toBeVisible();
   });
 
@@ -1391,7 +1390,7 @@ test.describe('series folder', () => {
     await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
     // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
-    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await syncDetails(page).click();
     await folderCard(page).click();
     await folder(page).locator('.book').first().click({ button: 'right' });
     await expect(actionRows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.evict, BOOK_ACTIONS.remove]);
@@ -1403,7 +1402,7 @@ test.describe('series folder', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     // A confirmation raised from the synchronized list holds the sheet back: no gesture opens one under it.
-    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await syncDetails(page).click();
     await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove from synchronized library' }).click();
     await expect(confirmDialog(page)).toBeVisible();
     await shelf(page).getByRole('button', { name: /^Zadig/ }).dispatchEvent('contextmenu');
@@ -1443,7 +1442,7 @@ test.describe('flows over a series folder', () => {
   const status = (page: Page) => page.locator('[data-lifecycle-status]');
   const review = (page: Page) => page.getByRole('dialog', { name: REVIEWS.resumeHeading });
   const card = (page: Page, index: number) => folder(page).locator('.book').nth(index);
-  const syncButton = (page: Page) => page.locator('[aria-label="Synchronization"]');
+  const syncButton = (page: Page) => syncDetails(page);
 
   /** The row actions come from the remote catalog; the sync panel is opened only when asked. */
   async function enterFolder(page: Page, { books = SERIES, sync = false, name = 'Little Women, 7 books', ...options }: MockOptions & { sync?: boolean; name?: string } = {}) {
@@ -1453,7 +1452,7 @@ test.describe('flows over a series folder', () => {
     await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
     // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
-    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+    await syncDetails(page).click();
     if (sync) {
       await syncButton(page).click();
       await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
@@ -1632,7 +1631,7 @@ test.describe('focus restore', () => {
     await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
   // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
-  await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
+  await syncDetails(page).click();
   }
 
   /** Chooses a row of the target's sheet; the removal asks its named question, the eviction asks nothing. */
@@ -2385,8 +2384,7 @@ test.describe('cloud card covers', () => {
       await expect(card(page, 'Cloud Book').locator('.typographic')).toBeVisible();
       expect(await invoked(page, 'download_cover_object')).toBe(0);
 
-      await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-      await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
+      await syncNow(page).click();
 
       for (const title of ['Cloud Book', 'Done Book']) {
         const image = card(page, title).locator('img');
@@ -2404,8 +2402,7 @@ test.describe('cloud card covers', () => {
 
   test('a run whose provider has no cover keeps the typographic cover', async ({ page }) => {
     await openShelf(page, CLOUD, []);
-    await page.getByRole('button', { name: 'Synchronization', exact: true }).click();
-    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
+    await syncNow(page).click();
     await expect.poll(() => invoked(page, 'download_cover_object')).toBe(2);
     await expect(card(page, 'Cloud Book').locator('.typographic')).toBeVisible();
     await expect(card(page, 'Cloud Book').locator('img')).toHaveCount(0);

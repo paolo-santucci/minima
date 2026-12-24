@@ -25,9 +25,9 @@ export function timeAgo(iso: string, now: Date): string | null {
   return days === 1 ? '1 day ago' : `${days} days ago`;
 }
 
-/** The muted line under the library header, or null while sync is off. */
-export function librarySyncLine(state: SyncDisplayState, lastSuccess: JournalSuccessView | null, now: Date): string | null {
-  if (state === 'disabled') return null;
+/** The muted line under the library header. It is also the way to the sync details, so it speaks in every state. */
+export function librarySyncLine(state: SyncDisplayState, lastSuccess: JournalSuccessView | null, now: Date): string {
+  if (state === 'disabled') return 'Sync off';
   if (NEEDS_READER.has(state)) return FOREGROUND_STATE_LABELS[state];
   if (state === 'synchronizing') return 'Syncing…';
   const ago = state === 'idle' && lastSuccess ? timeAgo(lastSuccess.completedAt, now) : null;
@@ -36,7 +36,7 @@ export function librarySyncLine(state: SyncDisplayState, lastSuccess: JournalSuc
 }
 
 /**
- * The mark drawn inside the library header's cloud (bible §5, §6.6). It is a shape, never a colour,
+ * The mark drawn inside the sync cloud of the library header and the reader's top bar (bible §5, §6.2, §6.6). It is a shape, never a colour,
  * and it says what the line under the header says: nothing while sync is off or idle before the
  * first run, a check once synced, dots while a run or an authorization is under way, and an
  * exclamation mark for the states that need the reader.

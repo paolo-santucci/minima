@@ -65,7 +65,7 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     annotationDeletionNote: 'This alternative deletes the highlight.',
     thisDevice: 'This device',
     anotherDevice: 'Another device',
-    conflictMessage: 'Two versions of a book need your choice. Open Synchronization to choose.',
+    conflictMessage: 'Two versions of a book need your choice. Choose in Synchronized books.',
     reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
   },
   it: {
@@ -126,7 +126,7 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     annotationDeletionNote: 'Questa alternativa elimina l’evidenziazione.',
     thisDevice: 'Questo dispositivo',
     anotherDevice: 'Un altro dispositivo',
-    conflictMessage: 'Due versioni di un libro richiedono una scelta. Apri Sincronizzazione per scegliere.',
+    conflictMessage: 'Due versioni di un libro richiedono una scelta. Scegli in Libri sincronizzati.',
     reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
   },
 };
@@ -316,7 +316,7 @@ describe('string catalog', () => {
     expect(CATALOG.en.removedLabel).toBe('Removed');
     expect(CATALOG.en.resolved).toBe('Resolved');
     expect(CATALOG.en.conflictMessage).toBe(
-      'Two versions of a book need your choice. Open Synchronization to choose.',
+      'Two versions of a book need your choice. Choose in Synchronized books.',
     );
     expect(CATALOG.en.reasonRemoved).toBe(
       'This book was removed from the library. Restore it in Settings.',

@@ -422,9 +422,9 @@
   // unavailable, and `startForegroundSync`/`cancelForegroundSync` are the only two actions.
   // The settings panel never owns a run.
   let syncSnapshot = $state<SyncSettingsSnapshot | null>(null);
-  /** The cloud status panel behind the header's sync icon (bible §6.6); App owns it, Settings never mirrors it. */
+  /** The sync details behind the line under the header (bible §6.6); App owns it, Settings never mirrors it. */
   let syncPanelOpen = $state(false);
-  let syncTrigger = $state<HTMLButtonElement>();
+  let syncLineButton = $state<HTMLButtonElement>();
   let syncPanelElement = $state<HTMLElement>();
   let syncSnapshotReady = $state(false);
   /** The last settings read failed; the Settings page says so instead of drawing rows. */
@@ -564,9 +564,12 @@
 
   /** The completion of the current configuration only, for the quiet sync lines. */
   const currentSuccess = $derived(currentJournalSuccess(foregroundLastSuccess, foregroundScope));
-  /** Under the library header (bible §6.6); null while sync is off. */
-  const syncLine = $derived(librarySyncLine(syncStatusView.state, currentSuccess, now));
-  /** The cloud's mark: the state in a shape, which the line under the header says in words. */
+  /** Under the library header (bible §6.6); null until the settings are read, so it never claims a state it does not know. */
+  const syncLine = $derived.by<string | null>(() => {
+    if (!isTauri() || syncSnapshotReady) return librarySyncLine(syncStatusView.state, currentSuccess, now);
+    return syncUnreadable ? 'Sync status unavailable' : null;
+  });
+  /** The cloud's mark: the state in a shape, which the line beside it says in words. */
   const syncIconMark = $derived(syncMark(syncStatusView.state, currentSuccess));
   /** The reader top bar's short state (bible §6.2). */
   const readerSync = $derived(readerSyncState(syncStatusView.state, currentSuccess));
@@ -848,6 +851,16 @@
     // Not awaited: a caller never waits for the metadata fill.
     void shelfRefresh.requestFill();
     if (remoteCatalog && !(await remoteCatalog.refreshAfterLifecycle())) throw new Error('Catalog refresh failed');
+  }
+
+  /**
+   * The cloud, in the library and in the reader. It synchronizes and opens nothing; only when a run
+   * cannot start does it show the details, which say why, so a tap is never without an answer.
+   */
+  function tapSyncCloud(): void {
+    if (syncDisabledReason === null) startForegroundSync();
+    else if (current) panel = 'sync';
+    else void openSyncPanel();
   }
 
   /** Requests cooperative cancellation of the admitted run. */
@@ -1864,15 +1877,15 @@
     await tick();
     syncPanelElement?.focus();
   }
-  /** Closing hands the focus back to the header's sync icon. */
+  /** Closing hands the focus back to the sync line. */
   async function closeSyncPanel(): Promise<void> {
     remoteCatalog?.cancelDialogs();
     syncPanelOpen = false;
     await tick();
-    syncTrigger?.focus();
+    syncLineButton?.focus();
   }
   /**
-   * Opens Settings over the library. The cloud panel closes first so two panels never stack, and a
+   * Opens Settings over the library. The sync details close first so two panels never stack, and a
    * native page opened before the first snapshot read finished asks for it once.
    */
   function openSettings(): void {
@@ -1970,7 +1983,13 @@
   {#if lifecycleMessage}<p role="status" data-lifecycle-status>{lifecycleMessage}</p>{/if}
 {/snippet}
 
-<!-- The full foreground status, written once for the library's cloud panel and the reader's sync panel. -->
+<!-- The cloud that synchronizes (bible §6.2, §6.6), written once for the library header and the reader's
+     top bar. It is aria-disabled, not disabled, while no run can start: a tap then shows the reason. -->
+{#snippet syncCloud(describedBy: string)}
+  <button class="icon-button" aria-label="Synchronize now" aria-describedby={describedBy} aria-disabled={syncDisabledReason !== null} data-sync-mark={syncIconMark} onclick={tapSyncCloud}><Icon name="sync" mark={syncIconMark} /></button>
+{/snippet}
+
+<!-- The full foreground status, written once for the library's and the reader's sync details. -->
 {#snippet syncStatus()}
   {#if !isTauri() || syncSnapshotReady}
     <SyncStatus
@@ -1980,7 +1999,6 @@
       running={foregroundState?.phase === 'admitted'}
       disabledReason={syncDisabledReason}
       materialization={lifecycleReport}
-      onstart={startForegroundSync}
       oncancel={cancelForegroundSync}
     />
   {/if}
@@ -1995,15 +2013,18 @@
 <main data-appearance={appearance} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
-      <!-- Header (bible §6.6): wordmark, sync (settings and full status behind it) and import. -->
+      <!-- Header (bible §6.6): wordmark, sync now, import and settings. -->
       <header>
         <h1>minima</h1>
-        <button class="icon-button" aria-label="Synchronization" aria-describedby={syncLine ? 'sync-line' : undefined} aria-expanded={syncPanelOpen} data-sync-mark={syncIconMark} bind:this={syncTrigger} onclick={() => void (syncPanelOpen ? closeSyncPanel() : openSyncPanel())}><Icon name="sync" mark={syncIconMark} /></button>
+        {@render syncCloud('sync-line')}
         <button class="icon-button" aria-label="Import EPUB" bind:this={importButton} onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
         <button class="icon-button" aria-label={settingsStrings.settings} bind:this={gearButton} onclick={openSettings} disabled={busy || closingReader || (resume !== null && !resumeAdopting) || (lifecyclePlan !== null && !lifecycleBusy)}><Icon name="settings" /></button>
       </header>
-      {#if syncLine}<p class="sync-line" id="sync-line" aria-live="polite">{syncLine}</p>{/if}
-      <!-- Opened by the header's gear; a modal page of its own (bible §6.8), above the library and its cloud panel. -->
+      <!-- The state in words, and the way to the sync details, as the reader's title line is (bible §6.2, §6.6). -->
+      <p class="sync-line" id="sync-line" aria-live="polite">
+        {#if syncLine}<button aria-label={syncLine.replace(/\.$/, '') + '. Show synchronization status'} aria-expanded={syncPanelOpen} bind:this={syncLineButton} onclick={() => void (syncPanelOpen ? closeSyncPanel() : openSyncPanel())}><span>{syncLine}</span><Icon name="forward" /></button>{/if}
+      </p>
+      <!-- Opened by the header's gear; a modal page of its own (bible §6.8), above the library and its sync details. -->
       {#if settingsOpen}
         <SettingsPage bind:this={settingsPage} strings={settingsStrings} preview={settingsPreview}
           ready={syncSnapshotReady} unreadable={syncUnreadable} snapshot={syncSnapshot}
@@ -2012,7 +2033,7 @@
           removed={removedRows} onrestore={restoreRemoved}
           onclose={closeSettings} notices={appNotices} />
       {/if}
-      <!-- The cloud panel (bible §6.6): status only, no setup. It is never unmounted, so the
+      <!-- The sync details (bible §6.6): status only, no setup and no second sync action. It is never unmounted, so the
            Synchronized books list keeps its state while the panel is closed; `hidden` hides it. -->
       <div class="sync-panel" tabindex="-1" bind:this={syncPanelElement} hidden={!syncPanelOpen}>
         {#if syncPanelOpen}{@render syncStatus()}{/if}
@@ -2109,7 +2130,9 @@
           <button class="icon-button" aria-label="Library" bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
           <!-- The chapter and sync state is a 48 px button that opens the sync detail (bible §6.2). -->
           <button class="reader-title" aria-label={current.title + '. ' + (chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync) + '. Show synchronization status'} aria-expanded={panel === 'sync'} onclick={() => { panel = panel === 'sync' ? null : 'sync'; }}><span class="book-title">{current.title}</span><span class="chapter">{chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync}</span></button>
-          <span class="icon-spacer"></span>
+          {@render syncCloud('reader-sync')}
+          <!-- Says the outcome of a tap on the cloud, whose mark alone a screen reader does not hear. -->
+          <span class="visually-hidden" id="reader-sync" role="status">{readerSync}</span>
         </header>
         <div class="reader-tools" out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
           <div class="position">
@@ -2156,7 +2179,7 @@
       {#if panel === 'sync'}
         <aside class="panel" aria-label={PANEL_TITLES[panel]} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
           <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
-            <!-- The same status the library's sync icon opens (bible §6.2). -->
+            <!-- The same status the library's sync line opens (bible §6.2). -->
             {@render syncStatus()}
         </aside>
       {:else if panel === 'appearance'}

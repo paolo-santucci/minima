@@ -823,7 +823,7 @@ describe('fixed foreground copy', () => {
 
   it('uses the plain catalog sentence for conflict and leaves every other state label unchanged', () => {
     expect(strings.conflictMessage).toBe(
-      'Two versions of a book need your choice. Open Synchronization to choose.',
+      'Two versions of a book need your choice. Choose in Synchronized books.',
     );
     expect(FOREGROUND_STATE_LABELS).toEqual({
       disabled: 'Synchronization disabled',

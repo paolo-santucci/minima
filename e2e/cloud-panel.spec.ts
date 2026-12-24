@@ -3,13 +3,13 @@ import { test, expect, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import {
   bookActionsSheet, closeSettings, confirmButton, confirmDialog, openBookActions, openRemovedBooks, openSyncPanel, openSyncSetup,
-  removedBookRows, sheetRow,
+  removedBookRows, sheetRow, syncDetails, syncNow,
 } from './support/sync-ui';
 import { BOOK_ACTIONS, LIBRARY, SETTINGS } from './support/names';
 
 /**
- * The header cloud panel (spec FR-24 to FR-28, EC-23): the status, Synchronize now, the
- * Materialization lines and the Synchronized books list, never a setup control. The native side is a
+ * The sync cloud, which synchronizes, and the details behind the header's sync line (spec FR-24 to
+ * FR-28, EC-23): the status, the Materialization lines and the Synchronized books list, never a setup control. The native side is a
  * fake `__TAURI_INTERNALS__`: it proves the frontend behaviour only.
  */
 
@@ -198,37 +198,77 @@ async function installNative(page: Page, options: MockOptions = {}) {
 /** Every native command that reaches the provider, or could delete or move a remote object. */
 const PROVIDER_COMMANDS = ['sync_provider_request', 'sync_provider_binary', 'upload_cover_object', 'download_remote_object', 'download_cover_object'];
 
-const cloudButton = (page: Page) => page.getByRole('button', { name: 'Synchronization', exact: true });
+const detailsButton = (page: Page) => syncDetails(page);
 const panel = (page: Page) => page.locator('div.sync-panel');
 const statusRegion = (page: Page) => panel(page).locator('section[aria-label="Synchronization status"] [role="status"]');
-const synchronizeNow = (page: Page) => panel(page).getByRole('button', { name: 'Synchronize now', exact: true });
 const reviewTrigger = (page: Page) => panel(page).getByRole('button', { name: 'Synchronized books', exact: true });
 const commandCount = (page: Page, command: string) =>
   page.evaluate(name => window.__panel.commands.filter(item => item === name).length, command);
 
 test.describe('the cloud icon', () => {
-  test('keeps its name, toggles aria-expanded and points at the polite status line', async ({ page }) => {
+  test('a tap synchronizes at once, opens nothing and draws the synced mark', async ({ page }) => {
     await installNative(page, { provider: WEBDAV });
-    await expect(cloudButton(page)).toHaveAttribute('aria-expanded', 'false');
-    await expect(cloudButton(page)).toHaveAttribute('aria-describedby', 'sync-line');
-    await expect(page.locator('#sync-line')).toHaveAttribute('aria-live', 'polite');
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'none');
+    await expect(syncNow(page)).toHaveAttribute('aria-describedby', 'sync-line');
+    await expect(syncNow(page)).toBeEnabled();
 
-    await cloudButton(page).click();
-    await expect(cloudButton(page)).toHaveAttribute('aria-expanded', 'true');
+    await syncNow(page).click();
 
-    await cloudButton(page).click();
-    await expect(cloudButton(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'synced');
+    await expect(page.locator('#sync-line')).toContainText('Synced with WebDAV');
+    await expect(panel(page)).toBeHidden();
+    expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
   });
 
-  test('draws the synced mark once a run has completed', async ({ page }) => {
+  test('a failed run says so on the line and still opens nothing', async ({ page }) => {
+    await installNative(page, { provider: WEBDAV, providerFailure: 'offline' });
+    await expect(syncNow(page)).toBeEnabled();
+    await syncNow(page).click();
+
+    await expect(page.locator('#sync-line')).toHaveText('Provider unreachable');
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'attention');
+    await expect(panel(page)).toBeHidden();
+  });
+
+  test('explains itself when sync is off: it starts nothing and shows the reason', async ({ page }) => {
+    await installNative(page, { provider: null });
+    await expect(page.locator('#sync-line')).toHaveText('Sync off');
+    await expect(syncNow(page)).toBeDisabled();
+
+    // Still focusable and operable, so the reader learns why instead of meeting a dead control.
+    await syncNow(page).press('Enter');
+
+    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
+    await expect(statusRegion(page)).toContainText('No provider is set up yet');
+    expect(await commandCount(page, 'acquire_sync_session')).toBe(0);
+  });
+});
+
+test.describe('the sync line', () => {
+  test('is a polite live region whose button toggles the details and takes the focus back', async ({ page }) => {
     await installNative(page, { provider: WEBDAV });
-    await expect(cloudButton(page)).toHaveAttribute('data-sync-mark', 'none');
+    await expect(page.locator('#sync-line')).toHaveAttribute('aria-live', 'polite');
+    await expect(detailsButton(page)).toHaveAccessibleName('Not synced yet. Show synchronization status');
+    await expect(detailsButton(page)).toHaveAttribute('aria-expanded', 'false');
 
-    await openSyncPanel(page);
-    await synchronizeNow(page).click();
+    await detailsButton(page).click();
+    await expect(detailsButton(page)).toHaveAttribute('aria-expanded', 'true');
+    await expect(panel(page)).toBeVisible();
 
-    await expect(cloudButton(page)).toHaveAttribute('data-sync-mark', 'synced');
-    await expect(page.locator('#sync-line')).toContainText('Synced with WebDAV');
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toBeHidden();
+    await expect(detailsButton(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(detailsButton(page)).toBeFocused();
+    expect(await commandCount(page, 'acquire_sync_session')).toBe(0);
+  });
+
+  test('is a full touch target that does not overlap the header icons', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installNative(page, { provider: WEBDAV });
+    const line = (await detailsButton(page).boundingBox())!;
+    const cloud = (await syncNow(page).boundingBox())!;
+    expect(line.height).toBeGreaterThanOrEqual(48);
+    expect(line.y).toBeGreaterThanOrEqual(cloud.y + cloud.height - 0.5);
   });
 });
 
@@ -254,15 +294,15 @@ const STATES: { name: string; options: MockOptions; run?: boolean; state: string
   { name: 'an unclassified provider failure', options: { provider: WEBDAV, providerFailure: 'error' }, run: true, state: 'error' },
 ];
 
-test.describe('the cloud panel contents', () => {
+test.describe('the sync details', () => {
   for (const { name, options, run, state } of STATES) {
-    test('shows the status, Synchronize now, Materialization and the list, and no setup, for ' + name, async ({ page }) => {
+    test('shows the status, Materialization and the list, no second sync action, and no setup, for ' + name, async ({ page }) => {
       await installNative(page, options);
       await openSyncPanel(page);
-      if (run) await synchronizeNow(page).click();
+      if (run) await syncNow(page).click();
 
       await expect(statusRegion(page)).toHaveAttribute('data-sync-state', state);
-      await expect(synchronizeNow(page)).toBeVisible();
+      await expect(panel(page).getByRole('button', { name: 'Synchronize now' })).toHaveCount(0);
       await expect(panel(page).locator('[data-sync-materialization]')).toBeAttached();
       await expect(reviewTrigger(page)).toBeVisible();
       await expectNoSetupControl(page);
@@ -280,25 +320,26 @@ async function conflicted(page: Page, appearance?: 'paper' | 'night' | 'eink') {
   }
   await installNative(page, { provider: WEBDAV, pending: true, providerFailure: 'conflict' });
   await openSyncPanel(page);
-  await synchronizeNow(page).click();
+  await syncNow(page).click();
   await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'conflict');
 }
 
 test.describe('the conflict hint (FR-31)', () => {
-  test('the header line says in plain words that two versions need a choice and points to Synchronization', async ({ page }) => {
+  test('the header line says in plain words that two versions need a choice and where to make it', async ({ page }) => {
     await conflicted(page);
     await expect(page.locator('#sync-line')).toHaveText(LIBRARY.conflictMessage);
-    await expect(page.locator('#sync-line')).toContainText('Synchronization');
+    await expect(page.locator('#sync-line')).toContainText('Synchronized books');
   });
 
   test('the sync icon keeps the attention shape, which is a mark and not a colour', async ({ page }) => {
     await conflicted(page);
-    await expect(cloudButton(page)).toHaveAttribute('data-sync-mark', 'attention');
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'attention');
   });
 
-  test('the line holds no control, so the sentence is not a nested button', async ({ page }) => {
+  test('the line is one button named by its sentence, with nothing nested in it', async ({ page }) => {
     await conflicted(page);
-    await expect(page.locator('#sync-line').locator('button, a, input, [role=button]')).toHaveCount(0);
+    await expect(page.locator('#sync-line').locator('button, a, input, [role=button]')).toHaveCount(1);
+    await expect(detailsButton(page)).toHaveAccessibleName(LIBRARY.conflictMessage + ' Show synchronization status');
   });
 
   test('none of the six audit strings is on the page in the conflict state', async ({ page }) => {
@@ -307,11 +348,11 @@ test.describe('the conflict hint (FR-31)', () => {
     for (const text of AUDIT_STRINGS) await expect(page.locator('body')).not.toContainText(text);
   });
 
-  test('the sync button still opens the panel where Synchronized books can be reached', async ({ page }) => {
+  test('the line opens the details where Synchronized books can be reached', async ({ page }) => {
     await conflicted(page);
-    await cloudButton(page).click();
+    await detailsButton(page).click();
     await expect(panel(page)).toBeHidden();
-    await cloudButton(page).click();
+    await detailsButton(page).click();
     await expect(panel(page)).toBeVisible();
     await expect(reviewTrigger(page)).toBeEnabled();
     await reviewTrigger(page).click();
@@ -330,7 +371,7 @@ test.describe('the conflict hint (FR-31)', () => {
         return { inside: box.left >= -0.5 && box.right <= window.innerWidth + 0.5, clipped: el.scrollWidth > el.clientWidth + 1, pageOverflow: document.documentElement.scrollWidth > window.innerWidth };
       });
       expect(layout).toEqual({ inside: true, clipped: false, pageOverflow: false });
-      await expect(cloudButton(page)).toHaveAttribute('data-sync-mark', 'attention');
+      await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'attention');
     });
   }
 
@@ -346,7 +387,7 @@ test.describe('Synchronize now', () => {
     await installNative(page, { provider: WEBDAV });
     await openSyncPanel(page);
 
-    await synchronizeNow(page).click();
+    await syncNow(page).click();
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
     await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
@@ -359,16 +400,16 @@ test.describe('Synchronize now', () => {
     await page.getByRole('button', { name: 'Reauthorize', exact: true }).click();
     await expect.poll(() => commandCount(page, 'reauthorize_sync_provider')).toBe(1);
 
-    // The Settings page is modal, so no pointer reaches the cloud icon: the click is dispatched to it,
+    // The Settings page is modal, so no pointer reaches the sync line: the click is dispatched to it,
     // which renders the panel behind the page so the gating can be read while the change is held.
-    await cloudButton(page).evaluate(element => (element as HTMLElement).click());
-    await expect(synchronizeNow(page)).toBeDisabled();
+    await detailsButton(page).evaluate(element => (element as HTMLElement).click());
+    await expect(syncNow(page)).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Synchronized books', exact: true, includeHidden: true })).toBeDisabled();
 
     await page.evaluate(() => window.__panel.releaseReauthorize());
     await closeSettings(page);
     await expect(panel(page)).toBeVisible();
-    await expect(synchronizeNow(page)).toBeEnabled();
+    await expect(syncNow(page)).toBeEnabled();
     await expect(reviewTrigger(page)).toBeEnabled();
   });
 });
@@ -381,9 +422,9 @@ test.describe('the Synchronized books list', () => {
     const heading = panel(page).getByRole('heading', { name: 'Synchronized books', exact: true });
     await expect(heading).toBeVisible();
 
-    await cloudButton(page).click();
+    await detailsButton(page).click();
     await expect(panel(page)).toBeHidden();
-    await cloudButton(page).click();
+    await detailsButton(page).click();
 
     await expect(heading).toBeVisible();
   });
@@ -409,20 +450,75 @@ test.describe('Settings opened beside the cloud panel (NFR-01)', () => {
   });
 });
 
+/** Opens the library book and shows the reading controls, where the top bar with the cloud is. */
+async function openReader(page: Page, options: MockOptions) {
+  await installNative(page, options);
+  await page.getByRole('button', { name: /Minima Fixture/ }).click();
+  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
+  await expect(syncNow(page)).toBeVisible();
+}
+const readerDetails = (page: Page) => page.getByRole('complementary', { name: 'Synchronization', exact: true });
+
 test.describe('the reader', () => {
-  test('still offers Synchronize now in its own sync panel and has no gear', async ({ page }) => {
+  test('a tap on the title shows the sync details, without a gear or a second sync action', async ({ page }) => {
     await installNative(page, { provider: WEBDAV });
     await page.getByRole('button', { name: /Minima Fixture/ }).click();
     // The title that opens the reader's panel is drawn with the reading controls.
     await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
-    const readerTitle = page.getByRole('button', { name: /Show synchronization status/ });
+    const readerTitle = syncDetails(page);
     await expect(readerTitle).toBeVisible();
     await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
 
     await readerTitle.click();
 
-    await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeVisible();
+    await expect(readerDetails(page)).toBeVisible();
+    await expect(syncNow(page)).toHaveCount(1);
   });
+
+  test('the cloud in the top bar synchronizes at once and opens nothing over the page', async ({ page }) => {
+    await openReader(page, { provider: WEBDAV, gateProvider: true });
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'none');
+
+    await syncNow(page).click();
+
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'syncing');
+    await expect(page.locator('#reader-sync')).toHaveText('Syncing…');
+    await expect(readerDetails(page)).toHaveCount(0);
+    // A second tap while the run goes on starts nothing.
+    await syncNow(page).click();
+    await page.evaluate(() => window.__panel.releaseProvider());
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'synced');
+    await expect(page.locator('#reader-sync')).toHaveText('Synced');
+    expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
+    // The book is still open and the controls are where they were.
+    await expect(page.getByRole('navigation', { name: 'Reading controls' })).toBeVisible();
+  });
+
+  test('the cloud explains itself when sync is off: it starts nothing and shows the reason', async ({ page }) => {
+    await openReader(page, { provider: null });
+    await expect(syncNow(page)).toBeDisabled();
+
+    await syncNow(page).press('Enter');
+
+    await expect(readerDetails(page).locator('[data-sync-state="disabled"]')).toBeVisible();
+    expect(await commandCount(page, 'acquire_sync_session')).toBe(0);
+  });
+
+  for (const appearance of ['paper', 'night', 'eink'] as const) {
+    test('the top bar keeps the title centred and the cloud a full target at 200% text in ' + appearance, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.addInitScript(name => localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: name, followSystem: false })), appearance);
+      await openReader(page, { provider: WEBDAV });
+      await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+      const cloud = (await syncNow(page).boundingBox())!;
+      const title = (await syncDetails(page).boundingBox())!;
+      expect(cloud.width).toBeGreaterThanOrEqual(48);
+      expect(cloud.height).toBeGreaterThanOrEqual(48);
+      expect(cloud.x + cloud.width).toBeLessThanOrEqual(390);
+      expect(title.x + title.width).toBeLessThanOrEqual(cloud.x + 0.5);
+      expect(Math.abs(title.x + title.width / 2 - 195)).toBeLessThanOrEqual(1);
+    });
+  }
 });
 
 test.describe('the book-actions sheet beside the cloud panel (FR-18 to FR-22)', () => {
@@ -436,7 +532,7 @@ test.describe('the book-actions sheet beside the cloud panel (FR-18 to FR-22)', 
     await openSyncPanel(page);
     await reviewTrigger(page).click();
     await expect(panel(page).getByRole('heading', { name: 'Synchronized books', exact: true })).toBeVisible();
-    await cloudButton(page).click();
+    await detailsButton(page).click();
   }
 
   test('a downloaded book evicts at once, with no dialog, and its card then says Not on this device', async ({ page }) => {

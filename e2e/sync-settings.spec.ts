@@ -2,7 +2,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import {
   closeSettings, confirmDisconnect, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, removedBookRows,
-  settingsPage, settingsProviderRow, syncPanel, SYNC_PANEL_SELECTOR,
+  settingsPage, settingsProviderRow, syncPanel, SYNC_PANEL_SELECTOR, syncDetails,
 } from './support/sync-ui';
 import { PLACEHOLDER_SECTIONS, SETTINGS } from './support/names';
 
@@ -81,7 +81,7 @@ type SyncMockOptions = {
 const panel = syncPanel;
 
 /** The library entry that opens the panel. */
-const trigger = (page: Page) => page.getByRole('button', { name: 'Synchronization', exact: true });
+const trigger = (page: Page) => syncDetails(page);
 
 /** The live region of the library synchronization status surface. */
 const statusRegion = (page: Page) =>
@@ -805,7 +805,7 @@ test.describe('synchronization consent', () => {
     await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(page.locator('#sync-status-reason')).toContainText('consent');
+    await expect(page.locator('.sync-reason')).toContainText('consent');
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
 
     await openSyncSetup(page);
@@ -819,7 +819,7 @@ test.describe('synchronization consent', () => {
     // A credential replacement never invents an approval.
     await openSyncPanel(page);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(page.locator('#sync-status-reason')).toContainText('consent');
+    await expect(page.locator('.sync-reason')).toContainText('consent');
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
 
     // The explicit disconnect and the fresh consented connect enable the action.
@@ -891,7 +891,7 @@ test.describe('synchronization disclosure version 4', () => {
     await page.goto('/');
     await openSyncPanel(page);
 
-    await expect(page.locator('#sync-status-reason')).toHaveText(
+    await expect(page.locator('.sync-reason')).toHaveText(
       'No destination consent is recorded; disconnect and reconnect the provider to approve what may be sent.',
     );
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();

@@ -26,8 +26,9 @@ describe('time ago', () => {
 
 describe('library sync line (bible §6.6)', () => {
   const line = (state: SyncDisplayState, last: JournalSuccessView | null = null) => librarySyncLine(state, last, NOW);
-  it('says nothing while sync is off', () => {
-    expect(line('disabled')).toBeNull();
+  it('says that sync is off, so the way to the sync details is always there', () => {
+    expect(line('disabled')).toBe('Sync off');
+    expect(line('disabled', success(2))).toBe('Sync off');
   });
   it('names the provider and how long ago the last sync finished', () => {
     expect(line('idle', success(2))).toBe('Synced with Dropbox 2 min ago');
@@ -44,7 +45,7 @@ describe('library sync line (bible §6.6)', () => {
   });
   it('shows the plain conflict sentence from the catalog with the attention mark', () => {
     expect(strings.conflictMessage).toBe(
-      'Two versions of a book need your choice. Open Synchronization to choose.',
+      'Two versions of a book need your choice. Choose in Synchronized books.',
     );
     expect(line('conflict', success(2))).toBe(strings.conflictMessage);
     expect(line('conflict', success(2))).toBe(FOREGROUND_STATE_LABELS.conflict);
@@ -63,7 +64,6 @@ describe('library sync line (bible §6.6)', () => {
     ];
     for (const state of states) {
       const text = line(state, success(2));
-      if (text === null) continue;
       expect(text, state).not.toMatch(/[<>]/);
       expect(text, state).not.toMatch(/\p{Cc}/u);
     }
@@ -86,7 +86,7 @@ describe('mark of the header sync icon (bible §5, §6.6)', () => {
     const states: SyncDisplayState[] = ['disabled', 'authorizing', 'idle', 'pending', 'synchronizing', 'offline', 'needs authorization', 'conflict', 'error'];
     for (const state of states) {
       for (const last of [null, success(1)]) {
-        expect(syncMark(state, last) === 'synced').toBe(librarySyncLine(state, last, NOW)?.startsWith('Synced with') === true);
+        expect(syncMark(state, last) === 'synced').toBe(librarySyncLine(state, last, NOW).startsWith('Synced with'));
       }
     }
   });

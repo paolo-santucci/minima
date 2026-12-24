@@ -20,20 +20,19 @@
     outcome: ForegroundOutcomeView | null;
     /** Cumulative capture progress of the current action. */
     progress: { batches: number; captured: number; pending: boolean } | null;
-    /** A run is admitted: cancellation is offered and a duplicate start coalesces. */
+    /** A run is admitted: cancellation is offered. The cloud icon starts a run, never this surface. */
     running: boolean;
-    /** Why the explicit action is unavailable; null when every prerequisite holds. */
+    /** Why the cloud's action is unavailable, said here in words; null when every prerequisite holds. */
     disabledReason: StatusReason | null;
     /**
      * The latest additive M4 report (synchronization projection or lifecycle action).
      * It is independent of the M3 outcome rows and never replaces them.
      */
     materialization?: MaterializationReport | null;
-    onstart: () => void;
     oncancel: () => void;
   }
 
-  let { status, outcome, progress, running, disabledReason, materialization = null, onstart, oncancel }: Props = $props();
+  let { status, outcome, progress, running, disabledReason, materialization = null, oncancel }: Props = $props();
 
   /**
    * One visible label per displayed state. The state itself stays machine readable on
@@ -42,7 +41,7 @@
   const STATE_LABELS = FOREGROUND_STATE_LABELS;
 
   const stateLabel = $derived(STATE_LABELS[status.state]);
-  const reasonMessage = $derived(foregroundReasonMessage(status.reason));
+  const reasonMessage = $derived(foregroundReasonMessage(disabledReason ?? status.reason));
   const detailMessage = $derived(foregroundDetailMessage(status.detail));
   const outcomeRows = $derived(outcome ? formatOutcome(outcome) : []);
   // The M4 region is additive: the M3 journal, content and application rows keep
@@ -53,7 +52,7 @@
 <section class="sync-status" aria-label="Synchronization status">
   <div class="sync-state" role="status" data-sync-state={status.state}>
     <p><strong>{stateLabel}</strong></p>
-    {#if reasonMessage}<p class="sync-reason" id="sync-status-reason">{reasonMessage}</p>{/if}
+    {#if reasonMessage}<p class="sync-reason">{reasonMessage}</p>{/if}
     {#if detailMessage}<p class="sync-detail" data-sync-detail={status.detail}>{detailMessage}</p>{/if}
   </div>
   {#if running && progress && progress.captured > 0}
@@ -78,10 +77,9 @@
     <p class="sync-last-success" data-sync-last-success>{status.lastSuccess}</p>
   {/if}
   <p class="sync-retention">{LOCAL_RETENTION_COPY}</p>
-  <div class="sync-actions">
-    <!-- The action stays enabled while a run is admitted: the application-owned
-         session coalesces a duplicate start instead of queueing a second run. -->
-    <button class="filled-button" onclick={onstart} disabled={disabledReason !== null} aria-describedby={reasonMessage ? 'sync-status-reason' : undefined}>Synchronize now</button>
-    {#if running}<button class="text-button" onclick={oncancel}>Cancel synchronization</button>{/if}
-  </div>
+  {#if running}
+    <div class="sync-actions">
+      <button class="text-button" onclick={oncancel}>Cancel synchronization</button>
+    </div>
+  {/if}
 </section>

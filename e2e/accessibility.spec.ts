@@ -188,7 +188,7 @@ async function openFixture(page: Page) {
   // Keyboard-only: the header's sync icon, then the import action, lead the tab order and are operable by name.
   await page.keyboard.press('Tab');
   const syncFocus = await inspectFocused(page);
-  expect(syncFocus?.name).toBe('Synchronization');
+  expect(syncFocus?.name).toBe('Synchronize now');
   expect(violationsOf(syncFocus!)).toEqual([]);
   await page.keyboard.press('Tab');
   const importFocus = await inspectFocused(page);

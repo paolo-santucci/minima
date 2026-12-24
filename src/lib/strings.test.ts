@@ -281,10 +281,10 @@ describe('settings string catalog', () => {
 
   it('says the provider is disconnected when only the stored credential is left, and never claims nothing changed', () => {
     expect(settingsStrings.disconnectCredentialKept).toBe(
-      'Disconnected. The saved sign-in couldn’t be removed from secure storage, but minima no longer uses it.',
+      'Disconnected. The saved sign-in couldn’t be deleted from secure storage, but minima no longer uses it.',
     );
     expect(it_.disconnectCredentialKept).toBe(
-      'Disconnesso. Non è stato possibile rimuovere l’accesso salvato dall’archivio sicuro, ma minima non lo usa più.',
+      'Disconnesso. Impossibile eliminare i dati di accesso salvati dall’archivio sicuro, ma minima non li usa più.',
     );
     expect(settingsStrings.disconnectCredentialKept).not.toMatch(/nothing was changed/i);
     expect(it_.disconnectCredentialKept).not.toMatch(/non è stato modificato nulla/i);

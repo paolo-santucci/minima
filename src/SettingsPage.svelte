@@ -113,6 +113,8 @@
   }
 
   async function toSetup() {
+    // A failure line belongs to the page it was drawn on; it must not wait under a later row.
+    failure = '';
     level = 'sync-setup';
     await tick();
     subBackButton?.focus();
@@ -182,7 +184,7 @@
         // Native revokes the setup before it deletes the stored credential, so a secure-storage
         // code means the provider is already disconnected and only the credential is left; any
         // other error comes before the revocation and nothing was changed.
-        const credentialKept = result.error.code.startsWith('secure-storage-');
+        const credentialKept = result.error.code === 'secure-storage-error';
         failure = credentialKept ? strings.disconnectCredentialKept : strings.disconnectFailed;
         disconnected = credentialKept;
       } else {

@@ -3,8 +3,18 @@
      drawings in currentColor; reading actions are marks set in the page serif. The
      icon is decoration: its control carries the visible label or accessible name, and the
      marks are drawn by CSS so they never enter the control's text. -->
+<script module lang="ts">
+  /**
+   * The names the icon family draws. The union is closed, so a name outside it is a
+   * type error rather than a glyph nobody chose.
+   */
+  export type IconName =
+    | 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian'
+    | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'forward' | 'check'
+    | 'trash' | 'cloud-off' | 'clear';
+</script>
+
 <script lang="ts">
-  export type IconName = 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian' | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'forward' | 'check';
   /** Only the sync cloud has a mark: its state, drawn as a shape inside it (bible §5). */
   let { name, mark = 'none' }: { name: IconName; mark?: 'none' | 'synced' | 'syncing' | 'attention' } = $props();
 </script>
@@ -47,6 +57,28 @@
       {#if mark === 'synced'}<path d="M9.2 14l2.2 2.2 3.8-4.2" />
       {:else if mark === 'syncing'}<path d="M9 16.5V11M7.2 12.8L9 11l1.8 1.8M15 11v5.5M13.2 14.7L15 16.5l1.8-1.8" />
       {:else if mark === 'attention'}<path d="M12 10.2v3.6M12 16.4h.01" stroke-width="2.4" />{/if}
+    <!-- CANON GAP: bible §5 draws the icon family but not these three sheet glyphs; the bin,
+         the crossed cloud and the struck-through underline follow the approved book-actions
+         mockup as the spec assessment records it (I4). What §5 does fix holds: a 24 px line
+         drawing, 1.5 px stroke (E-ink 1.9 px), currentColor, round caps and joins, and the
+         icon stays decorative because the row carries the label. -->
+    {:else if name === 'trash'}
+      <!-- The bin of the Remove row: a rim, a squared handle above it and a body that
+           tapers inwards (bible §6.4 "Remove (trash)", §6.6 "Remove from library"). -->
+      <path d="M4 7h16" />
+      <path d="M9.5 7V4.5h5V7" />
+      <path d="M6 7l1 13h10l1-13" />
+    {:else if name === 'cloud-off'}
+      <!-- The sync cloud with an x struck through it, so the copy that is not on this
+           device reads as the cloud the reader already knows (bible §5, §6.6 "Remove
+           downloaded copy"). One path, so the crossed cloud is a drawing of its own. -->
+      <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5zM9.5 10.5 14.5 15.5M14.5 10.5 9.5 15.5" />
+    {:else if name === 'clear'}
+      <!-- The highlight's own solid underline (bible §5, §6.4) with an x struck through
+           it: the marks are gone (bible §6.6 "Clear highlights and notes"). The x sits on
+           the underline rather than alone, so it never reads as the close mark. -->
+      <path d="M4.5 13h15" />
+      <path d="M8.5 9.5 15.5 16.5M15.5 9.5 8.5 16.5" />
     {:else}
       <path d="M7 7l10 10M17 7L7 17" />
     {/if}

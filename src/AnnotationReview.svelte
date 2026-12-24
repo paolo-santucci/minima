@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 
-<!-- CANON GAP: the canonical UI bible is absent, so this review panel traces to the
-     existing transient review section of RemoteCatalog.svelte and to the shared button,
-     input and focus rules of src/style.css. The alternative radio list has no baseline. -->
+<!-- The highlight review (bible §6.7, review anatomy): a modal ReviewDialog that shows every
+     alternative as a radio row, preselects none and changes nothing until the reader confirms. -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import ReviewDialog from './ReviewDialog.svelte';
+  import { strings } from './lib/strings';
   import { ANNOTATION_PROVENANCE_LABEL } from './lib/sync/annotation-review';
   import {
     reasonMessage,
@@ -24,19 +25,19 @@
     /** Null means the flow was dismissed and its late result must be ignored. */
     confirm: (review: AnnotationReview, value: Highlight | null) =>
       Promise<{ applied: boolean; message: string } | null>;
+    /** The dialog was dismissed: the owner removes it and restores the focus. */
     cancel: () => void;
     resolved: (message: string) => void;
     disabled?: boolean;
   } = $props();
 
   const DELETE = 'delete';
-  const FAILED = 'The review could not be completed. Start a fresh review.';
 
   let review = $state.raw<AnnotationReview | null>(null);
   let choice = $state('');
   let pending = $state(false);
-  let message = $state('Loading review…');
-  let panel = $state<HTMLElement>();
+  let message = $state(strings.reviewLoading);
+  let cancelButton = $state<HTMLButtonElement>();
   let alive = true;
 
   const offersDeletion = $derived(
@@ -44,7 +45,6 @@
   );
 
   onMount(() => {
-    panel?.focus();
     void open();
     return () => { alive = false; };
   });
@@ -55,13 +55,13 @@
       if (!alive) return;
       if ('kind' in result) {
         message = result.kind === 'deferred' || result.kind === 'refused'
-          ? reasonMessage(result.reason) : FAILED;
+          ? reasonMessage(result.reason) : strings.reviewFailed;
         return;
       }
       review = result;
-      message = 'Choose one alternative. Nothing changes until you confirm.';
+      message = strings.annotationChoosePrompt;
     } catch {
-      if (alive) message = FAILED;
+      if (alive) message = strings.reviewFailed;
     }
   }
 
@@ -73,7 +73,7 @@
       : current.alternatives.find(alternative => alternative.operationId === choice)?.value;
     if (value === undefined) return;
     pending = true;
-    message = 'Resolving…';
+    message = strings.annotationResolving;
     try {
       const result = await confirm(current, value);
       if (!alive || result === null) return;
@@ -84,68 +84,61 @@
       message = result.message;
     } catch {
       if (!alive) return;
-      message = FAILED;
+      message = strings.reviewFailed;
     }
     // A refused review is consumed: only a fresh one may write.
     review = null;
     pending = false;
     await tick();
-    panel?.focus();
-  }
-
-  function onKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    if (!pending) cancel();
+    cancelButton?.focus();
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="review-panel" aria-label="Annotation review" tabindex="-1" bind:this={panel} onkeydown={onKeydown}>
-  <h3>Annotation review</h3>
-  <p role="status">{message}</p>
-  {#if review}
-    <ul>
-      {#each review.alternatives as alternative, index (alternative.operationId)}
-        <li data-operation={alternative.operationId}>
-          <label>
-            <input type="radio" name="alternative" value={alternative.operationId} bind:group={choice} disabled={pending} />
-            {alternative.value ? 'Keep version ' + (index + 1) : 'Delete the highlight'}
-          </label>
-          {#if alternative.value}
-            <blockquote>{alternative.value.text}</blockquote>
-            <p>{alternative.value.chapter}</p>
-            <p>Note: {alternative.value.note || 'none'}</p>
-          {:else}
-            <p>This alternative deletes the highlight.</p>
-          {/if}
-          <details>
-            <summary>Technical details</summary>
-            {#if alternative.value}<p>Locator: {alternative.value.cfi}</p>{/if}
-            <p>Operation: {alternative.operationId}</p>
-            <p>Declared creation time: {alternative.provenance.declaredCreatedAt ?? 'none (deletion)'}</p>
-            <p>Causal parents: {alternative.provenance.parents.join(', ') || 'none'}</p>
-            <p>{ANNOTATION_PROVENANCE_LABEL}</p>
-            <p>Journal revision {review.revision}</p>
-            <p>Book heads: {review.heads.join(', ')}</p>
-            <p>Highlight heads: {review.highlightHeads.join(', ')}</p>
-          </details>
-        </li>
-      {/each}
-      {#if offersDeletion}
-        <li>
-          <label>
-            <input type="radio" name="alternative" value={DELETE} bind:group={choice} disabled={pending} />
-            Delete the highlight
-          </label>
-        </li>
-      {/if}
-    </ul>
-  {/if}
-  <div class="actions">
+<ReviewDialog title={strings.resolveHighlightHeading} {pending} status={message} ondismiss={() => { alive = false; cancel(); }}>
+  {#snippet children(dismiss)}
     {#if review}
-      <button class="filled-button" onclick={submit} disabled={!choice || pending || disabled}>Confirm resolution</button>
+      <ul class="review-list">
+        {#each review.alternatives as alternative, index (alternative.operationId)}
+          <li data-operation={alternative.operationId}>
+            <label class="review-choice">
+              <input type="radio" name="alternative" value={alternative.operationId} bind:group={choice} disabled={pending} />
+              <span>{alternative.value ? strings.annotationKeepVersion(index + 1) : strings.annotationDelete}</span>
+            </label>
+            {#if alternative.value}
+              <blockquote>{alternative.value.text}</blockquote>
+              <p>{alternative.value.chapter}</p>
+              {#if alternative.value.note}<p>{alternative.value.note}</p>{/if}
+            {:else}
+              <p>{strings.annotationDeletionNote}</p>
+            {/if}
+            <details>
+              <summary>Technical details</summary>
+              {#if alternative.value}<p>Locator: {alternative.value.cfi}</p>{/if}
+              <p>Operation: {alternative.operationId}</p>
+              <p>Declared creation time: {alternative.provenance.declaredCreatedAt ?? 'none (deletion)'}</p>
+              <p>Causal parents: {alternative.provenance.parents.join(', ') || 'none'}</p>
+              <p>{ANNOTATION_PROVENANCE_LABEL}</p>
+              <p>Journal revision {review.revision}</p>
+              <p>Book heads: {review.heads.join(', ')}</p>
+              <p>Highlight heads: {review.highlightHeads.join(', ')}</p>
+            </details>
+          </li>
+        {/each}
+        {#if offersDeletion}
+          <li>
+            <label class="review-choice">
+              <input type="radio" name="alternative" value={DELETE} bind:group={choice} disabled={pending} />
+              <span>{strings.annotationDelete}</span>
+            </label>
+          </li>
+        {/if}
+      </ul>
     {/if}
-    <button class="text-button" onclick={cancel} disabled={pending}>Cancel</button>
-  </div>
-</section>
+    <div class="confirm-actions">
+      {#if review}
+        <button class="filled-button" onclick={submit} disabled={!choice || pending || disabled}>{strings.useThisVersion}</button>
+      {/if}
+      <button class="confirm-cancel" bind:this={cancelButton} onclick={dismiss} disabled={pending}>{strings.cancel}</button>
+    </div>
+  {/snippet}
+</ReviewDialog>

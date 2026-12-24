@@ -10,6 +10,13 @@
   import { conflictedHighlights } from './lib/sync/annotation-review';
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
   import SettingsPage from './SettingsPage.svelte';
+  import {
+    buildRemovedBooks,
+    journalRemovedBooks,
+    planRestore,
+    type JournalRemovedBook,
+    type RemovedBookRow,
+  } from './lib/sync/removed-books';
   import SyncStatus from './SyncStatus.svelte';
   import { openPublication, ReaderEngine, FoliateLocatorValidator, metadataText, type Selection } from './lib/engine';
   import { nativeLibrary } from './lib/native-library';
@@ -76,12 +83,12 @@
   import { emptyJournal } from './lib/sync/journal';
   import { metadataOf } from './lib/library-repository';
   import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver, readingMarks, bookActions } from './lib/storage';
-  import { bookMenuRows, type BookActionOutcome, type BookMenuRow, type ClearPlan } from './lib/book-actions';
+  import { bookActionModel, type BookActionOutcome, type BookMenuRow, type ClearPlan } from './lib/book-actions';
   import { storedFraction, type BookMarks } from './lib/reading-marks';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
-  import { type BookMetadata, type LibraryEntry, type ReadingState, type Highlight, type TocItem } from './lib/model';
+  import { type BookMetadata, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
   import ReaderNotices from './ReaderNotices.svelte';
@@ -91,6 +98,7 @@
   import BookCover from './BookCover.svelte';
   import BookCard from './BookCard.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import BookActionsSheet from './BookActionsSheet.svelte';
   import LibraryGrid from './LibraryGrid.svelte';
   import { arrangeLibrary } from './lib/library-view';
   import { loadLibraryView, saveLibraryView } from './lib/library-view-preference';
@@ -270,11 +278,14 @@
     foreground: syncForeground,
   });
 
-  /** Nothing else is open: a finished download must not take the focus from it (FR-14). */
+  /**
+   * Nothing else is open: a finished download must not take the focus from it (FR-14, FR-23). The
+   * explicit layer stack answers it; only the folder and the cloud panel leave the library usable.
+   */
   function canOpenDownload(): boolean {
+    const layer = topLibraryLayer(libraryLayers);
     return !destroyed && !current && !busy && !openingReader && !closingReader && !syncTransition && !lifecycleBusy
-      && !lifecyclePlan && !resume && !pendingClear && !viewOpen && bookMenu === null
-      && !document.querySelector('dialog[open]:not(.series-folder), .review-panel');
+      && (layer === null || layer === 'series-folder' || layer === 'sync-panel');
   }
 
   function cloudNotice(notice: CloudNotice): void {
@@ -334,29 +345,27 @@
   });
   /**
    * The one writer of the shelf. A new list can take away the card that had the focus: an open
-   * folder that drops below two books closes (FR-27), and a menu goes with its book (EC-14).
+   * folder that drops below two books closes (FR-27), and the sheet goes with its book (EC-14).
    * A confirmed lifecycle action restores the focus itself, so it is left to move it once.
    */
   function publishShelf(entries: ShelfEntry[]): void {
-    const menuBook = bookMenu;
+    const sheetBook = bookActionsKey;
     shelfEntries = entries;
     void reloadMarks();
     const listed = new Set(entries.map(item => item.key));
-    // Only a book on this device has a menu.
-    const menuGone = menuBook !== null && !books.some(book => book.id === menuBook);
-    if (menuGone) bookMenu = null;
+    const sheetGone = sheetBook !== null && !listed.has(sheetBook);
+    if (sheetGone) bookActionsKey = null;
     const dissolved = openSeries !== null && !openFolder;
     if (dissolved) openSeries = null;
     if (lifecycleBusy && lifecyclePlan) return;
     if (dissolved) {
       void tick().then(() => {
-        // A pending question moved out of the folder with it, and stays the layer in focus.
-        if (lifecyclePlan) lifecyclePanel?.focus();
-        else if (!resume) focusBook(lastFolderMembers.find(id => listed.has(id)) ?? '', { preventScroll: true });
+        // A pending question is a modal dialog: it keeps the focus, wherever the folder went.
+        if (!lifecyclePlan && !pendingClear && !resume) focusBook(lastFolderMembers.find(id => listed.has(id)) ?? '', { preventScroll: true });
       });
-    } else if (menuGone && openSeries === null && !viewOpen) {
+    } else if (sheetGone && openSeries === null && !viewOpen) {
       void tick().then(() => {
-        if (document.activeElement === document.body) focusBook(menuBook, { preventScroll: true });
+        if (document.activeElement === document.body) focusBook(sheetBook, { preventScroll: true });
       });
     }
   }
@@ -447,10 +456,9 @@
   let resumeAdopting = $state(false);
   let lifecycleSettled: Promise<void> | null = null;
   let lifecycleMessage = $state('');
-  let lifecyclePanel = $state<HTMLElement>();
   /** The catalog as the book menu reads it, marked with what the shelf knows. */
   const shelvedCatalog = $derived(catalog && applyShelfFacts(catalog, shelfFacts));
-  let remoteCatalog = $state<{ refreshAfterLifecycle(): Promise<boolean>; back(): boolean }>();
+  let remoteCatalog = $state<{ refreshAfterLifecycle(): Promise<boolean>; back(): boolean; cancelDialogs(): boolean }>();
   let lifecycleReport = $state<MaterializationReport | null>(null);
   let materialization: MaterializationSession | undefined;
   let lifecycleRequestIds: (() => string) | undefined;
@@ -463,13 +471,25 @@
     flow: ReviewFlow;
   } | null>(null);
   let annotationConflicts = $state.raw<Record<string, string[]>>({});
+  /** Tombstoned books of the journal already read by `loadCatalog`; Settings reads nothing of its own. */
+  let removedJournal = $state.raw<ReadonlyMap<string, JournalRemovedBook>>(new Map());
+  /** Local work not yet captured into the journal: a Restore defers until it is (FR-04). */
+  let journalCapturePending = false;
+  /** The Removed books list: retained native rows of the loaded catalog plus journal-only tombstones. */
+  const removedRows = $derived(buildRemovedBooks({ entries: shelvedCatalog?.entries ?? null, journalRemoved: removedJournal }));
   let readerSurface = $state<HTMLElement>();
   /** The library rows, so the focus can move to the row that survived a refresh. */
   const libraryRows: Record<string, HTMLElement | undefined> = {};
-  /** The library book whose actions menu is open (bible §6.6). */
-  let bookMenu = $state<string | null>(null);
+  /** The shelf key of the book whose actions sheet is open (bible §6.6); the one sheet is mounted from it. */
+  let bookActionsKey = $state<string | null>(null);
+  /** The card or Book actions button that asked for the sheet, where the focus returns. */
+  let bookActionsInvoker: HTMLElement | null = null;
   /** The counted clear waiting for the reader's answer; the plan is raw because it is sent back as read. */
   let pendingClear = $state.raw<{ plan: ClearPlan; title: string } | null>(null);
+  /** The sheet row that asked for the clear, where the focus returns when the question is cancelled. */
+  let clearTrigger: HTMLElement | null = null;
+  /** The confirmed clear is writing: its dialog holds (bible §6.7). */
+  let clearing = $state(false);
   let lastRead = $state<LastRead | null>(loadLastRead());
   /** False from opening a book until its first relocation: the minutes reset to null then, which must not overwrite the card's saved estimate. */
   let relocated = false;
@@ -974,7 +994,7 @@
       current = metadataOf(book);
       reading = state;
       pace = new ReadingPace(state.wordsPerMinute);
-      selection = null; controls = false; panel = null; minutes = null; relocated = false; bookMenu = null; viewOpen = false; openSeries = null; settingsOpen = false;
+      selection = null; controls = false; panel = null; minutes = null; relocated = false; bookActionsKey = null; viewOpen = false; openSeries = null; settingsOpen = false;
       await tick();
       if (destroyed) return;
       const bytes = await session.readBook();
@@ -1091,7 +1111,10 @@
   async function loadCatalog(): Promise<CatalogAvailability | null> {
     const journal = nativeJournalRepository();
     if (!journal) return null;
-    annotationConflicts = conflictedHighlights((await journal.loadObserved()).journal);
+    const local = await journal.loadObserved();
+    annotationConflicts = conflictedHighlights(local.journal);
+    removedJournal = journalRemovedBooks(local.journal);
+    journalCapturePending = local.pending;
     return (await nativeCatalogAvailability()) ?? null;
   }
 
@@ -1165,6 +1188,42 @@
     }, id, signal);
   }
 
+  type RestoreResult = { applied: boolean; message: string };
+
+  /**
+   * Restores one removed book from Settings. The plan is built from the displayed row and the
+   * catalog revision the list was drawn from; a native row also binds its retained reading state,
+   * a journal-only row binds the null shape. Applied and unchanged reread the library once, so the
+   * row leaves the list; anything else keeps the row and answers with the fixed failure sentence.
+   * No provider is called and nothing is listed.
+   */
+  async function restoreRemoved(row: RemovedBookRow): Promise<RestoreResult> {
+    const failed = { applied: false, message: settingsStrings.restoreFailed };
+    const session = materializationSession();
+    if (!session || !catalog || syncTransition) return failed;
+    let expected: Expected = { metadata: null, state: null, content: null, removed: false };
+    try {
+      if (row.source === 'native') {
+        const entry = shelvedCatalog?.entries.find(candidate => candidate.bookId === row.bookId);
+        const state = nativeStateRepository();
+        if (!entry || !state) return failed;
+        expected = { ...expectedOf(entry), state: (await state.getV2(row.bookId)) ?? null };
+      }
+      const decision = planRestore(row, { revision: catalog.revision, expected, pendingCapture: journalCapturePending });
+      if (decision.kind === 'deferred' || decision.kind === 'refused') return failed;
+      if (decision.kind === 'restore') {
+        const result = await session.restorePublication(decision.plan);
+        if (result.kind === 'ignored') return failed;
+        if (result.outcome.kind !== 'applied' && result.outcome.kind !== 'unchanged') return failed;
+      }
+      await refreshLibrary();
+      return { applied: true, message: settingsStrings.restoreSuccess };
+    } catch (reason) {
+      console.error('Minima:', reason);
+      return failed;
+    }
+  }
+
   /**
    * Raises one lifecycle action from a catalog row or a library row. A refusal or a
    * deferral is reported with its fixed sentence and opens no confirmation, so no
@@ -1185,6 +1244,7 @@
       }
     } catch {
       lifecycleMessage = 'Could not read the current book state. Refresh and try again.';
+      void closeBookActions();
       return;
     } finally {
       lifecycleBusy = false;
@@ -1197,18 +1257,21 @@
     });
     if (decision.kind !== 'confirm') {
       lifecycleMessage = decision.kind === 'unchanged' ? UNCHANGED_MESSAGE : decision.message;
+      // The notice is drawn in the library, which the modal sheet keeps inert.
+      void closeBookActions();
       return;
     }
     lifecyclePlan = decision.plan;
     lifecycleBookId = request.entry.bookId;
     lifecycleTrigger = request.trigger;
-    void focusLifecyclePanel();
+    // Removing the downloaded copy keeps everything the reader made and asks nothing, wherever it is raised (FR-20).
+    if (decision.plan.action === 'evict') await confirmLifecycle();
   }
 
-  /** Raises one lifecycle action for a library row of this catalog. */
+  /** Raises one lifecycle action for a book of this catalog; the sheet is closed when the book has left it. */
   function requestLibraryLifecycle(action: LifecycleAction, bookId: string, trigger: EventTarget | null): void {
     const entry = shelvedCatalog?.entries.find(candidate => candidate.bookId === bookId);
-    if (!entry || !catalog) return;
+    if (!entry || !catalog) { void closeBookActions(); return; }
     void requestLifecycle({
       action,
       entry,
@@ -1217,71 +1280,115 @@
     });
   }
 
-  /** The lifecycle controls a library row may offer, or null when it offers none. */
+  /**
+   * The lifecycle rows a book may offer, or null when it offers none. Nothing is read: the catalog
+   * is the one the cloud panel already loaded, so a preview or an unloaded catalog offers none.
+   */
   function libraryActions(bookId: string): { evict: boolean; remove: boolean } | null {
     const entry = shelvedCatalog?.entries.find(candidate => candidate.bookId === bookId);
     if (!entry) return null;
     // Verify remote copy stays in the remote catalog (bible §6.6 lists no such row).
     const { evict, remove } = lifecycleRowActions(entry);
-    return evict || remove ? { evict, remove } : null;
+    // A card without a native row is removed in the journal alone (FR-17).
+    const cloudRemove = entry.local !== 'native' && !entry.removed && !entry.pendingCapture && entry.status === 'live';
+    return evict || remove || cloudRemove ? { evict, remove: remove || cloudRemove } : null;
   }
 
-  /** The book menu's rows. */
-  function menuRows(bookId: string): BookMenuRow[] {
-    const bookMarks = marks.get(bookId) ?? NO_MARKS;
-    return bookMenuRows({ marks: bookMarks, lifecycle: libraryActions(bookId) });
+  /** The rows of the open sheet, derived live from the shelf, the marks and the loaded catalog. */
+  const sheetModel = $derived.by(() => {
+    const item = bookActionsKey === null ? undefined : entriesByKey.get(bookActionsKey);
+    if (!item) return null;
+    return bookActionModel({ entry: item, marks: marks.get(item.key) ?? null, lifecycle: libraryActions(item.bookId) });
+  });
+
+  /**
+   * Opens the one sheet for a book. Several gestures may report one request, and a layer above, a
+   * review, a confirmation or a transition holds the sheet back (FR-23). It reads nothing (NFR-02).
+   */
+  function openBookActions(key: string, trigger: HTMLElement): void {
+    if (bookActionsKey !== null || settingsOpen || resume !== null || lifecyclePlan !== null || pendingClear !== null
+      || syncTransition || lifecycleBusy || viewOpen || busy || closingReader || openingReader || current) return;
+    if (!entriesByKey.has(key)) return;
+    bookActionsKey = key;
+    bookActionsInvoker = trigger;
   }
 
-  function runBookRow(row: Exclude<BookMenuRow, 'divider'>, book: LibraryEntry, trigger: HTMLElement): void {
-    if (row === 'evict' || row === 'remove') requestLibraryLifecycle(row, book.id, trigger);
-    else if (row === 'finish' || row === 'unfinish') void setFinished(book, row === 'finish');
-    else void requestClear(book);
+  /** Closes the sheet and returns the focus to what asked for it, else to the book where the library shows it now (FR-23). */
+  async function closeBookActions(): Promise<void> {
+    const key = bookActionsKey;
+    const invoker = bookActionsInvoker;
+    bookActionsKey = null;
+    bookActionsInvoker = null;
+    if (key === null) return;
+    await tick();
+    if (invoker?.isConnected) invoker.focus({ preventScroll: true });
+    else focusBook(key, { preventScroll: true });
+  }
+
+  function runSheetRow(row: Exclude<BookMenuRow, 'divider'>, trigger: HTMLButtonElement): void {
+    const item = bookActionsKey === null ? undefined : entriesByKey.get(bookActionsKey);
+    if (!item) return;
+    if (row === 'evict' || row === 'remove') requestLibraryLifecycle(row, item.bookId, trigger);
+    else if (row === 'clear') void requestClear(item.key, item.book.title, trigger);
+    else void markFromSheet(item.key, item.book.title, row === 'finish');
+  }
+
+  /** Marking asks nothing: the sheet ends, then the mark is written and its fixed failure said in the library. */
+  async function markFromSheet(key: string, title: string, finished: boolean): Promise<void> {
+    await closeBookActions();
+    await setFinished(key, title, finished);
   }
 
   /** Counts what would go and asks. Nothing is written until the reader confirms. */
-  async function requestClear(book: LibraryEntry): Promise<void> {
+  async function requestClear(key: string, title: string, trigger: HTMLElement): Promise<void> {
     lifecycleMessage = '';
     let plan: ClearPlan | null;
-    try { plan = await bookActions.planClear(book.id); }
+    try { plan = await bookActions.planClear(key); }
     catch {
       lifecycleMessage = strings.actionFailed;
-      focusBook(book.id, { preventScroll: true });
+      await closeBookActions();
       return;
     }
     // A book opened while counting keeps the screen.
     if (destroyed || current || openingReader) return;
-    if (plan) { pendingClear = { plan, title: book.title }; return; }
+    if (plan) { pendingClear = { plan, title }; clearTrigger = trigger; return; }
     // Nothing is left to clear: the row goes with the next marks, without a question.
-    focusBook(book.id, { preventScroll: true });
+    await closeBookActions();
     await reloadMarks();
   }
 
+  /** Cancelling returns to the sheet row that asked; the sheet stays open under the question. */
   async function cancelClear(): Promise<void> {
     const pending = pendingClear;
-    if (!pending) return;
+    if (!pending || clearing) return;
+    const trigger = clearTrigger;
     pendingClear = null;
+    clearTrigger = null;
     await tick();
-    focusBook(pending.plan.bookId, { preventScroll: true });
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    else focusBook(pending.plan.bookId, { preventScroll: true });
   }
 
   async function confirmClear(): Promise<void> {
     const pending = pendingClear;
-    if (!pending) return;
-    // Taken before the write, so a second activation finds no question to answer.
-    pendingClear = null;
-    await tick();
-    focusBook(pending.plan.bookId, { preventScroll: true });
-    await reportMark(await bookActions.confirmClear(pending.plan), pending.title);
+    if (!pending || clearing) return;
+    // The dialog holds until the write settles; a second activation finds it pending.
+    clearing = true;
+    let outcome: BookActionOutcome;
+    try { outcome = await bookActions.confirmClear(pending.plan); }
+    finally { clearing = false; pendingClear = null; clearTrigger = null; }
+    await closeBookActions();
+    await reportMark(outcome, pending.title);
   }
 
-  async function setFinished(book: LibraryEntry, finished: boolean): Promise<void> {
+  async function setFinished(key: string, title: string, finished: boolean): Promise<void> {
     // Emptied first, so a repeated failure is announced again.
     lifecycleMessage = '';
     // The basis is what the card showed when the reader chose.
     const outcome = finished
-      ? await bookActions.markFinished(book.id)
-      : await bookActions.markUnfinished(book.id, (marks.get(book.id) ?? NO_MARKS).finishedBasis);
-    await reportMark(outcome, book.title);
+      ? await bookActions.markFinished(key)
+      : await bookActions.markUnfinished(key, (marks.get(key) ?? NO_MARKS).finishedBasis);
+    await reportMark(outcome, title);
   }
 
   /** Redraws the marks, then says once in the library why nothing changed. Nothing is retried. */
@@ -1291,11 +1398,6 @@
     lifecycleMessage = outcome.reason === 'busy' ? strings.actionBusy(title)
       : outcome.reason === 'changed' ? strings.actionChanged(title)
       : strings.actionFailed;
-  }
-
-  async function focusLifecyclePanel(): Promise<void> {
-    await tick();
-    lifecyclePanel?.focus();
   }
 
   /**
@@ -1330,7 +1432,7 @@
     if (action === 'download') return 'Book downloaded to this device.';
     if (action === 'redownload') return 'Book downloaded again on this device.';
     if (action === 'evict') return 'Downloaded copy removed from this device.';
-    if (action === 'remove') return 'Book removed from the synchronized library.';
+    if (action === 'remove') return strings.removedSuccess;
     return 'Remote copy verified.';
   }
 
@@ -1341,6 +1443,12 @@
     let settle: () => void = () => {};
     lifecycleSettled = new Promise<void>(resolve => { settle = resolve; });
     lifecycleMessage = '';
+    // The sheet that raised the action ends with it: the focus goes back to its card, not to a row that is gone.
+    if (bookActionsKey !== null) {
+      lifecycleTrigger = bookActionsInvoker;
+      bookActionsKey = null;
+      bookActionsInvoker = null;
+    }
     // The folder the action came from, as it was before the shelf changes.
     const origin = openSeries === null ? null : { key: openSeries, members: lastFolderMembers };
     let message = '';
@@ -1401,22 +1509,9 @@
   /** Dismisses an unconfirmed review: nothing was written and nothing was started. */
   async function cancelLifecycle(): Promise<void> {
     if (lifecycleBusy) return;
-    lifecycleMessage = reasonMessage('cancelled');
+    // From the sheet nothing is announced: it stays open under the question.
+    if (bookActionsKey === null) lifecycleMessage = reasonMessage('cancelled');
     await closeLifecyclePanel();
-  }
-
-  function onLifecycleKeydown(event: KeyboardEvent): void {
-    // An inner layer that consumed the key has already closed; one key never cancels twice.
-    if (event.defaultPrevented || !lifecyclePlan || event.key !== 'Escape') return;
-    event.preventDefault();
-    void cancelLifecycle();
-  }
-  /** The confirmation is the layer that holds the focus: its Escape reaches no layer beneath (bible §9.3). */
-  function onConfirmationKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    void cancelLifecycle();
   }
   /**
    * One review's own cancellation token. It composes the session generation, so
@@ -1441,12 +1536,20 @@
       const session = materializationSession();
       if (session) {
         const flow = reviewFlow(session);
+        const generation = flow.generation();
         const result = await session.loadResumeReview(book.id, flow);
-        if (destroyed) return;
-        // A refused or deferred review changes nothing: the local position opens.
-        if (!('kind' in result) && result.requiresChoice) {
-          resume = { book, result, session, flow };
-          return;
+        // A dismissal of the session while the review loaded ends this open: nothing is shown.
+        if (destroyed || !flow.isCurrent(generation)) return;
+        // A refused or deferred review changes nothing: the local position opens. A review
+        // is raised only when the reader must choose, and never with a choice made for them.
+        if (!('kind' in result)) {
+          switch (result.offer) {
+            case 'none': break;
+            case 'single-remote':
+            case 'multiple':
+              resume = { book, result, session, flow };
+              return;
+          }
         }
       }
       await showBook(book);
@@ -1706,7 +1809,6 @@
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; exportOpen = false; controls = false; }).catch(fail); }
   function openView(): void {
-    bookMenu = null;
     viewOpen = true;
   }
 
@@ -1723,27 +1825,23 @@
   }
 
   function openSeriesFolder(key: string): void {
-    bookMenu = null;
     openSeries = key;
   }
 
   async function closeSeriesFolder(): Promise<void> {
     const key = openSeries;
     openSeries = null;
-    bookMenu = null;
     await tick();
     if (key !== null) folderCards.get(key)?.focus({ preventScroll: true });
   }
 
-  /** Closes the topmost layer over the library and says whether there was one (bible §9.3). */
+  /**
+   * Closes the pending review and says whether there was one (bible §9.3). The sheet and the
+   * confirmations are modal dialogs that take their own Escape and Back through the layers.
+   */
   function escapeInner(): boolean {
-    if (bookMenu !== null) {
-      const id = bookMenu;
-      bookMenu = null;
-      libraryRows[id]?.focus();
-      return true;
-    }
-    if (lifecyclePlan) { void cancelLifecycle(); return true; }
+    // The adoption is running: the dialog holds its dismissal, so Back does too.
+    if (resumeAdopting) return true;
     if (resume) { void cancelResume(); return true; }
     return false;
   }
@@ -1751,9 +1849,11 @@
   /** Whether Back has something of the app's to close. */
   const libraryLayers = $derived<LibraryLayers>({
     settings: settingsOpen,
-    clearConfirmation: pendingClear !== null,
+    // An eviction runs without a question, so its plan is no layer.
+    confirmation: pendingClear !== null || (lifecyclePlan !== null && lifecyclePlan.action !== 'evict'),
+    bookActions: sheetModel !== null,
+    review: resume !== null,
     viewSheet: viewOpen,
-    inner: bookMenu !== null || lifecyclePlan !== null || resume !== null,
     seriesFolder: openSeries !== null,
     syncPanel: syncPanelOpen,
   });
@@ -1766,6 +1866,7 @@
   }
   /** Closing hands the focus back to the header's sync icon. */
   async function closeSyncPanel(): Promise<void> {
+    remoteCatalog?.cancelDialogs();
     syncPanelOpen = false;
     await tick();
     syncTrigger?.focus();
@@ -1775,6 +1876,7 @@
    * native page opened before the first snapshot read finished asks for it once.
    */
   function openSettings(): void {
+    remoteCatalog?.cancelDialogs();
     syncPanelOpen = false;
     settingsOpen = true;
     if (isTauri() && !syncSnapshotReady) void refreshForegroundSettings();
@@ -1790,9 +1892,10 @@
     if (!current) {
       switch (topLibraryLayer(libraryLayers)) {
         case 'settings': if (!settingsPage?.back()) void closeSettings(); break;
-        case 'clear-confirmation': void cancelClear(); break;
+        case 'confirmation': if (pendingClear) void cancelClear(); else void cancelLifecycle(); break;
+        case 'book-actions': void closeBookActions(); break;
+        case 'review': escapeInner(); break;
         case 'view-sheet': void closeView(); break;
-        case 'inner': escapeInner(); break;
         case 'series-folder': void closeSeriesFolder(); break;
         case 'sync-panel': if (!remoteCatalog?.back()) void closeSyncPanel(); break;
         case null: break;
@@ -1811,14 +1914,11 @@
   });
   /** Keys from the window and, through the engine, from inside the book's frame. */
   function key(event: KeyboardEvent) {
-    onLifecycleKeydown(event);
     if (event.defaultPrevented) return;
     if (!current) {
       if (event.key !== 'Escape') return;
-      // Settings, the View sheet, the confirmation and the folder are native dialogs and take their own Escape.
-      const layer = topLibraryLayer(libraryLayers);
-      if (layer === 'inner' && escapeInner()) event.preventDefault();
-      else if (layer === 'sync-panel') { event.preventDefault(); void closeSyncPanel(); }
+      // Settings, the sheets, the confirmations, the reviews and the folder are native dialogs and take their own Escape.
+      if (topLibraryLayer(libraryLayers) === 'sync-panel') { event.preventDefault(); void closeSyncPanel(); }
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -1854,13 +1954,10 @@
     {caption}
     mark={marks.get(item.key)?.mark ?? { kind: 'none' }}
     {strings}
-    rows={book ? menuRows(book.id) : []}
     disabled={book !== null && (busy || closingReader || resume !== null)}
-    actionsDisabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || resume !== null}
-    menuOpen={bookMenu === item.key}
-    onmenu={open => { bookMenu = open ? item.key : null; }}
+    actionsOpen={bookActionsKey === item.key}
+    onactions={trigger => openBookActions(item.key, trigger)}
     onopen={() => { if (item.origin === 'local') void openExisting(item.entry); else tapCloudBook(item); }}
-    onaction={(action, trigger) => { if (book) runBookRow(action, book, trigger); }}
     bind:element={() => libraryRows[item.key], value => { libraryRows[item.key] = value; }}
   />
 {/snippet}
@@ -1869,17 +1966,6 @@
 {#snippet libraryFlows()}
   {#if resume}
     <ResumeReview result={resume.result} confirm={confirmResume} keepLocal={keepLocalPosition} cancel={cancelResume} />
-  {/if}
-  {#if lifecyclePlan}
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <section class="lifecycle-confirmation" aria-label={lifecyclePlan.title} tabindex="-1" bind:this={lifecyclePanel} data-lifecycle-confirmation onkeydown={onConfirmationKeydown}>
-      <h3>{lifecyclePlan.title}</h3>
-      <p>{lifecyclePlan.consequence}</p>
-      <div class="actions">
-        <button class="filled-button" onclick={confirmLifecycle} disabled={lifecycleBusy}>{lifecyclePlan.confirmLabel}</button>
-        <button class="text-button" onclick={cancelLifecycle} disabled={lifecycleBusy}>Cancel</button>
-      </div>
-    </section>
   {/if}
   {#if lifecycleMessage}<p role="status" data-lifecycle-status>{lifecycleMessage}</p>{/if}
 {/snippet}
@@ -1923,6 +2009,7 @@
           ready={syncSnapshotReady} unreadable={syncUnreadable} snapshot={syncSnapshot}
           lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
           foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
+          removed={removedRows} onrestore={restoreRemoved}
           onclose={closeSettings} notices={appNotices} />
       {/if}
       <!-- The cloud panel (bible §6.6): status only, no setup. It is never unmounted, so the
@@ -1962,7 +2049,16 @@
         {@const { plan, title } = pendingClear}
         <ConfirmDialog title={strings.clearTitle(plan.highlights, plan.notes)}
           body={isTauri() ? strings.clearBody(title, plan.highlights) : strings.clearBodyLocal(title, plan.highlights)}
-          cancelLabel="Cancel" confirmLabel={strings.clearConfirm} oncancel={cancelClear} onconfirm={confirmClear} />
+          cancelLabel="Cancel" confirmLabel={strings.clearConfirm} pending={clearing} oncancel={cancelClear} onconfirm={confirmClear} />
+      {/if}
+      <!-- The one question of the lifecycle (bible §6.7): a modal dialog above the sheet and the folder. Eviction asks nothing. -->
+      {#if lifecyclePlan && lifecyclePlan.action !== 'evict'}
+        <ConfirmDialog title={lifecyclePlan.title} body={lifecyclePlan.consequence} cancelLabel={lifecyclePlan.cancelLabel}
+          confirmLabel={lifecyclePlan.confirmLabel} tone={lifecyclePlan.action === 'remove' ? 'danger' : 'primary'}
+          pending={lifecycleBusy} oncancel={cancelLifecycle} onconfirm={confirmLifecycle} />
+      {/if}
+      {#if bookActionsKey !== null && sheetModel}
+        <BookActionsSheet model={sheetModel} {strings} onaction={runSheetRow} onclose={closeBookActions} notices={appNotices} />
       {/if}
       {#if viewOpen}
         <ViewSheet view={libraryView} {strings} onchange={changeView} onclose={closeView} notices={appNotices} />

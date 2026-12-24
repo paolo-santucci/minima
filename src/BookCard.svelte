@@ -2,13 +2,16 @@
 <script lang="ts">
   import BookCover from './BookCover.svelte';
   import Icon from './Icon.svelte';
-  import type { BookMenuRow } from './lib/book-actions';
   import type { ReadingMark } from './lib/reading-marks';
   import type { CloudCardState } from './lib/sync/cloud-download';
   import type { LibraryStrings } from './lib/strings';
   import { spokenPercent } from './lib/reading-marks';
 
-  /** One library book: the opening control and its actions menu (bible §6.6). */
+  /**
+   * One library book: the opening control and the gestures that ask for its actions (bible §6.6).
+   * The card owns no menu: the application renders the one book-actions sheet and decides what
+   * it shows, so a local and a cloud card behave alike.
+   */
   let {
     entry,
     availability,
@@ -17,21 +20,15 @@
     caption,
     mark,
     strings,
-    rows,
     disabled,
-    actionsDisabled,
-    menuOpen,
-    onmenu,
+    actionsOpen,
+    onactions,
     onopen,
-    onaction,
     element = $bindable(),
   }: {
     /** `id` is the shelf key; `author` is the line under the title. */
     entry: { id: string; title: string; author: string; language?: string | null };
-    /**
-     * Why the book cannot be read from this device; absent for one that is here. Such a card
-     * has no book menu (temporary, bible §6.6) and is never disabled.
-     */
+    /** Why the book cannot be read from this device; absent for one that is here. Such a card is never disabled. */
     availability?: 'not-on-device';
     /** The tapped download of a book that is not on this device; its value, never motion, changes. */
     download?: CloudCardState;
@@ -41,32 +38,32 @@
     /** Reading progress or finished (bible §6.6); drawn on the cover and said in its name, never as a number. */
     mark: ReadingMark;
     strings: LibraryStrings;
-    /** The menu's rows in order, from `bookMenuRows`. */
-    rows: BookMenuRow[];
     disabled: boolean;
-    actionsDisabled: boolean;
-    menuOpen: boolean;
-    /** The application holds the one open menu; the card only asks. */
-    onmenu: (open: boolean) => void;
+    /** This book's actions sheet is open: the expanded state of the trigger. */
+    actionsOpen: boolean;
+    /**
+     * A long press, the context-menu gesture, the menu key or the Actions button asks for this
+     * book's actions. Several gestures may report one request, so the application's answer must
+     * be idempotent. `trigger` is the control that asked, where the focus returns.
+     */
+    onactions: (trigger: HTMLElement) => void;
     onopen: () => void;
-    onaction: (action: Exclude<BookMenuRow, 'divider'>, trigger: HTMLElement) => void;
     /** The cover button, so the application can return the focus to this book. */
     element?: HTMLElement;
   } = $props();
 
-  /** The distance the menu keeps from every viewport edge: space.4. */
-  const MARGIN = 16;
-  let row = $state<HTMLElement>();
-  let menu = $state<HTMLElement>();
+  /** How long a press must hold to ask for the actions (bible §6.6). */
+  const LONG_PRESS_MS = 500;
+  /** Movement, in CSS px, past which a press is a scroll or a drag and no longer a long press. */
+  const MOVE_SLOP = 10;
+  type Gesture<E extends Event> = E & { currentTarget: HTMLElement };
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Set when a long press opened the menu, so its release does not also open the book. */
+  let pressStart = { x: 0, y: 0 };
+  /** A primary press is down; a context-menu event during it comes from that press, not from the keyboard. */
+  let pressed = false;
+  /** Set when the actions were asked for by the press, so its release does not also open the book. */
   let longPressed = false;
   const language = $derived(entry.language ?? undefined);
-  /** Visible labels; the lifecycle two are older app strings, not yet in the catalog. */
-  const labels = $derived<Record<Exclude<BookMenuRow, 'divider'>, string>>({
-    finish: strings.bookMenuFinish, unfinish: strings.bookMenuUnfinish, clear: strings.bookMenuClear,
-    evict: 'Remove downloaded copy', remove: 'Remove from library',
-  });
   const downloading = $derived(download?.kind === 'downloading' ? download : null);
   /** Whole percent received; null while the total is unknown (EC-34). The epsilon absorbs 0.29 * 100. */
   const percent = $derived(downloading === null || downloading.fraction === null ? null
@@ -78,103 +75,51 @@
   const markPhrase = $derived(mark.kind === 'finished' ? strings.markFinished
     : mark.kind === 'progress' ? strings.markRead(spokenPercent(mark.fraction)) : null);
 
-  function startLongPress() {
-    if (availability) return;
-    // A release swallowed by the menu must not carry over to this gesture.
+  function startLongPress(event: Gesture<PointerEvent>) {
+    if (event.button !== 0) return;
+    // A release swallowed by the sheet must not carry over to this gesture.
     longPressed = false;
-    cancelLongPress();
-    timer = setTimeout(() => { longPressed = true; onmenu(true); }, 500);
+    pressed = true;
+    pressStart = { x: event.clientX, y: event.clientY };
+    const trigger = event.currentTarget;
+    clearTimeout(timer);
+    timer = setTimeout(() => { longPressed = true; onactions(trigger); }, LONG_PRESS_MS);
+  }
+  /** A press that drifts past the slop is a scroll: it asks for nothing. */
+  function movePress(event: PointerEvent) {
+    if (Math.hypot(event.clientX - pressStart.x, event.clientY - pressStart.y) > MOVE_SLOP) cancelLongPress();
   }
   function cancelLongPress() { clearTimeout(timer); }
+  function endPress() { pressed = false; cancelLongPress(); }
   $effect(() => cancelLongPress);
 
-  function dismiss() {
-    onmenu(false);
-    element?.focus({ preventScroll: true });
-  }
-  function act(action: Exclude<BookMenuRow, 'divider'>) {
-    onmenu(false);
-    if (!element) return;
-    // A mark asks nothing, so the focus goes back to the cover; a removal moves it to its confirmation.
-    if (action === 'finish' || action === 'unfinish') element.focus({ preventScroll: true });
-    onaction(action, element);
-  }
-  function onMenuKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return;
+  function openFromContextMenu(event: Gesture<MouseEvent>) {
     event.preventDefault();
-    event.stopPropagation();
-    dismiss();
+    cancelLongPress();
+    // On touch the long press raises this event too; its release must still open nothing.
+    longPressed = pressed;
+    onactions(event.currentTarget);
   }
-
-  /** Aligns to the card's start, or its end, opens downwards, or upwards, then clamps to the viewport. */
-  function place(card: HTMLElement, box: HTMLElement) {
-    const around = card.getBoundingClientRect();
-    const { width, height } = box.getBoundingClientRect();
-    const rtl = getComputedStyle(card).direction === 'rtl';
-    const maxLeft = window.innerWidth - MARGIN - width;
-    const maxTop = window.innerHeight - MARGIN - height;
-    let left = rtl ? around.right - width : around.left;
-    if (rtl ? left < MARGIN : left > maxLeft) left = rtl ? around.left : around.right - width;
-    let top = around.top + MARGIN;
-    if (top > maxTop) top = around.bottom - height;
-    box.style.left = Math.max(MARGIN, Math.min(left, maxLeft)) + 'px';
-    box.style.top = Math.max(MARGIN, Math.min(top, maxTop)) + 'px';
+  /** The menu key and Shift+F10, which not every platform turns into a context-menu event. */
+  function onKeydown(event: Gesture<KeyboardEvent>) {
+    longPressed = false;
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    event.preventDefault();
+    onactions(event.currentTarget);
   }
-
-  /**
-   * Stops the click that ends an outside gesture. It outlives the menu, which closes on
-   * the pointer down, and ends with that click or with the next gesture or key.
-   */
-  function swallowClick() {
-    const stop = (event: Event) => { event.preventDefault(); event.stopPropagation(); done(); };
-    const done = () => {
-      document.removeEventListener('click', stop, true);
-      document.removeEventListener('pointerdown', done, true);
-      document.removeEventListener('keydown', done, true);
-    };
-    document.addEventListener('click', stop, true);
-    document.addEventListener('pointerdown', done, true);
-    document.addEventListener('keydown', done, true);
+  function onBookClick() {
+    if (longPressed) { longPressed = false; return; }
+    onopen();
   }
-
-  // The open menu's placement, focus, outside dismissal and following of the viewport.
-  $effect(() => {
-    const card = row;
-    const box = menu;
-    if (!menuOpen || !card || !box) return;
-    place(card, box);
-    // The first enabled action; Cancel is last, so it takes the focus when all are disabled.
-    box.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-    const outside = (event: PointerEvent) => {
-      const target = event.target as Element;
-      if (box.contains(target) || element?.contains(target)) return;
-      // Another row's explicit lifecycle control opens no book and closes no layer: it acts at once.
-      if (target.closest('.lifecycle-actions')) { onmenu(false); return; }
-      event.preventDefault();
-      swallowClick();
-      dismiss();
-    };
-    let frame = 0;
-    const follow = () => { frame ||= requestAnimationFrame(() => { frame = 0; place(card, box); }); };
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('scroll', follow, true);
-    window.addEventListener('resize', follow);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener('pointerdown', outside, true);
-      document.removeEventListener('scroll', follow, true);
-      window.removeEventListener('resize', follow);
-    };
-  });
 </script>
 
-<li class="library-row" bind:this={row}>
-  <!-- Book actions open on a long press or right-click (bible §6.6); keyboards
-       and screen readers reach them through the focus-only Actions button. -->
+<li class="library-row">
+  <!-- Book actions open on a long press, right-click or the menu key (bible §6.6); keyboards
+       and screen readers reach them through the focus-only Actions button. A tap only opens. -->
   <button class="book" bind:this={element}
-    onclick={() => { if (longPressed) { longPressed = false; return; } onopen(); }}
-    oncontextmenu={event => { event.preventDefault(); if (!availability) onmenu(true); }}
-    onpointerdown={startLongPress} onpointerup={cancelLongPress} onpointerleave={cancelLongPress} onpointercancel={cancelLongPress}
+    onclick={onBookClick} oncontextmenu={openFromContextMenu} onkeydown={onKeydown}
+    onpointerdown={startLongPress} onpointermove={movePress} onpointerup={endPress}
+    onpointerleave={endPress} onpointercancel={endPress}
     {disabled}>
     <!-- The slot keeps the bar's 9 px under every cover, so titles stay aligned across a row. -->
     <i class="cover-slot">
@@ -186,8 +131,7 @@
       {/if}
       <!-- The signifier in the cover's trailing corner; the whole cover stays the target. -->
       {#if availability === 'not-on-device'}
-        <!-- CANON GAP: bible §6.6 draws this disc's edge in page.rule, under the 3:1 that spec
-             NFR-08 requires; page.ink-muted (§5) is used. The bundled cloud is the sync icon. -->
+        <!-- The 28 px disc (bible §6.6) draws its 1 px page.ink-muted edge in CSS; the cloud is the sync icon. -->
         <i class="cloud-disc" class:downloading={downloading !== null} aria-hidden="true">
           {#if download?.kind === 'failed'}
             <i class="download-failed">!</i>
@@ -207,29 +151,11 @@
         {/if}
       {/if}
     </i>
-    <strong id={availability ? undefined : 'book-title-' + entry.id} lang={language}>{entry.title}</strong>{#if caption === null}<span lang={language}>{entry.author}</span>{:else if caption}<span>{caption}</span>{/if}
+    <strong id={'book-title-' + entry.id} lang={language}>{entry.title}</strong>{#if caption === null}<span lang={language}>{entry.author}</span>{:else if caption}<span>{caption}</span>{/if}
     {#if markPhrase}<i class="visually-hidden">{markPhrase}</i>{/if}
     {#if statePhrase}<i class="visually-hidden">{statePhrase}</i>{/if}
   </button>
   <!-- Named by its visible text and described by the book's title, so the title names only the cover. -->
-  {#if !availability}
-    <button class="reveal book-actions" aria-expanded={menuOpen} aria-describedby={'book-title-' + entry.id} onclick={() => onmenu(!menuOpen)}>Book actions</button>
-  {/if}
-  {#if menuOpen && !availability}
-    <!-- CANON GAP: bible §6.6 describes a book actions sheet; this anchored menu is the existing
-         one, kept until the sheet is built, and the bible sets no anatomy or placement for it. -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="book-menu" bind:this={menu} onkeydown={onMenuKeydown}>
-      <div class="lifecycle-actions" role="group" aria-label="Book actions" aria-describedby={'book-title-' + entry.id}>
-        {#each rows as action (action)}
-          {#if action === 'divider'}
-            <hr />
-          {:else}
-            <button class="text-button" class:danger={action === 'clear' || action === 'remove'} onclick={() => act(action)} disabled={actionsDisabled}>{labels[action]}</button>
-          {/if}
-        {/each}
-      </div>
-      <button class="text-button" onclick={dismiss}>Cancel</button>
-    </div>
-  {/if}
+  <button class="reveal book-actions" aria-haspopup="dialog" aria-expanded={actionsOpen} aria-describedby={'book-title-' + entry.id}
+    onclick={event => onactions(event.currentTarget)}>{strings.bookActions}</button>
 </li>

@@ -55,6 +55,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import AnnotationReview from './AnnotationReview.svelte';
+  import ReviewDialog from './ReviewDialog.svelte';
+  import { strings } from './lib/strings';
   import {
     applyShelfFacts,
     selectCatalogConflict,
@@ -102,7 +104,6 @@
   let review = $state.raw<{selection:BookConflictSelection; scope:'local' | 'remote'} | null>(null);
   let catalogPanel = $state<HTMLElement>();
   let catalogTrigger = $state<HTMLButtonElement>();
-  let reviewPanel = $state<HTMLElement>();
   let reviewTrigger: HTMLElement | null = null;
   let reviewTriggerId = '';
   let annotation = $state.raw<{ key: string; flow: AnnotationFlow } | null>(null);
@@ -153,6 +154,21 @@
     return catalog !== null;
   }
 
+  /**
+   * Cancels the open annotation and version dialogs without moving the focus. The application
+   * calls it when the sync panel closes or Settings opens: a modal dialog cannot stay over a
+   * hidden ancestor, and a late result of a cancelled review is ignored by its component.
+   * Returns false when no dialog was open.
+   */
+  export function cancelDialogs(): boolean {
+    if (!annotation && !review) return false;
+    annotation?.flow.cancel();
+    annotation = null;
+    review = null;
+    reviewTrigger = null;
+    return true;
+  }
+
   /** Closes the innermost layer of this list, for Android Back; false when there is none. */
   export function back(): boolean {
     if (!open) return false;
@@ -194,8 +210,6 @@
     reviewTrigger = trigger instanceof HTMLElement ? trigger : null;
     reviewTriggerId = selection.selectedId;
     review = {selection, scope};
-    await tick();
-    reviewPanel?.focus();
   }
 
   async function cancelReview() {
@@ -210,12 +224,11 @@
     reviewTrigger = null;
   }
 
-  /** On the section, so Escape closes the review or list first and not the sync panel around it. */
+  /** On the section, so Escape closes the list first and not the sync panel around it. The review dialogs stop Escape themselves. */
   function onKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.key !== 'Escape' || !open || busy) return;
     event.preventDefault();
-    if (review) void cancelReview();
-    else void closeCatalog();
+    void closeCatalog();
   }
 
   async function confirmReview() {
@@ -289,7 +302,7 @@
                     {#if version.metadata.author}<span> · {version.metadata.author}</span>{/if}
                     <small>{version.metadata.filename}</small>
                   {:else}
-                    <span>Deletion record</span>
+                    <span>{strings.removedLabel}</span>
                   {/if}
                   <details>
                     <summary>Technical details</summary>
@@ -298,14 +311,17 @@
                     <p>Journal revision {snapshot.revision}</p>
                   </details>
                   {#if choice}
+                    <button class="text-button" data-review-id={version.operationId} onclick={event => openReview(choice, entry.local === 'native' ? 'local' : 'remote', event.currentTarget)} disabled={disabled || busy}>Review this version</button>
                     {#if review?.selection.bookId === entry.bookId && review.selection.selectedId === version.operationId}
-                      <section aria-label="Review selected version" tabindex="-1" bind:this={reviewPanel}>
-                        <p>Keep this version and resolve all displayed competing versions? {review.scope === 'local' ? 'Local EPUB bytes will be kept.' : 'The book will remain undownloaded.'}</p>
-                        <button class="filled-button" onclick={confirmReview} disabled={disabled || busy}>Confirm selected version</button>
-                        <button class="text-button" onclick={cancelReview} disabled={disabled || busy}>Cancel review</button>
-                      </section>
-                    {:else}
-                      <button class="text-button" data-review-id={version.operationId} onclick={event => openReview(choice, entry.local === 'native' ? 'local' : 'remote', event.currentTarget)} disabled={disabled || busy}>Review this version</button>
+                      <ReviewDialog title={strings.chooseVersionHeading} pending={busy} ondismiss={cancelReview}>
+                        {#snippet children(dismiss)}
+                          <p>Keep this version and resolve all displayed competing versions? {review?.scope === 'local' ? 'Local EPUB bytes will be kept.' : 'The book will remain undownloaded.'}</p>
+                          <div class="confirm-actions">
+                            <button class="filled-button" onclick={confirmReview} disabled={disabled || busy}>{strings.useThisVersion}</button>
+                            <button class="confirm-cancel" onclick={dismiss} disabled={busy}>{strings.cancel}</button>
+                          </div>
+                        {/snippet}
+                      </ReviewDialog>
                     {/if}
                   {/if}
                 </li>
@@ -315,10 +331,9 @@
             {#if !entry.removed && !entry.pendingCapture}
               {#each annotationConflicts[entry.bookId] ?? [] as highlightId (highlightId)}
                 {@const key = entry.bookId + '/' + highlightId}
+                <button class="text-button" data-annotation={key} onclick={() => openAnnotation(entry.bookId, highlightId)} disabled={busy || disabled}>Review annotation conflict</button>
                 {#if annotation?.key === key}
                   <AnnotationReview load={annotation.flow.load} confirm={annotation.flow.confirm} cancel={cancelAnnotation} resolved={annotationResolved} {disabled} />
-                {:else}
-                  <button class="text-button" data-annotation={key} onclick={() => openAnnotation(entry.bookId, highlightId)} disabled={busy || disabled}>Review annotation conflict</button>
                 {/if}
               {/each}
             {/if}
@@ -326,7 +341,7 @@
                  inside the opening control of the row. -->
             <div class="lifecycle-actions">
               {#if actions.evict}
-                <button class="text-button" onclick={event => ask('evict', entry, event.currentTarget)} disabled={busy || disabled}>Remove downloaded copy</button>
+                <button class="text-button" onclick={event => ask('evict', entry, event.currentTarget)} disabled={busy || disabled}>{strings.bookMenuEvict}</button>
               {/if}
               {#if actions.remove}
                 <button class="text-button" onclick={event => ask('remove', entry, event.currentTarget)} disabled={busy || disabled}>Remove from synchronized library</button>

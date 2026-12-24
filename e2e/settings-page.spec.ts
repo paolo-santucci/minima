@@ -2,8 +2,10 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import {
-  closeSettings, confirmDisconnect, openSettings, openSyncPanel, openSyncSetup, settingsPage, syncPanel,
+  closeSettings, confirmDisconnect, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, removedBookRows,
+  removedBooksLevel, restoreRemoved, settingsPage, syncPanel,
 } from './support/sync-ui';
+import { PLACEHOLDER_SECTIONS, REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './support/names';
 
 /**
  * The Settings page, slice 1 (bible §6.8, spec 7.2 and 7.3): the gear, the page and its rows, Disconnect and its
@@ -40,8 +42,20 @@ interface MockSnapshot {
   lastSuccess: { scope: { configurationId: string; kind: Kind; destination: string }; completedAt: string } | null;
 }
 
+/** A book the library has removed: a retained native row or a journal-only tombstone (bible 6.8, Removed books). */
+interface RemovedSeed {
+  title: string;
+  author: string;
+  filename: string;
+  source: 'native' | 'journal';
+}
+
 interface MockOptions {
   snapshot: MockSnapshot;
+  /** The removed books: each has a live book operation and a tombstone over it in the journal. */
+  removed?: RemovedSeed[];
+  /** How the native Restore answers; a test may change it later through `__mock.restoreMode`. */
+  restoreMode?: 'ok' | 'hold' | 'refused' | 'reject';
   /** Books held on this device. */
   localBooks?: number;
   /** Books only the journal knows: the cards that are not on this device. */
@@ -69,6 +83,9 @@ interface MockApi {
   disconnectMode: string;
   reauthorizeMode: string;
   providerMode: string;
+  restoreMode: string;
+  /** Every Restore request that reached the native side. */
+  restores: { bookId: string; reviewedHeads: string[] }[];
   finishTerminals: string[];
   registered: number;
   removed: number;
@@ -76,6 +93,7 @@ interface MockApi {
   releaseConnect(): void;
   releaseDisconnect(): void;
   releaseProvider(): void;
+  releaseRestore(): void;
   backPress(): void;
 }
 
@@ -142,10 +160,24 @@ async function install(page: Page, options: MockOptions) {
         language: null, isbn10: null, isbn13: null, subjects: [], pages: null,
       },
     }));
+    const removedSeeds: RemovedSeed[] = options.removed ?? [];
+    const removedId = (index: number) => idOf(7000 + index);
+    const bookValue = (seed: RemovedSeed) => ({
+      title: seed.title, author: seed.author, filename: seed.filename, subtitle: null, titleSort: seed.title,
+      authors: seed.author === '' ? [] : [{ name: seed.author, sort: seed.author }], published: null, series: null,
+      seriesIndex: null, publisher: null, language: null, isbn10: null, isbn13: null, subjects: [], pages: null,
+    });
+    // Each removed book is a live book operation and a tombstone over it, the shape the native removal writes.
+    const removedOperations = removedSeeds.flatMap((seed, index) => [
+      { kind: 'book', id: operationId(100 + index * 2), bookId: removedId(index), parents: [], value: bookValue(seed) },
+      { kind: 'book', id: operationId(101 + index * 2), bookId: removedId(index), parents: [operationId(100 + index * 2)], value: null },
+    ]);
+    const restored = new Set<number>();
     let documentText = JSON.stringify({
       version: 1, deviceId: '00000000-0000-4000-8000-000000000001', observed: {},
-      journal: { version: 2, operations: journalOperations },
+      journal: { version: 2, operations: [...journalOperations, ...removedOperations] },
     });
+    let heldRestore: (() => void) | null = null;
     let revision = 1;
     let watermark = 0;
     let heldReads: (() => void)[] = [];
@@ -192,6 +224,8 @@ async function install(page: Page, options: MockOptions) {
       disconnectMode: options.disconnectMode ?? 'ok',
       reauthorizeMode: options.reauthorizeMode ?? 'ok',
       providerMode: options.providerMode ?? 'ok',
+      restoreMode: options.restoreMode ?? 'ok',
+      restores: [],
       finishTerminals: [],
       registered: 0,
       removed: 0,
@@ -208,6 +242,7 @@ async function install(page: Page, options: MockOptions) {
       },
       releaseDisconnect() { pendingDisconnect?.(revoke()); pendingDisconnect = null; },
       releaseProvider() { providerReleased = true; providerRelease?.(); providerRelease = null; },
+      releaseRestore() { mock.restoreMode = 'ok'; heldRestore?.(); heldRestore = null; },
       backPress() {
         const id = live[live.length - 1];
         const index = indexes.get(id) ?? 0;
@@ -217,13 +252,21 @@ async function install(page: Page, options: MockOptions) {
     };
     window.__mock = mock;
     window.__inserted = [];
+    // Every row or danger control the page inserts, named by what it is: the provider row, the Last synchronized
+    // row, Disconnect, or the title of any other row (the Removed books row).
+    const rowSelector = '.settings-row, .settings-danger, [data-last-synchronized]';
+    const inserted = (element: Element) => {
+      if (element.hasAttribute('data-provider-state')) return 'provider row';
+      if (element.hasAttribute('data-last-synchronized')) return 'last synchronized row';
+      if (element.classList.contains('settings-danger')) return 'danger control';
+      return (element.textContent ?? '').trim();
+    };
     new MutationObserver(records => {
       for (const record of records) {
         for (const node of record.addedNodes) {
           if (!(node instanceof Element)) continue;
-          if (node.matches('.settings-row, .settings-danger, [data-last-synchronized]') || node.querySelector('.settings-row, .settings-danger')) {
-            window.__inserted.push(node.className || node.tagName);
-          }
+          const rows = [node, ...node.querySelectorAll(rowSelector)].filter(element => element.matches(rowSelector));
+          for (const row of rows) window.__inserted.push(inserted(row));
         }
       }
     }).observe(document, { childList: true, subtree: true });
@@ -250,6 +293,43 @@ async function install(page: Page, options: MockOptions) {
               return null;
             case 'list_reading_marks': return { items: [] };
             case 'list_library': return local;
+            case 'list_materialization_catalog':
+              return {
+                revision,
+                pendingCapture: false,
+                items: removedSeeds.flatMap((seed, index) => seed.source === 'native' && !restored.has(index)
+                  ? [{
+                      metadata: { id: removedId(index), title: seed.title, author: seed.author, filename: seed.filename },
+                      content: { kind: 'absent', generation: 0 },
+                      removed: true,
+                      recoverability: { kind: 'missing' },
+                    }]
+                  : []),
+              };
+            case 'read_reading_state_v2': return null;
+            case 'acquire_book_lease': return { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' };
+            case 'release_book_lease': return { released: true };
+            case 'restore_sync_publication': {
+              const input = args.input as { bookId: string; reviewedHeads: string[]; operationId: string };
+              mock.restores.push({ bookId: input.bookId, reviewedHeads: input.reviewedHeads });
+              if (mock.restoreMode === 'hold') await new Promise<void>(resolve => { heldRestore = resolve; });
+              if (mock.restoreMode === 'reject') throw { code: 'storage-error', message: 'native rejection' };
+              if (mock.restoreMode === 'refused') return { kind: 'refused', reason: 'stale-review' };
+              const index = removedSeeds.findIndex((_, position) => removedId(position) === input.bookId);
+              const seed = removedSeeds[index];
+              // A live descendant of the reviewed tombstones, as the native restore appends it.
+              const document = JSON.parse(documentText);
+              document.journal.operations.push({
+                kind: 'book', id: input.operationId, bookId: input.bookId, parents: input.reviewedHeads, value: bookValue(seed),
+              });
+              documentText = JSON.stringify(document);
+              revision += 1;
+              restored.add(index);
+              if (seed.source === 'native') {
+                local.push({ id: input.bookId, title: seed.title, author: seed.author, filename: seed.filename });
+              }
+              return { kind: 'applied', revision };
+            }
             case 'supports_obsidian_file_export': return false;
             case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             case 'settings_load': return [];
@@ -388,6 +468,17 @@ async function fillWebdav(page: Page, secret = 'local-only-password') {
   await form.getByLabel('WebDAV password', { exact: true }).fill(secret);
 }
 
+/**
+ * The page draws the Removed books row and no other row: no provider row, no Last synchronized row. It is the one
+ * row that needs neither a provider nor a read snapshot (bible 6.8).
+ */
+async function expectOnlyRemovedBooksRow(page: Page) {
+  await expect(settingsPage(page).locator('.settings-row')).toHaveCount(1);
+  await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
+  await expect(providerRow(page)).toHaveCount(0);
+  await expect(lastRow(page)).toHaveCount(0);
+}
+
 /** No Tab press moves the focus behind the modal; it stays inside `container`: the modal keeps what is behind it out of reach. */
 async function expectTabStaysInside(page: Page, container: Locator, presses = 8) {
   for (let press = 0; press < presses; press += 1) {
@@ -450,7 +541,7 @@ test.describe('the gear', () => {
 });
 
 test.describe('the page', () => {
-  test('opens one modal page with Back, the title, the device-local sentence and only the Synchronization section', async ({ page }) => {
+  test('opens one modal page with Back, the title, the device-local sentence, the Synchronization section and the three inert sections', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
 
     await openSettings(page);
@@ -459,10 +550,9 @@ test.describe('the page', () => {
     await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
     await expect(settingsPage(page).getByRole('heading', { level: 2 })).toHaveText('Settings');
     await expect(settingsPage(page).getByText('These settings stay on this device.', { exact: true })).toBeVisible();
-    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText(['Synchronization']);
+    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
+    await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
     await expect(pageBack(page)).toBeFocused();
-    const text = await settingsPage(page).innerText();
-    for (const absent of ['Obsidian', 'Book map', 'Quote export', 'Removed books']) expect(text).not.toContain(absent);
     await expectTabStaysInside(page, settingsPage(page));
   });
 
@@ -490,7 +580,7 @@ test.describe('the page', () => {
     await openSettings(page);
 
     await expect(settingsPage(page).getByText(UNREADABLE, { exact: true })).toBeVisible();
-    await expect(settingsPage(page).locator('.settings-row')).toHaveCount(0);
+    await expectOnlyRemovedBooksRow(page);
     expect(await reads()).toBe(atStartup + 1);
     await page.clock.runFor(5000);
     expect(await reads()).toBe(atStartup + 1);
@@ -507,17 +597,19 @@ test.describe('the page', () => {
 
     await openSettings(page);
 
-    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText(['Synchronization']);
-    await expect(settingsPage(page).locator('.settings-row')).toHaveCount(0);
+    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
+    await expectOnlyRemovedBooksRow(page);
     await expect(disconnectButton(page)).toHaveCount(0);
-    await expect(settingsPage(page).getByText('Not connected')).toHaveCount(0);
-    expect(await page.evaluate(() => window.__inserted)).toEqual([]);
+    await expect(settingsPage(page).getByText(SETTINGS.notConnected)).toHaveCount(0);
+    expect(await page.evaluate(() => window.__inserted)).toEqual([SETTINGS.removedBooks]);
 
     await page.evaluate(() => window.__mock.releaseReads());
 
     await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'connected');
     await expect(lastRow(page)).toBeVisible();
     await expect(disconnectButton(page)).toBeVisible();
+    // The Removed books row was drawn before the read and stayed where it was: it is inserted exactly once.
+    expect((await page.evaluate(() => window.__inserted)).filter(name => name === SETTINGS.removedBooks)).toHaveLength(1);
   });
 });
 
@@ -863,7 +955,7 @@ test.describe('Disconnect failure', () => {
     await confirmButton(page).click();
 
     await expect(settingsPage(page).getByText(UNREADABLE, { exact: true })).toBeVisible();
-    await expect(settingsPage(page).locator('.settings-row')).toHaveCount(0);
+    await expectOnlyRemovedBooksRow(page);
     await expect(pageBack(page)).toBeFocused();
   });
 });
@@ -1319,5 +1411,475 @@ test.describe('privacy sweep', () => {
     await confirmDisconnect(page);
     await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
     await sweep(page, consoleLines);
+  });
+});
+
+/** The three removed books the lists below are drawn from; their titles sort Alpha, Beta, then the file name. */
+const ALPHA: RemovedSeed = { title: 'Alpha journal', author: 'Al Writer', filename: 'alpha.epub', source: 'journal' };
+const BETA: RemovedSeed = { title: 'Beta native', author: 'Bea Writer', filename: 'beta.epub', source: 'native' };
+const UNTITLED: RemovedSeed = { title: '', author: '', filename: 'untitled-book.epub', source: 'journal' };
+
+const removedRow = (page: Page) => settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW });
+const restoreOf = (page: Page, seed: RemovedSeed) =>
+  removedBookRows(page).filter({ hasText: seed.title }).getByRole('button', { name: SETTINGS.restore, exact: true });
+const restoreRequests = (page: Page) => page.evaluate(() => window.__mock.restores);
+const alertOf = (page: Page) => settingsPage(page).getByRole('alert');
+const statusOf = (page: Page) => settingsPage(page).getByRole('status');
+
+test.describe('the Removed books row', () => {
+  test('sits after Last synchronized and before Disconnect', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+    await openSettings(page);
+
+    const order = await settingsPage(page).locator('.settings-row, .settings-danger').evaluateAll(elements => elements.map(element =>
+      element.hasAttribute('data-provider-state') ? 'provider'
+        : element.hasAttribute('data-last-synchronized') ? 'last synchronized'
+          : element.classList.contains('settings-danger') ? 'disconnect' : (element.textContent ?? '').trim()));
+
+    expect(order).toEqual(['provider', 'last synchronized', SETTINGS.removedBooks, 'disconnect']);
+  });
+
+  test('has no detail line when nothing is removed', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+    await openSettings(page);
+
+    await expect(removedRow(page).locator('.settings-detail')).toHaveCount(0);
+  });
+
+  test('says 1 book for one removed book', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+    await openSettings(page);
+
+    await expect(removedRow(page).locator('.settings-detail')).toHaveText(SETTINGS.removedBookCount(1));
+    expect(SETTINGS.removedBookCount(1)).toBe('1 book');
+  });
+
+  test('says N books for several removed books', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA, UNTITLED] });
+    await openSettings(page);
+
+    await expect(removedRow(page).locator('.settings-detail')).toHaveText('3 books');
+  });
+
+  test('is drawn with no provider and offers no Disconnect', async ({ page }) => {
+    await start(page, { snapshot: NONE });
+    await openSettings(page);
+
+    await expect(removedRow(page)).toBeVisible();
+    await expect(disconnectButton(page)).toHaveCount(0);
+  });
+
+  test('is drawn with its count while the settings read is still held', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'hold', removed: [ALPHA, BETA] });
+    await openSettings(page);
+
+    await expect(removedRow(page).locator('.settings-detail')).toHaveText('2 books');
+    await expect(providerRow(page)).toHaveCount(0);
+  });
+
+  test('is drawn with its count after a failed settings read', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'fail', removed: [ALPHA] });
+    await openSettings(page);
+
+    await expect(settingsPage(page).getByText(UNREADABLE, { exact: true })).toBeVisible();
+    await expect(removedRow(page).locator('.settings-detail')).toHaveText('1 book');
+  });
+});
+
+test.describe('the Removed books level', () => {
+  test('opens as a third level of the one dialog, with Back focused and the heading', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+
+    await openRemovedBooks(page);
+
+    await expect(page.locator('dialog[open]')).toHaveCount(1);
+    await expect(pageBack(page)).toBeFocused();
+  });
+
+  test('lists native and journal rows in title order, the file name for an untitled book, the author only when there is one', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [UNTITLED, BETA, ALPHA] });
+    await openRemovedBooks(page);
+
+    const rows = await removedBookRows(page).evaluateAll(items => items.map(item => ({
+      title: item.querySelector('.settings-row-text > span')?.textContent ?? null,
+      author: item.querySelector('.settings-detail')?.textContent ?? null,
+    })));
+
+    expect(rows).toEqual([
+      { title: ALPHA.title, author: ALPHA.author },
+      { title: BETA.title, author: BETA.author },
+      { title: UNTITLED.filename, author: null },
+    ]);
+  });
+
+  test('gives every row a Restore control of at least 48 px', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+    await openRemovedBooks(page);
+
+    const sizes = await removedBookRows(page).getByRole('button', { name: SETTINGS.restore, exact: true })
+      .evaluateAll(buttons => buttons.map(button => { const box = button.getBoundingClientRect(); return Math.min(box.width, box.height); }));
+
+    expect(sizes.filter(size => size < 47.5)).toEqual([]);
+  });
+
+  test('with nothing removed shows the one muted note', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+    await openRemovedBooks(page);
+
+    await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
+    await expect(removedBookRows(page)).toHaveCount(0);
+  });
+
+  test('with nothing removed leaves Back as the only focusable element', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+    await openRemovedBooks(page);
+
+    const focusable = await settingsPage(page).locator('button, a[href], input, select, textarea, [tabindex]').evaluateAll(
+      elements => elements.map(element => element.getAttribute('aria-label')));
+
+    expect(focusable).toEqual([SETTINGS.back]);
+  });
+
+  test('lists the rows while the settings read is held, with no provider row behind it', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'hold', removed: [ALPHA] });
+
+    await openRemovedBooks(page);
+
+    await expect(removedBookRows(page)).toHaveCount(1);
+  });
+
+  test('lists the rows after a failed settings read', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'fail', removed: [ALPHA, BETA] });
+
+    await openRemovedBooks(page);
+
+    await expect(removedBookRows(page)).toHaveCount(2);
+  });
+
+  test('opening the level and stepping back adds no native call and no provider request (NFR-01)', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await quiet(page);
+    const before = (await calls(page)).length;
+
+    await openRemovedBooks(page);
+    await expect(removedBookRows(page)).toHaveCount(2);
+    await pageBack(page).click();
+    await closeSettings(page);
+
+    expect((await calls(page)).length).toBe(before);
+  });
+});
+
+test.describe('Restore', () => {
+  test('announces the fixed sentence in a status region when a journal-only row is restored', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+    await openRemovedBooks(page);
+
+    await restoreRemoved(page, ALPHA.title);
+
+    await expect(statusOf(page)).toHaveText(SETTINGS.restoreSuccess);
+  });
+
+  test('removes the restored row from the list and keeps the other', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+    await openRemovedBooks(page);
+
+    await restoreRemoved(page, ALPHA.title);
+
+    await expect(removedBookRows(page)).toHaveText([new RegExp(BETA.title)]);
+  });
+
+  test('moves the focus to the Restore of the row that took its place', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+    await openRemovedBooks(page);
+
+    await restoreRemoved(page, ALPHA.title);
+
+    await expect(restoreOf(page, BETA)).toBeFocused();
+  });
+
+  test('moves the focus to Back when the last row is restored', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+    await openRemovedBooks(page);
+
+    await restoreRemoved(page, ALPHA.title);
+
+    await expect(pageBack(page)).toBeFocused();
+    await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
+  });
+
+  test('sends one guarded request for the displayed tombstone and asks no confirmation', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+    await openRemovedBooks(page);
+
+    await restoreRemoved(page, ALPHA.title);
+    await expect(statusOf(page)).toHaveText(SETTINGS.restoreSuccess);
+
+    const requests = await restoreRequests(page);
+    expect(requests).toEqual([{ bookId: '7001'.padStart(64, '0'), reviewedHeads: ['00000000-0000-4000-8000-000000000102'] }]);
+    await expect(page.locator('dialog.confirm-dialog')).toHaveCount(0);
+  });
+
+  test('restores a native row with the same request and puts the book back on the shelf', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+    await openRemovedBooks(page);
+
+    await restoreRemoved(page, BETA.title);
+    await expect(statusOf(page)).toHaveText(SETTINGS.restoreSuccess);
+    await closeSettings(page);
+
+    expect((await restoreRequests(page)).map(request => request.bookId)).toEqual(['7002'.padStart(64, '0')]);
+    await expect(page.getByRole('button', { name: new RegExp('^' + BETA.title) })).toBeVisible();
+  });
+
+  test('lowers the count on the Removed books row once the level is left', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+    await openRemovedBooks(page);
+    await restoreRemoved(page, ALPHA.title);
+    await expect(statusOf(page)).toHaveText(SETTINGS.restoreSuccess);
+
+    await pageBack(page).click();
+
+    await expect(removedRow(page).locator('.settings-detail')).toHaveText('1 book');
+  });
+
+  test('calls no provider and lists nothing', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+    await quiet(page);
+    const before = (await calls(page)).length;
+    await openRemovedBooks(page);
+
+    await restoreRemoved(page, ALPHA.title);
+    await expect(statusOf(page)).toHaveText(SETTINGS.restoreSuccess);
+
+    expect(await since(page, before, ['sync_provider_request', 'acquire_sync_session', 'download_remote_object'])).toEqual([]);
+  });
+
+  for (const mode of ['refused', 'reject'] as const) {
+    test('keeps the row and raises the fixed alert when the native side ' + mode + 's it', async ({ page }) => {
+      await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA], restoreMode: mode });
+      await openRemovedBooks(page);
+
+      await restoreRemoved(page, ALPHA.title);
+
+      await expect(alertOf(page)).toHaveText(SETTINGS.restoreFailed);
+      await expect(removedBookRows(page)).toHaveCount(2);
+    });
+
+    test('returns the focus to that row\'s Restore when the native side ' + mode + 's it', async ({ page }) => {
+      await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA], restoreMode: mode });
+      await openRemovedBooks(page);
+
+      await restoreRemoved(page, BETA.title);
+
+      await expect(alertOf(page)).toBeVisible();
+      await expect(restoreOf(page, BETA)).toBeFocused();
+    });
+  }
+
+  test('replaces the alert by the status when a second try works', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA], restoreMode: 'refused' });
+    await openRemovedBooks(page);
+    await restoreRemoved(page, ALPHA.title);
+    await expect(alertOf(page)).toHaveText(SETTINGS.restoreFailed);
+    await page.evaluate(() => { window.__mock.restoreMode = 'ok'; });
+
+    await restoreRemoved(page, ALPHA.title);
+
+    await expect(statusOf(page)).toHaveText(SETTINGS.restoreSuccess);
+    await expect(alertOf(page)).toHaveCount(0);
+  });
+});
+
+test.describe('a Restore in flight (FR-03)', () => {
+  /** Opens the level with two rows and a Restore held natively, and waits until the request has arrived. */
+  async function pendingRestore(page: Page) {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA], restoreMode: 'hold', android: true });
+    await openRemovedBooks(page);
+    await restoreRemoved(page, ALPHA.title);
+    await expect.poll(async () => (await restoreRequests(page)).length).toBe(1);
+  }
+
+  test('holds every Restore of the list', async ({ page }) => {
+    await pendingRestore(page);
+
+    await expect(restoreOf(page, ALPHA)).toBeDisabled();
+    await expect(restoreOf(page, BETA)).toBeDisabled();
+  });
+
+  test('sends one request however often the held Restore is activated', async ({ page }) => {
+    await pendingRestore(page);
+
+    await restoreOf(page, ALPHA).evaluate(button => { button.click(); button.click(); });
+    await restoreOf(page, BETA).evaluate(button => button.click());
+    await quiet(page);
+
+    expect(await restoreRequests(page)).toHaveLength(1);
+  });
+
+  test('holds the Back arrow', async ({ page }) => {
+    await pendingRestore(page);
+
+    await pageBack(page).click();
+
+    await expect(removedBooksLevel(page)).toBeVisible();
+  });
+
+  test('holds Escape', async ({ page }) => {
+    await pendingRestore(page);
+
+    await page.keyboard.press('Escape');
+
+    await expect(removedBooksLevel(page)).toBeVisible();
+  });
+
+  test('holds Android Back', async ({ page }) => {
+    await pendingRestore(page);
+
+    await page.evaluate(() => window.__mock.backPress());
+
+    await expect(removedBooksLevel(page)).toBeVisible();
+  });
+
+  test('lets the level step back once the Restore has settled', async ({ page }) => {
+    await pendingRestore(page);
+    await page.evaluate(() => window.__mock.releaseRestore());
+    await expect(statusOf(page)).toHaveText(SETTINGS.restoreSuccess);
+
+    await page.keyboard.press('Escape');
+
+    await expect(removedBooksLevel(page)).toBeHidden();
+    await expect(settingsPage(page)).toBeVisible();
+  });
+});
+
+test.describe('Back, Escape and Android Back from the Removed books level', () => {
+  test('the Back arrow steps from the level to the page, not to the library', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+    await openRemovedBooks(page);
+
+    await pageBack(page).click();
+
+    await expect(removedBooksLevel(page)).toBeHidden();
+    await expect(settingsPage(page).getByRole('heading', { level: 2, name: SETTINGS.pageTitle })).toBeVisible();
+  });
+
+  test('the Back arrow returns the focus to the Removed books row', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+    await openRemovedBooks(page);
+
+    await pageBack(page).click();
+
+    await expect(removedRow(page)).toBeFocused();
+  });
+
+  test('Escape steps from the level to the page and focuses the Removed books row', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+    await openRemovedBooks(page);
+
+    await page.keyboard.press('Escape');
+
+    await expect(removedBooksLevel(page)).toBeHidden();
+    await expect(removedRow(page)).toBeFocused();
+  });
+
+  test('a second Escape leaves Settings and focuses the gear', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+    await openRemovedBooks(page);
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('Escape');
+
+    await expect(settingsPage(page)).toBeHidden();
+    await expect(gear(page)).toBeFocused();
+  });
+
+  test('Android Back closes one level per event and then leaves Settings', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA], android: true });
+    await openRemovedBooks(page);
+
+    await page.evaluate(() => window.__mock.backPress());
+    await expect(removedBooksLevel(page)).toBeHidden();
+    await expect(settingsPage(page)).toBeVisible();
+
+    await page.evaluate(() => window.__mock.backPress());
+    await expect(settingsPage(page)).toBeHidden();
+  });
+
+  test('Android Back from the level returns the focus to the Removed books row', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA], android: true });
+    await openRemovedBooks(page);
+
+    await page.evaluate(() => window.__mock.backPress());
+
+    await expect(removedRow(page)).toBeFocused();
+  });
+});
+
+test.describe('the inert export sections', () => {
+  test('follow Synchronization as Obsidian, Book map and Quote export, each with the one muted note', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+    await openSettings(page);
+
+    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
+    await expect(settingsPage(page).getByText(SETTINGS.placeholderNote, { exact: true })).toHaveCount(PLACEHOLDER_SECTIONS.length);
+  });
+
+  test('hold no button, link, field or focus stop', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+    await openSettings(page);
+
+    const interactive = await settingsPage(page).locator('section.settings-section').evaluateAll(sections => sections.slice(1).map(section =>
+      section.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex], [contenteditable], [role=button], [role=link], [role=textbox], [role=switch], [role=checkbox]').length));
+
+    expect(interactive).toEqual([0, 0, 0]);
+  });
+
+  test('add no focus stop to the page: Back, the provider row, Removed books and Disconnect only', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+    await openSettings(page);
+
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(4);
+  });
+
+  test('stay inert with no provider, in the same order, with only Back, the provider row and Removed books to focus', async ({ page }) => {
+    await start(page, { snapshot: NONE });
+    await openSettings(page);
+
+    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(3);
+  });
+
+  test('are drawn before the settings read has finished', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'hold' });
+    await openSettings(page);
+
+    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
+  });
+
+  test('issue no settings_ command and read nothing when the page opens (NFR-01)', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await quiet(page);
+    const before = (await calls(page)).length;
+
+    await openSettings(page);
+    await expect(settingsPage(page).getByRole('heading', { level: 3, name: SETTINGS.placeholderQuoteExport })).toBeVisible();
+
+    expect((await calls(page)).slice(before)).toEqual([]);
+  });
+
+  test('issue no settings_ command through the Removed books level and the sub-page', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
+    await quiet(page);
+    const before = (await calls(page)).length;
+
+    await openRemovedBooks(page);
+    await pageBack(page).click();
+    await openSyncSetup(page);
+    await pageBack(page).click();
+
+    expect((await names(page)).slice(before).filter(name => name.startsWith('settings_'))).toEqual([]);
   });
 });

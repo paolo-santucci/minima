@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { closeSettings, openSettings, openSyncPanel, settingsPage, syncPanel } from './support/sync-ui';
+import { closeSettings, openRemovedBooks, openSettings, openSyncPanel, settingsPage, syncPanel } from './support/sync-ui';
+import { PLACEHOLDER_SECTIONS, REMOVED_BOOKS_ROW, SETTINGS } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -222,8 +223,14 @@ test('browser preview shows the gear and the preview sentence, and invokes no na
   await openSettings(page);
   await expect(settingsPage(page)).toContainText('Synchronization is available in the minima app, not in this preview.');
   await expect(settingsPage(page).getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
-  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(0);
+  // The preview draws no provider row; the Removed books row needs no provider and is the one row left.
+  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(1);
+  await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
+  await expect(settingsPage(page).getByRole('heading', { level: 3, name: SETTINGS.placeholderObsidian })).toBeVisible();
+  await expect(settingsPage(page).getByText(SETTINGS.placeholderNote, { exact: true })).toHaveCount(PLACEHOLDER_SECTIONS.length);
   await expect(syncPanel(page)).toHaveCount(0);
+  await openRemovedBooks(page);
+  await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
   await closeSettings(page);
 
   await openSyncPanel(page);

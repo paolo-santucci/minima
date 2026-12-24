@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 import {
-  closeSettings, confirmDisconnect, openSettings, openSyncPanel, openSyncSetup, settingsPage, settingsProviderRow,
-  syncPanel, SYNC_PANEL_SELECTOR,
+  closeSettings, confirmDisconnect, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, removedBookRows,
+  settingsPage, settingsProviderRow, syncPanel, SYNC_PANEL_SELECTOR,
 } from './support/sync-ui';
+import { PLACEHOLDER_SECTIONS, SETTINGS } from './support/names';
 
 
 /**
@@ -431,6 +432,41 @@ test.describe('synchronization preview disclosure', () => {
 
     await closeSettings(page);
     await expect(settingsPage(page)).toBeHidden();
+  });
+});
+
+test.describe('the Removed books level and the inert sections issue no native setting call (NFR-01)', () => {
+  test('the preview opens an empty Removed books level and the three inert sections with no native command', async ({ page }) => {
+    await installPreviewCounter(page);
+    await page.goto('/');
+
+    await openRemovedBooks(page);
+
+    await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
+    await settingsPage(page).getByRole('button', { name: SETTINGS.back, exact: true }).click();
+    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([SETTINGS.syncSection, ...PLACEHOLDER_SECTIONS]);
+    expect(await nativeCommands(page)).toEqual([]);
+  });
+
+  test('a native device opens Settings, the setup level and Removed books without a settings_ command', async ({ page }) => {
+    await installNativeSyncMock(page);
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: /Local title/ })).toBeVisible();
+    // Wait until the startup reads have finished, so the commands counted below are the ones the page opening causes.
+    for (let stable = 0, last = -1; stable < 3;) {
+      const length = (await nativeCommands(page)).length;
+      stable = length === last ? stable + 1 : 0;
+      last = length;
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    }
+    const before = (await nativeCommands(page)).length;
+
+    await openSyncSetup(page);
+    await settingsPage(page).getByRole('button', { name: SETTINGS.back, exact: true }).click();
+    await openRemovedBooks(page);
+    await expect(removedBookRows(page)).toHaveCount(0);
+
+    expect((await nativeCommands(page)).slice(before).filter(name => name.startsWith('settings_'))).toEqual([]);
   });
 });
 

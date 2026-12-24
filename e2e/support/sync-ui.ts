@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { expect, type Locator, type Page } from '@playwright/test';
+import { REMOVED_BOOKS_ROW, SETTINGS } from './names';
 
 /**
  * CSS selector of the synchronization setup section. It lives only on the Settings
@@ -36,6 +37,69 @@ export async function openSettings(page: Page): Promise<void> {
   const dialog = settingsDialog(page);
   if (!(await dialog.isVisible())) await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(dialog).toBeVisible();
+}
+
+/**
+ * The book-actions sheet (bible 6.6): the one `dialog.sheet` that holds action rows. The View sheet is also a
+ * `dialog.sheet` but has no rows, so the rows are what tell them apart.
+ */
+export function bookActionsSheet(page: Page): Locator {
+  return page.locator('dialog.sheet').filter({ has: page.locator('.sheet-rows') });
+}
+
+/** One action row of the open sheet, addressed by its accessible name. */
+export function sheetRow(page: Page, name: string): Locator {
+  return bookActionsSheet(page).getByRole('button', { name, exact: true });
+}
+
+/** The modal confirmation of bible 6.7; at most one is open at a time. */
+export function confirmDialog(page: Page): Locator {
+  return page.locator('dialog.confirm-dialog');
+}
+
+/** A button of the open confirmation, addressed by its accessible name. */
+export function confirmButton(page: Page, name: string): Locator {
+  return confirmDialog(page).getByRole('button', { name, exact: true });
+}
+
+/**
+ * Opens the sheet of a card with the context-menu gesture and waits for it, so a test starts from the sheet
+ * being open. The card is the cover button, not the focus-only Book actions button.
+ */
+export async function openBookActions(page: Page, card: Locator): Promise<void> {
+  await card.click({ button: 'right' });
+  await expect(bookActionsSheet(page)).toBeVisible();
+}
+
+/** The Removed books level: its heading is the one `h2` of the page while the level is open. */
+export function removedBooksLevel(page: Page): Locator {
+  return settingsDialog(page).getByRole('heading', { level: 2, name: SETTINGS.removedBooks, exact: true });
+}
+
+/** The rows of the Removed books level, in the order they are drawn. */
+export function removedBookRows(page: Page): Locator {
+  return settingsDialog(page).getByRole('listitem');
+}
+
+/**
+ * Opens the Removed books level: the gear, then the Removed books row of the page. It is idempotent when the
+ * level is already open. The row is drawn at once, so it needs no snapshot, provider or catalog to be ready.
+ */
+export async function openRemovedBooks(page: Page): Promise<void> {
+  await openSettings(page);
+  if (!(await removedBooksLevel(page).isVisible())) {
+    await settingsDialog(page).getByRole('button', { name: REMOVED_BOOKS_ROW }).click();
+  }
+  await expect(removedBooksLevel(page)).toBeVisible();
+}
+
+/**
+ * Activates Restore on the row titled `title` of the open Removed books level and returns without waiting for
+ * the outcome, so a test can observe the pending state. The row is addressed by its title, not by its position.
+ */
+export async function restoreRemoved(page: Page, title: string): Promise<void> {
+  const row = removedBookRows(page).filter({ hasText: title });
+  await row.getByRole('button', { name: SETTINGS.restore, exact: true }).click();
 }
 
 /**

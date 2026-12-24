@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { closeSettings, openSettings, openSyncPanel, openSyncSetup, settingsPage } from './support/sync-ui';
+import { closeSettings, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, settingsPage } from './support/sync-ui';
+import { PLACEHOLDER_SECTIONS, REMOVED_BOOKS_ROW, SETTINGS } from './support/names';
 
 /**
  * Appearance, accessibility, size and timing checks of the surfaces the Settings page
@@ -30,6 +31,15 @@ const DISCONNECT: Record<AppearanceName, { color: string; minWeight: number }> =
 };
 
 const BOOK = { id: 'a'.repeat(64), title: 'Local title', author: 'Author', filename: 'a.epub' };
+
+/** A removed book: a retained native row or a journal-only tombstone (bible 6.8, Removed books). */
+interface RemovedSeed { title: string; author: string; filename: string; source: 'native' | 'journal' }
+
+/** Two removed books, one of each source, one without an author, so the page shows a count and the level a list. */
+const REMOVED: RemovedSeed[] = [
+  { title: 'Removed alpha', author: 'Alpha Author', filename: 'alpha.epub', source: 'journal' },
+  { title: 'Removed beta', author: '', filename: 'beta.epub', source: 'native' },
+];
 const DESTINATION = 'https://dav.example.test/books';
 const CATEGORIES = ['library-metadata', 'highlights-and-notes', 'per-device-progress', 'referenced-epub-files', 'book-covers'];
 
@@ -39,11 +49,24 @@ const CATEGORIES = ['library-metadata', 'highlights-and-notes', 'per-device-prog
  * the library does not need throws, so a new caller fails here instead of passing silently.
  */
 async function installConnectedMock(page: Page, appearance: AppearanceName) {
-  await page.addInitScript(({ book, categories, destination, appearance }) => {
+  await page.addInitScript(({ book, categories, destination, appearance, removed }) => {
     localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance, followSystem: false }));
     const provider = { kind: 'webdav', destination, verification: 'verified', active: true, appKey: null, webdavAuthMode: 'basic', credentialPresent: true };
     const consent = { destination, disclosureVersion: 4, categories };
     const lastSuccess = { scope: { configurationId: 'configuration-1', kind: 'webdav', destination }, completedAt: new Date().toISOString() };
+    const idOf = (index: number) => String(index + 1).padStart(64, '0');
+    const operationId = (index: number) => '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0');
+    const valueOf = (seed: RemovedSeed) => ({
+      title: seed.title, author: seed.author, filename: seed.filename, subtitle: null, titleSort: seed.title,
+      authors: seed.author === '' ? [] : [{ name: seed.author, sort: seed.author }], published: null, series: null,
+      seriesIndex: null, publisher: null, language: null, isbn10: null, isbn13: null, subjects: [], pages: null,
+    });
+    // Each removed book is a live book operation and a tombstone over it, the shape the native removal writes.
+    const operations = removed.flatMap((seed, index) => [
+      { kind: 'book', id: operationId(100 + index * 2), bookId: idOf(7000 + index), parents: [], value: valueOf(seed) },
+      { kind: 'book', id: operationId(101 + index * 2), bookId: idOf(7000 + index), parents: [operationId(100 + index * 2)], value: null },
+    ]);
+    const journal = JSON.stringify({ version: 1, deviceId: '00000000-0000-4000-8000-000000000001', observed: {}, journal: { version: 2, operations } });
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
@@ -59,12 +82,29 @@ async function installConnectedMock(page: Page, appearance: AppearanceName) {
             case 'upload_cover_object': return { status: 'no-thumbnail' };
             case 'download_cover_object': return { status: 'held' };
             case 'cancel_remote_download': return { status: 'not-running' };
+            case 'read_sync_snapshot': return { revision: 1, document: journal, pending: null };
+            case 'list_materialization_catalog':
+              return {
+                revision: 1,
+                pendingCapture: false,
+                items: removed.flatMap((seed, index) => seed.source === 'native'
+                  ? [{
+                      metadata: { id: idOf(7000 + index), title: seed.title, author: seed.author, filename: seed.filename },
+                      content: { kind: 'absent', generation: 0 }, removed: true, recoverability: { kind: 'missing' },
+                    }]
+                  : []),
+              };
+            case 'read_reading_state_v2': return null;
+            case 'acquire_book_lease': return { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' };
+            case 'release_book_lease': return { released: true };
+            // Every Restore is refused, so the failure line can be measured; a restore that works is the settings-page spec's.
+            case 'restore_sync_publication': return { kind: 'refused', reason: 'stale-review' };
             default: throw new Error('Unexpected native command: ' + command);
           }
         },
       },
     });
-  }, { book: BOOK, categories: CATEGORIES, destination: DESTINATION, appearance });
+  }, { book: BOOK, categories: CATEGORIES, destination: DESTINATION, appearance, removed: REMOVED });
 }
 
 async function openLibrary(page: Page, appearance: AppearanceName, width = 390) {
@@ -128,7 +168,7 @@ async function undersizedControls(surface: Locator, minimum = 48): Promise<Findi
   }, minimum);
 }
 
-const SURFACES = ['settings page', 'sync sub-page', 'disconnect dialog', 'cloud panel'] as const;
+const SURFACES = ['settings page', 'sync sub-page', 'removed books level', 'disconnect dialog', 'cloud panel'] as const;
 type Surface = typeof SURFACES[number];
 const slug = (surface: Surface) => surface.replace(/[ -]/g, '_');
 
@@ -136,6 +176,7 @@ const slug = (surface: Surface) => surface.replace(/[ -]/g, '_');
 async function openSurface(page: Page, surface: Surface): Promise<Locator> {
   if (surface === 'settings page') { await openSettings(page); return settingsPage(page); }
   if (surface === 'sync sub-page') { await openSyncSetup(page); return settingsPage(page); }
+  if (surface === 'removed books level') { await openRemovedBooks(page); return settingsPage(page); }
   if (surface === 'cloud panel') { await openSyncPanel(page); return page.locator('div.sync-panel'); }
   await openSettings(page);
   await settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
@@ -199,6 +240,97 @@ for (const appearance of APPEARANCES) {
       });
     }
 
+    test('should_draw_the_removed_books_row_in_page_ink_with_a_muted_count_and_chevron_in_' + appearance, async ({ page }) => {
+      await openLibrary(page, appearance);
+      await openSettings(page);
+      const row = settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW });
+      const [ink, muted] = [await tokenColour(settingsPage(page), '--page-ink'), await tokenColour(settingsPage(page), '--page-ink-muted')];
+
+      const painted = await row.evaluate(element => {
+        const style = (el: Element) => getComputedStyle(el);
+        return {
+          title: style(element.querySelector('.settings-row-text > span')!).color,
+          count: style(element.querySelector('.settings-detail')!).color,
+          countSize: style(element.querySelector('.settings-detail')!).fontSize,
+          countText: element.querySelector('.settings-detail')!.textContent,
+          chevron: style(element.querySelector(':scope > svg')!).color,
+          minHeight: element.getBoundingClientRect().height,
+        };
+      });
+
+      expect(painted).toMatchObject({ title: ink, count: muted, countSize: '14px', countText: SETTINGS.removedBookCount(REMOVED.length), chevron: muted });
+      expect(painted.minHeight).toBeGreaterThanOrEqual(47.5);
+    });
+
+    test('should_draw_the_three_inert_sections_as_a_muted_uppercase_label_and_one_muted_note_in_' + appearance, async ({ page }) => {
+      await openLibrary(page, appearance);
+      await openSettings(page);
+      const [muted, rule] = [await tokenColour(settingsPage(page), '--page-ink-muted'), await tokenColour(settingsPage(page), '--page-rule')];
+
+      const sections = await settingsPage(page).locator('section.settings-section').evaluateAll(list => list.slice(1).map(section => {
+        const label = getComputedStyle(section.querySelector('h3')!);
+        const note = getComputedStyle(section.querySelector('.settings-note')!);
+        return {
+          heading: section.querySelector('h3')!.textContent,
+          label: { color: label.color, transform: label.textTransform, weight: label.fontWeight, size: label.fontSize },
+          note: { color: note.color, size: note.fontSize, text: section.querySelector('.settings-note')!.textContent },
+          rule: getComputedStyle(section).borderTopColor,
+        };
+      }));
+
+      expect(sections).toEqual(PLACEHOLDER_SECTIONS.map(name => ({
+        heading: name,
+        label: { color: muted, transform: 'uppercase', weight: '600', size: '14px' },
+        note: { color: muted, size: '14px', text: SETTINGS.placeholderNote },
+        rule,
+      })));
+    });
+
+    test('should_draw_the_removed_books_rows_and_their_restore_in_the_chrome_tokens_in_' + appearance, async ({ page }) => {
+      await openLibrary(page, appearance);
+      await openRemovedBooks(page);
+      const [ink, muted, accent] = [
+        await tokenColour(settingsPage(page), '--page-ink'), await tokenColour(settingsPage(page), '--page-ink-muted'), await tokenColour(settingsPage(page), '--page-accent'),
+      ];
+
+      const rows = await settingsPage(page).getByRole('listitem').evaluateAll(items => items.map(item => {
+        const restore = item.querySelector('button')!;
+        const author = item.querySelector('.settings-detail');
+        const probe = document.createElement('i');
+        probe.style.borderTopLeftRadius = 'var(--radius-control)';
+        item.append(probe);
+        const radius = getComputedStyle(probe).borderTopLeftRadius;
+        probe.remove();
+        return {
+          title: getComputedStyle(item.querySelector('.settings-row-text > span')!).color,
+          author: author === null ? null : getComputedStyle(author).color,
+          restore: getComputedStyle(restore).color,
+          restoreWeight: Number(getComputedStyle(restore).fontWeight),
+          rowRadius: getComputedStyle(item).borderTopLeftRadius,
+          radius,
+        };
+      }));
+
+      expect(rows.map(row => [row.title, row.author, row.restore])).toEqual([
+        [ink, muted, accent], [ink, null, accent],
+      ]);
+      expect(rows.every(row => row.restoreWeight >= 600 && row.rowRadius === row.radius && row.radius !== '0px')).toBe(true);
+    });
+
+    test('should_draw_the_restore_failure_line_in_the_danger_tone_without_a_box_in_' + appearance, async ({ page }) => {
+      await openLibrary(page, appearance);
+      await openRemovedBooks(page);
+      await removedRestore(page).first().click();
+      const alert = settingsPage(page).getByRole('alert');
+      await expect(alert).toHaveText(SETTINGS.restoreFailed);
+      // E-ink has no hue: the line is ink there (the settings-failure rule), and Paper and Night use the danger token.
+      const expected = await tokenColour(settingsPage(page), appearance === 'eink' ? '--page-ink' : '--page-danger');
+
+      const style = await alert.evaluate(element => ({ color: getComputedStyle(element).color, background: getComputedStyle(element).backgroundColor, border: getComputedStyle(element).borderTopWidth }));
+
+      expect(style).toEqual({ color: expected, background: 'rgba(0, 0, 0, 0)', border: '0px' });
+    });
+
     test('should_colour_Disconnect_as_the_appearance_specifies_in_' + appearance, async ({ page }) => {
       await openLibrary(page, appearance);
       await openSettings(page);
@@ -259,10 +391,49 @@ test.describe('E-ink only black and white, no shadows, 1.9 px strokes (FR-35)', 
     await openLibrary(page, 'eink');
     const gear = await page.getByRole('button', { name: 'Settings', exact: true }).locator('svg').evaluate(svg => getComputedStyle(svg).strokeWidth);
     await openSettings(page);
-    const chevron = await settingsPage(page).locator('button.settings-row > svg').evaluate(svg => getComputedStyle(svg).strokeWidth);
-    expect([gear, chevron]).toEqual(['1.9px', '1.9px']);
+    // The provider row and the Removed books row each end with a chevron.
+    const chevrons = await settingsPage(page).locator('button.settings-row > svg').evaluateAll(svgs => svgs.map(svg => getComputedStyle(svg).strokeWidth));
+    expect([gear, ...chevrons]).toEqual(['1.9px', '1.9px', '1.9px']);
   });
 });
+
+test.describe('E-ink Removed books level and Restore failure (FR-35)', () => {
+  test('should_paint_the_removed_books_level_and_the_restore_alert_in_black_and_white_with_no_shadow', async ({ page }) => {
+    await openLibrary(page, 'eink');
+    await openRemovedBooks(page);
+    await removedRestore(page).first().click();
+    await expect(settingsPage(page).getByRole('alert')).toHaveText(SETTINGS.restoreFailed);
+
+    const result = await page.evaluate(() => {
+      const colours = new Set<string>(); const shadows = new Set<string>();
+      const root = document.querySelector('dialog.settings-page')!;
+      for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
+        const style = getComputedStyle(el);
+        for (const value of [style.color, style.backgroundColor, style.borderTopColor, style.outlineColor]) colours.add(value);
+        if (style.boxShadow !== 'none') shadows.add(style.boxShadow);
+      }
+      return { colours: [...colours], shadows: [...shadows] };
+    });
+
+    expect(result.colours.filter(value => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)', 'rgba(0, 0, 0, 0)'].includes(value))).toEqual([]);
+    expect(result.shadows).toEqual([]);
+  });
+});
+
+/** The Restore controls of the open Removed books level. */
+const removedRestore = (page: Page) => settingsPage(page).getByRole('button', { name: SETTINGS.restore, exact: true });
+
+/** The colour a design token resolves to inside `root`, so an assertion names the token, not its Paper hex. */
+async function tokenColour(root: Locator, token: string): Promise<string> {
+  return root.evaluate((element, name) => {
+    const probe = document.createElement('i');
+    probe.style.color = 'var(' + name + ')';
+    element.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  }, token);
+}
 
 test.describe('rows follow radius.control in Paper and Night (FR-35)', () => {
   for (const appearance of ['paper', 'night'] as const) {
@@ -278,7 +449,8 @@ test.describe('rows follow radius.control in Paper and Night (FR-35)', () => {
         return { token, rows: Array.from(root.querySelectorAll('button.settings-row')).map(row => getComputedStyle(row).borderTopLeftRadius) };
       });
       expect(radii.token).not.toBe('0px');
-      expect(radii.rows).toEqual([radii.token]);
+      // The provider row and the Removed books row.
+      expect(radii.rows).toEqual([radii.token, radii.token]);
     });
   }
 });
@@ -310,6 +482,62 @@ test.describe('200% root text size (NFR-03)', () => {
       expect(layout).toEqual({ overlaps: [], trailing: true, centred: true, clipped: [], pageOverflow: false });
     });
   }
+});
+
+test.describe('200% root text size, Removed books and the inert sections (NFR-03)', () => {
+  /** What breaks when text is doubled: overlapping or clipped lines, a control pushed past the edge, a sideways scroll. */
+  const layoutOf = (root: Locator, selector: string) => root.evaluate((dialog, rowSelector) => {
+    const rect = (el: Element) => el.getBoundingClientRect();
+    const rows = Array.from(dialog.querySelectorAll(rowSelector)).map(rect);
+    const overlaps = rows.flatMap((a, i) => rows.slice(i + 1).filter(b => a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5).map(() => i));
+    const labels = Array.from(dialog.querySelectorAll('.settings-row-text, .settings-row-text > *, h2, h3, .settings-note'));
+    // A control's label may be wider than its box when the row is crowded; what matters is that it stays clear of the title.
+    const crowded = Array.from(dialog.querySelectorAll(rowSelector)).flatMap(row => {
+      const button = row.matches('[role=listitem]') ? row.querySelector('button') : null;
+      if (!button) return [];
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const label = range.getBoundingClientRect();
+      const title = rect(row.querySelector('.settings-row-text')!);
+      const touches = label.left < title.right - 0.5 && label.right > title.left + 0.5 && label.top < title.bottom - 0.5 && label.bottom > title.top + 0.5;
+      return touches || label.left < -0.5 || label.right > window.innerWidth + 0.5 ? [button.textContent] : [];
+    });
+    return {
+      rows: rows.length,
+      overlaps,
+      crowded,
+      clipped: labels.filter(el => el.scrollWidth > el.clientWidth + 1 || rect(el).left < -0.5 || rect(el).right > window.innerWidth + 0.5).map(el => el.tagName + ' "' + el.textContent + '"'),
+      pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  }, selector);
+
+  for (const width of [360, 390]) {
+    test('should_keep_the_removed_books_rows_whole_and_inside_the_screen_at_' + width + '_px', async ({ page }) => {
+      await openLibrary(page, 'paper', width);
+      await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+      await openRemovedBooks(page);
+
+      expect(await layoutOf(settingsPage(page), '[role=listitem]')).toEqual({ rows: REMOVED.length, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
+    });
+
+    test('should_keep_the_inert_sections_whole_and_inside_the_screen_at_' + width + '_px', async ({ page }) => {
+      await openLibrary(page, 'paper', width);
+      await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+      await openSettings(page);
+
+      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: 1 + PLACEHOLDER_SECTIONS.length, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
+    });
+  }
+});
+
+test.describe('motion on the Removed books level', () => {
+  test('should_run_no_animation_on_the_removed_books_level_under_reduced_motion', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openLibrary(page, 'paper');
+    await openRemovedBooks(page);
+
+    expect(await settingsPage(page).evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+  });
 });
 
 test.describe('open timing (NFR-02, OQ-21)', () => {

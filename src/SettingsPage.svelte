@@ -178,8 +178,16 @@
     try {
       await onbeforechange();
       const result = await syncSettings.disconnect(kind);
-      if (result.status === 'error') failure = strings.disconnectFailed;
-      disconnected = result.status === 'ok';
+      if (result.status === 'error') {
+        // Native revokes the setup before it deletes the stored credential, so a secure-storage
+        // code means the provider is already disconnected and only the credential is left; any
+        // other error comes before the revocation and nothing was changed.
+        const credentialKept = result.error.code.startsWith('secure-storage-');
+        failure = credentialKept ? strings.disconnectCredentialKept : strings.disconnectFailed;
+        disconnected = credentialKept;
+      } else {
+        disconnected = result.status === 'ok';
+      }
     } finally {
       await onchanged();
       disconnecting = false;

@@ -62,7 +62,7 @@ interface MockOptions {
   journalBooks?: number;
   readMode?: 'ok' | 'hold' | 'fail';
   connectMode?: 'ok' | 'hold' | 'reject' | 'verification-failed';
-  disconnectMode?: 'ok' | 'hold' | 'reject';
+  disconnectMode?: 'ok' | 'hold' | 'reject' | 'reject-after-revoke';
   reauthorizeMode?: 'ok' | 'reject';
   /** The provider reply of a foreground run is held until the test releases it. */
   gateProvider?: boolean;
@@ -107,6 +107,7 @@ const DESTINATION_LABEL = 'dav.example.test/books';
 const SCOPE_ID = 'configuration-1';
 const UNREADABLE = 'Can’t be read';
 const DISCONNECT_FAILED = 'Couldn’t disconnect. Nothing was changed.';
+const DISCONNECT_CREDENTIAL_KEPT = 'Disconnected. The saved sign-in couldn’t be removed from secure storage, but minima no longer uses it.';
 
 const destinationOf = (kind: Kind) => (kind === 'dropbox' ? '/' : DESTINATION);
 
@@ -372,7 +373,11 @@ async function install(page: Page, options: MockOptions) {
             }
             case 'disconnect_sync_provider': {
               if (mock.disconnectMode === 'hold') return await new Promise(resolve => { pendingDisconnect = resolve; });
-              if (mock.disconnectMode === 'reject') throw { code: 'secure-storage-error', message: 'SENTINEL-PROVIDER-TEXT' };
+              if (mock.disconnectMode === 'reject') throw { code: 'contention', message: 'SENTINEL-PROVIDER-TEXT' };
+              if (mock.disconnectMode === 'reject-after-revoke') {
+                revoke();
+                throw { code: 'secure-storage-error', message: 'SENTINEL-PROVIDER-TEXT' };
+              }
               return revoke();
             }
             case 'acquire_sync_session': {
@@ -944,6 +949,21 @@ test.describe('Disconnect failure', () => {
     await expect(alert).toHaveCount(0);
     await page.evaluate(() => window.__mock.releaseDisconnect());
     await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+  });
+
+  test('a credential that could not be deleted after the revocation says the provider is disconnected and focuses the provider row', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'reject-after-revoke' });
+    await openSettings(page);
+
+    await disconnectButton(page).click();
+    await confirmButton(page).click();
+
+    const alert = settingsPage(page).locator('p[role=alert]');
+    await expect(alert).toHaveText(DISCONNECT_CREDENTIAL_KEPT);
+    expect(await settingsPage(page).innerText()).not.toContain('SENTINEL');
+    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expect(disconnectButton(page)).toHaveCount(0);
+    await expect(providerRow(page)).toBeFocused();
   });
 
   test('a failed re-read replaces the rows by the unreadable sentence and focuses the page Back button', async ({ page }) => {

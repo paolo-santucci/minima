@@ -349,7 +349,10 @@ export interface SettingsStrings {
   cancel: string;
   unreadable: string;
   previewUnavailable: string;
+  /** Nothing was revoked: the provider is still connected. */
   disconnectFailed: string;
+  /** The provider is disconnected; only the stored credential could not be deleted. */
+  disconnectCredentialKept: string;
   /** Back from a sub-page or the Removed books level to the Settings page. */
   back: string;
   /** Row title and the Removed books level heading; the detail carries the count. */
@@ -402,6 +405,7 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     unreadable: 'Can’t be read',
     previewUnavailable: 'Synchronization is available in the minima app, not in this preview.',
     disconnectFailed: 'Couldn’t disconnect. Nothing was changed.',
+    disconnectCredentialKept: 'Disconnected. The saved sign-in couldn’t be removed from secure storage, but minima no longer uses it.',
     back: 'Back',
     removedBooks: 'Removed books',
     removedBookCount: (count) => count === 0 ? '' : englishBooks(count),
@@ -446,6 +450,7 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     unreadable: 'Non leggibile',
     previewUnavailable: 'La sincronizzazione è disponibile nell’app minima, non in questa anteprima.',
     disconnectFailed: 'Impossibile disconnettere. Non è stato modificato nulla.',
+    disconnectCredentialKept: 'Disconnesso. Non è stato possibile rimuovere l’accesso salvato dall’archivio sicuro, ma minima non lo usa più.',
     back: 'Indietro',
     removedBooks: 'Libri rimossi',
     removedBookCount: (count) => count === 0 ? '' : italianBooks(count),

@@ -98,7 +98,6 @@ main[data-appearance="eink"] .tab[aria-pressed="true"] .tab-icon { background: v
 .reveal { position: absolute; width: 0; height: 0; min-width: 0; min-height: 0; padding: 0; border: 0; overflow: hidden; white-space: nowrap; }
 /* Drawn mid-page so it never covers the bars it opens. */
 .reveal:focus-visible { z-index: 5; width: auto; height: 3rem; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0 1rem; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--page-sheet); border: 1px solid var(--page-accent); border-radius: 1.5rem; overflow: visible; }
-.export-actions { display: flex; flex-direction: column; gap: .6rem; }
 .panel { grid-area: 2 / 1; position: static; justify-self: end; width: min(100%, 24rem); min-height: 0; overflow: auto; padding: 1rem; border: 0; border-radius: 1.5rem 1.5rem 0 0; box-shadow: 0 -1px 0 var(--page-rule); }
 /* Over the book map the export sheet is the topmost layer (bible §6.3.1). */
 .panel.over-map { grid-area: 1 / 1 / 5 / 2; align-self: end; max-height: 70dvh; z-index: 5; background: var(--page-card); border: var(--page-edge); }
@@ -293,6 +292,22 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-note, .settings-failure { margin: .5rem 0; font-size: .875rem; color: var(--page-ink-muted); overflow-wrap: anywhere; }
 .settings-failure { color: var(--page-danger); }
 /* E-ink: the pressed row inverts as every button does, and Disconnect is bold black. */
+/* Fields of the export settings (bible §6.8, settings mockups): label, control, hint, error. */
+.settings-field { margin-bottom: 1rem; }
+.settings-field > input, .settings-control { margin-top: .5rem; }
+.settings-field input, .settings-template { width: 100%; padding: .5rem .75rem; }
+.settings-field input:disabled { color: var(--page-ink-muted); }
+.settings-field [aria-invalid="true"] { border-color: var(--page-danger); }
+.settings-control { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.settings-control input { flex: 1 1 12rem; width: auto; min-width: 0; }
+.settings-template { font: .875rem/1.5 ui-monospace, monospace; resize: vertical; }
+.settings-help summary { min-height: var(--minima-touch-target); align-content: center; cursor: pointer; }
+.settings-help dl { margin: 0; font-size: .875rem; }
+.settings-help dl > div { padding-block: .25rem; }
+.settings-help dd { margin: 0; color: var(--page-ink-muted); }
+.settings-help pre { margin: .5rem 0; font-size: .875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.settings-action { display: block; padding-inline: 0; background: transparent; }
+main[data-appearance="eink"] .settings-field [aria-invalid="true"] { border-width: 2px; }
 main[data-appearance="eink"] .settings-danger { color: var(--page-ink); font-weight: 700; }
 main[data-appearance="eink"] button.settings-row:active .settings-detail, main[data-appearance="eink"] button.settings-row:active > svg { color: var(--page-sheet); }
 main[data-appearance="eink"] .settings-failure { color: var(--page-ink); }

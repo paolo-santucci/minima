@@ -9,17 +9,18 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(
 vi.mock('./export', async importOriginal => ({ ...(await importOriginal<typeof import('./export')>()), downloadNote: (...args: unknown[]) => downloadNote(...args) }));
 
 const { exportOutcomeMessage, exportSnapshot, exportToFile, readNoteFile, saveCopy } = await import('./obsidian-export');
-const { mergeNote, noteFilename } = await import('./obsidian-note');
+const { mergeNote } = await import('./obsidian-note');
+const { draftNote, entryDetails } = await import('./new-note');
+const { DEFAULT_SETTINGS } = await import('./settings');
 import type { ExportOutcome, ExportRefusal } from './obsidian-export';
 
 const book: BookMetadata = { id: 'a'.repeat(64), title: 'Book', author: 'Author', filename: 'book.epub' };
 const h: Highlight = { id: 'one', cfi: 'epubcfi(/6/2)', section: 0, chapter: 'Chapter 1', offset: 1, text: 'Original quote', note: 'My note', createdAt: '2026-01-01' };
-const filename = noteFilename(book);
+const draft = (highlights: Highlight[]) => draftNote(book, highlights, DEFAULT_SETTINGS, entryDetails(book), new Date(2026, 0, 2));
+const filename = 'Book - Author.md';
 
 async function existingNote(): Promise<string> {
-  const result = await mergeNote(book, [h], null);
-  if (result.kind === 'conflict') throw new Error(result.reason);
-  return result.content;
+  return (await mergeNote(draft([h]), null)).content;
 }
 function route(handlers: Record<string, (args: unknown) => unknown>) {
   invoke.mockImplementation(async (command: string, args: unknown) => {
@@ -37,13 +38,13 @@ describe('exportToFile', () => {
 
   it('returns cancelled when the dialog is dismissed', async () => {
     route({ ...available, choose_obsidian_note: () => null });
-    expect(await exportToFile(book, [h])).toEqual({ kind: 'cancelled' });
+    expect(await exportToFile(draft([h]))).toEqual({ kind: 'cancelled' });
     expect(calls('write_obsidian_note')).toHaveLength(0);
   });
 
   it('returns denied without a copy when choosing is denied', async () => {
     route({ ...available, choose_obsidian_note: () => { throw { code: 'denied' }; } });
-    expect(await exportToFile(book, [h])).toEqual({ kind: 'denied', copy: null });
+    expect(await exportToFile(draft([h]))).toEqual({ kind: 'denied', copy: null });
   });
 
   it('returns denied with the merged copy when the write is denied', async () => {
@@ -51,7 +52,7 @@ describe('exportToFile', () => {
     route({ ...available,
       choose_obsidian_note: () => ({ token: 't', content, filename: 'note.md' }),
       write_obsidian_note: () => { throw { code: 'denied' }; } });
-    const outcome = await exportToFile(book, [h, { ...h, id: 'two', text: 'Second' }]);
+    const outcome = await exportToFile(draft([h, { ...h, id: 'two', text: 'Second' }]));
     expect(outcome.kind).toBe('denied');
     if (outcome.kind !== 'denied' || !outcome.copy) throw new Error('copy expected');
     expect(outcome.copy.filename).toBe('note.md');
@@ -60,7 +61,7 @@ describe('exportToFile', () => {
 
   it('returns unavailable with a copy and never reaches desktop commands', async () => {
     route({ supports_obsidian_file_export: () => false });
-    const outcome = await exportToFile(book, [h]);
+    const outcome = await exportToFile(draft([h]));
     expect(outcome).toMatchObject({ kind: 'unavailable', copy: { filename } });
     expect(calls('choose_obsidian_note')).toHaveLength(0);
     expect(calls('write_obsidian_note')).toHaveLength(0);
@@ -68,20 +69,20 @@ describe('exportToFile', () => {
 
   it('returns unavailable without probing when not running in Tauri', async () => {
     isTauri.mockReturnValue(false);
-    expect(await exportToFile(book, [h])).toMatchObject({ kind: 'unavailable', copy: { filename } });
+    expect(await exportToFile(draft([h]))).toMatchObject({ kind: 'unavailable', copy: { filename } });
     expect(invoke).not.toHaveBeenCalled();
   });
 
   it('returns unavailable with the merged copy when the native code is unavailable', async () => {
     route({ ...available, choose_obsidian_note: () => { throw { code: 'unavailable' }; } });
-    expect(await exportToFile(book, [h])).toMatchObject({ kind: 'unavailable', copy: { filename } });
+    expect(await exportToFile(draft([h]))).toMatchObject({ kind: 'unavailable', copy: { filename } });
   });
 
   it('reports saved with the filename for a new note, never an empty string', async () => {
     route({ ...available,
       choose_obsidian_note: () => ({ token: 't', content: null, filename: 'new.md' }),
       write_obsidian_note: () => null });
-    expect(await exportToFile(book, [h])).toEqual({ kind: 'saved', filename: 'new.md' });
+    expect(await exportToFile(draft([h]))).toEqual({ kind: 'saved', filename: 'new.md' });
   });
 
   it.each([
@@ -91,19 +92,19 @@ describe('exportToFile', () => {
     route({ ...available,
       choose_obsidian_note: () => ({ token: 't', content: null, filename: 'n.md' }),
       write_obsidian_note: () => { throw { code }; } });
-    expect(await exportToFile(book, [h])).toEqual({ kind: 'refused', reason });
+    expect(await exportToFile(draft([h]))).toEqual({ kind: 'refused', reason });
   });
 
   it('maps refusals raised by the choose command', async () => {
     route({ ...available, choose_obsidian_note: () => { throw { code: 'invalid-encoding' }; } });
-    expect(await exportToFile(book, [h])).toEqual({ kind: 'refused', reason: 'invalid-encoding' });
+    expect(await exportToFile(draft([h]))).toEqual({ kind: 'refused', reason: 'invalid-encoding' });
   });
 
   it('rejects with a sanitized error for io and unknown shapes', async () => {
     const secret = '/home/someone/secret.md: boom';
     for (const raised of [{ code: 'io', message: secret }, secret, { code: 'mystery', detail: secret }, null]) {
       route({ ...available, choose_obsidian_note: () => { throw raised; } });
-      const failure = await exportToFile(book, [h]).then(() => null, (error: unknown) => error);
+      const failure = await exportToFile(draft([h])).then(() => null, (error: unknown) => error);
       expect(failure).toBeInstanceOf(Error);
       expect((failure as Error).message).not.toContain('secret');
       expect((failure as Error).message).not.toContain('/');
@@ -113,7 +114,7 @@ describe('exportToFile', () => {
   it('returns unchanged and never writes when the merge is a no-op', async () => {
     const content = await existingNote();
     route({ ...available, choose_obsidian_note: () => ({ token: 't', content, filename: 'same.md' }) });
-    expect(await exportToFile(book, [h])).toEqual({ kind: 'unchanged', filename: 'same.md' });
+    expect(await exportToFile(draft([h]))).toEqual({ kind: 'unchanged', filename: 'same.md' });
     expect(calls('write_obsidian_note')).toHaveLength(0);
   });
 
@@ -122,32 +123,32 @@ describe('exportToFile', () => {
     route({ ...available,
       choose_obsidian_note: () => ({ token: 't', content, filename: 'same.md' }),
       write_obsidian_note: () => null });
-    expect(await exportToFile(book, [h, { ...h, id: 'two', offset: 2, text: 'Second' }])).toEqual({ kind: 'saved', filename: 'same.md' });
+    expect(await exportToFile(draft([h, { ...h, id: 'two', offset: 2, text: 'Second' }]))).toEqual({ kind: 'saved', filename: 'same.md' });
     expect(calls('write_obsidian_note')).toHaveLength(1);
   });
 
   it('refuses a conflicting merge without writing', async () => {
     const content = (await existingNote()).replace('Original quote', 'Edited quote');
     route({ ...available, choose_obsidian_note: () => ({ token: 't', content, filename: 'x.md' }) });
-    expect(await exportToFile(book, [h])).toEqual({ kind: 'refused', reason: 'managed-region-edited' });
+    expect(await exportToFile(draft([h]))).toEqual({ kind: 'refused', reason: 'managed-region-edited' });
     expect(calls('write_obsidian_note')).toHaveLength(0);
   });
 });
 
 describe('exportSnapshot and saveCopy', () => {
   it('downloads a merged copy and reports copy-made', async () => {
-    expect(await exportSnapshot(book, [h])).toEqual({ kind: 'copy-made', filename });
+    expect(await exportSnapshot(draft([h]))).toEqual({ kind: 'copy-made', filename });
     expect(downloadNote).toHaveBeenCalledTimes(1);
   });
 
   it('uses the supplied filename', async () => {
-    expect(await exportSnapshot(book, [h], null, 'mine.md')).toEqual({ kind: 'copy-made', filename: 'mine.md' });
+    expect(await exportSnapshot(draft([h]), null, 'mine.md')).toEqual({ kind: 'copy-made', filename: 'mine.md' });
   });
 
   it('refuses a conflict with the matching reason and downloads nothing', async () => {
     const edited = (await existingNote()).replace('Original quote', 'Edited quote');
-    expect(await exportSnapshot(book, [h], edited)).toEqual({ kind: 'refused', reason: 'managed-region-edited' });
-    expect(await exportSnapshot(book, [h], '# Legacy')).toEqual({ kind: 'refused', reason: 'invalid-markers' });
+    expect(await exportSnapshot(draft([h]), edited)).toEqual({ kind: 'refused', reason: 'managed-region-edited' });
+    expect(await exportSnapshot(draft([h]), '# Legacy')).toEqual({ kind: 'refused', reason: 'invalid-markers' });
     expect(downloadNote).not.toHaveBeenCalled();
   });
 
@@ -177,12 +178,12 @@ describe('readNoteFile', () => {
 });
 
 describe('exportOutcomeMessage', () => {
-  const reasons: ExportRefusal[] = ['managed-region-edited', 'foreign-publication', 'invalid-markers', 'invalid-encoding', 'too-large', 'changed-since-selection', 'invalid-selection'];
+  const reasons: ExportRefusal[] = ['managed-region-edited', 'foreign-publication', 'invalid-markers', 'invalid-encoding', 'too-large', 'changed-since-selection', 'invalid-selection', 'ambiguous-note'];
   const copy = { filename: 'n.md', content: '<!-- minima-begin:v1 --> secret text' };
   const outcomes: ExportOutcome[] = [
     { kind: 'saved', filename: 'n.md' }, { kind: 'unchanged', filename: 'n.md' }, { kind: 'cancelled' },
     { kind: 'denied', copy: null }, { kind: 'denied', copy }, { kind: 'unavailable', copy: null }, { kind: 'unavailable', copy },
-    { kind: 'copy-made', filename: 'n.md' }, ...reasons.map((reason): ExportOutcome => ({ kind: 'refused', reason })),
+    { kind: 'copy-made', filename: 'n.md' }, { kind: 'vault-denied' }, ...reasons.map((reason): ExportOutcome => ({ kind: 'refused', reason })),
   ];
   it.each(outcomes.map(outcome => [JSON.stringify(outcome).slice(0, 60), outcome] as const))('is safe for %s', (_label, outcome) => {
     const { text, success } = exportOutcomeMessage(outcome);

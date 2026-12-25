@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { toBase64 } from './base64';
 import type { BookMetadata, BookRecord, CatalogAuthor, LibraryEntry } from './model';
 import { metadataOf, type LibraryStore } from './library-repository';
 import { nativeMaterializationIpc } from './sync/native-repository';
@@ -103,13 +104,7 @@ async function encode(data: Blob | ArrayBuffer): Promise<string> {
   if (bytes.length === 0 || bytes.length > MAX_PUBLICATION_BYTES) {
     throw syncFailure('invalid-request');
   }
-  // Divisible by three, so independently encoded pieces can be concatenated.
-  const chunkSize = 24 * 1024;
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + chunkSize))));
-  }
-  return parts.join('');
+  return toBase64(bytes);
 }
 
 async function listLibrary(): Promise<LibraryEntry[]> {

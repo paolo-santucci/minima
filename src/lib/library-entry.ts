@@ -5,6 +5,11 @@ import type { LibraryEntry } from './model';
 /** Calibre writes year 0101 for "no publication date". */
 const NO_DATE_YEAR = '0101';
 
+/** The declared publication date, or null when there is none. */
+export function declaredDate(published: string | null): string | null {
+  return published?.startsWith(NO_DATE_YEAR) ? null : published;
+}
+
 /**
  * What a book is arranged by: a book on this device, or one known only from the journal,
  * whose value may lack any of the enrichment.
@@ -21,7 +26,7 @@ export function toLibraryBook(source: ArrangeableBook): LibraryBook {
     title,
     titleSort: titleSort ?? title,
     authors: authors?.length ? authors : plainAuthors,
-    published: published?.startsWith(NO_DATE_YEAR) ? null : published,
+    published: declaredDate(published),
     series,
     seriesIndex,
   };

@@ -203,6 +203,11 @@ export class SettingsRepository {
     return { status: 'saved' };
   }
 
+  /** The value in effect when none is stored. */
+  defaultOf(key: SettingKey): string {
+    return DEFAULT_SETTINGS[key];
+  }
+
   /** Removes the stored value and returns the default now in effect. */
   async reset(key: SettingKey): Promise<string> {
     await this.store.reset(key);

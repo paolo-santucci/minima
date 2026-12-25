@@ -642,7 +642,7 @@ test('the specification states the adopted touch target and the current command 
   const commands = text.slice(start, text.indexOf('**ARC-004.**', start));
   assert.doesNotMatch(commands, /migrate_reading_state|\bimport_publication\b/);
   assert.doesNotMatch(commands, /\bread_reading_state\b|\bwrite_reading_state\b/);
-  assert.match(commands, /\b37 commands\b/);
+  assert.match(commands, /\b57 commands\b/);
   assert.doesNotMatch(requirement, /not yet covered/);
 });
 
@@ -658,7 +658,7 @@ test('the documents record the reading marks and highlight clear increment', () 
   ]) {
     assert.ok(architecture.includes(name), `docs/architecture.md omits ${name}`);
   }
-  assert.match(architecture, /\b50 registered commands\b/);
+  assert.match(architecture, /\b57 registered commands\b/);
   const sync = read('docs/sync.md');
   assert.match(sync, /\bclear_book_highlights\b/, 'docs/sync.md names the guarded clear');
   assert.match(sync, /\bsetFinished\b/, 'docs/sync.md names the direct finished append');
@@ -866,6 +866,7 @@ test('the UI design bible documents the dialog, review and Removed books anatomy
     'Book map',
     'Quote export',
     'These settings aren’t available yet.',
+    'Undo reset',
     'OQ-19',
   ]) {
     assert.ok(settings.includes(token), `the bible §6.8 does not name ${token}`);
@@ -1047,7 +1048,7 @@ test('the native smoke protocol gains only a not-verified annex and keeps its ei
   assertNoPassClaim(text, 'native-smoke');
 });
 
-test('the live documents record the restore action, the single remote offer and the 50 commands (FR-35)', () => {
+test('the live documents record the restore action, the single remote offer and the command count (FR-35)', () => {
   const sync = read('docs/sync.md');
   assert.match(sync, /\brestore_sync_publication\b/, 'docs/sync.md names the restore command');
   assert.match(sync, /\bsole live descendant\b/i, 'docs/sync.md states the restore descendant rule');
@@ -1060,7 +1061,7 @@ test('the live documents record the restore action, the single remote offer and 
   assert.match(architecture, /\bSettings page\b[^\n]{0,200}\bRemoved books\b/i, 'docs/architecture.md records the built Settings page');
   assert.match(architecture, /\brestore_publication\.rs\b/);
   assert.doesNotMatch(architecture, /Not built: the Settings page/);
-  assert.doesNotMatch(architecture, /\b49 registered commands\b/);
+  assert.match(architecture, /\b57 registered commands\b/);
 
   const reading = read('docs/reading-core.md');
   assert.match(reading, /\bexactly one usable position\b/i, 'docs/reading-core.md records the single remote offer rule');

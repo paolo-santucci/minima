@@ -4,7 +4,7 @@ import {
   closeSettings, confirmDisconnect, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, removedBookRows,
   settingsPage, settingsProviderRow, syncPanel, SYNC_PANEL_SELECTOR, syncDetails,
 } from './support/sync-ui';
-import { PLACEHOLDER_SECTIONS, SETTINGS } from './support/names';
+import { EXPORT, SETTINGS, SETTINGS_SECTIONS } from './support/names';
 
 
 /**
@@ -413,7 +413,9 @@ test.describe('synchronization preview disclosure', () => {
 
     const settings = settingsPage(page);
     await expect(settings.getByText('Synchronization is available in the minima app, not in this preview.')).toBeVisible();
-    await expect(settings.locator('input')).toHaveCount(0);
+    // The one field is the note title template; the synchronization section has none.
+    await expect(settings.locator('input')).toHaveCount(1);
+    await expect(settings.getByLabel(EXPORT.noteTitleTemplate, { exact: true })).toBeVisible();
     await expect(settings.locator('select')).toHaveCount(0);
     await expect(settings.locator('input[type=password]')).toHaveCount(0);
     await expect(settings.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
@@ -435,8 +437,8 @@ test.describe('synchronization preview disclosure', () => {
   });
 });
 
-test.describe('the Removed books level and the inert sections issue no native setting call (NFR-01)', () => {
-  test('the preview opens an empty Removed books level and the three inert sections with no native command', async ({ page }) => {
+test.describe('the Removed books level and the inert sections change no native setting (NFR-01)', () => {
+  test('the preview opens an empty Removed books level and the inert sections with no native command', async ({ page }) => {
     await installPreviewCounter(page);
     await page.goto('/');
 
@@ -444,11 +446,11 @@ test.describe('the Removed books level and the inert sections issue no native se
 
     await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
     await settingsPage(page).getByRole('button', { name: SETTINGS.back, exact: true }).click();
-    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([SETTINGS.syncSection, ...PLACEHOLDER_SECTIONS]);
+    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
     expect(await nativeCommands(page)).toEqual([]);
   });
 
-  test('a native device opens Settings, the setup level and Removed books without a settings_ command', async ({ page }) => {
+  test('a native device opens Settings, the setup level and Removed books and only reads the settings', async ({ page }) => {
     await installNativeSyncMock(page);
     await page.goto('/');
     await expect(page.getByRole('button', { name: /Local title/ })).toBeVisible();
@@ -466,7 +468,7 @@ test.describe('the Removed books level and the inert sections issue no native se
     await openRemovedBooks(page);
     await expect(removedBookRows(page)).toHaveCount(0);
 
-    expect((await nativeCommands(page)).slice(before).filter(name => name.startsWith('settings_'))).toEqual([]);
+    expect((await nativeCommands(page)).slice(before).filter(name => name.startsWith('settings_') && name !== 'settings_load')).toEqual([]);
   });
 });
 

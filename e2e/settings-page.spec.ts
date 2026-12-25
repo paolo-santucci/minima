@@ -334,6 +334,7 @@ async function install(page: Page, options: MockOptions) {
             case 'supports_obsidian_file_export': return false;
             case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             case 'settings_load': return [];
+            case 'read_vault': return { supported: false, name: null, reachable: false, folderPicker: false };
             case 'upload_cover_object': return { status: 'no-thumbnail' };
             case 'download_cover_object': return { status: 'held' };
             case 'download_remote_object': return { status: 'missing' };
@@ -546,6 +547,9 @@ test.describe('the gear', () => {
   });
 });
 
+/** The calls but the two local reads of the Obsidian section, which it makes each time the page is drawn. */
+const callsBeyondExport = async (page: Page) => (await names(page)).filter(name => name !== 'settings_load' && name !== 'read_vault');
+
 test.describe('the page', () => {
   test('opens one modal page with Back, the title, the device-local sentence, the Synchronization section and the three inert sections', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
@@ -562,17 +566,17 @@ test.describe('the page', () => {
     await expectTabStaysInside(page, settingsPage(page));
   });
 
-  test('opening Settings and its sub-page sends no native call when the snapshot is ready', async ({ page }) => {
+  test('opening Settings and its sub-page sends no call but the export reads when the snapshot is ready', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
     await quiet(page);
-    const before = (await calls(page)).length;
+    const before = (await callsBeyondExport(page)).length;
 
     await openSyncSetup(page);
     await pageBack(page).click();
     await closeSettings(page);
 
-    expect((await calls(page)).length).toBe(before);
+    expect((await callsBeyondExport(page)).length).toBe(before);
   });
 
   test('a failed startup read is read once more on opening, shown as unreadable and never retried by itself', async ({ page }) => {
@@ -1616,18 +1620,18 @@ test.describe('the Removed books level', () => {
     await expect(removedBookRows(page)).toHaveCount(2);
   });
 
-  test('opening the level and stepping back adds no native call and no provider request (NFR-01)', async ({ page }) => {
+  test('opening the level and stepping back adds no call but the export reads and no provider request (NFR-01)', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
     await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
     await quiet(page);
-    const before = (await calls(page)).length;
+    const before = (await callsBeyondExport(page)).length;
 
     await openRemovedBooks(page);
     await expect(removedBookRows(page)).toHaveCount(2);
     await pageBack(page).click();
     await closeSettings(page);
 
-    expect((await calls(page)).length).toBe(before);
+    expect((await callsBeyondExport(page)).length).toBe(before);
   });
 });
 
@@ -1878,7 +1882,7 @@ test.describe('Back, Escape and Android Back from the Removed books level', () =
 });
 
 test.describe('the inert export sections', () => {
-  test('follow Synchronization as Obsidian, Book map and Quote export, each with the one muted note', async ({ page }) => {
+  test('follow Obsidian as Book map and Quote export, each with the one muted note', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
@@ -1890,25 +1894,25 @@ test.describe('the inert export sections', () => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
-    const interactive = await settingsPage(page).locator('section.settings-section').evaluateAll(sections => sections.slice(1).map(section =>
+    const interactive = await settingsPage(page).locator('section.settings-section').evaluateAll(sections => sections.slice(2).map(section =>
       section.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex], [contenteditable], [role=button], [role=link], [role=textbox], [role=switch], [role=checkbox]').length));
 
-    expect(interactive).toEqual([0, 0, 0]);
+    expect(interactive).toEqual([0, 0]);
   });
 
-  test('add no focus stop to the page: Back, the provider row, Removed books and Disconnect only', async ({ page }) => {
+  test('add no focus stop to the page: Back, the provider row, Removed books, Disconnect and the template reset only', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(4);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(5);
   });
 
-  test('stay inert with no provider, in the same order, with only Back, the provider row and Removed books to focus', async ({ page }) => {
+  test('stay inert with no provider, in the same order, with only Back, the provider row, Removed books and the template reset to focus', async ({ page }) => {
     await start(page, { snapshot: NONE });
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(3);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(4);
   });
 
   test('are drawn before the settings read has finished', async ({ page }) => {
@@ -1918,7 +1922,7 @@ test.describe('the inert export sections', () => {
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
   });
 
-  test('issue no settings_ command and read nothing when the page opens (NFR-01)', async ({ page }) => {
+  test('read only the export settings and the vault when the page opens (NFR-01)', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
     await quiet(page);
@@ -1927,10 +1931,11 @@ test.describe('the inert export sections', () => {
     await openSettings(page);
     await expect(settingsPage(page).getByRole('heading', { level: 3, name: SETTINGS.placeholderQuoteExport })).toBeVisible();
 
-    expect((await calls(page)).slice(before)).toEqual([]);
+    await expect(settingsPage(page).getByRole('textbox')).toHaveCount(2);
+    expect((await names(page)).slice(before).sort()).toEqual(['read_vault', 'settings_load']);
   });
 
-  test('issue no settings_ command through the Removed books level and the sub-page', async ({ page }) => {
+  test('store no setting through the Removed books level and the sub-page', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
     await quiet(page);
     const before = (await calls(page)).length;
@@ -1940,6 +1945,6 @@ test.describe('the inert export sections', () => {
     await openSyncSetup(page);
     await pageBack(page).click();
 
-    expect((await names(page)).slice(before).filter(name => name.startsWith('settings_'))).toEqual([]);
+    expect((await names(page)).slice(before).filter(name => /^settings_(save|reset)$/.test(name))).toEqual([]);
   });
 });

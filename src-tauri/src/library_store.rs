@@ -87,7 +87,7 @@ impl BookMetadata {
 }
 
 /// Longest stored series name, author name or author sort key, in bytes.
-const MAX_CATALOG_NAME_BYTES: usize = 1024;
+pub(crate) const MAX_CATALOG_NAME_BYTES: usize = 1024;
 const MAX_CATALOG_AUTHORS: usize = 32;
 /// Longest stored language tag, in bytes.
 const MAX_LANGUAGE_BYTES: usize = 35;
@@ -121,7 +121,7 @@ pub struct LibraryEntry {
 
 /// A stored value as non-blank UTF-8 text of at most `max_bytes`; any other
 /// SQLite type, invalid UTF-8 or an out-of-bounds length reads as absent.
-fn catalog_text(value: ValueRef<'_>, max_bytes: usize) -> Option<&str> {
+pub(crate) fn catalog_text(value: ValueRef<'_>, max_bytes: usize) -> Option<&str> {
     value
         .as_str()
         .ok()
@@ -129,7 +129,7 @@ fn catalog_text(value: ValueRef<'_>, max_bytes: usize) -> Option<&str> {
 }
 
 /// All or nothing: a partial author list would misattribute the book.
-fn catalog_authors(value: ValueRef<'_>) -> Option<Vec<CatalogAuthor>> {
+pub(crate) fn catalog_authors(value: ValueRef<'_>) -> Option<Vec<CatalogAuthor>> {
     let authors: Vec<CatalogAuthor> = serde_json::from_str(value.as_str().ok()?).ok()?;
     let bounded = |text: &str| text.len() <= MAX_CATALOG_NAME_BYTES && !text.trim().is_empty();
     ((1..=MAX_CATALOG_AUTHORS).contains(&authors.len())
@@ -140,7 +140,7 @@ fn catalog_authors(value: ValueRef<'_>) -> Option<Vec<CatalogAuthor>> {
 }
 
 /// The shape `YYYY(-MM(-DD)?)?` only; calendar validity is not checked.
-fn is_publication_date(text: &str) -> bool {
+pub(crate) fn is_publication_date(text: &str) -> bool {
     matches!(text.len(), 4 | 7 | 10)
         && text.bytes().enumerate().all(|(position, byte)| {
             if position == 4 || position == 7 {

@@ -431,7 +431,7 @@ test.describe('the Synchronized books list', () => {
 });
 
 test.describe('Settings opened beside the cloud panel (NFR-01)', () => {
-  test('the Removed books level opens empty and adds no native command', async ({ page }) => {
+  test('the Removed books level opens empty, and Settings only reads its own values', async ({ page }) => {
     await installNative(page, { provider: WEBDAV });
     // Wait until the startup reads have finished, so the commands counted below are the ones the page opening causes.
     for (let stable = 0, last = -1; stable < 3;) {
@@ -441,12 +441,15 @@ test.describe('Settings opened beside the cloud panel (NFR-01)', () => {
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     }
     const before = await page.evaluate(() => window.__panel.commands.length);
+    // The Obsidian section reads its settings and the vault when the page shows it, also after a sub-level closes.
+    const reads = ['settings_load', 'read_vault'];
 
     await openRemovedBooks(page);
     await expect(page.getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
     await closeSettings(page);
 
-    expect(await page.evaluate(() => window.__panel.commands.length)).toBe(before);
+    const added = await page.evaluate(from => window.__panel.commands.slice(from), before);
+    expect(added.filter(command => !reads.includes(command))).toEqual([]);
   });
 });
 

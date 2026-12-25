@@ -19,6 +19,7 @@ describe('file names', () => {
     expect(sanitizeFileName('A: b/c  d?')).toBe('A_ b_c d_');
     expect(sanitizeFileName('Name. ')).toBe('Name');
     expect(sanitizeFileName('...')).toBe('');
+    expect(sanitizeFileName(' .hidden\x7f\x85name')).toBe('hidden__name');
   });
   it('cuts at 120 UTF-8 bytes without splitting a character', () => {
     const out = sanitizeFileName('è'.repeat(100));

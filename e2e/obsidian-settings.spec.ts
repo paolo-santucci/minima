@@ -1,0 +1,165 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+import { expect, test, type Page } from '@playwright/test';
+import { DEFAULT_SETTINGS } from '../src/lib/settings';
+import { EXPORT } from './support/names';
+import { closeSettings, openSettings, settingsPage } from './support/sync-ui';
+
+/** The Obsidian section of Settings (bible §6.8, spec UX-017) over a native mock that keeps the settings and the vault. */
+type Vault = { supported: boolean; name: string | null; reachable: boolean; folderPicker: boolean };
+const NONE: Vault = { supported: true, name: null, reachable: false, folderPicker: false };
+const READING: Vault = { supported: true, name: 'Reading', reachable: true, folderPicker: true };
+
+interface Options {
+  vault?: Vault;
+  /** What the vault picker answers; null is a cancel. */
+  picked?: Vault | null;
+  /** What the picker inside the vault answers. */
+  subfolder?: string | { code: string };
+  failSave?: boolean;
+  appearance?: string;
+}
+
+async function start(page: Page, options: Options = {}) {
+  await page.addInitScript(options => {
+    if (options.appearance) localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: options.appearance, followSystem: false }));
+    const stored: Record<string, string> = {};
+    let vault = options.vault;
+    Object.assign(window, {
+      isTauri: true,
+      __stored: stored,
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 0,
+        invoke: async (command: string, args: Record<string, any> = {}) => {
+          switch (command) {
+            case 'list_reading_marks': return { items: [] };
+            case 'list_library': return [];
+            case 'read_sync_settings': return { secureStorage: 'available', provider: null };
+            case 'supports_obsidian_file_export': return true;
+            case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+            case 'read_vault': return vault;
+            case 'choose_vault_folder':
+              if (options.picked) vault = options.picked;
+              return options.picked ?? null;
+            case 'choose_vault_subfolder':
+              if (typeof options.subfolder === 'object') throw options.subfolder;
+              return options.subfolder ?? null;
+            case 'settings_load': return Object.entries(stored).map(([key, value]) => ({ key, value }));
+            case 'settings_save':
+              if (options.failSave) throw { code: 'storage-error' };
+              stored[args.key] = args.value;
+              return null;
+            default: throw new Error('Unexpected native command: ' + command);
+          }
+        },
+      },
+    });
+  }, { vault: NONE, ...options });
+  await page.goto('/');
+  await openSettings(page);
+}
+
+const field = (page: Page, name: string) => settingsPage(page).getByRole('textbox', { name, exact: true });
+const button = (page: Page, name: string) => settingsPage(page).getByRole('button', { name, exact: true });
+const stored = (page: Page) => page.evaluate(() => Object.fromEntries(
+  Object.entries((window as unknown as { __stored: Record<string, string> }).__stored).map(([key, value]) => [key, JSON.parse(value)])));
+
+test('the folders wait for a vault, and choosing one enables them', async ({ page }) => {
+  await start(page, { picked: READING });
+  await expect(field(page, EXPORT.vaultFolder)).toHaveValue(EXPORT.notChosen);
+  await expect(field(page, EXPORT.notesFolder)).toBeDisabled();
+  await expect(field(page, EXPORT.coversFolder)).toBeDisabled();
+  await button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
+  await expect(field(page, EXPORT.vaultFolder)).toHaveValue('Reading');
+  await expect(field(page, EXPORT.notesFolder)).toBeEnabled();
+});
+
+test('a cancelled picker keeps the vault, and one that is gone asks to be chosen again', async ({ page }) => {
+  await start(page, { vault: { ...READING, reachable: false }, picked: null });
+  await expect(settingsPage(page).getByRole('alert')).toHaveText(EXPORT.vaultUnreachable);
+  await button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
+  await expect(field(page, EXPORT.vaultFolder)).toHaveValue('Reading');
+});
+
+test('values save as they are typed and are there when Settings opens again', async ({ page }) => {
+  await start(page, { vault: READING });
+  await field(page, EXPORT.notesFolder).pressSequentially('Books/Notes');
+  await field(page, EXPORT.noteTitleTemplate).fill('{{title}}');
+  await expect.poll(() => stored(page)).toEqual({ 'obsidian.notesFolder': 'Books/Notes', 'obsidian.noteTitleTemplate': '{{title}}' });
+  await closeSettings(page);
+  await openSettings(page);
+  await expect(field(page, EXPORT.notesFolder)).toHaveValue('Books/Notes');
+  await expect(field(page, EXPORT.noteTitleTemplate)).toHaveValue('{{title}}');
+});
+
+test('an invalid value is named under its field and never stored', async ({ page }) => {
+  await start(page, { vault: READING });
+  const template = field(page, EXPORT.noteTemplate);
+  await template.fill('{{highlights}}\n{{nope}}');
+  await expect(settingsPage(page).getByRole('alert')).toHaveText('Unknown placeholder {{nope}}.');
+  await expect(template).toHaveAttribute('aria-invalid', 'true');
+  await expect(template).toHaveAccessibleDescription('Unknown placeholder {{nope}}.');
+  await field(page, EXPORT.coversFolder).fill('../outside');
+  await expect(settingsPage(page).getByRole('alert')).toHaveCount(2);
+  expect(await stored(page)).toEqual({});
+  await template.fill('{{highlights}}');
+  await expect(settingsPage(page).getByRole('alert')).toHaveCount(1);
+  await expect.poll(() => stored(page)).toEqual({ 'obsidian.noteTemplate': '{{highlights}}' });
+});
+
+test('a save that fails is reported', async ({ page }) => {
+  await start(page, { vault: READING, failSave: true });
+  await field(page, EXPORT.notesFolder).fill('Books');
+  await expect(settingsPage(page).getByRole('alert')).toHaveText(EXPORT.saveFailed);
+});
+
+test('a folder is chosen inside the vault, and one elsewhere is refused', async ({ page }) => {
+  await start(page, { vault: READING, subfolder: 'Books/Covers' });
+  await button(page, EXPORT.chooseFor(EXPORT.coversFolder)).click();
+  await expect(field(page, EXPORT.coversFolder)).toHaveValue('Books/Covers');
+  await expect.poll(() => stored(page)).toEqual({ 'obsidian.coversFolder': 'Books/Covers' });
+});
+
+test('a folder outside the vault changes nothing', async ({ page }) => {
+  await start(page, { vault: READING, subfolder: { code: 'invalid-selection' } });
+  await button(page, EXPORT.chooseFor(EXPORT.notesFolder)).click();
+  await expect(settingsPage(page).getByRole('alert')).toHaveText(EXPORT.outsideVault);
+  await expect(field(page, EXPORT.notesFolder)).toHaveValue('');
+});
+
+test('a reset restores the defaults and can be undone', async ({ page }) => {
+  await start(page, { vault: READING });
+  await field(page, EXPORT.noteTemplate).fill('Mine\n{{highlights}}');
+  await button(page, EXPORT.resetTemplates).click();
+  await expect(field(page, EXPORT.noteTemplate)).toHaveValue(DEFAULT_SETTINGS['obsidian.noteTemplate']);
+  await button(page, EXPORT.undoReset).click();
+  await expect(field(page, EXPORT.noteTemplate)).toHaveValue('Mine\n{{highlights}}');
+  await expect.poll(async () => (await stored(page))['obsidian.noteTemplate']).toBe('Mine\n{{highlights}}');
+});
+
+test('the placeholder list opens on demand and describes each one', async ({ page }) => {
+  await start(page);
+  const list = settingsPage(page).locator('details');
+  await expect(list.getByText('{{authors}}', { exact: true })).toBeHidden();
+  await list.getByText(EXPORT.placeholders, { exact: true }).click();
+  await expect(list.getByText('{{authors}}', { exact: true })).toBeVisible();
+  await expect(list.getByText(EXPORT.placeholder.authors, { exact: true })).toBeVisible();
+});
+
+for (const appearance of ['paper', 'night', 'eink']) {
+  for (const scale of [1, 2]) {
+    test(`the section fits a phone in ${appearance} at ${scale * 100}% text, with 48 px targets`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await start(page, { vault: READING, appearance });
+      if (scale > 1) await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, scale * 100);
+      await settingsPage(page).locator('summary').click();
+      const section = settingsPage(page).locator('section', { has: page.getByRole('heading', { name: EXPORT.section }) });
+      const { overflow, small } = await section.evaluate(root => ({
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        small: [...root.querySelectorAll('button, input, textarea, summary')]
+          .filter(element => { const box = element.getBoundingClientRect(); return box.height < 47.5 || box.width < 47.5; }).length,
+      }));
+      expect(overflow).toBeLessThanOrEqual(0);
+      expect(small).toBe(0);
+    });
+  }
+}

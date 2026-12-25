@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 mod book_conflict;
+mod book_details;
 mod bounded_xml;
 mod catalog_backfill;
 mod catalog_schema;
@@ -30,6 +31,10 @@ mod sync_provider;
 mod sync_secret;
 mod sync_store;
 mod sync_verify;
+mod vault;
+#[cfg(desktop)]
+mod vault_files;
+use book_details::read_book_details;
 use catalog_backfill::{backfill_catalog_metadata, CatalogBackfill};
 use cover_object_store::CoverObjectStore;
 use cover_objects::{download_cover_object, upload_cover_object};
@@ -73,6 +78,10 @@ use sync_store::{
     resolve_sync_remote_book_conflict, SyncStore,
 };
 use tauri::{webview::PageLoadEvent, Manager};
+use vault::{
+    choose_vault_folder, choose_vault_subfolder, create_vault_note, find_vault_note, read_vault,
+    write_vault_cover,
+};
 
 /// Non-secret native state shared by the provider-scoped commands.
 ///
@@ -183,6 +192,8 @@ where
     app.manage(Mutex::new(LibraryStore::open(db)?));
     app.manage(Mutex::new(SettingsStore::open(db)?));
     app.manage(Mutex::new(CatalogBackfill::open(db)?));
+    #[cfg(desktop)]
+    app.manage(Mutex::new(vault::VaultStore::open(db)?));
     app.manage(RemoteTransfers::default());
     app.manage(Mutex::new(CoverStore::open(db)?));
     app.manage(Mutex::new(CoverObjectStore::open(db)?));
@@ -288,7 +299,14 @@ pub fn run() {
             download_remote_object,
             cancel_remote_download,
             upload_cover_object,
-            download_cover_object
+            download_cover_object,
+            read_vault,
+            choose_vault_folder,
+            choose_vault_subfolder,
+            find_vault_note,
+            create_vault_note,
+            write_vault_cover,
+            read_book_details
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -555,8 +573,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 50);
-        assert_eq!(handlers.len(), 50);
+        assert_eq!(manifest.len(), 57);
+        assert_eq!(handlers.len(), 57);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

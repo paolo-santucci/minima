@@ -18,12 +18,13 @@
    * dialogs. It opens when mounted; its owner removes it in `onclose` and then restores the
    * focus to the gear. It owns Disconnect (behind a Dialog, §6.7) and the in-flight Restore of
    * a removed book (which holds Back); the snapshot, the lifecycle hooks, the transition flag
-   * and the Restore itself belong to the application. The Obsidian, Book map and Quote export
+   * and the Restore itself belong to the application. The Obsidian section is the
+   * application's `obsidian` snippet, which owns its settings; the Book map and Quote export
    * sections are inert: a heading and one note each, no control, no stored setting, no read.
    */
   let {
     strings, preview, ready, unreadable = false, snapshot, lastSuccess, counts, now, transition,
-    foregroundReason, onbeforechange, onchanged, onclose, notices, removed, onrestore,
+    foregroundReason, onbeforechange, onchanged, onclose, notices, obsidian, removed, onrestore,
   }: {
     strings: SettingsStrings;
     /** Browser preview: the section shows the preview sentence only; no row, no Disconnect, no setup, no call. */
@@ -47,6 +48,8 @@
     onclose: () => void;
     /** The application's notices, which the modal would otherwise make inert. */
     notices: Snippet;
+    /** The Obsidian section, after Synchronization. */
+    obsidian: Snippet;
     /** The removed books, built by the application from the catalog and journal it already loaded. */
     removed: readonly RemovedBookRow[];
     /**
@@ -85,7 +88,7 @@
   const providerName = $derived(snapshot?.provider ? strings.providerName(snapshot.provider.kind) : '');
   const removedCount = $derived(strings.removedBookCount(removed.length));
   /** In this order (bible §6.8); each is a heading and one note, nothing to focus or store. */
-  const placeholders = $derived([strings.placeholderObsidian, strings.placeholderBookMap, strings.placeholderQuoteExport]);
+  const placeholders = $derived([strings.placeholderBookMap, strings.placeholderQuoteExport]);
 
   // A failed re-read replaces the form by the unreadable sentence: the focus must not be left on nothing.
   $effect(() => {
@@ -273,6 +276,7 @@
           {#if failure}<p class="settings-failure" role="alert">{failure}</p>{/if}
         {/if}
       </section>
+      {@render obsidian()}
       {#each placeholders as name (name)}
         <section class="settings-section" aria-labelledby="{titleId}-{name}">
           <h3 class="settings-section-label" id="{titleId}-{name}">{name}</h3>

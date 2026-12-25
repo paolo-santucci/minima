@@ -130,11 +130,12 @@ export function renderTemplate(source: string, role: TemplateRole, values: Templ
       out.push(list.length === 0 ? listLine[1].trimEnd() + ' []' : listLine[1].trimEnd(), ...(list.length === 0 ? [] : list.map((item) => '  - "' + yamlQuoted(item) + '"')));
       continue;
     }
+    // The managed block starts at the line's first column, whatever the indentation around its placeholder.
+    if (line.trim() === '{{highlights}}') { out.push(String(values.highlights ?? '')); continue; }
     const parsed = parse(line);
     if ('error' in parsed) throw new Error(parsed.error);
     out.push(parsed.tokens.map((token) => {
       if ('text' in token) return token.text;
-      if (token.name === 'highlights') return String(values.highlights ?? '');
       const joined = items(token, values).join(', ');
       if (inFrontmatter) return yamlQuoted(joined);
       if (role === 'body') return joined.replace(/<!--\s*minima-/gi, '&lt;!-- minima-');

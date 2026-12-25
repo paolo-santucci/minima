@@ -128,7 +128,7 @@ fn validate(key: &str, value: &str) -> Result<(), SettingsErrorCode> {
 /// dot or space (unsafe on Windows and Obsidian), no backslash, no control
 /// character (C0, DEL and C1), no leading "/". The shared table
 /// `settings_path_cases.json` pins both implementations to one verdict.
-fn is_safe_relative_path(path: &str) -> bool {
+pub(crate) fn is_safe_relative_path(path: &str) -> bool {
     if path.is_empty() {
         return true;
     }

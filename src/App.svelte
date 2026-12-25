@@ -10,6 +10,12 @@
   import { conflictedHighlights } from './lib/sync/annotation-review';
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
   import SettingsPage from './SettingsPage.svelte';
+  import ObsidianSettings from './ObsidianSettings.svelte';
+  import ExportSheet, { type ExportAction } from './ExportSheet.svelte';
+  import { readBookDetails } from './lib/book-details';
+  import { draftNote } from './lib/new-note';
+  import { NO_VAULT, readVault, type VaultState } from './lib/vault';
+  import { exportToVault, type CoverSource } from './lib/vault-export';
   import {
     buildRemovedBooks,
     journalRemovedBooks,
@@ -82,7 +88,7 @@
   import type { ShelfEntry, ShelfKey } from './lib/shelf';
   import { emptyJournal } from './lib/sync/journal';
   import { metadataOf } from './lib/library-repository';
-  import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver, readingMarks, bookActions } from './lib/storage';
+  import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver, readingMarks, bookActions, settings } from './lib/storage';
   import { bookActionModel, type BookActionOutcome, type BookMenuRow, type ClearPlan } from './lib/book-actions';
   import { storedFraction, type BookMarks } from './lib/reading-marks';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
@@ -107,6 +113,7 @@
   import type { LibraryView } from './lib/library-view';
   import ViewSheet from './ViewSheet.svelte';
   import SeriesFolder from './SeriesFolder.svelte';
+  import { exportStrings } from './lib/export-strings';
   import { strings, settingsStrings, annotationStrings } from './lib/strings';
   import SelectionBar, { type SelectionBarAction } from './SelectionBar.svelte';
   import NoteSheet from './NoteSheet.svelte';
@@ -222,6 +229,11 @@
   /** The open panel; Export is a sheet over the book map (bible §6.3.1), tracked apart so it can be the topmost layer. */
   let panel = $state<'toc'|'highlights'|'appearance'|'sync'|null>(null);
   let exportOpen = $state(false);
+  /** The vault as the open export sheet knows it; null while it is read. */
+  let vault = $state<VaultState | null>(null);
+  let notesFolder = $state('');
+  /** The open book's declared cover. */
+  let openCover: CoverSource = async () => null;
   const PANEL_TITLES = { toc: 'Contents', highlights: 'Highlights', appearance: 'Appearance', sync: 'Synchronization' } as const;
   let toc = $state<TocItem[]>([]);
   let selection = $state<Selection|null>(null);
@@ -959,9 +971,16 @@
   /** The resting focus while reading is the page itself, so Space and Enter act on it (bible §9.3). */
   function focusPage() { readerSurface?.focus({ preventScroll: true }); }
   let libraryButton = $state<HTMLButtonElement | null>(null);
-  /** The export sheet over the book map; it takes the focus when it opens (bible §6.3.1). */
-  let exportSheet = $state<HTMLElement | null>(null);
-  $effect(() => { exportSheet?.focus({ preventScroll: true }); });
+  /** Opens the export sheet and reads its destinations; one that cannot be read is not offered. */
+  async function openExport() {
+    vault = null;
+    exportOpen = true;
+    try {
+      const [granted, stored] = await Promise.all([readVault(), settings.load()]);
+      notesFolder = stored['obsidian.notesFolder'];
+      vault = granted;
+    } catch { vault = NO_VAULT; }
+  }
   let toolsNav = $state<HTMLElement | null>(null);
   /** The keyboard way in: focus moves into the controls so the next Tab reaches them. */
   async function revealControls() {
@@ -1054,6 +1073,7 @@
       if (destroyed) { publication.destroy?.(); return; }
       // First open on this device makes the library thumbnail; a failure keeps the typographic cover.
       void covers.remember(book.id, () => publication.getCover?.() ?? null).then(made => { if (made && !destroyed) void loadCover(book.id); });
+      openCover = async () => await publication.getCover?.() ?? null;
       toc = publication.toc ?? [];
       const chapterIndex = new ChapterIndex(publication);
       if (!host) { publication.destroy?.(); throw new Error('Reader host unavailable'); }
@@ -1727,20 +1747,28 @@
     typography = normalizeTypography({...typography, ...change});
     try { saveTypography($state.snapshot(typography)); engine?.setAppearance(appearance, $state.snapshot(typography), moreContrast); } catch (e) { fail(e); }
   }
-  async function exportNote(mode: 'snapshot' | 'native' | 'merge', file?: File) {
+  function chooseExport(action: ExportAction) {
+    if (action === 'update-copy') noteInput?.click(); else void exportNote(action);
+  }
+  /** Exports the open book. `file` is the note a browser copy is merged into. */
+  async function exportNote(destination: 'vault' | 'dialog' | 'download', file?: File) {
     if (!current || !reading || exportBusy) return;
     commitPending(); // the export holds what the reader sees
     exportBusy = true; exportOutcome = null; error = '';
     const book = $state.snapshot(current);
     const highlights = $state.snapshot(reading).highlights;
+    const cover = openCover;
     try {
-      if (mode === 'native') exportOutcome = await exportToFile(book, highlights);
+      const [stored, details] = await Promise.all([settings.load(), readBookDetails(books.find(({ id }) => id === book.id) ?? book)]);
+      const draft = draftNote(book, highlights, stored, details, new Date());
+      if (destination === 'vault') exportOutcome = await exportToVault(draft, stored['obsidian.coversFolder'] ? cover : null);
+      else if (destination === 'dialog') exportOutcome = await exportToFile(draft);
       else {
         // A refused read (size, encoding) is already an outcome; otherwise merge into the copy.
         const note = file ? await readNoteFile(file) : null;
         exportOutcome = note !== null && typeof note !== 'string'
           ? note
-          : await exportSnapshot(book, highlights, note, file?.name);
+          : await exportSnapshot(draft, note, file?.name);
       }
     } catch (e) { fail(e); }
     finally { exportBusy = false; }
@@ -1749,7 +1777,7 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (file) void exportNote('merge', file);
+    if (file) void exportNote('download', file);
   }
   function downloadCopy() {
     if (exportCopy) exportOutcome = saveCopy(exportCopy);
@@ -2163,6 +2191,9 @@
   {/if}
 {/snippet}
 
+{#snippet obsidianSettings()}
+  <ObsidianSettings strings={exportStrings} repository={settings} />
+{/snippet}
 {#snippet appNotices()}
   {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
   {#if cloudToast && !current}<div class="notice" role="status">{cloudToast}</div>{/if}
@@ -2190,7 +2221,7 @@
           lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
           foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
           removed={removedRows} onrestore={restoreRemoved}
-          onclose={closeSettings} notices={appNotices} />
+          onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} />
       {/if}
       <!-- The sync details (bible §6.6): status only, no setup and no second sync action. It is never unmounted, so the
            Synchronized books list keeps its state while the panel is closed; `hidden` hides it. -->
@@ -2322,24 +2353,13 @@
         <BookMap title={current.title} author={current.author} {toc} highlights={shownHighlights}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
           remaining={statusBrief} activeCfi={activeAnnotation} paged={appearance === 'eink'} covered={exportOpen} fadeOut={motion.controlsOut}
-          onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} onexport={() => { exportOpen = true; }} />
+          onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} onexport={openExport} />
       {/if}
       {#if exportOpen && mapOpen}
         <!-- The export sheet opens over the book map from its header (bible §6.3, §6.3.1). -->
-        <!-- Takes the focus when it opens, and the map under it is inert while it is the topmost layer. -->
-        <aside class="panel over-map" aria-label="Export" tabindex="-1" bind:this={exportSheet} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
-          <header><h2>Export</h2><button class="icon-button" aria-label="Close" onclick={closeExport}><Icon name="close" /></button></header>
-            <div class="export-actions">
-              <!-- The copy actions deliver by browser download, which the native WebView ignores. -->
-              {#if nativeExport}
-                <button class="text-button" onclick={() => exportNote('native')} disabled={exportBusy}>Save to vault</button>
-              {:else}
-                <button class="text-button" onclick={() => exportNote('snapshot')} disabled={exportBusy}>Export Markdown</button>
-                <button class="text-button" onclick={() => noteInput?.click()} disabled={exportBusy}>Update Markdown copy</button>
-                <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
-              {/if}
-            </div>
-        </aside>
+        <ExportSheet strings={exportStrings} native={nativeExport} {vault} {notesFolder} busy={exportBusy} fadeOut={motion.controlsOut}
+          onaction={chooseExport} onclose={closeExport} />
+        <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
       {/if}
       {#if panel === 'sync'}
         <aside class="panel" aria-label={PANEL_TITLES[panel]} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>

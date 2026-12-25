@@ -1173,7 +1173,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 | `src/lib/model.ts` | Shared local data contracts. |
 | `src/lib/storage.ts`, `library-repository.ts`, `state-repository.ts` | Browser storage, native or preview store composition. |
 | `src/lib/native-library.ts`, `native-state.ts` | Tauri IPC adapters. |
-| `src/lib/export.ts`, `obsidian-note.ts`, `obsidian-export.ts` | Markdown rendering, managed note merge, export surfaces. |
+| `src/lib/export.ts`, `new-note.ts`, `obsidian-note.ts`, `obsidian-export.ts`, `vault-export.ts` | Markdown rendering, new notes from templates, managed note merge, export surfaces, vault export. |
 | `src/lib/sync/journal.ts`, `engine.ts` | Protocol validation, causal merge, heads and conditional reconciliation. |
 | `src/lib/sync/persistent.ts`, `native-repository.ts` | Persistent journal and outbox capture. |
 | `src/lib/sync/http.ts`, `native-http.ts`, `dropbox.ts`, `webdav.ts` | Journal transport abstraction and provider adapters. |
@@ -1182,13 +1182,14 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 | `src-tauri/src/sync_store.rs`, `sync_schema.sql` | Local sync snapshot revision and transactional outbox. |
 | `src-tauri/src/sync_http.rs` | Scoped native journal HTTPS requests. |
 | `src-tauri/src/obsidian_file.rs` | User-selected native desktop note updates. |
+| `src-tauri/src/vault.rs`, `vault_files.rs`, `book_details.rs` | Vault grant, bounded note search, no-replace note and cover creation; metadata of one book. |
 | `src-tauri/src/lib.rs`, `tauri.conf.json` | Native initialization, command registration and runtime configuration. |
 | `e2e/reader.spec.ts`, `*.test.ts`, Rust test modules | Automated acceptance and domain/storage tests. |
 | `container/`, `CONTAINER.md`, `AGENTS.md` | Development environment and coding-agent constraints. |
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 37 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 57 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
@@ -1200,6 +1201,10 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 | `supports_obsidian_file_export` | none | Desktop capability boolean. |
 | `choose_obsidian_note` | proposed filename | Cancel or one-use token, existing content and selected filename. |
 | `write_obsidian_note` | token, merged content | Guarded native write; no arbitrary path argument. |
+| `read_vault`, `choose_vault_folder`, `choose_vault_subfolder` | none | Vault display name and state, never its path; a folder relative to the vault. |
+| `find_vault_note` | book fingerprint | Missing, ambiguous, or a one-use token with content and filename. |
+| `create_vault_note`, `write_vault_cover` | sanitized stem, content or Base64 image | New file in the configured folder, never a replacement. |
+| `read_book_details` | book fingerprint | Catalog metadata of one book. |
 | `read_sync_snapshot` | include pending flag | Local revision, serialized document, optional oldest pending snapshot. |
 | `commit_sync_snapshot` | expected revision, document, optional sequence | Boolean CAS result; exact pending acknowledgement in same transaction. |
 | `sync_http_request` | provider scope and request | Bounded response status, selected headers and UTF-8 body. |
@@ -1526,6 +1531,8 @@ This matrix provides a compact requirement-to-code/evidence index. A status of A
 | Reading time and pace | `chapter-index.ts`, `chapter-time.ts`, `reading-pace.ts`, related tests | A; swipe and language-aware counting pending |
 | Highlights and personal notes | `model.ts`, `App.svelte`, engine annotation adapter, Rust state storage | A/P; native selection and conflict projection open |
 | OBS-001–007 | `export.ts`, `obsidian-note.ts`, `obsidian-export.ts`, `obsidian_file.rs`, tests | A/I; native interactive workflow not proven |
+| OBS-009–011, OBS-015 | `new-note.ts`, `vault-export.ts`, `vault.rs`, `vault_files.rs`, `ObsidianSettings.svelte`, tests | A on desktop with mocked IPC; installed and Flatpak runs not proven; mobile N |
+| OBS-012–014 | canvas and quote export | N |
 | OBS-008 | mobile export | N |
 | SYN-013–020 | `journal.ts`, `engine.ts`, `persistent.ts`, `sync_store.rs`, `sync_schema.sql`, tests | A for components; P for orchestration |
 | SYN-022–023 | `publications.ts`, `publication-providers.ts`, tests | A for domain/contracts; N for native binary transport |

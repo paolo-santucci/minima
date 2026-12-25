@@ -366,7 +366,6 @@ export interface SettingsStrings {
   /** Fixed alert when a Restore cannot be applied; nothing changed. */
   restoreFailed: string;
   /** Inert sections shown until their increment is built. */
-  placeholderObsidian: string;
   placeholderBookMap: string;
   placeholderQuoteExport: string;
   placeholderNote: string;
@@ -413,7 +412,6 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restore: 'Restore',
     restoreSuccess: 'Book restored. It will appear on all devices after the next synchronization.',
     restoreFailed: 'Couldn’t restore. Nothing was changed.',
-    placeholderObsidian: 'Obsidian',
     placeholderBookMap: 'Book map',
     placeholderQuoteExport: 'Quote export',
     placeholderNote: 'These settings aren’t available yet.',
@@ -458,7 +456,6 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restore: 'Ripristina',
     restoreSuccess: 'Libro ripristinato. Comparirà su tutti i dispositivi dopo la prossima sincronizzazione.',
     restoreFailed: 'Impossibile ripristinare. Non è stato modificato nulla.',
-    placeholderObsidian: 'Obsidian (non disponibile)',
     placeholderBookMap: 'Mappa del libro',
     placeholderQuoteExport: 'Esportazione citazioni',
     placeholderNote: 'Queste impostazioni non sono ancora disponibili.',

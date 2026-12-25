@@ -13,6 +13,8 @@ const host = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
 import { exportOutcomeMessage, exportToFile, type ExportOutcome } from './obsidian-export';
+import { draftNote, entryDetails } from './new-note';
+import { DEFAULT_SETTINGS } from './settings';
 import { nativeLibrary } from './native-library';
 import { importSelection, type ImportPorts } from './publication-import';
 import { ReaderSaveFailedError, ReaderSession, type SaveStatus } from './reader-session';
@@ -30,6 +32,7 @@ const HIGHLIGHT: Highlight = {
   id: 'one', cfi: 'epubcfi(/6/2)', section: 0, chapter: 'Chapter 1', offset: 1,
   text: 'Quote', note: NOTE_TEXT, createdAt: '2026-01-01',
 };
+const DRAFT = draftNote(BOOK, [HIGHLIGHT], DEFAULT_SETTINGS, entryDetails(BOOK), new Date(2026, 0, 2));
 const RECORD: BookRecord = { ...BOOK, data: new Uint8Array([1, 2, 3]).buffer };
 const LEASE_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -86,19 +89,19 @@ describe('redaction guard', () => {
 describe('export failures', () => {
   it('redacts an io code whose payload carries a path and an OS message', async () => {
     failNative('choose_obsidian_note', { code: 'io', message: RAW, path: SECRET_PATH });
-    const error = await rejectionOf(exportToFile(BOOK, [HIGHLIGHT]));
+    const error = await rejectionOf(exportToFile(DRAFT));
     expectRedacted([error]);
   });
 
   it('redacts an unrecognised write failure thrown as an Error', async () => {
     failNative('write_obsidian_note', new Error(RAW));
-    const error = await rejectionOf(exportToFile(BOOK, [HIGHLIGHT]));
+    const error = await rejectionOf(exportToFile(DRAFT));
     expectRedacted([error]);
   });
 
   it('redacts the text shown for a denied write that also carries a raw message', async () => {
     failNative('write_obsidian_note', { code: 'denied', message: RAW });
-    const outcome: ExportOutcome = await exportToFile(BOOK, [HIGHLIGHT]);
+    const outcome: ExportOutcome = await exportToFile(DRAFT);
     expectRedacted([exportOutcomeMessage(outcome)]);
   });
 });

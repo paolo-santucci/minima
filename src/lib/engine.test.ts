@@ -934,7 +934,7 @@ describe('ReaderEngine in the Scroll layout', () => {
   it('turns by a screen less two lines, and by a page in the Pages layout', async () => {
     const { renderer, engine } = await setup();
     await engine.navigate(1);
-    expect(renderer.turned).toHaveBeenLastCalledWith('next', 800 - 2 * 1.65 * 16);
+    expect(renderer.turned).toHaveBeenLastCalledWith('next', Math.round(800 - 2 * 1.65 * 16));
     const pages = await setup(DEFAULT_TYPOGRAPHY);
     await pages.engine.navigate(1);
     expect(pages.renderer.turned).toHaveBeenLastCalledWith('next', undefined);
@@ -956,7 +956,7 @@ describe('ReaderEngine in the Scroll layout', () => {
   it('goes to the next chapter with an arrow at the end, but not while it is held', async () => {
     const { renderer, engine } = await setup();
     await engine.scrollLines(1);
-    expect(renderer.turned).toHaveBeenLastCalledWith('next', 3 * 1.65 * 16);
+    expect(renderer.turned).toHaveBeenLastCalledWith('next', Math.round(3 * 1.65 * 16));
     renderer.start = 2200;
     await engine.scrollLines(1, true);
     expect(renderer.turned).toHaveBeenCalledTimes(1);

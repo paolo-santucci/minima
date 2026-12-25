@@ -282,10 +282,11 @@ export class ReaderEngine {
     }
   }
   private lineHeight(): number { return this.typography.lineHeight * 16 * this.typography.size / 100; }
-  /** How far one turn scrolls: a screen, less the lines kept in view; never less than half a screen. */
+  /** How far one turn scrolls: a screen, less the lines kept in view; never less than half a screen.
+   * Distances are whole pixels: WebKit drops the fraction, so a turn and its way back would not meet. */
   private screenDistance(): number {
     const size = this.view.renderer.size ?? 0;
-    return Math.max(size / 2, size - TURN_OVERLAP_LINES * this.lineHeight());
+    return Math.round(Math.max(size / 2, size - TURN_OVERLAP_LINES * this.lineHeight()));
   }
   /** Which ends of the chapter are on screen; the 2 px are the paginator's own tolerance. */
   private scrollEdges(): ScrollEdges {
@@ -319,7 +320,7 @@ export class ReaderEngine {
     if (this.navigating || this.disposed || !this.view.renderer.scrolled) return;
     if (this.atEdge(direction)) { if (!held) await this.crossChapter(direction); return; }
     const { renderer } = this.view;
-    const distance = ARROW_LINES * this.lineHeight();
+    const distance = Math.round(ARROW_LINES * this.lineHeight());
     this.navigating = true;
     this.navigated = true;
     try { await (direction > 0 ? renderer.next?.(distance) : renderer.prev?.(distance)); }

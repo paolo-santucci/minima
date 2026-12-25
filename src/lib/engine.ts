@@ -9,6 +9,12 @@ import { readerCSS, type Typography, DEFAULT_TYPOGRAPHY } from './typography';
 import { tapAction, type TapPreset } from './tap-zones';
 import { pageGeometry } from './page-geometry';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
+import type { AnchorRect } from './selection-bar-placement';
+import { HIGHLIGHT_LIMITS, type TextSpan, type UnionRange } from './highlight-merge';
+
+/** DOM Range.compareBoundaryPoints modes, as numbers because the unit tests have no Range global. */
+const RANGE_START_TO_START = 0;
+const RANGE_END_TO_END = 2;
 
 export interface Publication {
   metadata?: { title?: unknown; author?: unknown };
@@ -40,6 +46,7 @@ interface View extends HTMLElement {
   renderer: HTMLElement & {
     setStyles?: (css: string) => void; page?: number; pages?: number;
     atEnd?: boolean; scrolled?: boolean; viewSize?: number; end?: number;
+    next?: (distance?: number) => Promise<unknown>; prev?: (distance?: number) => Promise<unknown>;
     getContents(): { doc: Document; index?: number; overlayer?: { hitTest(event: MouseEvent): unknown[] } }[];
   };
 }
@@ -96,7 +103,13 @@ export async function openPublication(file: File) {
   });
   return book;
 }
-export interface Selection { cfi: string; text: string; section: number; chapter: string; offset: number; clear: () => void }
+export interface Selection {
+  cfi: string; text: string; section: number; chapter: string; offset: number; clear: () => void;
+  /** Bounding box of the range's client rects in window coordinates: the selection bar's anchor. */
+  rect: AnchorRect;
+}
+/** A highlight the reader tapped or right-clicked, and where it is in the window. */
+export interface AnnotationTarget { cfi: string; rect: AnchorRect }
 /** A relocate report; `navigated` is true only for the relocate that follows `navigate()` or `goTo()`. */
 export type EngineLocation = Location & { navigated: boolean };
 export interface EngineEvents {
@@ -104,7 +117,7 @@ export interface EngineEvents {
   select: (selection: Selection | null) => void;
   toggle: () => void;
   error: (error: unknown) => void;
-  annotation: (cfi: string) => void;
+  annotation: (target: AnnotationTarget) => void;
   /** Whether temporary chrome is over the page, where a tap closes it (bible §9.1). */
   controlsOpen?: () => boolean;
   /** A key pressed inside the book; the application owns what keys do, in and out of the frame. */
@@ -120,6 +133,8 @@ const SWIPE_MIN_DISTANCE = 50;
 /** Swipes starting this close to a side edge of the window belong to the system (bible §9.2). */
 const SWIPE_GESTURE_INSET = 24;
 // <!-- CANON GAP: bible §9.2 gives no swipe distance and no gesture inset width. -->
+/** The anchor of a tapped highlight whose range reported no rects; it only keeps the bar on screen. */
+const ORIGIN_RECT: AnchorRect = { left: 0, top: 0, right: 0, bottom: 0 };
 
 export class ReaderEngine {
   private view: View;
@@ -143,6 +158,8 @@ export class ReaderEngine {
   private width = 0;
   /** Whether the last press began with text selected: the press itself may drop the selection before the click. */
   private pressedOnSelection = false;
+  /** The document that last reported a selection, so a relayout can report it again; null once it was cleared. */
+  private reported: { doc: Document; section: number } | null = null;
   constructor(private host: HTMLElement, readonly book: Publication, highlights: Highlight[], private events: EngineEvents) {
     this.annotations = [...highlights];
     this.view = document.createElement('foliate-view') as View;
@@ -155,7 +172,10 @@ export class ReaderEngine {
       events.relocate(this.location);
     });
     this.on('external-link', event => event.preventDefault());
-    this.on('show-annotation', event => events.annotation(event.detail.value));
+    this.on('show-annotation', event => {
+      const range = event.detail.range as Range | undefined;
+      events.annotation({ cfi: event.detail.value, rect: this.windowRect(range, range?.startContainer?.ownerDocument ?? undefined) ?? ORIGIN_RECT });
+    });
     this.on('draw-annotation', event => event.detail.draw((rects: unknown[]) => this.mark(rects)));
     this.on('create-overlay', event => {
       const index = event.detail.index as number;
@@ -199,6 +219,7 @@ export class ReaderEngine {
   async start(cfi: string | null, appearance: AppearanceName = 'paper', typography = DEFAULT_TYPOGRAPHY, moreContrast = false) {
     await this.view.open(this.book);
     this.view.renderer.setAttribute('flow', 'paginated');
+    this.refuseSelectionTurns();
     if (this.pageTurnMotion) this.view.renderer.setAttribute('animated', '');
     this.appearance = appearance;
     this.setAppearance(appearance, typography, moreContrast);
@@ -213,30 +234,34 @@ export class ReaderEngine {
     }, { signal: this.abort.signal });
     await this.view.init({ lastLocation: cfi ?? undefined, showTextStart: true });
   }
+  /**
+   * The paginator follows a pointer-drag selection that ends beyond the visible page by turning the
+   * page itself, 700 ms after the last selection change: it holds a drag still, and it also fires after
+   * the button is released (foliate-js `checkPointerSelection`). Making a selection never turns a page
+   * (FR-38), so a turn that `navigate()` did not ask for is dropped. Taps, keys and the page buttons
+   * all go through `navigate()`; a swipe snaps inside the paginator without `next` or `prev`.
+   */
+  private refuseSelectionTurns() {
+    const { renderer } = this.view;
+    for (const direction of ['next', 'prev'] as const) {
+      const turn = renderer[direction]?.bind(renderer);
+      if (!turn) continue;
+      renderer[direction] = (distance?: number) => this.navigating ? turn(distance) : Promise.resolve();
+    }
+  }
   private bindDocument(doc: Document, section: number) {
     if (this.documents.get(section) === doc) return;
     this.documents.set(section, doc);
     const options = { signal: this.abort.signal };
-    const selection = () => {
-      const s = doc.getSelection();
-      if (!s || s.isCollapsed || !s.rangeCount || !s.toString().trim()) {
-        this.events.select(null);
-        return;
-      }
-      const range = s.getRangeAt(0);
-      if (!doc.body?.contains(range.commonAncestorContainer)) return;
-      const prefix = doc.createRange();
-      prefix.selectNodeContents(doc.body);
-      prefix.setEnd(range.startContainer, range.startOffset);
-      try {
-        this.events.select({
-          cfi: this.view.getCFI(section, range), text: s.toString().trim(),
-          section, chapter: this.location?.tocItem?.label ?? 'Section ' + (section + 1),
-          offset: prefix.toString().length, clear: () => s.removeAllRanges(),
-        });
-      } catch (e) { this.events.error(e); }
-    };
-    doc.addEventListener('selectionchange', selection, options);
+    doc.addEventListener('selectionchange', () => this.reportSelection(doc, section), options);
+    doc.addEventListener('contextmenu', e => {
+      const [cfi, range] = this.view.renderer.getContents?.().find(c => c.doc === doc)?.overlayer?.hitTest(e) ?? [];
+      if (typeof cfi !== 'string') return;
+      e.preventDefault();
+      const rect = this.windowRect(range as Range | undefined, doc)
+        ?? this.pointRect(doc, e.clientX, e.clientY);
+      this.events.annotation({ cfi, rect });
+    }, options);
     doc.addEventListener('pointerdown', () => this.notePress(), options);
     doc.addEventListener('keydown', e => this.events.key?.(e), options);
     this.guardGestureInset(doc);
@@ -251,6 +276,61 @@ export class ReaderEngine {
       this.tap((frame?.left ?? page.left) + e.clientX, (frame?.top ?? page.top) + e.clientY);
     }, options);
     this.bindSwipe(doc);
+  }
+  /**
+   * Tells the application what is selected in `doc` now: the selection with its anchor rect, or null.
+   * A relayout calls it again through `reported`, because the rect moves with the text.
+   */
+  private reportSelection(doc: Document, section: number) {
+    const s = doc.getSelection();
+    if (!s || s.isCollapsed || !s.rangeCount || !s.toString().trim()) {
+      this.reported = null;
+      this.events.select(null);
+      return;
+    }
+    const range = s.getRangeAt(0);
+    if (!doc.body?.contains(range.commonAncestorContainer)) return;
+    const rect = this.windowRect(range, doc);
+    if (!rect) {
+      this.reported = null;
+      this.events.select(null);
+      return;
+    }
+    const prefix = doc.createRange();
+    prefix.selectNodeContents(doc.body);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    try {
+      this.reported = { doc, section };
+      this.events.select({
+        cfi: this.view.getCFI(section, range), text: s.toString().trim(),
+        section, chapter: this.location?.tocItem?.label ?? 'Section ' + (section + 1),
+        offset: prefix.toString().length, clear: () => s.removeAllRanges(), rect,
+      });
+    } catch (e) { this.events.error(e); }
+  }
+  /**
+   * The bounding box of a range's client rects in window coordinates, or null when it has none.
+   * The paginator makes the frame as wide as the whole section and scrolls it, so the rects only
+   * become window places once offset by the frame, as in `tap`.
+   */
+  private windowRect(range: Range | undefined, doc: Document | undefined): AnchorRect | null {
+    const rects = Array.from(range?.getClientRects?.() ?? []);
+    if (!rects.length) return null;
+    const { left, top } = this.frameOrigin(doc);
+    return {
+      left: left + Math.min(...rects.map(r => r.left)), top: top + Math.min(...rects.map(r => r.top)),
+      right: left + Math.max(...rects.map(r => r.right)), bottom: top + Math.max(...rects.map(r => r.bottom)),
+    };
+  }
+  /** A point in `doc` as an empty rect in window coordinates. */
+  private pointRect(doc: Document, x: number, y: number): AnchorRect {
+    const { left, top } = this.frameOrigin(doc);
+    return { left: left + x, top: top + y, right: left + x, bottom: top + y };
+  }
+  private frameOrigin(doc: Document | undefined): { left: number; top: number } {
+    const frame = doc?.defaultView?.frameElement?.getBoundingClientRect();
+    const page = frame ? undefined : this.host.getBoundingClientRect?.();
+    return { left: frame?.left ?? page?.left ?? 0, top: frame?.top ?? page?.top ?? 0 };
   }
   /** A tap at a place in the window: it closes open chrome, and otherwise follows the tap zones (bible §9.1). */
   private tap(clientX: number, clientY: number) {
@@ -372,6 +452,81 @@ export class ReaderEngine {
     this.annotations = this.annotations.filter(x => x.id !== h.id);
     return this.view.deleteAnnotation({ value: h.cfi });
   }
+  /**
+   * Spans of the given CFIs in a loaded section, in characters of its body text, measured on the
+   * live document. A CFI that is not in that section, does not resolve or throws is left out of the
+   * map; nothing throws. The end is not trimmed, so spans of touching ranges meet exactly.
+   */
+  measureSpans(section: number, cfis: readonly string[]): Map<string, TextSpan> {
+    const spans = new Map<string, TextSpan>();
+    for (const cfi of cfis) {
+      try {
+        const range = this.rangeOf(section, cfi);
+        const doc = this.documents.get(section)!;
+        spans.set(cfi, { start: this.charsBefore(doc, range.startContainer, range.startOffset), end: this.charsBefore(doc, range.endContainer, range.endOffset) });
+      } catch { /* An unresolvable CFI is not a merge candidate (EC-04); the caller leaves it alone. */ }
+    }
+    return spans;
+  }
+  /**
+   * The range from the earliest start to the latest end of the given CFIs in a loaded section,
+   * compared as DOM boundary points so the order of `cfis` does not matter.
+   * @throws Error when the section is not loaded, no CFI is given or a CFI does not resolve. The
+   * message never contains a CFI: it may be shown to the reader.
+   */
+  unionRange(section: number, cfis: readonly string[]): UnionRange {
+    const doc = this.documents.get(section);
+    if (!doc) throw new Error('The section is not loaded');
+    if (!cfis.length) throw new Error('No highlight to join');
+    let first: Range | undefined;
+    let last: Range | undefined;
+    for (const cfi of cfis) {
+      let range: Range;
+      try { range = this.rangeOf(section, cfi); } catch (cause) { throw new Error('A highlight could not be found in the text', { cause }); }
+      if (!first || range.compareBoundaryPoints(RANGE_START_TO_START, first) < 0) first = range;
+      if (!last || range.compareBoundaryPoints(RANGE_END_TO_END, last) > 0) last = range;
+    }
+    const union = doc.createRange();
+    union.setStart(first!.startContainer, first!.startOffset);
+    union.setEnd(last!.endContainer, last!.endOffset);
+    return {
+      cfi: this.view.getCFI(section, union), text: union.toString().trim(),
+      offset: this.charsBefore(doc, union.startContainer, union.startOffset),
+    };
+  }
+  /** The live range of `cfi` in a loaded section; throws when it is not there. The message omits the CFI. */
+  private rangeOf(section: number, cfi: string): Range {
+    const doc = this.documents.get(section);
+    if (!doc) throw new Error('The section is not loaded');
+    if (!cfi || cfi.length > HIGHLIGHT_LIMITS.cfi) throw new Error('Not a usable CFI');
+    const resolved = this.book.resolveCFI?.(cfi);
+    if (!resolved || resolved.index !== section) throw new Error('Not in this section');
+    const target = resolved.anchor(doc);
+    if (!target || typeof (target as Range).compareBoundaryPoints !== 'function') throw new Error('Not a range');
+    return target as Range;
+  }
+  /** Characters of the body text before a point: the measure shared by spans and offsets. */
+  private charsBefore(doc: Document, container: Node, offset: number): number {
+    const prefix = doc.createRange();
+    prefix.selectNodeContents(doc.body);
+    prefix.setEnd(container, offset);
+    return prefix.toString().length;
+  }
+  /**
+   * Replaces the marks of `before` with those of `after`. foliate's deleteAnnotation is async and
+   * keyed by cfi, so a deletion landing after a redraw of the same cfi would erase the new mark:
+   * every deletion settles before anything is drawn. The state changes first, so it stays
+   * authoritative (the next redraw draws it) when a deletion rejects; the first rejection is then
+   * rethrown.
+   */
+  async replaceMarks(before: readonly Highlight[], after: readonly Highlight[]): Promise<void> {
+    const gone = new Set(before.map(h => h.id));
+    this.annotations = [...this.annotations.filter(h => !gone.has(h.id)), ...after];
+    const deletions = await Promise.allSettled(before.map(h => this.view.deleteAnnotation({ value: h.cfi })));
+    for (const h of after) this.draw(h);
+    const failed = deletions.find((d): d is PromiseRejectedResult => d.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
   /** The @font-face rules for the bundled fonts, set once they are loaded (reading-fonts.ts). */
   setFontFaces(css: string) {
     this.fontFaces = css;
@@ -403,12 +558,15 @@ export class ReaderEngine {
     const { margin, size, font } = this.typography;
     renderer.setAttribute('margin', margin + 'px');
     this.width = this.host.clientWidth ?? 0;
-    if (!this.width) return;
-    const geometry = pageGeometry({ width: this.width, margin, size, font });
-    renderer.setAttribute('gap', geometry.gap);
-    renderer.setAttribute('max-column-count', String(geometry.columns));
-    // Last: this is the attribute the paginator renders again for.
-    renderer.setAttribute('max-inline-size', geometry.maxInlineSize + 'px');
+    if (this.width) {
+      const geometry = pageGeometry({ width: this.width, margin, size, font });
+      renderer.setAttribute('gap', geometry.gap);
+      renderer.setAttribute('max-column-count', String(geometry.columns));
+      // Last: this is the attribute the paginator renders again for.
+      renderer.setAttribute('max-inline-size', geometry.maxInlineSize + 'px');
+    }
+    // The text moved, so a selection held across the layout gets its anchor again (or is reported gone).
+    if (this.reported) this.reportSelection(this.reported.doc, this.reported.section);
   }
   dispose() {
     this.disposed = true;

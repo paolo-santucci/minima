@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame, type Locator } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
+import { highlightSelection } from './support/annotation';
 
 /**
  * Keyboard-only accessibility walkthrough of the Linux browser preview.
@@ -163,7 +164,7 @@ async function createHighlight(page: Page) {
     const selection = doc.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
     doc.dispatchEvent(new Event('selectionchange'));
   });
-  await page.getByRole('button', { name: 'Highlight selection' }).press('Enter');
+  await highlightSelection(page, 'enter');
 }
 
 async function publicationFrame(page: Page, text: string): Promise<Frame> {
@@ -386,7 +387,7 @@ test.describe('panel dismissal by keyboard', () => {
 });
 
 test.describe('focus around the book map and the export sheet (bible §9.3, §11)', () => {
-  test('after Highlight selection the focus returns to the page, not to the status line', async ({ page }) => {
+  test('after highlighting the focus returns to the page, not to the status line', async ({ page }) => {
     await openFixture(page);
     await createHighlight(page);
     await expect(page.locator('section.reader')).toBeFocused();
@@ -915,7 +916,7 @@ test.describe('text scale and component specs (bible §2, §5, §6)', () => {
     await expect(note).toHaveCSS('border-top-width', '1px');
     await expect(note).toHaveCSS('border-top-left-radius', '14px');
     await map.getByRole('button', { name: 'Delete' }).click();
-    const toast = page.locator('.notice.removal-toast');
+    const toast = page.locator('.notice.annotation-toast');
     await expect(toast).toBeVisible();
     await expect(toast).toHaveCSS('border-top-left-radius', '16px');
   });

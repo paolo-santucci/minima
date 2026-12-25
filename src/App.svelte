@@ -89,6 +89,8 @@
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
   import { type BookMetadata, type ReadingState, type Highlight, type TocItem } from './lib/model';
+  import { planHighlight, finishMerge, type HighlightPlan, type MergeResult, type MergeRefusal } from './lib/highlight-merge';
+  import { type PendingAnnotationChange, shownHighlights as applyPending, committedHighlights, heldIds } from './lib/annotation-pending';
   import { sectionPosition } from './lib/chapter-time';
   import { remainingMinutes } from './lib/reading-time';
   import ReaderNotices from './ReaderNotices.svelte';
@@ -105,7 +107,10 @@
   import type { LibraryView } from './lib/library-view';
   import ViewSheet from './ViewSheet.svelte';
   import SeriesFolder from './SeriesFolder.svelte';
-  import { strings, settingsStrings } from './lib/strings';
+  import { strings, settingsStrings, annotationStrings } from './lib/strings';
+  import SelectionBar, { type SelectionBarAction } from './SelectionBar.svelte';
+  import NoteSheet from './NoteSheet.svelte';
+  import type { AnnotationTarget } from './lib/engine';
   import { shelfCounts } from './lib/sync/sync-section';
   import { topLibraryLayer, type LibraryLayers } from './lib/back-stack';
   import { downloadAdmission } from './lib/sync/download-admission';
@@ -250,11 +255,33 @@
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
   let locationVersion = 0;
   let activeAnnotation = $state<string|null>(null);
-  /** A highlight taken off the page whose deletion waits for its toast to end (bible §6.4). */
-  let removal = $state<Highlight | null>(null);
-  const shownHighlights = $derived(reading?.highlights.filter(h => h.id !== removal?.id) ?? []);
+  /** The highlight a tap or right-click targeted: the Selection bar sits beside it until it is dismissed. */
+  let barHighlight = $state.raw<AnnotationTarget | null>(null);
+  const SELECTION_ACTIONS: readonly SelectionBarAction[] = ['highlight', 'add-note'];
+  /** A change shown on the page whose save waits for its toast to end (bible §6.4, §6.7). */
+  let pending = $state.raw<PendingAnnotationChange | null>(null);
+  /** The fixed notice of a refused merge. It shares the toast slot with `pending` and offers no action. */
+  let refusal = $state<string | null>(null);
+  /** What the page and the book map show: the saved highlights with the pending change applied. */
+  const shownHighlights = $derived(reading ? applyPending(reading.highlights, pending) : []);
+  /** The bar beside a highlight offers Edit note when it has a note and Add note when it has none. */
+  const highlightActions = $derived<readonly SelectionBarAction[]>([
+    (shownHighlights.find(h => h.cfi === barHighlight?.cfi)?.note ?? '').trim() === '' ? 'add-note' : 'edit-note',
+    'remove',
+  ]);
+  /** The highlight the note sheet edits and the note it opened with; the sheet owns the draft after that. */
+  let noteTarget = $state.raw<{ id: string; note: string } | null>(null);
+  let noteSheet = $state<ReturnType<typeof NoteSheet>>();
   let toast = $state<HTMLElement | null>(null);
   /** The toast waits while the pointer or the keyboard is on it, so Undo cannot vanish from under either. */
+  /** Window y of the toast's bottom edge, 0 when none shows: the Selection bar keeps below it (bible §6.4). */
+  let toastBottom = $state(0);
+  let toastHeight = $state(0);
+  // Read after the DOM update: the banners above the toast and its own wrapping both move its bottom edge.
+  $effect(() => {
+    void toastHeight; void saveStatus.kind; void resumeFallback;
+    toastBottom = (pending || refusal) && toast ? toast.getBoundingClientRect().bottom : 0;
+  });
   let toastHovered = $state(false);
   let toastFocused = $state(false);
   let readerSession: ReaderSession | undefined;
@@ -670,7 +697,9 @@
     document.addEventListener('visibilitychange', resetPace);
     // Quitting or backgrounding commits a pending deletion (bible §6.4).
     document.addEventListener('visibilitychange', commitIfHidden);
-    window.addEventListener('pagehide', commitRemoval);
+    // The draft is saved first: saveNote commits the pending change that holds it.
+    window.addEventListener('pagehide', flushNote);
+    window.addEventListener('pagehide', commitPending);
     window.addEventListener('blur', resetPace);
     window.addEventListener('pagehide', resetPace);
     return () => {
@@ -690,7 +719,8 @@
       resume?.flow.cancel();
       document.removeEventListener('visibilitychange', resetPace);
       document.removeEventListener('visibilitychange', commitIfHidden);
-      window.removeEventListener('pagehide', commitRemoval);
+      window.removeEventListener('pagehide', flushNote);
+      window.removeEventListener('pagehide', commitPending);
       window.removeEventListener('blur', resetPace);
       window.removeEventListener('pagehide', resetPace);
     };
@@ -1007,7 +1037,7 @@
       current = metadataOf(book);
       reading = state;
       pace = new ReadingPace(state.wordsPerMinute);
-      selection = null; controls = false; panel = null; minutes = null; relocated = false; bookActionsKey = null; viewOpen = false; openSeries = null; settingsOpen = false;
+      selection = null; barHighlight = null; controls = false; panel = null; minutes = null; relocated = false; bookActionsKey = null; viewOpen = false; openSeries = null; settingsOpen = false;
       await tick();
       if (destroyed) return;
       const bytes = await session.readBook();
@@ -1068,18 +1098,25 @@
           }
           persist();
         },
-        select: value => { if (!destroyed && readerSession === session) { selection = value; if (value) resetPace(); } },
-        toggle: () => { if (!destroyed && readerSession === session) toggle(); },
-        controlsOpen: () => controls || panel !== null,
+        select: value => { if (!destroyed && readerSession === session) { selection = value; if (value) { barHighlight = null; resetPace(); } } },
+        // A tap on the page while the bar is up only dismisses the bar (bible §9.1); it never opens the controls.
+        toggle: () => { if (!destroyed && readerSession === session) { refusal = null; if (barHighlight) barHighlight = null; else toggle(); } },
+        controlsOpen: () => controls || panel !== null || barHighlight !== null,
         key: event => { if (!destroyed && readerSession === session) key(event); },
-        turned: () => { if (!destroyed && readerSession === session) commitRemoval(); }, // a turn ends the toast
+        // A turn ends the toast and leaves the highlight the bar was beside.
+        turned: () => { if (!destroyed && readerSession === session) { barHighlight = null; refusal = null; commitPending(); } },
         // A failure is reported in the library on return: the reading view shows no toast.
         pastEnd: () => {
           if (destroyed || readerSession !== session) return;
           void bookActions.finishFromReader(book.id).then(outcome => reportMark(outcome, book.title));
         },
         error: e => { if (!destroyed && readerSession === session) fail(e); },
-        annotation: cfi => { if (!destroyed && readerSession === session) { resetPace(); activeAnnotation = cfi; controls = true; panel = 'highlights'; } },
+        // A target that is no longer shown (removed, pending Undo) gets no bar. A highlight wins over a selection.
+        annotation: target => {
+          if (destroyed || readerSession !== session || !shownHighlights.some(h => h.cfi === target.cfi)) return;
+          resetPace(); activeAnnotation = target.cfi;
+          selection?.clear(); selection = null; barHighlight = target;
+        },
       });
       if (readingFonts) engine.setFontFaces(readingFonts.css);
       engine.tapPreset = extras.tapZones;
@@ -1656,7 +1693,8 @@
     };
   }
   async function stopReader() {
-    commitRemoval(); // closing the book commits it, before the session stops taking saves
+    noteSheet?.flush(); // an unsaved draft is saved before anything else, while the session still takes saves
+    commitPending(); // closing the book commits it, before the session stops taking saves
     const session = readerSession;
     readerSession = undefined; // Reject callbacks from this session before draining.
     stopSaveStatus?.(); stopSaveStatus = undefined; // Before the lease is released by close().
@@ -1664,7 +1702,7 @@
     ++locationVersion; resetPace();
     const previousEngine = engine;
     engine = undefined;
-    current = null; reading = null; selection = null; panel = null; exportOpen = false; controls = false; activeAnnotation = null;
+    current = null; reading = null; selection = null; barHighlight = null; noteTarget = null; refusal = null; panel = null; exportOpen = false; controls = false; activeAnnotation = null;
     try { previousEngine?.dispose(); }
     finally { await session?.close(); }
   }
@@ -1691,7 +1729,7 @@
   }
   async function exportNote(mode: 'snapshot' | 'native' | 'merge', file?: File) {
     if (!current || !reading || exportBusy) return;
-    commitRemoval(); // the export holds what the reader sees
+    commitPending(); // the export holds what the reader sees
     exportBusy = true; exportOutcome = null; error = '';
     const book = $state.snapshot(current);
     const highlights = $state.snapshot(reading).highlights;
@@ -1716,34 +1754,133 @@
   function downloadCopy() {
     if (exportCopy) exportOutcome = saveCopy(exportCopy);
   }
-  function highlight() {
-    if (!reading || !selection) return;
+  /**
+   * Highlight the selection, merging it with every highlight it overlaps or touches (spec 4.3 step 2).
+   * Nothing but a plain creation is saved here: a merge waits in `pending` for its toast, like a removal.
+   */
+  async function highlight(intent: 'mark' | 'note' = 'mark') {
+    if (!reading || !selection || !engine) return;
     // Highlighting the passage just removed restores it, with its note.
-    if (removal?.cfi === selection.cfi) { selection.clear(); selection = null; undoRemoval(); return; }
-    if (reading.highlights.some(h => h.cfi === selection?.cfi)) { selection.clear(); selection = null; return; }
+    if (pending?.kind === 'removal' && pending.removed.cfi === selection.cfi) {
+      const restored = pending.removed;
+      selection.clear(); selection = null; undoPending();
+      if (intent === 'note') openNote(restored);
+      return;
+    }
     const selected = selection;
-    const item: Highlight = { id: crypto.randomUUID(), cfi: selected.cfi, text: selected.text, section: selected.section,
-      chapter: selected.chapter, offset: selected.offset, note: '', createdAt: new Date().toISOString() };
-    reading.highlights.push(item);
-    engine?.add(item);
-    selected.clear(); selection = null; focusPage(); persist();
+    const session = readerSession;
+    const visible = shownHighlights.filter(h => h.section === selected.section);
+    const same = visible.find(h => h.cfi === selected.cfi);
+    if (same) { selected.clear(); selection = null; if (intent === 'note') openNote(same); return; }
+    const spans = engine.measureSpans(selected.section, [selected.cfi, ...visible.map(h => h.cfi)]);
+    const selectionSpan = spans.get(selected.cfi);
+    const candidates = visible.flatMap(highlight => { const span = spans.get(highlight.cfi); return span ? [{ highlight, span }] : []; });
+    const plan: HighlightPlan = selectionSpan
+      ? planHighlight({ selection: selectionSpan, candidates, conflicted: new Set(annotationConflicts[current?.id ?? ''] ?? []) })
+      : { kind: 'create' };
+    selected.clear(); selection = null; focusPage();
+    if (plan.kind === 'contained') { if (intent === 'note') openNote(plan.target); return; }
+    if (plan.kind === 'refused') { refuse(plan.reason); return; }
+    if (plan.kind === 'create') {
+      const item: Highlight = { id: crypto.randomUUID(), cfi: selected.cfi, text: selected.text, section: selected.section,
+        chapter: selected.chapter, offset: selected.offset, note: '', createdAt: new Date().toISOString() };
+      reading.highlights.push(item);
+      engine.add(item);
+      persist();
+      if (intent === 'note') openNote(item);
+      return;
+    }
+    // Any other pending change is saved first; the visible set now equals reading.highlights, so the plan still holds.
+    commitPending();
+    let merge: MergeResult;
+    try {
+      const union = engine.unionRange(selected.section, [selected.cfi, ...plan.members.map(m => m.cfi)]);
+      merge = finishMerge(plan, union, selected.chapter);
+    } catch (e) { fail(e); return; }
+    if (merge.kind === 'refused') { refuse(merge.reason); return; }
+    refusal = null;
+    pending = { kind: 'merge', before: merge.before, after: merge.after }; // before the await, so a stop during it commits it
+    if (intent === 'note') openNote(merge.after); // the survivor; its toast and Undo wait for the first saved change
+    try { await engine.replaceMarks(merge.before, [merge.after]); } catch (e) {
+      if (!destroyed && readerSession === session) fail(e);
+    }
+  }
+  /** A refused merge changes nothing: it saves what was pending and shows the fixed reason in the one toast slot. */
+  function refuse(reason: MergeRefusal) {
+    commitPending();
+    refusal = annotationStrings.notMerged[reason];
+  }
+  /** Remove acts on the highlight the bar is beside; the shared delete path raises the toast and its Undo. */
+  function removeTargeted() {
+    const target = barHighlight;
+    barHighlight = null;
+    const item = target ? shownHighlights.find(h => h.cfi === target.cfi) : undefined;
+    if (item) void deleteHighlight(item);
+  }
+  /** Opens the note sheet on the highlight the bar is beside. */
+  function noteTargeted() {
+    const target = barHighlight;
+    const item = target ? shownHighlights.find(h => h.cfi === target.cfi) : undefined;
+    if (item) openNote(item);
+  }
+  /** Opens the sheet on a highlight; the bar and any selection are done with. Opening saves nothing. */
+  function openNote(item: Highlight) {
+    selection?.clear(); selection = null; barHighlight = null;
+    noteTarget = { id: item.id, note: item.note };
+  }
+  /**
+   * Saves a note from the sheet (spec 4.3 step 4). A pending change that holds the highlight is committed
+   * in the same save, which ends its Undo: Undo would otherwise discard what was typed. A whitespace-only
+   * note is stored as '' so the highlight stays plain (FR-17). One persist() for the whole step.
+   */
+  function saveNote(id: string, note: string) {
+    if (!reading) return;
+    let highlights = reading.highlights;
+    if (pending && heldIds(pending).has(id)) {
+      highlights = committedHighlights(highlights, pending);
+      pending = null; toastHovered = toastFocused = false;
+    }
+    const stored = note.trim() === '' ? '' : note;
+    reading.highlights = highlights.map(h => h.id === id ? { ...h, note: stored } : h);
+    persist();
+  }
+  /** Saves an unsaved draft now; the sheet stays open. */
+  function flushNote() { noteSheet?.flush(); }
+  /** The sheet has saved and is going: focus returns to the text (FR-18). */
+  function closeNote() {
+    noteTarget = null;
+    void tick().then(focusPage);
+  }
+  function barAction(action: SelectionBarAction) {
+    if (action === 'highlight') void highlight();
+    else if (action === 'add-note' || action === 'edit-note') { if (selection) void highlight('note'); else noteTargeted(); }
+    else if (action === 'remove') removeTargeted();
+  }
+  /** Drops the bar and, for a selection, the selection under it; nothing is created. */
+  function dismissBar() {
+    selection?.clear(); selection = null; barHighlight = null;
+    focusPage();
   }
   /** Ends the toast: only now is the deletion saved, so Undo never costs a sync operation. */
-  function commitRemoval() {
-    if (!removal || !reading) return;
-    const { id } = removal;
+  function commitPending() {
+    if (!pending || !reading) return;
     const held = toast?.contains(document.activeElement);
-    reading.highlights = reading.highlights.filter(h => h.id !== id);
-    removal = null; toastHovered = toastFocused = false;
+    reading.highlights = committedHighlights(reading.highlights, pending);
+    pending = null; toastHovered = toastFocused = false;
     persist();
     if (held) void tick().then(() => focusAfterRemoval());
   }
-  function undoRemoval() {
-    if (!removal) return;
-    const { id } = removal;
-    engine?.add(removal);
-    removal = null; toastHovered = toastFocused = false;
-    void tick().then(() => focusAfterRemoval(id));
+  /** Drops the pending change. Nothing was saved, so Undo never calls persist(). */
+  function undoPending() {
+    if (!pending) return;
+    const restored = pending.kind === 'removal' ? pending.removed : null;
+    if (restored) engine?.add(restored);
+    if (pending.kind === 'merge') {
+      const session = readerSession;
+      engine?.replaceMarks([pending.after], pending.before).catch(e => { if (!destroyed && readerSession === session) fail(e); });
+    }
+    pending = null; toastHovered = toastFocused = false;
+    void tick().then(() => focusAfterRemoval(restored?.id));
   }
   /** Focus stays on the surface in front: the restored card or the map's Close, else the page. */
   function focusAfterRemoval(restored?: string) {
@@ -1754,8 +1891,9 @@
   async function deleteHighlight(item: Highlight) {
     const session = readerSession;
     if (!reading || !session) return;
-    commitRemoval();
-    removal = item;
+    commitPending();
+    refusal = null;
+    pending = { kind: 'removal', removed: item }; // before the await, so a second Delete finds it
     // The pressed button is gone with its card, so Undo takes the focus.
     void tick().then(() => toast?.querySelector('button')?.focus({ preventScroll: true }));
     try { await engine?.remove(item); } catch (e) {
@@ -1808,10 +1946,16 @@
     }).catch(() => { batteryLevel = null; });
     return () => { stopped = true; manager?.removeEventListener('levelchange', update); };
   });
-  function commitIfHidden() { if (document.hidden) commitRemoval(); }
+  function commitIfHidden() { if (document.hidden) commitPending(); }
   $effect(() => {
-    if (!removal || toastHovered || toastFocused) return;
-    const timer = setTimeout(commitRemoval, 6000);
+    if (refusal === null) return;
+    const timer = setTimeout(() => { refusal = null; }, 6000);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => {
+    // The toast waits behind the open sheet, so closing it unchanged still leaves the Undo.
+    if (!pending || toastHovered || toastFocused || noteTarget) return;
+    const timer = setTimeout(commitPending, 6000);
     return () => clearTimeout(timer);
   });
   function cycleStatus(event: MouseEvent) {
@@ -1915,7 +2059,8 @@
       }
       return;
     }
-    if (selection) { selection.clear(); selection = null; }
+    if (noteTarget) { noteSheet?.flush(); closeNote(); }
+    else if (selection || barHighlight) dismissBar();
     else if (exportOpen) closeExport();
     else if (panel) closePanel();
     else if (controls) toggle();
@@ -1925,6 +2070,10 @@
     if (!android || !backNeeded) return;
     return untrack(() => followBackButton(handler => onBackButtonPress(handler), goBack, fail));
   });
+  /** A plain, single press of a letter: a chord, an IME composition or a held key is not a command. */
+  function isPlainKey(event: KeyboardEvent, letter: 'h' | 'n'): boolean {
+    return event.key.toLowerCase() === letter && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && !event.repeat;
+  }
   /** Keys from the window and, through the engine, from inside the book's frame. */
   function key(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
@@ -1939,9 +2088,19 @@
     // button keeps page turns live, but Space and Enter press it like any button.
     if (target?.matches('input, textarea, select')) return;
     if (event.key === 'Escape') {
-      if (exportOpen) closeExport();
+      if (selection || barHighlight) dismissBar();
+      else if (exportOpen) closeExport();
       else if (panel) closePanel();
       else toggle();
+    }
+    else if (isPlainKey(event, 'h') && (selection || barHighlight)) {
+      // H is the bar's Highlight; on a highlight there is nothing to add, so it only closes the bar.
+      event.preventDefault();
+      if (selection) void highlight(); else dismissBar();
+    }
+    else if (isPlainKey(event, 'n') && (selection || barHighlight)) {
+      event.preventDefault();
+      if (selection) void highlight('note'); else noteTargeted();
     }
     else {
       // An open panel keeps its keys, so the book map scrolls instead of turning the page behind it.
@@ -2087,7 +2246,7 @@
       {#if !openFolder}{@render libraryFlows()}{/if}
     </section>
   {:else}
-    <section class="reader" class:has-toast={removal} class:has-running-head={extras.runningHead} aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
+    <section class="reader" class:has-toast={pending || refusal} class:has-running-head={extras.runningHead} aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
       <!-- Under the book map the page, its keyboard ways and the status line are inert, so Tab and a
            screen reader stay on the map (bible §9.3, §11). -->
       <div class="publication" bind:this={host} inert={mapOpen}></div>
@@ -2115,14 +2274,14 @@
         />
       </div>
       <!-- Outside the notices wrapper, whose stacking context would put it under the book map. -->
-      {#if removal}
-        <div class="notice reader-notice removal-toast" role="status" bind:this={toast} out:fade={{ duration: motion.toast, easing: cubicOut }}
+      {#if pending || refusal}
+        <div class="notice reader-notice annotation-toast" role="status" bind:this={toast} bind:offsetHeight={toastHeight} out:fade={{ duration: motion.toast, easing: cubicOut }}
           style:--banners={(saveStatus.kind === 'failed' ? 1 : 0) + (resumeFallback ? 1 : 0)}
           onpointerenter={() => { toastHovered = true; }} onpointerleave={() => { toastHovered = false; }}
           onfocusin={e => { toastFocused = (e.target as Element).matches(':focus-visible'); }} onfocusout={() => { toastFocused = false; }}>
-          <span id="removal-message">Highlight removed</span>
+          <span id="removal-message">{pending ? (pending.kind === 'merge' ? annotationStrings.highlightsMerged : annotationStrings.highlightRemoved) : refusal}</span>
           <!-- Undo takes the focus, so its description says what happened. -->
-          <button class="text-button" type="button" aria-describedby="removal-message" onclick={undoRemoval}>Undo</button>
+          {#if pending}<button class="text-button" type="button" aria-describedby="removal-message" onclick={undoPending}>{annotationStrings.undo}</button>{/if}
         </div>
       {/if}
       {#if controls && !mapOpen}
@@ -2151,7 +2310,13 @@
         </div>
       {/if}
       {#if selection}
-        <div class="selection"><button class="text-button" onpointerdown={e => e.preventDefault()} onclick={highlight}>Highlight selection</button></div>
+        <SelectionBar anchor={selection.rect} obstructionTop={toastBottom} actions={SELECTION_ACTIONS} strings={annotationStrings} onaction={barAction} />
+      {:else if barHighlight}
+        <SelectionBar anchor={barHighlight.rect} obstructionTop={toastBottom} actions={highlightActions} strings={annotationStrings} onaction={barAction} />
+      {/if}
+      {#if noteTarget}
+        {@const target = noteTarget}
+        <NoteSheet bind:this={noteSheet} note={target.note} strings={annotationStrings} onsave={note => saveNote(target.id, note)} onclose={closeNote} />
       {/if}
       {#if mapOpen && current && reading}
         <BookMap title={current.title} author={current.author} {toc} highlights={shownHighlights}

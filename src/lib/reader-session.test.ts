@@ -242,6 +242,44 @@ const snap = (n: number): ReadingState => ({ ...emptyState(id), cfi: 'c' + n });
 const settle = () => new Promise<void>(r => setTimeout(r, 0));
 
 describe('reader session retained failed save', () => {
+  it('writes a note save then a commit in capture order and releases the lease only after both settle', async () => {
+    const order: string[] = [];
+    let finishFirst!: () => void;
+    const { f, leases, open } = sessionWith(async s => {
+      order.push('start ' + s.cfi);
+      if (s.cfi === 'c1') await new Promise<void>(r => { finishFirst = r; });
+      order.push('end ' + s.cfi);
+    });
+    const s = (await open())!;
+    s.enqueueState(snap(1), vi.fn());
+    s.enqueueState(snap(2), vi.fn());
+    const closing = s.close();
+    await settle();
+    expect(order).toEqual(['start c1']);
+    expect(leases.releaseBookLease).not.toHaveBeenCalled();
+    finishFirst();
+    await closing;
+    expect(order).toEqual(['start c1', 'end c1', 'start c2', 'end c2']);
+    expect(f.ports.saveState.mock.calls.map(c => (c[0] as ReadingState).cfi)).toEqual(['c1', 'c2']);
+    expect(leases.releaseBookLease).toHaveBeenCalledOnce();
+  });
+
+  it('never writes a save enqueued after close into a later session', async () => {
+    const gate = new ReaderSessionGate();
+    const first = readerPorts(emptyState(id), leasePort());
+    const second = readerPorts(emptyState(id), leasePort(LEASE_ID_TWO));
+    const old = (await ReaderSession.open(gate, id, first.ports))!;
+    await old.close();
+    const next = (await ReaderSession.open(gate, id, second.ports))!;
+    const late = vi.fn();
+    old.enqueueState(snap(9), late);
+    await settle();
+    await next.close();
+    expect(first.ports.saveState).not.toHaveBeenCalled();
+    expect(second.ports.saveState).not.toHaveBeenCalled();
+    expect(late).not.toHaveBeenCalled();
+  });
+
   it('retains a failed snapshot, reports once, and retry persists it', async () => {
     const saved: ReadingState[] = [];
     let fail = true;

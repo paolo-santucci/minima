@@ -11,7 +11,7 @@ import {
   type SyncStorage,
 } from './persistent';
 import type { CycleControl } from './engine';
-import { appendChange, emptyJournal, encodeJournal, entityKey, heads, withBookDefaults, type Change, type Journal } from './journal';
+import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, withBookDefaults, type Change, type Journal } from './journal';
 import {
   sameBookMetadata,
   sameExpected,
@@ -590,6 +590,47 @@ describe('persistent local journal',()=>{
       .toMatchObject({authors:[{name:'New Author',sort:'New Author'}]});
     stage(4,'New Title','New Author'); await repo.capture();
     expect((await repo.load()).operations.filter(op=>op.kind==='book')).toHaveLength(3);
+  });
+  describe('capture of an overlap merge',()=>{
+    const hl=(n:number,over:Partial<Highlight>={}):Highlight=>({...highlight,id:uuid(n),offset:n,text:'Quote '+n,note:'Note '+n,...over});
+    const highlightOps=(ops:{kind:string}[])=>ops.filter(op=>op.kind==='highlight') as {kind:'highlight';highlightId:string;value:Highlight|null}[];
+    async function captured(initial:Highlight[]) {
+      const {storage,repository}=setup(); const repo=repository();
+      storage.stage(state(initial)); await repo.capture();
+      return {storage,repo,before:(await repo.load()).operations.length};
+    }
+    it('publishes one edit for the survivor and one tombstone per observed absorbed highlight',async()=>{
+      const [a,b,c,keep]=[hl(1),hl(2),hl(3),hl(4)];
+      const {storage,repo,before}=await captured([a,b,c,keep]);
+      const survivor:Highlight={...a,cfi:'epubcfi(/6/8!/4/2,/1:0,/1:9)',text:'Merged quote',offset:42,note:'Merged note'};
+      storage.stage(state([survivor,keep])); await repo.capture();
+      const added=highlightOps((await repo.load()).operations.slice(before));
+      expect(added).toHaveLength(3);
+      expect(added.filter(op=>op.highlightId===a.id).map(op=>op.value)).toEqual([survivor]);
+      expect(added.filter(op=>op.highlightId===b.id).map(op=>op.value)).toEqual([null]);
+      expect(added.filter(op=>op.highlightId===c.id).map(op=>op.value)).toEqual([null]);
+      expect(added.some(op=>op.highlightId===keep.id)).toBe(false);
+    });
+    it('does not tombstone an absorbed highlight this device never observed',async()=>{
+      const [a,keep]=[hl(1),hl(4)];
+      const {storage,repo,before}=await captured([a,keep]);
+      storage.stage(state([{...a,note:'Merged'},keep])); await repo.capture();
+      const added=highlightOps((await repo.load()).operations.slice(before));
+      expect(added.map(op=>[op.highlightId,op.value===null])).toEqual([[a.id,false]]);
+    });
+    it('adds no operation for the unchanged pre-merge state',async()=>{
+      const initial=[hl(1),hl(2),hl(3)];
+      const {storage,repo,before}=await captured(initial);
+      storage.stage(state(initial)); await repo.capture();
+      expect((await repo.load()).operations).toHaveLength(before);
+    });
+    it('keeps a survivor at the field limits valid for the journal',async()=>{
+      const big=hl(1,{note:'n'.repeat(200000),text:'t'.repeat(200000),cfi:'c'.repeat(8192)});
+      const journal=appendChange(emptyJournal(),{kind:'highlight',bookId,highlightId:big.id,value:big},uuid(300),[]);
+      const decoded=decodeJournal(encodeJournal(journal));
+      expect(decoded.operations[0]).toMatchObject({kind:'highlight',value:big});
+      expect(()=>appendChange(emptyJournal(),{kind:'highlight',bookId,highlightId:big.id,value:{...big,cfi:'c'.repeat(8193)}},uuid(301),[])).toThrow('Invalid sync operation');
+    });
   });
   it('does not consume remote-only highlights as local deletions',async()=>{
     const {storage,repository}=setup();

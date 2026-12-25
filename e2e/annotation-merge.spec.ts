@@ -36,7 +36,7 @@ const FAR: TextRange = { paragraph: 2, start: 0, end: 8 };  // Far away
 
 interface Saved { id: string; cfi: string; text: string; note: string; section: number; createdAt: string }
 
-async function frameOf(page: Page, title = 'Section one'): Promise<Frame> {
+async function frameOf(page: Page, title = 'Section one', timeout = 15000): Promise<Frame> {
   let found: Frame | undefined;
   await expect.poll(async () => {
     for (const frame of page.frames()) {
@@ -44,8 +44,21 @@ async function frameOf(page: Page, title = 'Section one'): Promise<Frame> {
       try { if (await frame.locator('h1', { hasText: title }).isVisible()) { found = frame; return true; } } catch { /* replaced */ }
     }
     return false;
-  }, { timeout: 15000 }).toBe(true);
+  }, { timeout }).toBe(true);
   return found!;
+}
+
+/**
+ * Turns to the section titled `title` with a key. The engine drops a turn asked for while the previous
+ * one is still settling (the same contract reader-input.spec.ts notes), and a key pressed in that
+ * window leaves the page where it was, so the press is repeated until the section shows. A dropped
+ * press changes nothing; at either end of the book an extra press is a no-op.
+ */
+async function turnTo(page: Page, key: 'ArrowLeft' | 'ArrowRight', title: string) {
+  await expect(async () => {
+    await page.keyboard.press(key);
+    await frameOf(page, title, 1500);
+  }).toPass({ timeout: 15000 });
 }
 
 /**
@@ -520,10 +533,10 @@ test.describe('highlights that are not candidates', () => {
   test('a highlight in another section is never merged or changed', async ({ page }) => {
     await open(page);
     await mark(page, A);
-    await page.keyboard.press('ArrowRight');
+    await turnTo(page, 'ArrowRight', 'Section two');
     await mark(page, A, '', 'Section two');
     const other = (await saved(page))!.find(h => h.section === 1)!;
-    await page.keyboard.press('ArrowLeft');
+    await turnTo(page, 'ArrowLeft', 'Section one');
     await highlightOver(page, { paragraph: 0, start: 3, end: 10 });
     await expect(toast(page).getByText(annotationStrings.highlightsMerged)).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));

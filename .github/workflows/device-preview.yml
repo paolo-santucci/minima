@@ -12,15 +12,16 @@ name: Device preview
 #             (ghcr.io/paolo-santucci/minima), on its headless emulator
 #   iOS       macos-15 (Apple Silicon), on a throwaway simulator
 #
-# Both jobs call the committed lane adapters (scripts/native/android.sh and
-# scripts/native/ios.sh) for generate, build, install and launch, then run the
-# flow against the launched application.
+# The emulator, the simulator, Maestro and the reports are the actions of
+# paolo-santucci/common-device-preview, pinned by commit. They call
+# device-preview/android.sh and device-preview/ios.sh, which run the committed
+# lane adapters (scripts/native/) for generate, build, install and launch.
 #
 # Triggers
 # --------
 # Manual dispatch on any ref (`gh workflow run device-preview.yml --ref
-# <branch>`), and pull requests that change this workflow or a flow, so a
-# change to the preview is exercised before it merges. Application changes do
+# <branch>`), and pull requests that change this workflow, a hook or a flow, so
+# a change to the preview is exercised before it merges. Application changes do
 # not start it: it is a tool to look at a build, not a gate.
 #
 # What this is not
@@ -69,6 +70,7 @@ on:
     paths:
       - '.github/workflows/device-preview.yml'
       - '.maestro/**'
+      - 'device-preview/**'
 
 permissions:
   contents: read
@@ -81,45 +83,17 @@ defaults:
   run:
     shell: bash
 
-env:
-  # A pull request run has no inputs: it runs the default flow on both targets.
-  FLOW: ${{ inputs.flow || '.maestro/preview.yaml' }}
-  LOG_SCREENSHOTS: ${{ github.event_name == 'pull_request' || inputs.log_screenshots }}
-  # Maestro is pinned by release tag and archive digest; update both together.
-  MAESTRO_VERSION: '2.12.0'
-  MAESTRO_SHA256: a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e
-  MAESTRO_CLI_NO_ANALYTICS: 'true'
-  MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
-  MAESTRO_DISABLE_UPDATE_CHECK: 'true'
-  # Inside the checkout so the container can write it; ignored by .gitignore.
-  OUT_REL: .native-out/device-preview
-
 jobs:
   android:
     name: Android emulator
-    if: github.event_name == 'pull_request' || inputs.target == 'both' || inputs.target == 'android'
+    if: github.event_name == 'pull_request' || inputs.target != 'ios'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    env:
-      IMAGE: ghcr.io/paolo-santucci/minima:latest
     steps:
-      - name: Validate the flow input
-        run: |
-          set -euo pipefail
-          if [[ ! $FLOW =~ ^\.maestro/[A-Za-z0-9._/-]+\.yaml$ || $FLOW == *..* ]]; then
-            printf 'device-preview: the flow must be a .yaml file under .maestro/\n' >&2
-            exit 1
-          fi
-
       - name: Checkout
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
 
       # Foliate is never fetched by the image or the checkout: it is prepared
       # from one explicit archive whose revision and SHA-256 are the constants
@@ -129,219 +103,29 @@ jobs:
           set -euo pipefail
           revision=78914aef4466eb960965702401634c2cb348e9b1
           sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
-          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          archive="$GITHUB_WORKSPACE/.device-preview-out/foliate.tar.gz"
+          mkdir -p "${archive%/*}"
           curl --fail --silent --show-error --location \
             "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
             --output "$archive"
-          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --strict
+          printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 --check --strict
           chmod 0444 "$archive"
-          echo "MINIMA_FOLIATE_ARCHIVE=$archive" >> "$GITHUB_ENV"
 
-      - name: Provision pinned Maestro
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/maestro.zip"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip" \
-            --output "$archive"
-          printf '%s  %s\n' "$MAESTRO_SHA256" "$archive" | sha256sum --check --strict
-          unzip -q "$archive" -d "$RUNNER_TEMP/maestro-cli"
-          chmod -R a+rX "$RUNNER_TEMP/maestro-cli"
-
-      # The headless emulator needs /dev/kvm, as CONTAINER.md ("Android") says.
-      - name: Enable KVM for the container
-        run: |
-          set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm
-
-      - name: Pull the development image
-        run: docker pull --quiet "$IMAGE"
-
-      - name: Prepare the container command
-        run: |
-          set -euo pipefail
-          mkdir -p "$OUT_REL/android"
-          # The image's development user is uid 1000.
-          sudo chown -R 1000:1000 "$GITHUB_WORKSPACE"
-          cat > "$RUNNER_TEMP/in-box" <<'SH'
-          #!/usr/bin/env bash
-          exec docker run --rm \
-            --device /dev/kvm \
-            -v minima-home:/home/dev \
-            -v "$GITHUB_WORKSPACE:/workspace" \
-            -v "$MINIMA_FOLIATE_ARCHIVE:/opt/minima/foliate.tar.gz:ro" \
-            -v "$RUNNER_TEMP/maestro-cli/maestro:/opt/maestro:ro" \
-            -e MINIMA_FOLIATE_SOURCE=/opt/minima/foliate.tar.gz \
-            -e MAESTRO_CLI_NO_ANALYTICS \
-            -e MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED \
-            -e MAESTRO_DISABLE_UPDATE_CHECK \
-            -e FLOW \
-            -e OUT_REL \
-            -w /workspace \
-            "$IMAGE" "$@"
-          SH
-          chmod +x "$RUNNER_TEMP/in-box"
-
-      # The Android SDK, the emulator and the checkout's dependencies. The
-      # licences are accepted in this throwaway container only.
-      - name: Bootstrap the container
-        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/in-box" minima-bootstrap --non-interactive \
-            --accept-android-licenses --skip-smoke-test
-
-      - name: Build, install and launch on the headless emulator, then run the flow
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC2016 # expanded by the shell in the container
-          "$RUNNER_TEMP/in-box" bash -lc '
-            set -euo pipefail
-            # The result is carried in a variable, not in the exit status: a
-            # login shell runs ~/.bash_logout on exit, and its status would
-            # replace the one given to exit.
-            result=1
-            trap "android-headless stop || true; echo device-preview: container script result \$result; exit \$result" EXIT
-            export MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
-            out=/workspace/$OUT_REL/android
-            lane() {
-              mkdir -p "$out/lane/$1"
-              bash scripts/native/android.sh "$1" "$out/lane/$1"
-            }
-            # Build before the emulator exists: on a four-core runner the two
-            # starve each other, and a starved emulator stops answering adb.
-            lane generate
-            lane build
-            serial=$(android-headless start)
-            export MINIMA_ANDROID_SERIAL=$serial
-            # A software-rendered emulator on a hosted runner is slow enough
-            # for Android to offer "not responding" dialogs, which would
-            # cover the application. Hide them and skip animations on this
-            # throwaway emulator.
-            adb=$ANDROID_HOME/platform-tools/adb
-            "$adb" -s "$serial" shell settings put global hide_error_dialogs 1
-            for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
-              "$adb" -s "$serial" shell settings put global "$scale" 0
-            done
-            lane install
-            lane launch
-            # A hosted emulator drops its adb connection now and then
-            # ("device offline") while it settles after a launch. Wait until
-            # adb has answered ten times in a row, two seconds apart, and
-            # give the flow up to three attempts. Every attempt is logged, and
-            # a preview is not evidence either way.
-            settle() {
-              steady=0
-              for _ in $(seq 60); do
-                if [ "$("$adb" -s "$serial" get-state 2>/dev/null)" = device ]; then
-                  steady=$((steady + 1))
-                else
-                  steady=0
-                fi
-                [ "$steady" -ge 10 ] && break
-                sleep 2
-              done
-            }
-            export PATH=/opt/maestro/bin:$PATH
-            status=1
-            for attempt in 1 2 3; do
-              settle
-              status=0
-              maestro --device "$serial" test \
-                --format junit --output "$out/report.xml" \
-                --test-output-dir "$out/maestro" \
-                --debug-output "$out/debug" --flatten-debug-output \
-                "$FLOW" || status=$?
-              echo "device-preview: flow attempt $attempt exit status $status"
-              [ "$status" -eq 0 ] && break
-              "$adb" -s "$serial" logcat -d -b all 2>/dev/null | grep -iE "adbd|lowmemorykiller|FATAL" | tail -n 30 || true
-            done
-            maestro --device "$serial" hierarchy > "$out/hierarchy.json" || true
-            android-headless screenshot "$out/final-screen.png" || true
-            result=$status
-            exit "$result"
-          ' || {
-            echo "device-preview: container exit status $?"
-            sudo find /var/lib/docker/volumes/minima-home/_data/.local/state/android-headless \
-              -name '*.log' -exec tail -40 {} + || true
-            exit 1
-          }
-
-      - name: Return checkout ownership to the runner
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
-
-      - name: Show the lane logs
-        if: failure()
-        run: |
-          set -euo pipefail
-          [ -d "$OUT_REL/android" ] || exit 0
-          find "$OUT_REL/android" -type f \( -name '*.log' -o -name 'provenance.json' \) -print0 \
-            | sort -z | while IFS= read -r -d '' file; do
-              echo "::group::${file}"
-              tail -n 150 "$file"
-              echo "::endgroup::"
-            done
-
-      # The names a flow can select: the text and accessible text of the
-      # last screen, read from Maestro's view hierarchy.
-      - name: Print the accessible text of the last screen
-        if: always()
-        run: |
-          set -euo pipefail
-          [ -s "$OUT_REL/android/hierarchy.json" ] || exit 0
-          jq -r '.. | objects | .attributes? // empty
-                 | [(.text // ""), (.accessibilityText // "")] | map(select(. != "")) | join(" | ")
-                 | select(. != "")' "$OUT_REL/android/hierarchy.json" | head -n 200 || true
-
-      - name: Print the screenshots to the log
-        if: always() && env.LOG_SCREENSHOTS == 'true'
-        run: |
-          set -euo pipefail
-          [ -d "$OUT_REL/android" ] || exit 0
-          cd "$OUT_REL/android"
-          # At most eight images of at most 2 MiB each, in a stable order.
-          find . -name '*.png' -size -2048k | sort | head -n 8 | while IFS= read -r file; do
-            echo "::group::screenshot android ${file#./}"
-            echo "-----BEGIN DEVICE PREVIEW PNG android ${file#./}-----"
-            openssl base64 -in "$file"
-            echo "-----END DEVICE PREVIEW PNG android ${file#./}-----"
-            echo "::endgroup::"
-          done
-
-      - name: Keep what the flow saw
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - name: Preview on the headless emulator
+        uses: paolo-santucci/common-device-preview/android@ced1f86c467129a2a6b6e7550386a63be012c5f3
         with:
-          name: device-preview-android
-          path: |
-            ${{ env.OUT_REL }}/android/maestro/**
-            ${{ env.OUT_REL }}/android/debug/**
-            ${{ env.OUT_REL }}/android/report.xml
-            ${{ env.OUT_REL }}/android/hierarchy.json
-            ${{ env.OUT_REL }}/android/final-screen.png
-            ${{ env.OUT_REL }}/android/lane/**/provenance.json
-            ${{ env.OUT_REL }}/android/lane/**/*.log
-          if-no-files-found: warn
-          retention-days: 14
+          project: minima
+          app-id: io.github.paolosantucci.minima
+          container-env: MINIMA_FOLIATE_SOURCE=/workspace/.device-preview-out/foliate.tar.gz
+          flow: ${{ inputs.flow || '.maestro/preview.yaml' }}
+          log-screenshots: ${{ github.event_name == 'pull_request' || inputs.log_screenshots }}
 
   ios:
     name: iOS simulator
-    if: github.event_name == 'pull_request' || inputs.target == 'both' || inputs.target == 'ios'
+    if: github.event_name == 'pull_request' || inputs.target != 'android'
     runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - name: Validate the flow input
-        run: |
-          set -euo pipefail
-          if [[ ! $FLOW =~ ^\.maestro/[A-Za-z0-9._/-]+\.yaml$ || $FLOW == *..* ]]; then
-            printf 'device-preview: the flow must be a .yaml file under .maestro/\n' >&2
-            exit 1
-          fi
-
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -351,29 +135,22 @@ jobs:
         with:
           node-version: '22'
 
+      # Foliate is never fetched by the image or the checkout: it is prepared
+      # from one explicit archive whose revision and SHA-256 are the constants
+      # of scripts/prepare-foliate.mjs.
       - name: Provision pinned Foliate source
         run: |
           set -euo pipefail
           revision=78914aef4466eb960965702401634c2cb348e9b1
           sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
-          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          archive="$GITHUB_WORKSPACE/.device-preview-out/foliate.tar.gz"
+          mkdir -p "${archive%/*}"
           curl --fail --silent --show-error --location \
             "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
             --output "$archive"
           printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 --check --strict
+          chmod 0444 "$archive"
           echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
-
-      - name: Provision pinned Maestro
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/maestro.zip"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip" \
-            --output "$archive"
-          printf '%s  %s\n' "$MAESTRO_SHA256" "$archive" | shasum -a 256 --check --strict
-          unzip -q "$archive" -d "$RUNNER_TEMP/maestro-cli"
-          echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
-          java -version
 
       # What scripts/native/ios.sh requires and the hosted image may lack.
       - name: Install the iOS lane prerequisites
@@ -385,105 +162,12 @@ jobs:
           rustup target add aarch64-apple-ios-sim
           command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
           command -v pod >/dev/null 2>&1 || brew install cocoapods
-          xcodebuild -version
           xcodegen --version
           pod --version
 
-      - name: Boot a throwaway simulator
-        run: |
-          set -euo pipefail
-          runtime=$(xcrun simctl list runtimes --json \
-            | jq -r '[.runtimes[] | select(.platform == "iOS" and .isAvailable)] | last | .identifier')
-          device_type=$(xcrun simctl list runtimes --json \
-            | jq -r --arg runtime "$runtime" '
-                [.runtimes[] | select(.identifier == $runtime) | .supportedDeviceTypes[]
-                 | select(.productFamily == "iPhone")] | last | .identifier')
-          if [ -z "$runtime" ] || [ "$runtime" = null ] || [ -z "$device_type" ] || [ "$device_type" = null ]; then
-            printf 'device-preview: no available iOS runtime with an iPhone device type\n' >&2
-            xcrun simctl list runtimes
-            exit 1
-          fi
-          printf 'runtime: %s\ndevice type: %s\n' "$runtime" "$device_type"
-          udid=$(xcrun simctl create minima-device-preview "$device_type" "$runtime")
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          echo "MINIMA_IOS_UDID=$udid" >> "$GITHUB_ENV"
-
-      - name: Build, install and launch on the simulator
-        run: |
-          set -euo pipefail
-          MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
-          export MINIMA_NATIVE_COMMIT
-          out="$GITHUB_WORKSPACE/$OUT_REL/ios"
-          for stage in generate build install launch; do
-            mkdir -p "$out/lane/$stage"
-            bash scripts/native/ios.sh "$stage" "$out/lane/$stage"
-          done
-
-      - name: Show the lane logs
-        if: failure()
-        run: |
-          set -euo pipefail
-          [ -d "$OUT_REL/ios" ] || exit 0
-          find "$OUT_REL/ios" -type f \( -name '*.log' -o -name 'provenance.json' \) -print0 \
-            | sort -z | while IFS= read -r -d '' file; do
-              echo "::group::${file}"
-              tail -n 150 "$file"
-              echo "::endgroup::"
-            done
-
-      - name: Run the flow
-        run: |
-          set -euo pipefail
-          out="$GITHUB_WORKSPACE/$OUT_REL/ios"
-          status=0
-          maestro --device "$MINIMA_IOS_UDID" test \
-            --format junit --output "$out/report.xml" \
-            --test-output-dir "$out/maestro" \
-            --debug-output "$out/debug" --flatten-debug-output \
-            "$FLOW" || status=$?
-          maestro --device "$MINIMA_IOS_UDID" hierarchy > "$out/hierarchy.json" || true
-          xcrun simctl io "$MINIMA_IOS_UDID" screenshot "$out/final-screen.png" || true
-          exit "$status"
-
-      # The names a flow can select: the text and accessible text of the
-      # last screen, read from Maestro's view hierarchy.
-      - name: Print the accessible text of the last screen
-        if: always()
-        run: |
-          set -euo pipefail
-          [ -s "$OUT_REL/ios/hierarchy.json" ] || exit 0
-          jq -r '.. | objects | .attributes? // empty
-                 | [(.text // ""), (.accessibilityText // "")] | map(select(. != "")) | join(" | ")
-                 | select(. != "")' "$OUT_REL/ios/hierarchy.json" | head -n 200 || true
-
-      - name: Print the screenshots to the log
-        if: always() && env.LOG_SCREENSHOTS == 'true'
-        run: |
-          set -euo pipefail
-          [ -d "$OUT_REL/ios" ] || exit 0
-          cd "$OUT_REL/ios"
-          # At most eight images of at most 2 MiB each, in a stable order.
-          find . -name '*.png' -size -2048k | sort | head -n 8 | while IFS= read -r file; do
-            echo "::group::screenshot ios ${file#./}"
-            echo "-----BEGIN DEVICE PREVIEW PNG ios ${file#./}-----"
-            openssl base64 -in "$file"
-            echo "-----END DEVICE PREVIEW PNG ios ${file#./}-----"
-            echo "::endgroup::"
-          done
-
-      - name: Keep what the flow saw
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - name: Preview on a throwaway simulator
+        uses: paolo-santucci/common-device-preview/ios@ced1f86c467129a2a6b6e7550386a63be012c5f3
         with:
-          name: device-preview-ios
-          path: |
-            ${{ env.OUT_REL }}/ios/maestro/**
-            ${{ env.OUT_REL }}/ios/debug/**
-            ${{ env.OUT_REL }}/ios/report.xml
-            ${{ env.OUT_REL }}/ios/hierarchy.json
-            ${{ env.OUT_REL }}/ios/final-screen.png
-            ${{ env.OUT_REL }}/ios/lane/**/provenance.json
-            ${{ env.OUT_REL }}/ios/lane/**/*.log
-          if-no-files-found: warn
-          retention-days: 14
+          app-id: io.github.paolosantucci.minima
+          flow: ${{ inputs.flow || '.maestro/preview.yaml' }}
+          log-screenshots: ${{ github.event_name == 'pull_request' || inputs.log_screenshots }}

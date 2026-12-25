@@ -247,7 +247,7 @@ You have no emulator or simulator in a cloud session or in the development conta
 
 When to use it: before declaring a UI increment done on mobile, to compare a screen with its mockup, or to check that a build launches. When not to: for anything `npm test`, `npm run test:e2e` or the Rust tests can answer.
 
-1. **Write the flow** as a `.yaml` file under `.maestro/` (start from `.maestro/preview.yaml`; reference: <https://docs.maestro.dev>). Select elements by the accessible names the application already exposes (visible text, `aria-label`); never add a test hook, id or IPC command for a flow. Add `takeScreenshot: <name>` after every step you want to see. Commit and push the flow on your branch. A pull request that changes `.maestro/**` or the workflow starts a run by itself.
+1. **Write the flow** as a `.yaml` file under `.maestro/` (start from `.maestro/preview.yaml` and keep `appId: ${APP_ID}`; reference: <https://docs.maestro.dev>). Select elements by the accessible names the application already exposes (visible text, `aria-label`); never add a test hook, id or IPC command for a flow. Add `takeScreenshot: <name>` after every step you want to see. Commit and push the flow on your branch. A pull request that changes `.maestro/**`, `device-preview/**` or the workflow runs the default flow by itself.
 2. **Dispatch** on your branch (the workflow must already be on `main`; pushing and dispatching follow the same authorization as any other push):
 
    ```sh
@@ -281,6 +281,8 @@ When to use it: before declaring a UI increment done on mobile, to compare a scr
 5. **Report what you observed**, with the run URL and the commit. A failed, cancelled or timed-out run is not a look at the app.
 
 A preview is not evidence. Never record it in `docs/evidence/register.json`, never count it toward `MC-03` or a release gate, and never describe a lane as smoke-tested because of it: the import, open, navigate, reopen and SQLite steps of `docs/native-smoke.md` remain an operator's observation. A hosted emulator or simulator is also not a physical device: gestures, the on-screen keyboard, performance and e-ink behaviour stay unverified.
+
+The common parts (emulator, simulator, Maestro, reports) live in [`paolo-santucci/common-device-preview`](https://github.com/paolo-santucci/common-device-preview): change them there, then update the commit pinned in the workflow.
 
 ## Autonomous development workflow
 

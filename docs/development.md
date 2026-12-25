@@ -134,7 +134,10 @@ the development image, and for an iOS simulator on macOS, then runs one
 [Maestro](https://maestro.dev) flow from `.maestro/` and keeps the screenshots,
 the view hierarchy, the Maestro report and the lane logs as an artifact. It
 also prints the screenshots to the job log as base64, for a session whose
-network cannot reach the artifact store:
+network cannot reach the artifact store. The emulator, simulator and Maestro
+steps are the pinned actions of
+[common-device-preview](https://github.com/paolo-santucci/common-device-preview);
+minima keeps the hooks in `device-preview/` that call the adapters:
 
 ```sh
 gh workflow run device-preview.yml --ref <branch> -f target=both -f flow=.maestro/preview.yaml

@@ -57,7 +57,7 @@ ANDROID_INTENT_FILTER_REL=src-tauri/mobile/android-intent-filter.xml
 ANDROID_ICONS_REL=src-tauri/icons/android
 ANDROID_RES_REL=src-tauri/gen/android/app/src/main/res
 # Reviewed Kotlin sources of the shell, copied into the generated package after
-# `android init`: MainActivity.kt replaces the template's.
+# `android init`. One named MainActivity.kt would replace the template's.
 ANDROID_KOTLIN_REL=src-tauri/mobile/kotlin
 ANDROID_PACKAGE_REL=src-tauri/gen/android/app/src/main/java/io/github/paolosantucci/minima
 DEEP_LINK_SCHEME=minima

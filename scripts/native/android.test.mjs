@@ -655,7 +655,7 @@ test('generate puts the reviewed Kotlin sources over the template activity', (t)
   const result = runAndroid(harness, 'generate');
 
   assert.equal(result.status, 0, result.stderr);
-  for (const name of ['MainActivity.kt', 'VolumeKeys.kt']) {
+  for (const name of readdirSync(KOTLIN)) {
     assert.equal(
       readFileSync(join(harness.repo, GENERATED_PACKAGE_REL, name), 'utf8'),
       readFileSync(join(KOTLIN, name), 'utf8'),
@@ -670,15 +670,6 @@ test('generate fails when the template activity is not where the sources go', (t
 
   assert.equal(result.status, 1, result.stderr);
   assert.ok(!existsSync(join(harness.repo, GENERATED_PACKAGE_REL)));
-});
-
-test('authored-not-compiled Kotlin shares its names with the page and exposes one boolean', () => {
-  const kotlin = readFileSync(join(KOTLIN, 'VolumeKeys.kt'), 'utf8');
-  const page = readFileSync(fileURLToPath(new URL('../../src/lib/volume-keys.ts', import.meta.url)), 'utf8');
-  for (const name of ['MinimaVolumeKeys', 'minima-volume-key']) {
-    assert.ok(kotlin.includes(name) && page.includes(`'${name}'`), name);
-  }
-  assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun capture(on: Boolean) ']);
 });
 
 test('generate replaces the template launcher icons with the tracked brand set', (t) => {
@@ -1016,4 +1007,13 @@ test('static policy: checkout-local CLI, emulator checks, redaction and no widen
   assert.match(source, /android build --ci --debug --target x86_64 --apk -- --locked/);
   assert.match(source, /tauri-cli 2\.13\.0/);
   assert.match(source, /cargo-mobile2 0\.23\.0/);
+});
+
+test('the Kotlin of the volume keys shares its names with the page and exposes one boolean', () => {
+  const kotlin = readFileSync(join(KOTLIN, 'VolumeKeys.kt'), 'utf8');
+  const page = readFileSync(fileURLToPath(new URL('../../src/lib/volume-keys.ts', import.meta.url)), 'utf8');
+  for (const name of ['MinimaVolumeKeys', 'minima-volume-key']) {
+    assert.ok(kotlin.includes(name) && page.includes(`'${name}'`), name);
+  }
+  assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun capture(on: Boolean) ']);
 });

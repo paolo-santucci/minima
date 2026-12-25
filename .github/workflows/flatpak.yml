@@ -18,11 +18,32 @@ name: Flatpak bundle
 # published; the optional public Dropbox app key is supplied from the
 # `MINIMA_DROPBOX_APP_KEY` repository secret only to the build step.
 
+# Triggers
+# --------
+# Every push to main, manual dispatch on any ref, and pull requests that change
+# what can break the packaging itself: the lane, the locks, the manifests and
+# the build configuration. Application code is covered by ci.yml, and its bundle
+# is built once, after the merge.
+
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+    paths:
+      - '.github/workflows/flatpak.yml'
+      - 'packaging/flatpak/**'
+      - 'scripts/native/flatpak.sh'
+      - 'scripts/native/lib.sh'
+      - 'scripts/prepare-foliate.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'svelte.config.js'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/build.rs'
+      - 'src-tauri/tauri*.conf.json'
   workflow_dispatch:
 
 permissions:

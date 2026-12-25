@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, matchesGlob } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -600,6 +600,20 @@ test('manifest validator rejects over-broad grants and unpinned sources', () => 
   const secretResult = validate(extraSecret);
   assert.equal(secretResult.status, 1);
   assert.match(secretResult.stdout, /secret-env must contain only VITE_MINIMA_DROPBOX_APP_KEY/);
+});
+
+test('the Flatpak workflow builds a pull request only when it changes a build input that exists', () => {
+  const workflow = readFileSync(WORKFLOW, 'utf8');
+  assert.match(workflow, /^ {2}push:\n {4}branches: \[main\]\n {2}pull_request:$/m, 'main always gets a bundle');
+  const filter = /^ {4}paths:\n((?: {6}- '.+'\n)+)/m.exec(workflow);
+  assert.ok(filter, 'pull requests are filtered by path');
+  const paths = [...filter[1].matchAll(/'(.+)'/g)].map((match) => match[1]);
+  for (const input of [MANIFEST_REL, 'scripts/native/flatpak.sh', 'package-lock.json', 'src-tauri/Cargo.lock']) {
+    assert.ok(paths.some((pattern) => matchesGlob(input, pattern)), `${input} starts a build`);
+  }
+  for (const pattern of paths.filter((entry) => !entry.includes('*'))) {
+    assert.ok(existsSync(new URL(`../../${pattern}`, import.meta.url)), `${pattern} exists`);
+  }
 });
 
 test('the Flatpak workflow supplies only the repository secret to the bundle build', () => {

@@ -193,6 +193,13 @@ Decisions worth keeping:
 
 The layout was looked at in a drawing of the JSON, not in Obsidian. Not built: the mobile vault and share sheet. Rubric v1 unchanged.
 
+## Increment: faster CI (2026-12-25)
+
+Four WebKit shards instead of two; no CI run on `main` for a tree that passed in its pull request; no Flatpak build on pull requests that do not touch the packaging. The rules are in [development setup](docs/development.md#continuous-integration).
+
+- The marker is named after the Git tree, not the commit: a merge commit is always new, its files usually are not. It is an artifact because caches of a pull request cannot be read from `main`.
+- A `CI` run on `main` with skipped jobs is green because its tree passed elsewhere: cite the pull request run its log names as evidence.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

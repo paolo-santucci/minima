@@ -4,7 +4,7 @@
 // test is static text: it proves who may start an upload and where the keys can
 // go, not that a store accepts a build.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 import { FOLIATE_REVISION, FOLIATE_SHA256 } from './prepare-foliate.mjs';
@@ -70,4 +70,12 @@ test('the packages have the application id, the locked crates and the pinned Fol
 test('the guide names every secret the workflow reads', () => {
   const guide = read('docs/store-release.md');
   for (const [, secret] of code.matchAll(/secrets\.(\w+)/g)) assert.ok(guide.includes(`\`${secret}\``), secret);
+});
+
+// The release generates its own projects, so a new kind of source would reach
+// the debug lanes of scripts/native/ and be missing from the store builds.
+test('everything in src-tauri/mobile goes into the release projects', () => {
+  for (const entry of [...readdirSync(new URL('../src-tauri/mobile', import.meta.url)), 'kotlin']) {
+    assert.ok(code.includes(`src-tauri/mobile/${entry}`), entry);
+  }
 });

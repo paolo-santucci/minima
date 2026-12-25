@@ -137,8 +137,9 @@ jobs:
             i686-linux-android x86_64-linux-android
 
       # As the generate stage of scripts/native/android.sh, which also wants an
-      # emulator: the deep link is merged in and the brand icons replace the
-      # template's.
+      # emulator: the deep link is merged in, the Kotlin sources (when the tree
+      # has any) join the package or replace the template's, and the brand icons
+      # replace the template's.
       - name: Generate the Android project
         run: |
           set -euo pipefail
@@ -147,6 +148,12 @@ jobs:
           main=src-tauri/gen/android/app/src/main
           bash -c 'source scripts/native/android.sh && merge_android_intent_filter "$@"' merge \
             "$main/AndroidManifest.xml" src-tauri/mobile/android-intent-filter.xml
+          package="$main/java/${APP_ID//.//}"
+          test -f "$package/MainActivity.kt"
+          if [[ -d src-tauri/mobile/kotlin ]]; then
+            cp -R src-tauri/mobile/kotlin/. "$package/"
+          fi
+          cp src-tauri/mobile/release.pro src-tauri/gen/android/app/
           cp -R src-tauri/icons/android/. "$main/res/"
           rm -f "$main/res/drawable/ic_launcher_background.xml" \
             "$main/res/drawable-v24/ic_launcher_foreground.xml"

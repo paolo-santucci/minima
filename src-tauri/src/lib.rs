@@ -10,6 +10,8 @@ mod cover_thumbnails;
 mod epub_metadata;
 mod epub_preflight;
 mod highlight_clear;
+#[cfg(target_os = "ios")]
+mod ios_viewport;
 mod ipc_support;
 mod library_store;
 mod local_import;
@@ -227,6 +229,8 @@ pub fn run() {
     builder
         .manage(ExportSession::default())
         .setup(|app| {
+            #[cfg(target_os = "ios")]
+            ios_viewport::fill_screen(app, "main")?;
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db = dir.join("minima.sqlite3");

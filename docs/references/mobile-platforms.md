@@ -20,6 +20,10 @@ use.
   `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`.)
 - **Edge-to-edge and insets.** Content draws behind system bars; the app keeps
   interactive elements inside the safe insets and the gesture areas.
+  On iOS the web view's scroll view must not apply the safe area as well
+  (`contentInsetAdjustmentBehavior = .never`, `src-tauri/src/ios_viewport.rs`):
+  otherwise the page is shorter than the screen by both insets and an empty
+  strip shows below it.
 - **Back is the system's.** On Android the back gesture closes the topmost
   temporary thing (panel, controls) before leaving the book; it must never
   exit the book by surprise (spec §4.3, "Exit panel").

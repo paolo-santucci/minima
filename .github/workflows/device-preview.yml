@@ -224,26 +224,37 @@ jobs:
             done
             lane install
             lane launch
-            # Let the first launch settle: the flow starts only after adb has
-            # answered ten times in a row, two seconds apart.
-            steady=0
-            for _ in $(seq 60); do
-              if [ "$("$adb" -s "$serial" get-state 2>/dev/null)" = device ]; then
-                steady=$((steady + 1))
-              else
-                steady=0
-              fi
-              [ "$steady" -ge 10 ] && break
-              sleep 2
-            done
+            # A hosted emulator drops its adb connection now and then
+            # ("device offline") while it settles after a launch. Wait until
+            # adb has answered ten times in a row, two seconds apart, and
+            # give the flow up to three attempts. Every attempt is logged, and
+            # a preview is not evidence either way.
+            settle() {
+              steady=0
+              for _ in $(seq 60); do
+                if [ "$("$adb" -s "$serial" get-state 2>/dev/null)" = device ]; then
+                  steady=$((steady + 1))
+                else
+                  steady=0
+                fi
+                [ "$steady" -ge 10 ] && break
+                sleep 2
+              done
+            }
             export PATH=/opt/maestro/bin:$PATH
-            status=0
-            maestro --device "$serial" test \
-              --format junit --output "$out/report.xml" \
-              --test-output-dir "$out/maestro" \
-              --debug-output "$out/debug" --flatten-debug-output \
-              "$FLOW" || status=$?
-            echo "device-preview: flow exit status $status"
+            status=1
+            for attempt in 1 2 3; do
+              settle
+              status=0
+              maestro --device "$serial" test \
+                --format junit --output "$out/report.xml" \
+                --test-output-dir "$out/maestro" \
+                --debug-output "$out/debug" --flatten-debug-output \
+                "$FLOW" || status=$?
+              echo "device-preview: flow attempt $attempt exit status $status"
+              [ "$status" -eq 0 ] && break
+              "$adb" -s "$serial" logcat -d -b all 2>/dev/null | grep -iE "adbd|lowmemorykiller|FATAL" | tail -n 30 || true
+            done
             maestro --device "$serial" hierarchy > "$out/hierarchy.json" || true
             android-headless screenshot "$out/final-screen.png" || true
             exit "$status"

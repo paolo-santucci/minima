@@ -240,14 +240,17 @@ docker exec minima bash -lc 'minima-smoke-test --full'
 - **File ownership:** files that root creates in the checkout afterwards are
   not `dev`'s. Repeat the `chown` if a command in the container cannot write.
 - **Android:** the bootstrap leaves the licences to the owner. Never add
-  `--accept-android-licenses` on their behalf. Until they are accepted, the
+  `--accept-android-licenses` unless they ask for it. Until then, the
   smoke test ends with status 1 and seven failures: `SDK licences`, the four
-  SDK packages, `NDK_HOME` and the Android lane's preflight. Any other
-  failure is a real problem. Without `/dev/kvm` the emulator cannot run.
+  SDK packages, `NDK_HOME` and the Android lane's preflight. Afterwards only
+  the preflight still fails (`missing: emulator`), because the bootstrap does
+  not install the emulator without `/dev/kvm`. Any other failure is a real
+  problem.
 - **Lifetime:** the machine is disposable, and so are the container and the
-  `minima-home` volume. Commit and push what must be kept. If the proxy
-  address changes, remove the container and create it again; the volume keeps
-  the caches and browsers.
+  `minima-home` volume. Commit and push what must be kept. When a
+  session resumes on a restarted machine, Docker is off and the proxy has a
+  new port: start Docker, `docker rm -f minima` and create the container
+  again. The volume keeps the caches, the browsers and the Android SDK.
 - **Time:** on 4 CPUs and 15 GB of memory the bootstrap took about 1 minute
   and `minima-smoke-test --full` about 13 minutes (2026-12-25). Run the
   smoke test in the background.

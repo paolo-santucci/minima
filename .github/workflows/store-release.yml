@@ -1,0 +1,332 @@
+name: Store release
+
+# Purpose
+# -------
+# Build the release packages of minima on GitHub-hosted runners and send them to
+# the testers: TestFlight (App Store Connect) and the internal testing track of
+# Google Play. Setup, keys and first run: docs/store-release.md.
+#
+# Triggers
+# --------
+# Manual dispatch from main uploads (or, with `upload` cleared, only signs and
+# keeps the packages, which is how the first Play bundle is obtained). A pull
+# request that changes this lane builds the same packages unsigned, without any
+# secret, so that a change to the lane is exercised before it merges.
+#
+# A run that can publish is never rerun automatically: this workflow stays off
+# the list of scripts/rerun-unacquired-runs.mjs.
+#
+# Signing
+# -------
+# iOS      an App Store Connect API key with the Admin role: Xcode signs the
+#          export with Apple's cloud-managed distribution certificate, so no
+#          certificate or profile is stored here
+# Android  the Play upload key; Google holds the app signing key
+#
+# Build numbers are `github.run_number`, which only grows. The stores refuse a
+# number twice, so do not rename this file: that would restart the count.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which store'
+        required: true
+        type: choice
+        default: both
+        options:
+          - both
+          - android
+          - ios
+      upload:
+        description: 'Upload to the testers (cleared: only keep the signed packages)'
+        required: false
+        type: boolean
+        default: true
+      play_status:
+        description: 'Play release status; use draft until Play lets the app leave its draft state'
+        required: true
+        type: choice
+        default: completed
+        options:
+          - completed
+          - draft
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/store-release.yml'
+      - 'scripts/upload-play-bundle.mjs'
+      - 'src-tauri/mobile/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  APP_ID: io.github.paolosantucci.minima
+  PUBLISHING: ${{ github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  android:
+    name: Google Play
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.ref == 'refs/heads/main' && inputs.target != 'ios')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'stores' || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check that the signing keys are set
+        if: env.PUBLISHING == 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+          UPLOAD: ${{ inputs.upload }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE:?secret ANDROID_UPLOAD_KEYSTORE is missing, see docs/store-release.md}"
+          : "${PASSWORD:?secret ANDROID_UPLOAD_KEYSTORE_PASSWORD is missing, see docs/store-release.md}"
+          if [[ $UPLOAD == true ]]; then
+            : "${ACCOUNT:?secret PLAY_SERVICE_ACCOUNT is missing, see docs/store-release.md}"
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Provision pinned Foliate source
+        run: |
+          set -euo pipefail
+          revision=78914aef4466eb960965702401634c2cb348e9b1
+          sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
+          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
+            --output "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 --check --strict
+          echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
+
+      # The versions scripts/native/android.sh pins; its generate stage requires
+      # them, the emulator included, and the Rust target of the emulator.
+      - name: Install the Android toolchain
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platform-tools' 'emulator' 'platforms;android-37.0' \
+            'build-tools;36.0.0' 'ndk;29.0.13846066' > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          rustup target add aarch64-linux-android armv7-linux-androideabi \
+            i686-linux-android x86_64-linux-android
+
+      - name: Generate the Android project
+        run: |
+          set -euo pipefail
+          MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
+          export MINIMA_NATIVE_COMMIT
+          out="$RUNNER_TEMP/android-generate"
+          mkdir -p "$out"
+          bash scripts/native/android.sh generate "$out" || { cat "$out"/*; exit 1; }
+
+      - name: Build the release bundle
+        env:
+          VITE_MINIMA_DROPBOX_APP_KEY: ${{ secrets.MINIMA_DROPBOX_APP_KEY }}
+        run: |
+          set -euo pipefail
+          node_modules/.bin/tauri android build --ci --aab \
+            --config "{\"bundle\":{\"android\":{\"versionCode\":$GITHUB_RUN_NUMBER}}}" \
+            -- --locked
+          built=src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+          mkdir -p "$RUNNER_TEMP/package"
+          cp "$built" "$RUNNER_TEMP/package/minima-$GITHUB_RUN_NUMBER.aab"
+
+      - name: Sign the bundle with the upload key
+        if: env.PUBLISHING == 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          store="$RUNNER_TEMP/upload.p12"
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$store"
+          bundle="$RUNNER_TEMP/package/minima-$GITHUB_RUN_NUMBER.aab"
+          jarsigner -keystore "$store" -storetype PKCS12 -storepass:env PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 "$bundle" upload
+          jarsigner -verify "$bundle" | grep -x 'jar verified.'
+
+      - name: Keep the bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: minima-android-${{ github.run_number }}
+          path: ${{ runner.temp }}/package/*.aab
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload to the internal testing track
+        if: env.PUBLISHING == 'true' && inputs.upload
+        env:
+          PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+          PLAY_STATUS: ${{ inputs.play_status }}
+        run: |
+          set -euo pipefail
+          node scripts/upload-play-bundle.mjs "$APP_ID" \
+            "$RUNNER_TEMP/package/minima-$GITHUB_RUN_NUMBER.aab" "$PLAY_STATUS"
+
+  ios:
+    name: TestFlight
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.ref == 'refs/heads/main' && inputs.target != 'android')
+    # App Store Connect accepts only builds made with the iOS 26 SDK or later.
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'stores' || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check that the signing keys are set
+        if: env.PUBLISHING == 'true'
+        env:
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${KEY:?secret APP_STORE_CONNECT_KEY is missing, see docs/store-release.md}"
+          : "${KEY_ID:?secret APP_STORE_CONNECT_KEY_ID is missing, see docs/store-release.md}"
+          : "${ISSUER:?secret APP_STORE_CONNECT_ISSUER_ID is missing, see docs/store-release.md}"
+          : "${TEAM:?secret APPLE_TEAM_ID is missing, see docs/store-release.md}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Provision pinned Foliate source
+        run: |
+          set -euo pipefail
+          revision=78914aef4466eb960965702401634c2cb348e9b1
+          sha256=4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38
+          archive="$RUNNER_TEMP/minima-foliate.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/$revision" \
+            --output "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 --check --strict
+          echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
+
+      - name: Install the iOS toolchain
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-apple-ios
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          command -v pod >/dev/null 2>&1 || brew install cocoapods
+          xcodebuild -version
+
+      # The privacy manifest must be there when XcodeGen lists the sources. The
+      # icons replace the template's Tauri logo.
+      - name: Generate the iOS project
+        run: |
+          set -euo pipefail
+          npm ci
+          mkdir -p src-tauri/gen/apple/minima_iOS
+          cp src-tauri/mobile/PrivacyInfo.xcprivacy src-tauri/gen/apple/minima_iOS/
+          node_modules/.bin/tauri ios init --ci --skip-targets-install
+          grep -q PrivacyInfo.xcprivacy src-tauri/gen/apple/minima.xcodeproj/project.pbxproj
+          icons="$RUNNER_TEMP/icons"
+          node_modules/.bin/tauri icon src-tauri/icons/android-icon.json -o "$icons"
+          cp "$icons"/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
+
+      - name: Build the unsigned package
+        if: env.PUBLISHING != 'true'
+        run: |
+          set -euo pipefail
+          node_modules/.bin/tauri ios build --ci --no-sign \
+            --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"$GITHUB_RUN_NUMBER\"}}}" \
+            -- --locked
+
+      - name: Build and sign the package
+        if: env.PUBLISHING == 'true'
+        env:
+          VITE_MINIMA_DROPBOX_APP_KEY: ${{ secrets.MINIMA_DROPBOX_APP_KEY }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APPLE_API_KEY: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/app-store-connect.p8"
+          trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+          printf '%s\n' "$KEY" > "$APPLE_API_KEY_PATH"
+          unset KEY
+          node_modules/.bin/tauri ios build --ci --export-method app-store-connect \
+            --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"$GITHUB_RUN_NUMBER\"}}}" \
+            -- --locked
+
+      - name: Check the package
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/package" "$RUNNER_TEMP/unpacked"
+          package="$RUNNER_TEMP/package/minima-$GITHUB_RUN_NUMBER.ipa"
+          cp src-tauri/gen/apple/build/arm64/*.ipa "$package"
+          unzip -q "$package" -d "$RUNNER_TEMP/unpacked"
+          app=$(echo "$RUNNER_TEMP"/unpacked/Payload/*.app)
+          test -f "$app/PrivacyInfo.xcprivacy"
+          for key in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion DTSDKName; do
+            printf '%s=%s\n' "$key" "$(plutil -extract "$key" raw -o - "$app/Info.plist")"
+          done | tee "$RUNNER_TEMP/facts"
+          grep -qx "CFBundleIdentifier=$APP_ID" "$RUNNER_TEMP/facts"
+          grep -qx "CFBundleVersion=$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/facts"
+          echo 'System calls Apple asks a reason for (src-tauri/mobile/PrivacyInfo.xcprivacy):'
+          nm -u "$app/$(plutil -extract CFBundleExecutable raw -o - "$app/Info.plist")" |
+            grep -E '^ *_(f?l?stat(at|fs|vfs)?|fstatfs|getattrlist(bulk|at)?|fgetattrlist|mach_absolute_time)$' || true
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: minima-ios-${{ github.run_number }}
+          path: ${{ runner.temp }}/package/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload to TestFlight
+        if: env.PUBLISHING == 'true' && inputs.upload
+        env:
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keys="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keys"
+          trap 'rm -f "$keys/AuthKey_$KEY_ID.p8"' EXIT
+          printf '%s\n' "$KEY" > "$keys/AuthKey_$KEY_ID.p8"
+          xcrun altool --upload-app --type ios \
+            --file "$RUNNER_TEMP/package/minima-$GITHUB_RUN_NUMBER.ipa" \
+            --apiKey "$KEY_ID" --apiIssuer "$ISSUER"

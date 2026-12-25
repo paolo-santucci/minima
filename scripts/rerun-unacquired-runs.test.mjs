@@ -226,17 +226,20 @@ function workflowCode(relativePath) {
     .join('\n');
 }
 
-test('the examined workflows are exactly those on hosted macOS runners', () => {
-  const macos = readdirSync(path.join(ROOT, WORKFLOW_DIR)).filter((name) =>
-    /^ *(?:runs-on|os): .*\bmacos-/m.test(workflowCode(`${WORKFLOW_DIR}/${name}`)),
-  );
-  assert.deepEqual([...WORKFLOWS].sort(), macos.sort());
+const CAN_PUBLISH = /: write\b|write-all|secrets\.|^ {4}environment:|^ {4}tags:/m;
+
+test('the examined workflows are exactly those on hosted macOS runners that cannot publish', () => {
+  const examined = readdirSync(path.join(ROOT, WORKFLOW_DIR)).filter((name) => {
+    const code = workflowCode(`${WORKFLOW_DIR}/${name}`);
+    return /^ *(?:runs-on|os): .*\bmacos-/m.test(code) && !CAN_PUBLISH.test(code);
+  });
+  assert.deepEqual([...WORKFLOWS].sort(), examined.sort());
 });
 
 test('no examined workflow can publish', () => {
   for (const name of WORKFLOWS) {
     const code = workflowCode(`${WORKFLOW_DIR}/${name}`);
-    assert.doesNotMatch(code, /: write\b|write-all|secrets\.|^ {4}environment:|^ {4}tags:/m, name);
+    assert.doesNotMatch(code, CAN_PUBLISH, name);
   }
 });
 

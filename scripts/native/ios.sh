@@ -57,7 +57,7 @@ readonly IOS_SCHEME="${IOS_PROJECT}/xcshareddata/xcschemes/minima_iOS.xcscheme"
 readonly IOS_APP="src-tauri/gen/apple/build/arm64-sim/Minima.app"
 readonly IOS_INFO_PLIST="${IOS_APP}/Info.plist"
 readonly IOS_INIT_COMMAND="npm run tauri -- ios init --ci --skip-targets-install"
-readonly IOS_BUILD_COMMAND="npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci -- --locked"
+readonly IOS_BUILD_COMMAND="npm run tauri -- ios build --debug --target aarch64-sim --ci -- --locked"
 readonly IOS_RUST_TARGET="aarch64-apple-ios-sim"
 readonly IOS_UDID_PATTERN='^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
 
@@ -425,7 +425,7 @@ ios_build() {
     native_block "generated iOS project with the minima_iOS scheme (run the generate action)" IOS PLAT AC-01 G1
     native_finish
   fi
-  ios_run "$IOS_BUILD_COMMAND" npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci -- --locked
+  ios_run "$IOS_BUILD_COMMAND" npm run tauri -- ios build --debug --target aarch64-sim --ci -- --locked
   if [[ ! -d $IOS_APP ]]; then
     native_fail "ios build did not produce $IOS_APP"
     native_finish

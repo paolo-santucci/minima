@@ -249,6 +249,12 @@ fn device_probe(window: tauri::WebviewWindow) {
             "PROBE before={before:?} store={stored:?} matches={matches} peek={presence:?} other={absent:?} erase={erased:?} admitted={}",
             store.noninteractive_presence_supported()
         );
+        #[cfg(target_os = "ios")]
+        let text = format!(
+            "{text} status={:?}",
+            security_framework::passwords::set_generic_password("minima-probe", "a", b"b")
+                .map_err(|error| error.code())
+        );
         loop {
             let _ = window.eval(format!(
                 "if(document.body&&!document.getElementById('probe')){{const e=document.createElement('p');e.id='probe';e.textContent={text:?};e.style='position:fixed;bottom:60px;left:0;font-size:12px;pointer-events:none';document.body.append(e)}}"

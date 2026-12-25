@@ -11,7 +11,7 @@
   export type IconName =
     | 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian'
     | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'forward' | 'check'
-    | 'trash' | 'cloud-off' | 'clear';
+    | 'trash' | 'cloud-off' | 'clear' | 'highlight' | 'note';
 </script>
 
 <script lang="ts">
@@ -73,6 +73,19 @@
            device reads as the cloud the reader already knows (bible §5, §6.6 "Remove
            downloaded copy"). One path, so the crossed cloud is a drawing of its own. -->
       <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5zM9.5 10.5 14.5 15.5M14.5 10.5 9.5 15.5" />
+    {:else if name === 'highlight'}
+      <!-- The selection bar's Highlight (bible §5, owner choice H2): a serif a on the page.highlight
+           tint over a solid underline. The tint and the a are CSS-driven, so E-ink, whose tint equals
+           the sheet and which draws no letter here, keeps the underline alone. -->
+      <rect class="tint" x="3" y="4.5" width="18" height="12.5" rx="2" />
+      <path class="serif-a" d="M13.5 8v7.5M13.5 10.2c-1.1-1.3-4.2-1.2-4.2 1.9s3.1 3.2 4.2 1.9M13.5 15.5h1.6" />
+      <path class="underline" d="M4 19.5h16" />
+    {:else if name === 'note'}
+      <!-- The selection bar's Add note (bible §5, owner choice Q1): a line quill over a dotted
+           underline, echoing the dotted mark of a highlight that has a note. -->
+      <path d="M19 4c-5.5.2-9.6 3-11 8.2L6.8 16l3.6-1.3C15.6 13.3 18.6 9.6 19 4z" />
+      <path d="M6.8 16L12.5 9.5" />
+      <path d="M4 20h16" stroke-dasharray="0.01 3.2" />
     {:else if name === 'clear'}
       <!-- The highlight's own solid underline (bible §5, §6.4) with an x struck through
            it: the marks are gone (bible §6.6 "Clear highlights and notes"). The x sits on
@@ -93,5 +106,8 @@
   .glyph { display: inline-flex; width: var(--size); height: var(--size); align-items: center; justify-content: center;
     font: 400 calc(var(--size) * .875)/1 var(--page-serif); }
   [data-mark]::before { content: attr(data-mark); }
+  /* Highlight: the tint follows the appearance. E-ink draws the underline alone, on the 1.9 px stroke. */
+  .tint { fill: var(--page-highlight); stroke: none; }
+  :global(main[data-appearance="eink"]) .tint, :global(main[data-appearance="eink"]) .serif-a { display: none; }
   .quotes { font-size: var(--size); padding-top: calc(var(--size) * .375); box-sizing: border-box; }
 </style>

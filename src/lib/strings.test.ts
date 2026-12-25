@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  CATALOG, SETTINGS_CATALOG, UI_LANGUAGE, settingsStrings, strings,
-  type LibraryStrings, type SettingsStrings,
+  ANNOTATION_CATALOG, CATALOG, SETTINGS_CATALOG, UI_LANGUAGE, annotationStrings, settingsStrings, strings,
+  type AnnotationStrings, type LibraryStrings, type SettingsStrings,
 } from './strings';
 import { REASON_MESSAGES } from './sync/materialization-contract';
 
@@ -281,10 +281,10 @@ describe('settings string catalog', () => {
 
   it('says the provider is disconnected when only the stored credential is left, and never claims nothing changed', () => {
     expect(settingsStrings.disconnectCredentialKept).toBe(
-      'Disconnected. The saved sign-in couldn’t be removed from secure storage, but minima no longer uses it.',
+      'Disconnected. The saved sign-in couldn’t be deleted from secure storage, but minima no longer uses it.',
     );
     expect(it_.disconnectCredentialKept).toBe(
-      'Disconnesso. Non è stato possibile rimuovere l’accesso salvato dall’archivio sicuro, ma minima non lo usa più.',
+      'Disconnesso. Impossibile eliminare i dati di accesso salvati dall’archivio sicuro, ma minima non li usa più.',
     );
     expect(settingsStrings.disconnectCredentialKept).not.toMatch(/nothing was changed/i);
     expect(it_.disconnectCredentialKept).not.toMatch(/non è stato modificato nulla/i);
@@ -518,5 +518,59 @@ describe('string catalog', () => {
     expect(UI_LANGUAGE).toBe('en');
     expect(fresh.strings.view).toBe('View');
     expect(strings).toBe(CATALOG.en);
+  });
+});
+
+describe('annotation string catalog', () => {
+  const en = ANNOTATION_CATALOG.en;
+  const it_ = ANNOTATION_CATALOG.it;
+  const textOf = (catalog: AnnotationStrings): string[] => [
+    ...Object.values(catalog).filter((v): v is string => typeof v === 'string'),
+    ...Object.values(catalog.notMerged),
+  ];
+  /** Italian words identical to the English ones on purpose. */
+  const sameInBothLanguages: string[] = [];
+
+  it('defines the same keys in both languages, including the four refusal reasons', () => {
+    expect(keyDifference(en, it_)).toEqual([]);
+    expect(keyDifference(en.notMerged, it_.notMerged)).toEqual([]);
+    expect(Object.keys(en.notMerged).sort())
+      .toEqual(['conflict', 'note-too-long', 'range-too-long', 'text-too-long']);
+  });
+
+  it.each(['en', 'it'] as const)('holds no markup, draft marker or empty value in %s', (language) => {
+    for (const value of textOf(ANNOTATION_CATALOG[language])) {
+      expect(value).not.toMatch(/[<>]/);
+      expect(value).not.toMatch(/TODO/);
+      expect(value).not.toBe('');
+    }
+  });
+
+  it('keeps the bible wording in English and selects it while the UI language is en', () => {
+    expect(UI_LANGUAGE).toBe('en');
+    expect(en).toMatchObject({
+      highlight: 'Highlight', addNote: 'Add note', editNote: 'Edit note', remove: 'Remove',
+      highlightRemoved: 'Highlight removed', highlightsMerged: 'Highlights merged',
+      undo: 'Undo', done: 'Done', barLabel: 'Annotation',
+    });
+    expect(annotationStrings).toBe(ANNOTATION_CATALOG.en);
+  });
+
+  it('translates every Italian value except an allow-listed one', () => {
+    const pairs = textOf(en).map((value, index) => [value, textOf(it_)[index]]);
+    for (const [english, italian] of pairs) {
+      if (!sameInBothLanguages.includes(english)) expect(italian).not.toBe(english);
+    }
+  });
+
+  it.each(['en', 'it'] as const)('keeps the three bar actions distinct in %s', (language) => {
+    const { highlight, addNote, remove } = ANNOTATION_CATALOG[language];
+    expect(new Set([highlight, addNote, remove]).size).toBe(3);
+  });
+
+  it.each(['en', 'it'] as const)('keeps the refusal reasons free of placeholders, paths, ids and note content in %s', (language) => {
+    for (const value of Object.values(ANNOTATION_CATALOG[language].notMerged)) {
+      expect(value).not.toMatch(/[{}$%\/\\]|\d|\bid\b/i);
+    }
   });
 });

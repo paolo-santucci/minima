@@ -119,6 +119,29 @@ test('the project smoke test runs Cargo locked', () => {
   assert.match(invocations[0], /--lib --locked/);
 });
 
+test('the smoke test can leave out what needs the Android SDK, and nothing else', () => {
+  const smoke = read(SMOKE);
+  assert.match(smoke, /--skip-android\) SKIP_ANDROID=1; CC_SHIFT=1 ;;/);
+  assert.match(smoke, /CC_SMOKE_OPTION_HANDLERS\+=\(skip_android_option\)/);
+  assert.match(smoke, /CC_SMOKE_USAGE_HANDLERS\+=\(skip_android_usage\)/);
+  const guarded = smoke.slice(smoke.indexOf('if ((SKIP_ANDROID)); then'));
+  const skipped = guarded.slice(guarded.indexOf('else'), guarded.indexOf('\n    fi\n'));
+  for (const check of ['cc_android_sdk_smoke', 'NDK_HOME', 'cc_android_emulator_smoke']) {
+    assert.ok(skipped.includes(check), `${check} is skipped by --skip-android`);
+  }
+  assert.ok(
+    smoke.indexOf('cc_check "JDK 17 compiles and runs a class"') < smoke.indexOf('if ((SKIP_ANDROID)); then'),
+    'the JDK the image ships is checked regardless',
+  );
+  assert.match(smoke, /--emulator cannot be combined with --skip-android/);
+  assert.match(
+    smoke,
+    /if \(\(SKIP_ANDROID\)\); then\n\s+echo " {2}SKIP {2}not checked \(--skip-android\)"\n\s+elif \[\[ -z "\$\{MINIMA_FOLIATE_SOURCE:-\}" \]\]/,
+    'the Android lane preflight is skipped too',
+  );
+  assert.match(read('CONTAINER.md'), /\| `--skip-android` \|/);
+});
+
 test('only container changes, the weekly run and manual runs trigger the container workflow', () => {
   // container/common/RULES.md, section 11: the image is the environment, not
   // the application. Locks, manifests and the Foliate preparer are tested by

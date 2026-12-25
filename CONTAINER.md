@@ -307,12 +307,14 @@ check and reports all problems at once; warnings do not fail the run.
 | `--project` | Also: the checkout is readable by git and writable, `node_modules` and `vendor/foliate-js` are in place, then `npm run check`, `npm test`, `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` (the `ci.yml` jobs except Playwright and the audit), then `scripts/native/android.sh preflight` (it needs `MINIMA_FOLIATE_SOURCE`) |
 | `--full` | Also: the Playwright browsers for the installed `@playwright/test` are present and `npx playwright test` passes on Chromium and WebKit |
 | `--emulator` | With any level: boots the headless emulator, checks that it shows the screen in a screenshot and stops it (a few minutes, needs `/dev/kvm`) |
+| `--skip-android` | With any level: does not check the Android SDK, `NDK_HOME`, the headless emulator and the Android lane preflight. For a container where the bootstrap ran with `--skip-android-sdk --skip-android-emulator`, for example because the SDK licences were not accepted. JDK 17 and the Android Rust targets, which the image ships, are still checked. It cannot be combined with `--emulator` |
 
 ```bash
 minima-smoke-test              # the image, in seconds, offline
 minima-smoke-test --project    # plus check, unit tests, builds
 minima-smoke-test --full       # plus the end-to-end tests
 minima-smoke-test --emulator   # plus a real boot of the headless emulator
+minima-smoke-test --full --skip-android   # everything except the Android SDK, emulator and lane
 ```
 
 ## Locked dependencies and the Foliate source

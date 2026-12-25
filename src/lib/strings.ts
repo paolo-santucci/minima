@@ -405,7 +405,7 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     unreadable: 'Can’t be read',
     previewUnavailable: 'Synchronization is available in the minima app, not in this preview.',
     disconnectFailed: 'Couldn’t disconnect. Nothing was changed.',
-    disconnectCredentialKept: 'Disconnected. The saved sign-in couldn’t be removed from secure storage, but minima no longer uses it.',
+    disconnectCredentialKept: 'Disconnected. The saved sign-in couldn’t be deleted from secure storage, but minima no longer uses it.',
     back: 'Back',
     removedBooks: 'Removed books',
     removedBookCount: (count) => count === 0 ? '' : englishBooks(count),
@@ -450,7 +450,7 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     unreadable: 'Non leggibile',
     previewUnavailable: 'La sincronizzazione è disponibile nell’app minima, non in questa anteprima.',
     disconnectFailed: 'Impossibile disconnettere. Non è stato modificato nulla.',
-    disconnectCredentialKept: 'Disconnesso. Non è stato possibile rimuovere l’accesso salvato dall’archivio sicuro, ma minima non lo usa più.',
+    disconnectCredentialKept: 'Disconnesso. Impossibile eliminare i dati di accesso salvati dall’archivio sicuro, ma minima non li usa più.',
     back: 'Indietro',
     removedBooks: 'Libri rimossi',
     removedBookCount: (count) => count === 0 ? '' : italianBooks(count),
@@ -466,3 +466,67 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
 };
 
 export const settingsStrings: SettingsStrings = SETTINGS_CATALOG[UI_LANGUAGE];
+
+/** Why a merge of overlapping highlights is refused (spec §5.1 A); declared here to keep this module free of reader code. */
+export type MergeRefusal = 'conflict' | 'note-too-long' | 'text-too-long' | 'range-too-long';
+
+/** Strings of the annotation bar, the note sheet and their toasts (spec §5.1 G, FR-35). */
+export interface AnnotationStrings {
+  /** Accessible name of the annotation toolbar. */
+  barLabel: string;
+  highlight: string;
+  addNote: string;
+  editNote: string;
+  remove: string;
+  noteTitle: string;
+  noteLabel: string;
+  done: string;
+  highlightRemoved: string;
+  highlightsMerged: string;
+  undo: string;
+  /** Toast per refusal reason; none carries a placeholder or user content. */
+  notMerged: Record<MergeRefusal, string>;
+}
+
+export const ANNOTATION_CATALOG: Record<UiLanguage, AnnotationStrings> = {
+  en: {
+    barLabel: 'Annotation',
+    highlight: 'Highlight',
+    addNote: 'Add note',
+    editNote: 'Edit note',
+    remove: 'Remove',
+    noteTitle: 'Note',
+    noteLabel: 'Note',
+    done: 'Done',
+    highlightRemoved: 'Highlight removed',
+    highlightsMerged: 'Highlights merged',
+    undo: 'Undo',
+    notMerged: {
+      conflict: 'Not merged: a highlight has versions to review.',
+      'note-too-long': 'Not merged: the combined note is too long.',
+      'text-too-long': 'Not merged: the combined passage is too long.',
+      'range-too-long': 'Not merged: the combined passage is too long.',
+    },
+  },
+  it: {
+    barLabel: 'Annotazione',
+    highlight: 'Evidenzia',
+    addNote: 'Aggiungi nota',
+    editNote: 'Modifica nota',
+    remove: 'Rimuovi',
+    noteTitle: 'Nota',
+    noteLabel: 'Nota',
+    done: 'Fine',
+    highlightRemoved: 'Evidenziazione rimossa',
+    highlightsMerged: 'Evidenziazioni unite',
+    undo: 'Annulla',
+    notMerged: {
+      conflict: 'Non unite: un’evidenziazione ha versioni da esaminare.',
+      'note-too-long': 'Non unite: la nota combinata è troppo lunga.',
+      'text-too-long': 'Non unite: il passo combinato è troppo lungo.',
+      'range-too-long': 'Non unite: il passo combinato è troppo lungo.',
+    },
+  },
+};
+
+export const annotationStrings: AnnotationStrings = ANNOTATION_CATALOG[UI_LANGUAGE];

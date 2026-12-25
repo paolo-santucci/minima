@@ -516,6 +516,63 @@ describe('ReaderEngine navigated flag', () => {
   });
 });
 
+describe('ReaderEngine selection never turns a page (FR-38)', () => {
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    next = vi.fn(async () => undefined);
+    prev = vi.fn(async () => undefined);
+    renderer = { setAttribute: vi.fn(), setStyles: vi.fn(), next: this.next, prev: this.prev };
+    open = vi.fn(async () => undefined);
+    init = vi.fn(async () => undefined);
+    close = vi.fn();
+    // Like foliate's view: a turn the reader asks for goes to the paginator's own next() and prev().
+    goLeft = vi.fn(async () => { await this.renderer.prev(); });
+    goRight = vi.fn(async () => { await this.renderer.next(); });
+  }
+  function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const host = { replaceChildren: vi.fn() } as unknown as HTMLElement;
+    const engine = new ReaderEngine(host, { sections: [] } as Publication, [], {
+      relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(),
+    });
+    return { view, engine };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('drops a turn the paginator makes to follow a dragged selection, forward and back', async () => {
+    const { view, engine } = setup();
+    await engine.start(null);
+    await view.renderer.next();
+    await view.renderer.prev();
+    expect(view.next).not.toHaveBeenCalled();
+    expect(view.prev).not.toHaveBeenCalled();
+  });
+
+  it('still turns for navigate() in both directions', async () => {
+    const { view, engine } = setup();
+    await engine.start(null);
+    await engine.navigate(1);
+    await engine.navigate(-1);
+    expect(view.next).toHaveBeenCalledTimes(1);
+    expect(view.prev).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a selection turn again once a navigation has finished', async () => {
+    const { view, engine } = setup();
+    await engine.start(null);
+    await engine.navigate(1);
+    await view.renderer.next();
+    expect(view.next).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a renderer without next and prev alone', async () => {
+    const { view, engine } = setup();
+    view.renderer = { setAttribute: vi.fn(), setStyles: vi.fn() } as never;
+    await expect(engine.start(null)).resolves.toBeUndefined();
+  });
+});
+
 describe('locator validator source boundaries', () => {
   function runtimeSpecifiers(source: string): string[] {
     const statements = source.match(/^(?:import|export)\s[^;\n]*;$/gm) ?? [];
@@ -951,5 +1008,281 @@ describe('ReaderEngine system gesture inset (bible §9.2)', () => {
     page.send('touchend', [200, 300], 1);
     page.send('touchend', [200, 300], 0);
     expect(page.seen).toEqual([]);
+  });
+});
+
+describe('ReaderEngine selection and annotation geometry', () => {
+  type Box = { left: number; top: number; right: number; bottom: number };
+  const FRAME = { left: 100, top: 50 };
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer: Record<string, unknown> = { setAttribute: vi.fn(), setStyles: vi.fn(), getContents: () => this.contents };
+    contents: unknown[] = [];
+    close = vi.fn();
+    getCFI = vi.fn(() => 'epubcfi(/6/2!/4/2,/1:0,/1:4)');
+  }
+
+  function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const host = { replaceChildren: vi.fn(), getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 600 }) } as unknown as HTMLElement;
+    const events = { relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn() };
+    const engine = new ReaderEngine(host, { sections: [{}] } as Publication, [], events);
+    const state = { text: 'two words', collapsed: false, rects: [] as Box[] };
+    const range = {
+      startContainer: null as unknown, startOffset: 0, commonAncestorContainer: {},
+      getClientRects: () => state.rects,
+    };
+    const selection = {
+      get isCollapsed() { return state.collapsed; }, rangeCount: 1,
+      toString: () => state.text, getRangeAt: () => range, removeAllRanges: vi.fn(),
+    };
+    const hitTest = vi.fn((_event: unknown): unknown[] => []);
+    const doc = Object.assign(new EventTarget(), {
+      body: { contains: () => true },
+      getSelection: () => selection,
+      createRange: () => ({ selectNodeContents: vi.fn(), setEnd: vi.fn(), toString: () => '' }),
+      defaultView: { frameElement: { getBoundingClientRect: () => FRAME } },
+    });
+    range.startContainer = { ownerDocument: doc };
+    view.contents = [{ doc, index: 0, overlayer: { hitTest } }];
+    view.dispatchEvent(new CustomEvent('load', { detail: { doc, index: 0 } }));
+    return { view, engine, events, doc, state, range, hitTest };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  const rect = (left: number, top: number, right: number, bottom: number): Box => ({ left, top, right, bottom });
+
+  it('reports the settled selection with the bounding box of all its client rects, in window coordinates', () => {
+    const { doc, state, events } = setup();
+    state.rects = [rect(10, 20, 60, 40), rect(5, 45, 80, 65)];
+    doc.dispatchEvent(new Event('selectionchange'));
+    expect(events.select).toHaveBeenCalledWith(expect.objectContaining({
+      rect: { left: 105, top: 70, right: 180, bottom: 115 },
+    }));
+  });
+
+  it.each([['collapsed', 'two words', true], ['whitespace-only', '  \n ', false]])('reports no selection when it is %s', (_name, text, collapsed) => {
+    const { doc, state, events } = setup();
+    state.text = text;
+    state.collapsed = collapsed;
+    state.rects = [rect(1, 1, 2, 2)];
+    doc.dispatchEvent(new Event('selectionchange'));
+    expect(events.select).toHaveBeenCalledWith(null);
+  });
+
+  it('reports a tap on a highlight with its cfi and a finite rect', () => {
+    const { view, events, doc, range, state } = setup();
+    state.rects = [rect(10, 20, 60, 40)];
+    view.dispatchEvent(new CustomEvent('show-annotation', { detail: { value: 'epubcfi(/6/2!/4,/1:0,/1:3)', index: 0, range: Object.assign(range, { startContainer: { ownerDocument: doc } }) } }));
+    expect(events.annotation).toHaveBeenCalledTimes(1);
+    const [target] = events.annotation.mock.calls[0] as [{ cfi: string; rect: Record<string, number> }];
+    expect(target.cfi).toBe('epubcfi(/6/2!/4,/1:0,/1:3)');
+    expect(target.rect).toEqual({ left: 110, top: 70, right: 160, bottom: 90 });
+    for (const side of ['top', 'left', 'bottom', 'right']) expect(Number.isFinite(target.rect[side])).toBe(true);
+  });
+
+  it('reports a right-click on a highlight, and stops the browser menu', () => {
+    const { doc, hitTest, events, range, state } = setup();
+    state.rects = [rect(10, 20, 60, 40)];
+    hitTest.mockReturnValue(['epubcfi(/6/2!/4,/1:0,/1:3)', range]);
+    const event = Object.assign(new Event('contextmenu', { cancelable: true }), { clientX: 12, clientY: 25 });
+    doc.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(hitTest).toHaveBeenCalledWith(event);
+    expect(events.annotation).toHaveBeenCalledWith({ cfi: 'epubcfi(/6/2!/4,/1:0,/1:3)', rect: { left: 110, top: 70, right: 160, bottom: 90 } });
+  });
+
+  it.each([[[]], [undefined]])('leaves a right-click that misses every highlight alone (%j)', hit => {
+    const { doc, hitTest, events } = setup();
+    hitTest.mockReturnValue(hit as unknown[]);
+    const event = Object.assign(new Event('contextmenu', { cancelable: true }), { clientX: 12, clientY: 25 });
+    doc.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(events.annotation).not.toHaveBeenCalled();
+  });
+
+  it('reports the held selection again with a fresh rect after the page is laid out again', () => {
+    const { engine, doc, state, events } = setup();
+    state.rects = [rect(10, 20, 60, 40)];
+    doc.dispatchEvent(new Event('selectionchange'));
+    state.rects = [rect(10, 120, 60, 140)];
+    engine.setAppearance('paper', { margin: 10 } as never);
+    expect(events.select).toHaveBeenCalledTimes(2);
+    expect(events.select).toHaveBeenLastCalledWith(expect.objectContaining({ rect: { left: 110, top: 170, right: 160, bottom: 190 } }));
+  });
+
+  it('reports no selection after a relayout once the selection is gone, and then stays quiet', () => {
+    const { engine, doc, state, events } = setup();
+    state.rects = [rect(10, 20, 60, 40)];
+    doc.dispatchEvent(new Event('selectionchange'));
+    state.collapsed = true;
+    engine.setAppearance('paper', { margin: 10 } as never);
+    expect(events.select).toHaveBeenLastCalledWith(null);
+    engine.setAppearance('paper', { margin: 10 } as never);
+    expect(events.select).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not report a selection on a relayout when none was ever reported', () => {
+    const { engine, events } = setup();
+    engine.setAppearance('paper', { margin: 10 } as never);
+    expect(events.select).not.toHaveBeenCalled();
+  });
+});
+
+describe('ReaderEngine measureSpans, unionRange and replaceMarks', () => {
+  const TEXT = 'The quick brown fox jumps over the lazy dog';
+  /** A range over one text node, with the start and end offsets in characters of the body text. */
+  class FakeRange {
+    constructor(public startContainer: unknown, public startOffset: number, public endContainer: unknown, public endOffset: number) {}
+    selectNodeContents() { this.startOffset = 0; this.endOffset = TEXT.length; }
+    setStart(container: unknown, offset: number) { this.startContainer = container; this.startOffset = offset; }
+    setEnd(container: unknown, offset: number) { this.endContainer = container; this.endOffset = offset; }
+    compareBoundaryPoints(how: number, other: FakeRange) {
+      return Math.sign(how === 0 ? this.startOffset - other.startOffset : this.endOffset - other.endOffset);
+    }
+    toString() { return TEXT.slice(this.startOffset, this.endOffset); }
+  }
+  const textNode = {};
+  const KNOWN: Record<string, [number, number]> = {
+    'cfi-quick': [4, 10], 'cfi-fox': [16, 19], 'cfi-lazy': [35, 40], 'cfi-empty-range': [7, 7], 'cfi-padded': [3, 11],
+  };
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer: Record<string, unknown> = { setAttribute: vi.fn(), setStyles: vi.fn(), getContents: () => [] };
+    close = vi.fn();
+    getCFI = vi.fn((_section: number, range: FakeRange) => 'union(' + range.startOffset + ',' + range.endOffset + ')');
+    addAnnotation = vi.fn(async (_annotation: { value: string }) => undefined);
+    deleteAnnotation = vi.fn(async (_annotation: { value: string }) => undefined);
+  }
+
+  function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const host = { replaceChildren: vi.fn(), getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 600 }) } as unknown as HTMLElement;
+    const resolveCFI = vi.fn((cfi: string) => {
+      if (cfi.includes('(')) throw new Error('cannot parse ' + cfi);
+      if (cfi === 'cfi-other-section') return { index: 1, anchor: () => new FakeRange(textNode, 0, textNode, 3) };
+      const span = KNOWN[cfi];
+      return span ? { index: 0, anchor: () => new FakeRange(textNode, span[0], textNode, span[1]) } : null;
+    });
+    const book = { sections: [{}, {}], resolveCFI } as unknown as Publication;
+    const events = { relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn() };
+    const engine = new ReaderEngine(host, book, [], events);
+    const doc = Object.assign(new EventTarget(), {
+      body: { contains: () => true },
+      getSelection: () => null,
+      createRange: () => new FakeRange(textNode, 0, textNode, 0),
+      defaultView: null,
+    });
+    view.dispatchEvent(new CustomEvent('load', { detail: { doc, index: 0 } }));
+    return { view, engine, events };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  describe('measureSpans', () => {
+    it('measures resolvable CFIs in characters of the section body, start before end', () => {
+      const { engine } = setup();
+      const spans = engine.measureSpans(0, ['cfi-quick', 'cfi-lazy', 'cfi-empty-range']);
+      expect(spans.get('cfi-quick')).toEqual({ start: 4, end: 10 });
+      expect(spans.get('cfi-lazy')).toEqual({ start: 35, end: 40 });
+      expect(spans.get('cfi-empty-range')).toEqual({ start: 7, end: 7 });
+      for (const { start, end } of spans.values()) expect(start).toBeLessThanOrEqual(end);
+    });
+
+    it('keeps the end untrimmed', () => {
+      const { engine } = setup();
+      expect(engine.measureSpans(0, ['cfi-padded']).get('cfi-padded')).toEqual({ start: 3, end: 11 });
+    });
+
+    it.each([
+      ['does not resolve', 'cfi-unknown'],
+      ['belongs to another section', 'cfi-other-section'],
+      ['is empty', ''],
+      ['is 10000 characters long', 'x'.repeat(10000)],
+      ['has unbalanced parentheses', 'epubcfi(/6/4!/4/2,/1:0'],
+    ])('leaves out a CFI that %s, without throwing, and still measures the others', (_name, bad) => {
+      const { engine } = setup();
+      const spans = engine.measureSpans(0, [bad, 'cfi-fox']);
+      expect(spans.has(bad)).toBe(false);
+      expect(spans.get('cfi-fox')).toEqual({ start: 16, end: 19 });
+    });
+
+    it('returns an empty map for a section that is not loaded', () => {
+      const { engine } = setup();
+      expect(engine.measureSpans(1, ['cfi-quick']).size).toBe(0);
+    });
+  });
+
+  describe('unionRange', () => {
+    it('spans the earliest start to the latest end with its trimmed text and the characters before it', () => {
+      const { engine } = setup();
+      expect(engine.unionRange(0, ['cfi-padded', 'cfi-fox'])).toEqual({ cfi: 'union(3,19)', text: TEXT.slice(3, 19).trim(), offset: 3 });
+    });
+
+    it('gives the same union for CFIs in reverse order', () => {
+      const { engine } = setup();
+      expect(engine.unionRange(0, ['cfi-lazy', 'cfi-quick', 'cfi-fox'])).toEqual(engine.unionRange(0, ['cfi-fox', 'cfi-quick', 'cfi-lazy']));
+    });
+
+    it('rejects when the section is not loaded', () => {
+      const { engine } = setup();
+      expect(() => engine.unionRange(1, ['cfi-quick'])).toThrow(Error);
+    });
+
+    it('rejects when no CFI is given', () => {
+      const { engine } = setup();
+      expect(() => engine.unionRange(0, [])).toThrow(Error);
+    });
+
+    it.each(['cfi-unknown', 'cfi-other-section', 'epubcfi(/6/4!/4/2,/1:0'])('rejects on %s without echoing the CFI in the message', bad => {
+      const { engine } = setup();
+      let thrown: unknown;
+      try { engine.unionRange(0, ['cfi-quick', bad]); } catch (e) { thrown = e; }
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).message).not.toContain(bad);
+    });
+  });
+
+  describe('replaceMarks', () => {
+    const mark = (id: string, cfi: string) => ({ id, cfi, section: 0 }) as never;
+    const delayed = (view: FakeView, delay: number) => {
+      view.deleteAnnotation.mockImplementation(async () => { await new Promise(r => setTimeout(r, delay)); });
+    };
+
+    it('draws the after marks only once every before deletion has resolved, even for the same cfi', async () => {
+      vi.useFakeTimers();
+      try {
+        const { view, engine } = setup();
+        delayed(view, 50);
+        const done = engine.replaceMarks([mark('a', 'cfi-quick'), mark('b', 'cfi-fox')], [mark('a', 'cfi-quick')]);
+        await vi.advanceTimersByTimeAsync(49);
+        expect(view.deleteAnnotation).toHaveBeenCalledTimes(2);
+        expect(view.addAnnotation).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        await done;
+        expect(view.addAnnotation).toHaveBeenCalledTimes(1);
+        expect(view.addAnnotation).toHaveBeenCalledWith({ value: 'cfi-quick' });
+        expect(view.deleteAnnotation.mock.invocationCallOrder.at(-1)).toBeLessThan(view.addAnnotation.mock.invocationCallOrder[0]);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('rejects when a deletion rejects, after the other deletions have settled', async () => {
+      const { view, engine } = setup();
+      const failure = new Error('delete failed');
+      view.deleteAnnotation.mockRejectedValueOnce(failure);
+      await expect(engine.replaceMarks([mark('a', 'cfi-quick'), mark('b', 'cfi-fox')], [])).rejects.toBe(failure);
+      expect(view.deleteAnnotation).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the engine state authoritative for the next redraw even when a deletion rejects', async () => {
+      const { view, engine } = setup();
+      view.deleteAnnotation.mockRejectedValueOnce(new Error('delete failed'));
+      await engine.replaceMarks([mark('a', 'cfi-quick')], [mark('c', 'cfi-fox')]).catch(() => undefined);
+      view.dispatchEvent(new CustomEvent('create-overlay', { detail: { index: 0 } }));
+      await Promise.resolve();
+      expect(view.addAnnotation.mock.calls.map(c => c[0].value)).toContain('cfi-fox');
+      expect(view.addAnnotation.mock.calls.map(c => c[0].value).filter(v => v === 'cfi-quick')).toHaveLength(0);
+    });
   });
 });

@@ -158,6 +158,25 @@ test('catalog and conflict review move focus and Escape returns to the invoking 
   await expect(page.locator('html')).not.toHaveAttribute('data-resolution-attempts', /.+/);
 });
 
+test('a second Escape that arrives before the dialog reports its close still ends on the list control', async ({page}) => {
+  await installNativeCatalogMock(page, false);
+  await page.goto('/');
+  await openSyncPanel(page);
+  const trigger = page.getByRole('button', {name: 'Synchronized books', exact:true});
+  await trigger.click();
+  await page.getByRole('button', {name:'Review this version'}).click();
+  const dialog = versionDialog(page);
+  await expect(dialog).toBeVisible();
+  // The browser reports a close in a later task: the second key is sent in the same task as the close.
+  await dialog.evaluate((node: HTMLDialogElement) => {
+    const list = node.closest('section')!;
+    node.close();
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    return new Promise(done => setTimeout(done, 200));
+  });
+  await expect(trigger).toBeFocused();
+});
+
 test('native catalog does not silently retry a rejected conflict review', async ({page}) => {
   await mockNativeCatalog(page,true);
   await page.getByRole('button',{name:'Review this version'}).click();

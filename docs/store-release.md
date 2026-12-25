@@ -75,5 +75,8 @@ gh workflow run store-release.yml -f target=both
   version is `version` in `src-tauri/tauri.conf.json`.
 - `src-tauri/mobile/PrivacyInfo.xcprivacy` is Apple's privacy manifest: update
   it when minima starts to collect data or to use another API from Apple's list.
+  The build log lists the listed calls the binary contains. `statfs` is there
+  and is not declared, because none of Apple's reasons describes a use we have
+  confirmed; if Apple reports it after an upload, trace the caller first.
 - An uploaded build is not installed smoke: [native-smoke.md](native-smoke.md)
   still needs an operator.

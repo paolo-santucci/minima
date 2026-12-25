@@ -55,8 +55,8 @@ test('the preview runs on dispatch and on pull requests that change it, nothing 
   assert.match(workflow, /^on:\n {2}workflow_dispatch:\n/m);
   assert.match(
     workflow,
-    /^ {2}pull_request:\n {4}branches: \[main\]\n {4}paths:\n {6}- '\.github\/workflows\/device-preview\.yml'\n {6}- '\.maestro\/\*\*'\n\n/m,
-    'pull requests start it only for the workflow and the flows',
+    /^ {2}pull_request:\n {4}branches: \[main\]\n {4}paths:\n {6}- '\.github\/workflows\/device-preview\.yml'\n {6}- '\.maestro\/\*\*'\n {6}- 'device-preview\/\*\*'\n\n/m,
+    'pull requests start it only for the workflow, the flows and the hooks',
   );
   assert.doesNotMatch(workflow, /^ {2}(?:push|schedule|pull_request_target|workflow_run):/m);
 });
@@ -77,53 +77,39 @@ test('the preview holds a read-only token and no secret, on hosted runners only'
 
 test('run steps never interpolate an expression', () => {
   const blocks = runBlocks(read(WORKFLOW));
-  assert.ok(blocks.length >= 10, 'the run blocks were found');
+  assert.ok(blocks.length >= 3, 'the run blocks were found');
   for (const block of blocks) {
     assert.doesNotMatch(block, /\$\{\{/, `expression inside a run step:\n${block}`);
   }
   assert.doesNotMatch(workflowCode(), /^ +run: .*\$\{\{/m);
 });
 
-test('the flow input is confined to .maestro before any checkout', () => {
+test('the common actions are pinned to one commit and Foliate is verified', () => {
   const workflow = workflowCode();
-  const guards = workflow.match(/\[\[ ! \$FLOW =~ \^\\\.maestro\/\[A-Za-z0-9\._\/-\]\+\\\.yaml\$ \|\| \$FLOW == \*\.\.\* \]\]/g) ?? [];
-  assert.equal(guards.length, 2, 'both jobs validate the flow path');
-  for (const job of workflow.split(/^ {2}(?:android|ios):$/m).slice(1)) {
-    assert.ok(
-      job.indexOf('Validate the flow input') < job.indexOf('actions/checkout@v4'),
-      'the flow is validated before the checkout',
-    );
-  }
-});
-
-test('Foliate and Maestro are pinned and verified before use', () => {
-  const workflow = workflowCode();
+  const pins = [
+    ...workflow.matchAll(/uses: paolo-santucci\/common-device-preview\/(android|ios)@([0-9a-f]{40})$/gm),
+  ];
+  assert.deepEqual(pins.map((pin) => pin[1]), ['android', 'ios']);
+  assert.equal(pins[0][2], pins[1][2], 'both jobs use the same commit');
   assert.equal((workflow.match(new RegExp(`revision=${FOLIATE_REVISION}`, 'g')) ?? []).length, 2);
   assert.equal((workflow.match(new RegExp(`sha256=${FOLIATE_SHA256}`, 'g')) ?? []).length, 2);
-  assert.match(workflow, /^ {2}MAESTRO_VERSION: '\d+\.\d+\.\d+'$/m);
-  assert.match(workflow, /^ {2}MAESTRO_SHA256: [0-9a-f]{64}$/m);
-  assert.equal(
-    (workflow.match(/releases\/download\/cli-\$MAESTRO_VERSION\/maestro\.zip/g) ?? []).length,
-    2,
-    'Maestro comes from the pinned release tag',
-  );
-  assert.equal(
-    (workflow.match(/printf '%s {2}%s\\n' "\$MAESTRO_SHA256" "\$archive" \| (?:sha256sum|shasum -a 256) --check --strict/g) ?? []).length,
-    2,
-    'the Maestro archive digest is checked on both runners',
-  );
-  assert.doesNotMatch(workflow, /get\.maestro\.mobile\.dev|releases\/latest|\bnpm install\b|prepare-foliate\.mjs/);
+  assert.equal((workflow.match(/shasum -a 256 --check --strict/g) ?? []).length, 2);
+  assert.doesNotMatch(workflow, /releases\/latest|\bnpm install\b|prepare-foliate\.mjs/);
 });
 
-test('both jobs build through the committed lane adapters', () => {
-  const workflow = workflowCode();
-  assert.match(workflow, /lane\(\) \{\n +mkdir -p "\$out\/lane\/\$1"\n +bash scripts\/native\/android\.sh "\$1" "\$out\/lane\/\$1"\n +\}/);
-  assert.deepEqual(
-    [...workflow.matchAll(/^ +lane (\w+)$/gm)].map((match) => match[1]),
-    ['generate', 'build', 'install', 'launch'],
-  );
-  assert.match(workflow, /for stage in generate build install launch; do\n +mkdir -p "\$out\/lane\/\$stage"\n +bash scripts\/native\/ios\.sh "\$stage" "\$out\/lane\/\$stage"/);
-  assert.doesNotMatch(workflow, /xcodebuild (?!-version)|gradlew|tauri -- (?:android|ios)/);
+test('both hooks build through the committed lane adapters', () => {
+  for (const platform of ['android', 'ios']) {
+    const hook = read(`device-preview/${platform}.sh`);
+    assert.match(
+      hook,
+      new RegExp(`bash scripts/native/${platform}\\.sh "\\$1" "\\$DEVICE_PREVIEW_OUT/lane/\\$1"`),
+    );
+    assert.deepEqual(
+      [...hook.matchAll(/^ +lane (\w+)$/gm)].map((match) => match[1]),
+      ['generate', 'build', 'install', 'launch'],
+    );
+    assert.doesNotMatch(hook, /xcodebuild|gradlew|tauri|docs\/evidence|register\.json/);
+  }
 });
 
 test('the preview never touches the evidence register or claims a smoke', () => {
@@ -135,14 +121,15 @@ test('the preview never touches the evidence register or claims a smoke', () => 
 
 test('the default flow uses the application id and its own accessible names', () => {
   const flow = read(FLOW);
-  assert.match(flow, new RegExp(`^appId: ${APP_ID.replaceAll('.', '\\.')}$`, 'm'));
+  assert.match(flow, /^appId: \$\{APP_ID\}$/m);
+  assert.equal(workflowCode().split(`app-id: ${APP_ID}\n`).length, 3, 'both jobs pass the id');
   assert.match(read('src-tauri/tauri.conf.json'), new RegExp(`"identifier": "${APP_ID.replaceAll('.', '\\.')}"`));
   const app = read('src/App.svelte');
   assert.match(app, /<h1>minima<\/h1>/);
   assert.match(app, /aria-label="Import EPUB"/);
   assert.match(read('src/lib/strings.ts'), /settings: 'Settings'/);
-  assert.match(flow, /visible: 'minima'/);
-  assert.match(flow, /assertVisible: 'Import EPUB'/);
+  assert.match(flow, /assertVisible: 'minima'/);
+  assert.match(flow, /extendedWaitUntil:\n +visible: 'Import EPUB'/);
   assert.match(flow, /tapOn: 'Settings'/);
   assert.doesNotMatch(flow, /\b(?:id|point|index):/, 'no coordinates, indexes or test-only ids');
 });

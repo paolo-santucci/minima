@@ -7,7 +7,8 @@
 #
 # Selectors are the accessible names the application already exposes (the
 # heading and the aria-labels of src/App.svelte); the flow adds no test hook.
-appId: io.github.paolosantucci.minima
+# APP_ID comes from the workflow.
+appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
@@ -18,10 +19,12 @@ appId: io.github.paolosantucci.minima
       visible: '.*responding'
     commands:
       - tapOn: 'Wait'
+# Wait for a control of the page: the window's own title is also "minima" and
+# is there while the page is still blank.
 - extendedWaitUntil:
-    visible: 'minima'
+    visible: 'Import EPUB'
     timeout: 90000
-- assertVisible: 'Import EPUB'
+- assertVisible: 'minima'
 - takeScreenshot: 01-library-empty
 - tapOn: 'Settings'
 - waitForAnimationToEnd

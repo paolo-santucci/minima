@@ -1,5 +1,6 @@
 # Keeps container/common (paolo-santucci/common-container) up to date: a pull
-# request per change, tested by the container workflow.
+# request per change, tested by the container workflow. The same for the actions
+# of paolo-santucci/common-device-preview, tested by the Device preview workflow.
 version: 2
 updates:
   - package-ecosystem: gitsubmodule
@@ -8,3 +9,11 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(container)"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: 'paolo-santucci/common-device-preview*'
+    commit-message:
+      prefix: "chore(device-preview)"

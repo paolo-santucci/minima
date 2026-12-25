@@ -149,6 +149,38 @@ flow's own steps held on a hosted emulator or simulator. It is **not**
 the smoke of [docs/native-smoke.md](native-smoke.md), it records no operator
 observation and it never edits the register.
 
+### Runs without a runner
+
+GitHub cancels a job that finds no free runner, mostly on macOS, and marks the
+run as failed although it never started. The job then has an annotation that
+begins with "The job was not acquired by Runner". The `Rerun unacquired runs`
+workflow
+([.github/workflows/rerun-unacquired-runs.yml](../.github/workflows/rerun-unacquired-runs.yml))
+looks for such runs every 30 minutes and reruns their failed jobs. The rules are
+in `scripts/rerun-unacquired-runs.mjs`:
+
+- It examines the failed runs of the last 24 hours of `device-preview.yml`, the
+  only workflow on hosted macOS runners. A workflow that gains a macOS job must
+  join the `WORKFLOWS` list; a tooling test checks it.
+- Every unsuccessful job, skipped ones aside, must have that annotation. One job
+  that failed for another reason leaves the whole run alone.
+- The commit must still be the head of its open pull request or, for other
+  events, of its branch, with no newer run of the workflow for the same ref
+  (rerunning the older one would cancel it).
+- A run is rerun at most three times.
+- A run that can publish is never rerun: not one started from a version tag, nor
+  `container.yml`, which publishes the development image. `native-smoke.yml` is
+  left out too: it uses the owner's own runners and an operator starts it.
+
+The log says for each run whether it was rerun or why it was skipped. By hand
+the workflow only reports, unless `dry_run` is cleared:
+
+```sh
+gh workflow run rerun-unacquired-runs.yml                    # report only
+gh workflow run rerun-unacquired-runs.yml -f dry_run=false   # rerun
+GITHUB_REPOSITORY=paolo-santucci/minima node scripts/rerun-unacquired-runs.mjs   # report, from a checkout
+```
+
 This host cannot run any of them: it has no JDK, Android SDK, `adb` or
 emulator, no Xcode, no Flatpak or Flatpak Builder and no Docker or Podman. The
 three lanes are therefore **blocked**, no installed smoke has passed, `MC-03`

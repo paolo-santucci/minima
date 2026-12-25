@@ -119,7 +119,9 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
       await installNative(page);
       await detailsButton(page).click();
       await expect(cloudPanel(page)).toBeVisible();
-      await folderCard(page).click();
+      // A press outside the floating panel only closes it: the click is dispatched to the card itself, the
+      // order of opening this regression needs.
+      await folderCard(page).evaluate(element => (element as HTMLElement).click());
       await expect(folder(page)).toBeVisible();
 
       await closeTop(page);

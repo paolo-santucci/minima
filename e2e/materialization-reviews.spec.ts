@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { closeSettings, confirmDisconnect, openSyncPanel } from './support/sync-ui';
+import { closeSettings, closeSyncPanel, confirmDisconnect, openSyncPanel } from './support/sync-ui';
 import { cardNotes } from './support/annotation';
 import { LIBRARY, REVIEWS } from './support/names';
 import { EINK_PAINTS, paintedBy, structuralViolations, textLayout, undersizedControls } from './support/dialog-checks';
@@ -369,6 +369,7 @@ test('annotation review lists complete facts without preselection and resolves b
   expect(requests).toEqual([]);
 
   // The reader reopens from the committed projection.
+  await closeSyncPanel(page);
   await bookRow(page).click();
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Highlights', exact: true }).click();

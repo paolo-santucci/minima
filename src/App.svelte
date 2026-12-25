@@ -2174,6 +2174,19 @@
     await tick();
     syncLineButton?.focus();
   }
+  /** Closes the sync details and leaves the focus where the reader put it. */
+  function dismissSyncPanel(): void {
+    remoteCatalog?.cancelDialogs();
+    syncPanelOpen = false;
+  }
+  /**
+   * The details float over the shelf, so tabbing on to the shelf closes them instead of hiding the focus under them.
+   * Only Tab counts: an action inside the details may hand the focus to a card, and they stay open then.
+   */
+  function leaveSyncPanel(event: KeyboardEvent): void {
+    if (event.key !== 'Tab' || !syncPanelOpen || !(event.target instanceof Element)) return;
+    if (!event.target.closest('.sync-panel, .sync-line, .library > header, dialog')) dismissSyncPanel();
+  }
   /**
    * Opens Settings over the library. The sync details close first so two panels never stack, and a
    * native page opened before the first snapshot read finished asks for it once.
@@ -2266,7 +2279,7 @@
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={key} onkeyup={leaveSyncPanel} />
 
 {#snippet bookCard(item: ShelfEntry, caption: string | null)}
   {@const book = item.origin === 'local' ? item.entry : null}
@@ -2351,7 +2364,7 @@
       <header>
         <h1>minima</h1>
         {@render syncCloud('sync-line')}
-        <button class="icon-button" aria-label="Import EPUB" bind:this={importButton} onclick={() => input?.click()} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
+        <button class="icon-button" aria-label="Import EPUB" bind:this={importButton} onclick={() => { dismissSyncPanel(); input?.click(); }} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
         <button class="icon-button" aria-label={settingsStrings.settings} bind:this={gearButton} onclick={openSettings} disabled={busy || closingReader || (resume !== null && !resumeAdopting) || (lifecyclePlan !== null && !lifecycleBusy)}><Icon name="settings" /></button>
       </header>
       <!-- The state in words, and the way to the sync details, as the reader's title line is (bible §6.2, §6.6). -->
@@ -2368,7 +2381,9 @@
           onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} bookMap={mapSettings} quotes={quoteSettings} />
       {/if}
       <!-- The sync details (bible §6.6): status only, no setup and no second sync action. It is never unmounted, so the
-           Synchronized books list keeps its state while the panel is closed; `hidden` hides it. -->
+           Synchronized books list keeps its state while the panel is closed; `hidden` hides it. It floats over the
+           shelf, which never moves; the invisible layer behind it takes the press that closes it. -->
+      {#if syncPanelOpen}<div class="sync-dismiss" aria-hidden="true" onclick={() => void closeSyncPanel()}></div>{/if}
       <div class="sync-panel" tabindex="-1" bind:this={syncPanelElement} hidden={!syncPanelOpen}>
         {#if syncPanelOpen}{@render syncStatus()}{/if}
         {#if isTauri()}<div hidden={!syncPanelOpen}><RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} shelf={shelfFacts} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} /></div>{/if}
@@ -2416,7 +2431,7 @@
         <BookActionsSheet model={sheetModel} {strings} onaction={runSheetRow} onclose={closeBookActions} notices={appNotices} />
       {/if}
       {#if viewOpen}
-        <ViewSheet view={libraryView} {strings} onchange={changeView} onclose={closeView} notices={appNotices} />
+        <ViewSheet view={libraryView} {strings} anchor={viewButton} onchange={changeView} onclose={closeView} notices={appNotices} />
       {/if}
       {#if !openFolder}{@render libraryFlows()}{/if}
     </section>

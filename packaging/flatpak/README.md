@@ -224,16 +224,18 @@ the operator must use a fresh disposable profile.
 ## Test a CI build on your machine
 
 The `Flatpak bundle` workflow (`.github/workflows/flatpak.yml`) runs the lane's
-`preflight`, `generate` and `build` on every push to `main`, on every pull
-request and on demand, and keeps the result as the `minima-flatpak` artifact
-for 30 days: `io.github.paolosantucci.minima.flatpak` plus the provenance and logs
+`preflight`, `generate` and `build` on every push to `main`, on pull requests
+that change the packaging, a lockfile or the build configuration, and on demand
+(`gh workflow run flatpak.yml --ref <branch>`), and keeps the result as the
+`minima-flatpak` artifact for 30 days: `io.github.paolosantucci.minima.flatpak` plus the provenance and logs
 of the three actions. The development container does not build Flatpaks:
 flatpak-builder's bubblewrap sandbox would need a container with its seccomp
 and `/proc` confinement relaxed.
 
 To install a build on your machine, you need `flatpak` and the GitHub CLI
 (`gh auth login` once). Download the latest successful build of `main` (for a
-pull request, use `--branch <its branch>`; in the browser: **Actions → Flatpak
+pull request, start the workflow on its branch if it did not run, then use
+`--branch <its branch>`; in the browser: **Actions → Flatpak
 bundle → a run → Artifacts → minima-flatpak**):
 
 ```sh

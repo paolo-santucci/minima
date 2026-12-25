@@ -70,6 +70,28 @@ npm run tauri -- build --debug --no-bundle -- --locked      # debug binary
 separate release task. The arguments after `--` reach Cargo, so `--locked`
 makes the build fail instead of resolving a different crate tree.
 
+## Continuous integration
+
+The `CI` workflow ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs
+the checks above on every pull request, with the browser tests split in shards.
+WebKit has more shards than Chromium because it is about twice as slow.
+
+The same files are not tested twice. When every job of a pull request passes,
+the run keeps an artifact named `ci-validated-<tree>`, after the Git tree it
+tested (the pull request merged into `main`). A push to `main` looks for the
+artifact of its own tree with `scripts/find-validated-tree.mjs` and, when it
+finds one from a successful pull request run of this repository, skips the jobs
+and names that run in the log. If `main` moved after the pull request was
+tested, the tree differs and CI runs in full; so it does when the lookup fails.
+
+The `Flatpak bundle` workflow runs on every push to `main`, and on pull requests
+only when they change the packaging, a lockfile or the build configuration. For
+a bundle of any other branch, start it by hand:
+
+```sh
+gh workflow run flatpak.yml --ref <branch>
+```
+
 ## Native lanes
 
 The three installed lanes are adapters on a prepared host, not part of `npm ci`

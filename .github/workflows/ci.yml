@@ -10,7 +10,26 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # A merge usually brings main to the very files its pull request tested. Then
+  # the jobs below are skipped; docs/development.md, "Continuous integration".
+  already-validated:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      validated: ${{ steps.find.outputs.validated }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for a pull request run that passed on the same files
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: TREE=$(git rev-parse 'HEAD^{tree}') node scripts/find-validated-tree.mjs
   frontend:
+    needs: already-validated
+    if: ${{ !cancelled() && needs.already-validated.outputs.validated != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -44,13 +63,21 @@ jobs:
       - name: Run repository tooling tests
         run: npm run test:tooling
   e2e:
-    name: e2e (${{ matrix.browser }}, shard ${{ matrix.shard }}/2)
+    name: e2e (${{ matrix.browser }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: already-validated
+    if: ${{ !cancelled() && needs.already-validated.outputs.validated != 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, webkit]
-        shard: [1, 2]
+        # WebKit runs the same tests about twice as slowly, so it gets twice the shards.
+        include:
+          - { browser: chromium, shard: 1, shards: 2 }
+          - { browser: chromium, shard: 2, shards: 2 }
+          - { browser: webkit, shard: 1, shards: 4 }
+          - { browser: webkit, shard: 2, shards: 4 }
+          - { browser: webkit, shard: 3, shards: 4 }
+          - { browser: webkit, shard: 4, shards: 4 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -69,8 +96,8 @@ jobs:
           echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
       - name: Install from the committed lockfile
         run: npm ci
-      - run: npx playwright install --with-deps ${{ matrix.browser }}
-      - run: npx playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
+      - run: npx playwright install --with-deps --only-shell ${{ matrix.browser }}
+      - run: npx playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -78,6 +105,8 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
   linux-native:
+    needs: already-validated
+    if: ${{ !cancelled() && needs.already-validated.outputs.validated != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -104,3 +133,24 @@ jobs:
         run: cargo fetch --manifest-path src-tauri/Cargo.toml --locked
       - name: Test the Linux library against the tracked lock
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+  record-validated-tree:
+    needs: [frontend, e2e, linux-native]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' &&
+      needs.frontend.result == 'success' && needs.e2e.result == 'success' &&
+      needs.linux-native.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Name the marker after the tested files
+        run: |
+          set -euo pipefail
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "$tree" > "$RUNNER_TEMP/validated-tree"
+          echo "TREE=$tree" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-validated-${{ env.TREE }}
+          path: ${{ runner.temp }}/validated-tree
+          retention-days: 14
+          overwrite: true

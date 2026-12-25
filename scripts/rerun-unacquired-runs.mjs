@@ -7,8 +7,9 @@
  * Environment: GITHUB_REPOSITORY (owner/name), GH_TOKEN for `gh`, and DRY_RUN.
  * Only DRY_RUN=false reruns anything; without it the script just reports.
  */
-import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+
+import { api } from './github-api.mjs';
 
 /**
  * The workflows on hosted macOS runners, the ones short of capacity. None may
@@ -20,21 +21,6 @@ const NO_RUNNER = 'The job was not acquired by Runner';
 const MAX_RERUNS = 3;
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const VERSION_TAG = /^v?\d+\.\d+/;
-
-/** Calls the GitHub REST API of this repository; an error carries gh's message. */
-function api(endpoint, ...options) {
-  const path = `repos/${process.env.GITHUB_REPOSITORY}/${endpoint}`;
-  try {
-    const output = execFileSync('gh', ['api', ...options, path], {
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    return output.trim() === '' ? null : JSON.parse(output);
-  } catch (error) {
-    throw new Error((error.stderr || error.message).trim().split('\n').at(-1), { cause: error });
-  }
-}
 
 function failedRuns(workflow) {
   const since = new Date(Date.now() - WINDOW_MS).toISOString().replace(/\.\d+Z$/, 'Z');

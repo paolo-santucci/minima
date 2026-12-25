@@ -187,22 +187,25 @@ test('CI keeps the existing blocking browser and Linux-library gates', () => {
   const e2e = job('e2e');
   assert.match(
     e2e,
-    /^ {6}- run: npx playwright install --with-deps \$\{\{ matrix\.browser \}\}$/m,
+    /^ {6}- run: npx playwright install --with-deps --only-shell \$\{\{ matrix\.browser \}\}$/m,
   );
   assert.match(
     e2e,
-    /^ {6}- run: npx playwright test --project=\$\{\{ matrix\.browser \}\} --shard=\$\{\{ matrix\.shard \}\}\/2$/m,
+    /^ {6}- run: npx playwright test --project=\$\{\{ matrix\.browser \}\} --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}$/m,
   );
   assert.match(job('linux-native'), /^ {6}- run: npm run build$/m);
 });
 
-test('the e2e matrix covers both browsers and shards and uploads per-leg failures', () => {
+test('the e2e matrix covers every shard of both browsers and uploads per-leg failures', () => {
   const e2e = job('e2e');
-  assert.match(
-    e2e,
-    /^ {4}strategy:\n {6}fail-fast: false\n {6}matrix:\n {8}browser: \[chromium, webkit\]\n {8}shard: \[1, 2\]$/m,
-    'the e2e matrix fans out over chromium/webkit and both shards without fail-fast',
-  );
+  assert.match(e2e, /^ {6}fail-fast: false$/m);
+  const legs = [...e2e.matchAll(/^ {10}- \{ browser: (\w+), shard: (\d+), shards: (\d+) \}$/gm)];
+  for (const browser of ['chromium', 'webkit']) {
+    const own = legs.filter((leg) => leg[1] === browser);
+    assert.ok(own.length > 0, `${browser} runs`);
+    assert.deepEqual(own.map((leg) => Number(leg[2])), own.map((_, index) => index + 1), `${browser} skips no shard`);
+    for (const leg of own) assert.equal(Number(leg[3]), own.length, `${browser} splits by its own shard count`);
+  }
   assert.match(
     e2e,
     /^ {4}name: .*matrix\.browser.*matrix\.shard/m,
@@ -232,11 +235,35 @@ test('CI runs pull requests once per ref and cancels superseded runs', () => {
   );
 });
 
+test('a push skips the gates only when its files already passed in a pull request', () => {
+  const lookup = job('already-validated');
+  assert.match(lookup, /^ {4}if: github\.event_name == 'push'$/m, 'a pull request always runs in full');
+  assert.match(lookup, /TREE=\$\(git rev-parse 'HEAD\^\{tree\}'\) node scripts\/find-validated-tree\.mjs/);
+  for (const name of JOBS) {
+    assert.match(job(name), /^ {4}needs: already-validated$/m);
+    assert.match(
+      job(name),
+      /^ {4}if: \$\{\{ !cancelled\(\) && needs\.already-validated\.outputs\.validated != 'true' \}\}$/m,
+      `${name} also runs when the lookup was skipped or failed`,
+    );
+  }
+});
+
+test('the marker of a validated tree is written only after every gate passed', () => {
+  const record = job('record-validated-tree');
+  assert.match(record, new RegExp(`^ {4}needs: \\[${JOBS.join(', ')}\\]$`, 'm'));
+  assert.match(record, /github\.event_name == 'pull_request'/);
+  for (const name of JOBS) {
+    assert.ok(record.includes(`needs.${name}.result == 'success'`), `${name} must have passed`);
+  }
+  assert.match(record, /^ {10}name: ci-validated-\$\{\{ env\.TREE \}\}$/m);
+});
+
 test('CI introduces no native job, self-hosted runner or secret', () => {
   const workflow = read(WORKFLOW);
   const jobs = jobsOf(workflow);
-  assert.deepEqual([...jobs.keys()], JOBS);
-  for (const name of JOBS) {
+  assert.deepEqual([...jobs.keys()], ['already-validated', ...JOBS, 'record-validated-tree']);
+  for (const name of jobs.keys()) {
     assert.match(job(name), /^ {4}runs-on: ubuntu-24\.04$/m, `${name} stays on GitHub-hosted Linux`);
   }
   assert.doesNotMatch(workflow, /self-hosted|environment:|secrets\.[A-Za-z]/);

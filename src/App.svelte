@@ -11,10 +11,14 @@
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
   import SettingsPage from './SettingsPage.svelte';
   import ObsidianSettings from './ObsidianSettings.svelte';
+  import QuoteSettings from './QuoteSettings.svelte';
+  import { ExportSettings } from './lib/export-settings.svelte';
   import ExportSheet, { type ExportAction } from './ExportSheet.svelte';
   import { readBookDetails } from './lib/book-details';
   import { draftNote } from './lib/new-note';
   import { NO_VAULT, readVault, type VaultState } from './lib/vault';
+  import { exportQuote } from './lib/quote-export';
+  import { renderQuoteNote } from './lib/quote-note';
   import { exportToVault, type CoverSource } from './lib/vault-export';
   import {
     buildRemovedBooks,
@@ -228,6 +232,8 @@
   let exportBusy = $state(false);
   let noteInput = $state<HTMLInputElement>();
   let nativeExport = $state(false);
+  /** Shared by the export sections of Settings; read each time the page draws them. */
+  const exportSettings = new ExportSettings(settings, exportStrings);
   let controls = $state(false);
   /** The open panel; Export is a sheet over the book map (bible §6.3.1), tracked apart so it can be the topmost layer. */
   let panel = $state<'toc'|'highlights'|'appearance'|'sync'|null>(null);
@@ -274,16 +280,20 @@
   let activeAnnotation = $state<string|null>(null);
   /** The highlight a tap or right-click targeted: the Selection bar sits beside it until it is dismissed. */
   let barHighlight = $state.raw<AnnotationTarget | null>(null);
-  const SELECTION_ACTIONS: readonly SelectionBarAction[] = ['highlight', 'add-note'];
   /** A change shown on the page whose save waits for its toast to end (bible §6.4, §6.7). */
   let pending = $state.raw<PendingAnnotationChange | null>(null);
   /** The fixed notice of a refused merge. It shares the toast slot with `pending` and offers no action. */
   let refusal = $state<string | null>(null);
   /** What the page and the book map show: the saved highlights with the pending change applied. */
   const shownHighlights = $derived(reading ? applyPending(reading.highlights, pending) : []);
+  /** Not offered where a quote could not be delivered: the mobile shells have no share sheet yet (OBS-014). */
+  const canExportQuote = $derived(nativeExport || !isTauri());
+  const quoteActions = $derived<readonly SelectionBarAction[]>(canExportQuote ? ['export-quote'] : []);
+  const selectionActions = $derived<readonly SelectionBarAction[]>(['highlight', 'add-note', ...quoteActions]);
   /** The bar beside a highlight offers Edit note when it has a note and Add note when it has none. */
   const highlightActions = $derived<readonly SelectionBarAction[]>([
     (shownHighlights.find(h => h.cfi === barHighlight?.cfi)?.note ?? '').trim() === '' ? 'add-note' : 'edit-note',
+    ...quoteActions,
     'remove',
   ]);
   /** The highlight the note sheet edits and the note it opened with; the sheet owns the draft after that. */
@@ -1827,6 +1837,27 @@
     } catch (e) { fail(e); }
     finally { exportBusy = false; }
   }
+  /**
+   * Exports one highlight as a note of its own (OBS-014). A selection becomes a highlight first, with the
+   * rules of Highlight; a refused merge has said why, and nothing is exported.
+   */
+  async function exportQuoteTargeted() {
+    if (!current || !canExportQuote || exportBusy) return;
+    exportBusy = true; exportOutcome = null; error = '';
+    const book = $state.snapshot(current);
+    try {
+      const target = barHighlight;
+      const item = selection ? await highlight() : shownHighlights.find(h => h.cfi === target?.cfi);
+      if (!item) return;
+      const quoted = $state.snapshot(item);
+      commitPending(); // the quote holds what the reader sees, and names a highlight that is saved
+      dismissBar();
+      const [stored, details] = await Promise.all([settings.load(), readBookDetails(books.find(({ id }) => id === book.id) ?? book)]);
+      const outcome = await exportQuote(renderQuoteNote(book, quoted, stored, details, new Date()));
+      exportOutcome = outcome.kind === 'cancelled' ? null : outcome; // a dismissed dialog says nothing (OBS-014)
+    } catch (e) { fail(e); }
+    finally { exportBusy = false; }
+  }
   function updateExisting(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
@@ -1839,21 +1870,22 @@
   /**
    * Highlight the selection, merging it with every highlight it overlaps or touches (spec 4.3 step 2).
    * Nothing but a plain creation is saved here: a merge waits in `pending` for its toast, like a removal.
+   * Resolves with the highlight the passage now belongs to, or null when there is none.
    */
-  async function highlight(intent: 'mark' | 'note' = 'mark') {
-    if (!reading || !selection || !engine) return;
+  async function highlight(intent: 'mark' | 'note' = 'mark'): Promise<Highlight | null> {
+    if (!reading || !selection || !engine) return null;
     // Highlighting the passage just removed restores it, with its note.
     if (pending?.kind === 'removal' && pending.removed.cfi === selection.cfi) {
       const restored = pending.removed;
       selection.clear(); selection = null; undoPending();
       if (intent === 'note') openNote(restored);
-      return;
+      return restored;
     }
     const selected = selection;
     const session = readerSession;
     const visible = shownHighlights.filter(h => h.section === selected.section);
     const same = visible.find(h => h.cfi === selected.cfi);
-    if (same) { selected.clear(); selection = null; if (intent === 'note') openNote(same); return; }
+    if (same) { selected.clear(); selection = null; if (intent === 'note') openNote(same); return same; }
     const spans = engine.measureSpans(selected.section, [selected.cfi, ...visible.map(h => h.cfi)]);
     const selectionSpan = spans.get(selected.cfi);
     const candidates = visible.flatMap(highlight => { const span = spans.get(highlight.cfi); return span ? [{ highlight, span }] : []; });
@@ -1861,8 +1893,8 @@
       ? planHighlight({ selection: selectionSpan, candidates, conflicted: new Set(annotationConflicts[current?.id ?? ''] ?? []) })
       : { kind: 'create' };
     selected.clear(); selection = null; focusPage();
-    if (plan.kind === 'contained') { if (intent === 'note') openNote(plan.target); return; }
-    if (plan.kind === 'refused') { refuse(plan.reason); return; }
+    if (plan.kind === 'contained') { if (intent === 'note') openNote(plan.target); return plan.target; }
+    if (plan.kind === 'refused') { refuse(plan.reason); return null; }
     if (plan.kind === 'create') {
       const item: Highlight = { id: crypto.randomUUID(), cfi: selected.cfi, text: selected.text, section: selected.section,
         chapter: selected.chapter, offset: selected.offset, note: '', createdAt: new Date().toISOString() };
@@ -1870,7 +1902,7 @@
       engine.add(item);
       persist();
       if (intent === 'note') openNote(item);
-      return;
+      return item;
     }
     // Any other pending change is saved first; the visible set now equals reading.highlights, so the plan still holds.
     commitPending();
@@ -1878,14 +1910,15 @@
     try {
       const union = engine.unionRange(selected.section, [selected.cfi, ...plan.members.map(m => m.cfi)]);
       merge = finishMerge(plan, union, selected.chapter);
-    } catch (e) { fail(e); return; }
-    if (merge.kind === 'refused') { refuse(merge.reason); return; }
+    } catch (e) { fail(e); return null; }
+    if (merge.kind === 'refused') { refuse(merge.reason); return null; }
     refusal = null;
     pending = { kind: 'merge', before: merge.before, after: merge.after }; // before the await, so a stop during it commits it
     if (intent === 'note') openNote(merge.after); // the survivor; its toast and Undo wait for the first saved change
     try { await engine.replaceMarks(merge.before, [merge.after]); } catch (e) {
       if (!destroyed && readerSession === session) fail(e);
     }
+    return merge.after;
   }
   /** A refused merge changes nothing: it saves what was pending and shows the fixed reason in the one toast slot. */
   function refuse(reason: MergeRefusal) {
@@ -1937,6 +1970,7 @@
   function barAction(action: SelectionBarAction) {
     if (action === 'highlight') void highlight();
     else if (action === 'add-note' || action === 'edit-note') { if (selection) void highlight('note'); else noteTargeted(); }
+    else if (action === 'export-quote') void exportQuoteTargeted();
     else if (action === 'remove') removeTargeted();
   }
   /** Drops the bar and, for a selection, the selection under it; nothing is created. */
@@ -2172,7 +2206,7 @@
     return untrack(() => followBackButton(handler => onBackButtonPress(handler), goBack, fail));
   });
   /** A plain, single press of a letter: a chord, an IME composition or a held key is not a command. */
-  function isPlainKey(event: KeyboardEvent, letter: 'h' | 'n'): boolean {
+  function isPlainKey(event: KeyboardEvent, letter: 'h' | 'n' | 'e'): boolean {
     return event.key.toLowerCase() === letter && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && !event.repeat;
   }
   /** Keys from the window and, through the engine, from inside the book's frame. */
@@ -2202,6 +2236,10 @@
     else if (isPlainKey(event, 'n') && (selection || barHighlight)) {
       event.preventDefault();
       if (selection) void highlight('note'); else noteTargeted();
+    }
+    else if (isPlainKey(event, 'e') && (selection || barHighlight)) {
+      event.preventDefault();
+      void exportQuoteTargeted();
     }
     else {
       // An open panel keeps its keys, so the book map scrolls instead of turning the page behind it.
@@ -2265,7 +2303,10 @@
 {/snippet}
 
 {#snippet obsidianSettings()}
-  <ObsidianSettings strings={exportStrings} repository={settings} />
+  <ObsidianSettings form={exportSettings} strings={exportStrings} />
+{/snippet}
+{#snippet quoteSettings()}
+  <QuoteSettings form={exportSettings} strings={exportStrings} />
 {/snippet}
 {#snippet exportNotice()}
   {#if exportView}
@@ -2308,7 +2349,7 @@
           lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
           foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
           removed={removedRows} onrestore={restoreRemoved}
-          onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} />
+          onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} quotes={quoteSettings} />
       {/if}
       <!-- The sync details (bible §6.6): status only, no setup and no second sync action. It is never unmounted, so the
            Synchronized books list keeps its state while the panel is closed; `hidden` hides it. -->
@@ -2428,7 +2469,7 @@
         </div>
       {/if}
       {#if selection}
-        <SelectionBar anchor={selection.rect} obstructionTop={toastBottom} actions={SELECTION_ACTIONS} strings={annotationStrings} onaction={barAction} />
+        <SelectionBar anchor={selection.rect} obstructionTop={toastBottom} actions={selectionActions} strings={annotationStrings} onaction={barAction} />
       {:else if barHighlight}
         <SelectionBar anchor={barHighlight.rect} obstructionTop={toastBottom} actions={highlightActions} strings={annotationStrings} onaction={barAction} />
       {/if}

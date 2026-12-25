@@ -413,8 +413,8 @@ test.describe('synchronization preview disclosure', () => {
 
     const settings = settingsPage(page);
     await expect(settings.getByText('Synchronization is available in the minima app, not in this preview.')).toBeVisible();
-    // The one field is the note title template; the synchronization section has none.
-    await expect(settings.locator('input')).toHaveCount(1);
+    // The fields are the two title templates; the synchronization section has none.
+    await expect(settings.locator('input')).toHaveCount(2);
     await expect(settings.getByLabel(EXPORT.noteTitleTemplate, { exact: true })).toBeVisible();
     await expect(settings.locator('select')).toHaveCount(0);
     await expect(settings.locator('input[type=password]')).toHaveCount(0);

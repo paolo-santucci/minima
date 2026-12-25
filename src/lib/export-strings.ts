@@ -25,6 +25,9 @@ export interface ExportStrings {
   coversFolder: string; coversHint: string;
   outsideVault: string;
   noteTitleTemplate: string; noteTemplate: string;
+  quoteSection: string;
+  quotesFolder: string; quotesHint: string;
+  quoteTitleTemplate: string; quoteTemplate: string;
   choose: string;
   /** Accessible name of a `Choose` button: the visible word first, then its field. */
   chooseFor(field: string): string;
@@ -58,6 +61,9 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     coversFolder: 'Covers folder', coversHint: 'Leave empty to export no covers.',
     outsideVault: 'Choose a folder inside the vault.',
     noteTitleTemplate: 'Note title template', noteTemplate: 'Note template',
+    quoteSection: 'Quote export',
+    quotesFolder: 'Quotes folder', quotesHint: 'Leave empty to use the notes folder.',
+    quoteTitleTemplate: 'Quote title template', quoteTemplate: 'Quote template',
     choose: 'Choose', chooseFor: (field) => `Choose: ${field}`,
     resetTemplates: 'Reset to default', undoReset: 'Undo reset',
     unreadable: 'These settings can’t be read.',
@@ -75,6 +81,8 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
       isbn: 'the ISBN-10', isbn13: 'the ISBN-13',
       minima_id: 'the identity minima finds the note by', export_date: 'the date of the export',
       cover: 'the path of the exported cover', highlights: 'your highlights and notes, alone on its line',
+      quote: 'the highlighted passage', note: 'your note on it', chapter: 'the chapter it is in',
+      highlight_id: 'the identity of the highlight', created: 'the date you made the highlight',
     },
     listExample: 'authors and genres become a list when they are the whole value of a property. Add |link to turn a value into Obsidian links:',
   },
@@ -98,6 +106,9 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     coversFolder: 'Cartella delle copertine', coversHint: 'Lascia vuoto per non esportare le copertine.',
     outsideVault: 'Scegli una cartella dentro il vault.',
     noteTitleTemplate: 'Modello del titolo della nota', noteTemplate: 'Modello della nota',
+    quoteSection: 'Esportazione citazioni',
+    quotesFolder: 'Cartella delle citazioni', quotesHint: 'Lascia vuoto per usare la cartella delle note.',
+    quoteTitleTemplate: 'Modello del titolo della citazione', quoteTemplate: 'Modello della citazione',
     choose: 'Scegli', chooseFor: (field) => `Scegli: ${field}`,
     resetTemplates: 'Ripristina predefiniti', undoReset: 'Annulla ripristino',
     unreadable: 'Queste impostazioni non sono leggibili.',
@@ -115,6 +126,8 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
       isbn: 'l’ISBN-10', isbn13: 'l’ISBN-13',
       minima_id: 'l’identità con cui minima ritrova la nota', export_date: 'la data di esportazione',
       cover: 'il percorso della copertina esportata', highlights: 'le tue evidenziazioni e note, da solo sulla sua riga',
+      quote: 'il passo evidenziato', note: 'la tua nota sul passo', chapter: 'il capitolo in cui si trova',
+      highlight_id: 'l’identità dell’evidenziazione', created: 'la data in cui hai evidenziato',
     },
     listExample: 'authors e genres diventano un elenco quando sono l’intero valore di una proprietà. Aggiungi |link per trasformare un valore in link di Obsidian:',
   },

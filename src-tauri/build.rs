@@ -62,6 +62,7 @@ const COMMANDS: &[&str] = &[
     "choose_vault_subfolder",
     "find_vault_note",
     "create_vault_note",
+    "create_vault_quote",
     "write_vault_cover",
     "read_book_details",
 ];

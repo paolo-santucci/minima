@@ -61,7 +61,8 @@ Authoritative detail is in `STATUS.yaml`, `DEVELOPMENT.md` and the code; verify 
 - **Library UI slice 1 is merged** (PR #45): the local grid, with grouping and sorting from the View sheet (kept on the device), series folders, stored catalog metadata in `list_library`, and an English and Italian catalog for the new strings only (the app shows English). Its `ui-designer` audit (Chromium, mocked native layer) and quality gates were run.
 - **Library UI slice 2**: progress bar and finished mark on covers, `Mark as finished` / `Mark as unfinished` (also on turning past the last page) and `Clear highlights and notes` with confirmation, in the interim book menu. Its `ui-designer` audit (Chromium, mocked native layer) and quality gates were run.
 - **Obsidian export, part 1** (2026-12-25, desktop only): vault folder, notes from templates found by `minima_id`, covers, the Obsidian section of Settings and the export sheet (57 commands). See `docs/obsidian.md`.
-- **Not built yet:** Export quote, the book-map canvas, mobile vault export, and the Italian UI.
+- **Obsidian export, part 2** (2026-12-25, desktop only): `Export quote` in the selection bar, the `E` key and the Quote export section of Settings (58 commands).
+- **Not built yet:** the book-map canvas, mobile vault export and share sheet, and the Italian UI.
 - **UI conformance part 1** (canon at `docs/canon/`, tokens, labels, focus) is merged; of the Part 2 screens only the slice 1 ones are built.
 - **Not verified:** no installed Android, iOS or Flatpak smoke, no device (Playwright WebKit is not a device WebView), no live Dropbox or WebDAV run. Never describe them as verified.
 - **Open owner decisions:** the v1-only client divergence; lowercase `productName`. The forced full listing and the date-and-size fallback for a weak or missing WebDAV ETag are closed as not applicable (OD-5): they concerned listed files, and the journal still requires a strong ETag.

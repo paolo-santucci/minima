@@ -11,7 +11,7 @@
   export type IconName =
     | 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian'
     | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'forward' | 'check'
-    | 'trash' | 'cloud-off' | 'clear' | 'highlight' | 'note';
+    | 'trash' | 'cloud-off' | 'clear' | 'highlight' | 'note' | 'export-quote';
 </script>
 
 <script lang="ts">
@@ -86,6 +86,11 @@
       <path d="M19 4c-5.5.2-9.6 3-11 8.2L6.8 16l3.6-1.3C15.6 13.3 18.6 9.6 19 4z" />
       <path d="M6.8 16L12.5 9.5" />
       <path d="M4 20h16" stroke-dasharray="0.01 3.2" />
+    {:else if name === 'export-quote'}
+      <!-- The selection bar's Export quote (bible §5, owner choice E1): a serif opening quote and the
+           Export arrow. -->
+      <g class="ink"><path d="M5.8 6.8C3.4 8.2 2 10.3 2 12.6c0 1.6.9 2.6 2.3 2.6 1.3 0 2.3-.9 2.3-2.1s-.9-1.8-2.2-1.7H4c.2-1.4 1-2.7 2.6-4z" /><path d="M12.05 6.8c-2.4 1.4-3.8 3.5-3.8 5.8 0 1.6.9 2.6 2.3 2.6 1.3 0 2.3-.9 2.3-2.1s-.9-1.8-2.2-1.7h-.4c.2-1.4 1-2.7 2.6-4z" /></g>
+      <path d="M15.2 13.4h7M18.7 10.1l3.5 3.3-3.5 3.3" />
     {:else if name === 'clear'}
       <!-- The highlight's own solid underline (bible §5, §6.4) with an x struck through
            it: the marks are gone (bible §6.6 "Clear highlights and notes"). The x sits on
@@ -109,6 +114,7 @@
   /* Highlight: the tint follows the appearance. E-ink draws none. */
   .serif-a { fill: currentColor; stroke: none; }
   .tint { fill: var(--page-highlight); stroke: none; }
+  .ink { fill: currentColor; stroke: none; }
   :global(main[data-appearance="eink"]) .tint { display: none; }
   .quotes { font-size: var(--size); padding-top: calc(var(--size) * .375); box-sizing: border-box; }
 </style>

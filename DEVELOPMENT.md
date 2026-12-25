@@ -38,7 +38,7 @@ Development container: `ghcr.io/paolo-santucci/minima` (container/, CONTAINER.md
 
 ## Owner decisions (2026-12-17) — M5
 
-- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19, 50 since `list_reading_marks` of 2026-12-19, 51 since `clear_book_highlights` of 2026-12-19, 58 since the shelf reads, the object download and the two cancel commands of 2026-12-20, 47 since the removal of remote discovery of 2026-12-22, 49 since the cover objects of 2026-12-22, 50 since `restore_sync_publication` of 2026-12-24, 57 since the vault and book-details commands of 2026-12-25) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
+- The app declares a Tauri AppManifest: its commands (37 at M5, 39 since the cover thumbnails of 2026-12-18, 43 since the device-local settings and the catalog metadata backfill of 2026-12-18, 45 since the remote discovery listing and paging commands of 2026-12-18, 48 since the ranged read, full download and metadata recording commands of 2026-12-18, 49 since `link_remote_file` of 2026-12-19, 50 since `list_reading_marks` of 2026-12-19, 51 since `clear_book_highlights` of 2026-12-19, 58 since the shelf reads, the object download and the two cancel commands of 2026-12-20, 47 since the removal of remote discovery of 2026-12-22, 49 since the cover objects of 2026-12-22, 50 since `restore_sync_publication` of 2026-12-24, 57 since the vault and book-details commands of 2026-12-25, 58 since `create_vault_quote`) are each granted to window `main` only, alongside `core:default`. `migrate_reading_state` and `import_publication` are removed.
 - Reader and library controls have a 48 CSS px minimum touch target on every platform.
 - The native app never reads, imports or deletes IndexedDB data. Books, highlights or notes that exist only there are no longer shown by the native app; the data is left on disk untouched, and a book known to the sync journal but absent from the native catalog shows as "Not downloaded" instead of "Possible legacy copy". Browser preview is unchanged.
 - No installed-runtime, physical-device or live-provider evidence is claimed for these changes. Rubric v1 values are unchanged.
@@ -162,7 +162,21 @@ Owner request: fix every difference between the app and `docs/references/mockups
 - `Export…` in the library book actions opens the same export sheet. The highlights are read under a book lease that is released before anything is written.
 - The page never moves for the controls (bible §6.1), so the top bar was made slimmer instead of pushing the text down.
 
-Not built: Export quote and the book-map canvas, with their Settings sections. Checked in the browser preview and with a mocked native layer only, not on a device.
+Not built: the book-map canvas and its Settings section (`Export quote` followed, below). Checked in the browser preview and with a mocked native layer only, not on a device.
+
+## Increment: single-quote export (2026-12-25)
+
+OBS-014 on desktop: `Export quote` in both forms of the selection bar and the `E` key, the Quote export section of Settings, and one command, `create_vault_quote` (58 in total).
+
+Decisions worth keeping:
+
+- The highlight is saved before the export. A merge caused by it is committed at once, without the `Undo` toast, because the quote note names the surviving highlight.
+- `minima_highlight` is added to a quote note that declares `minima_id` without it; otherwise the next book export would write into the quote.
+- An existing file chosen in the save dialog is refused: quote notes are create-only.
+- The action is left out on the mobile shells until there is a share sheet. The browser preview downloads the note.
+- The export sections of Settings share one `ExportSettings` (`export-settings.svelte.ts`), so choosing the vault enables the folders of all of them. The book-map section will use it too.
+
+Not built: book-map canvas, the mobile vault and share sheet. Rubric v1 unchanged.
 
 ## Work remaining
 

@@ -58,6 +58,7 @@
     "allow-choose-vault-subfolder",
     "allow-find-vault-note",
     "allow-create-vault-note",
+    "allow-create-vault-quote",
     "allow-write-vault-cover",
     "allow-read-book-details"
   ]

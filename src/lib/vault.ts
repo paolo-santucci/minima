@@ -51,6 +51,11 @@ export function createVaultNote(bookId: string, stem: string, content: string): 
   return invoke<string>('create_vault_note', { note: { bookId, stem, content } });
 }
 
+/** Creates the note of one quote without ever replacing a file; resolves with the file name used. */
+export function createVaultQuote(stem: string, content: string): Promise<string> {
+  return invoke<string>('create_vault_quote', { quote: { stem, content } });
+}
+
 /** Writes a cover, or keeps the file that has its name; resolves with the vault-relative path. */
 export async function writeVaultCover(stem: string, cover: Blob): Promise<string> {
   const encoded = toBase64(new Uint8Array(await cover.arrayBuffer()));

@@ -81,8 +81,8 @@ use sync_store::{
 };
 use tauri::{webview::PageLoadEvent, Manager};
 use vault::{
-    choose_vault_folder, choose_vault_subfolder, create_vault_note, find_vault_note, read_vault,
-    write_vault_cover,
+    choose_vault_folder, choose_vault_subfolder, create_vault_note, create_vault_quote,
+    find_vault_note, read_vault, write_vault_cover,
 };
 
 /// Non-secret native state shared by the provider-scoped commands.
@@ -309,6 +309,7 @@ pub fn run() {
             choose_vault_subfolder,
             find_vault_note,
             create_vault_note,
+            create_vault_quote,
             write_vault_cover,
             read_book_details
         ])
@@ -577,8 +578,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 57);
-        assert_eq!(handlers.len(), 57);
+        assert_eq!(manifest.len(), 58);
+        assert_eq!(handlers.len(), 58);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

@@ -377,7 +377,6 @@ export interface SettingsStrings {
   restoreFailed: string;
   /** Inert sections shown until their increment is built. */
   placeholderBookMap: string;
-  placeholderQuoteExport: string;
   placeholderNote: string;
 }
 
@@ -423,7 +422,6 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restoreSuccess: 'Book restored. It will appear on all devices after the next synchronization.',
     restoreFailed: 'Couldn’t restore. Nothing was changed.',
     placeholderBookMap: 'Book map',
-    placeholderQuoteExport: 'Quote export',
     placeholderNote: 'These settings aren’t available yet.',
   },
   it: {
@@ -467,7 +465,6 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restoreSuccess: 'Libro ripristinato. Comparirà su tutti i dispositivi dopo la prossima sincronizzazione.',
     restoreFailed: 'Impossibile ripristinare. Non è stato modificato nulla.',
     placeholderBookMap: 'Mappa del libro',
-    placeholderQuoteExport: 'Esportazione citazioni',
     placeholderNote: 'Queste impostazioni non sono ancora disponibili.',
   },
 };
@@ -484,6 +481,7 @@ export interface AnnotationStrings {
   highlight: string;
   addNote: string;
   editNote: string;
+  exportQuote: string;
   remove: string;
   /** The sheet a long press on a map card opens, and the name of its focus-only button. */
   highlightActions: string;
@@ -504,6 +502,7 @@ export const ANNOTATION_CATALOG: Record<UiLanguage, AnnotationStrings> = {
     highlight: 'Highlight',
     addNote: 'Add note',
     editNote: 'Edit note',
+    exportQuote: 'Export quote',
     remove: 'Remove',
     highlightActions: 'Highlight actions',
     deleteHighlight: 'Delete',
@@ -525,6 +524,7 @@ export const ANNOTATION_CATALOG: Record<UiLanguage, AnnotationStrings> = {
     highlight: 'Evidenzia',
     addNote: 'Aggiungi nota',
     editNote: 'Modifica nota',
+    exportQuote: 'Esporta citazione',
     remove: 'Rimuovi',
     highlightActions: 'Azioni evidenziazione',
     deleteHighlight: 'Elimina',

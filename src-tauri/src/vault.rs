@@ -46,6 +46,13 @@ pub(crate) struct NewVaultNote {
     content: String,
 }
 
+/// One highlight as a note of its own (OBS-014). It belongs to no lookup, so it names no book.
+#[derive(Debug, Deserialize)]
+pub(crate) struct NewVaultQuote {
+    stem: String,
+    content: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct VaultCover {
     stem: String,
@@ -71,6 +78,7 @@ mod desktop {
 
     const NOTES_FOLDER: &str = "obsidian.notesFolder";
     const COVERS_FOLDER: &str = "obsidian.coversFolder";
+    const QUOTES_FOLDER: &str = "quote.folder";
     const MAX_COVER_ENCODED: usize = MAX_COVER_BYTES.div_ceil(3) * 4;
 
     fn io() -> NoteFileError {
@@ -218,6 +226,19 @@ mod desktop {
             let folder = vault_files::resolve_folder(&root, &notes, true)?.ok_or_else(io)?;
             let path = vault_files::create_note(&folder, &note.stem, &note.content)?;
             self.remember(&note.book_id, &root, &path)?;
+            Ok(display_name(&path))
+        }
+
+        /// Create the note of a single quote and return its file name. It is not
+        /// remembered: a quote is a snapshot no later export looks for.
+        pub(super) fn create_quote(&self, quote: &NewVaultQuote) -> Result<String, NoteFileError> {
+            let root = self.root()?;
+            let mut quotes = self.folder(QUOTES_FOLDER)?;
+            if quotes.is_empty() {
+                quotes = self.folder(NOTES_FOLDER)?; // empty means "same as the notes" (UX-017)
+            }
+            let folder = vault_files::resolve_folder(&root, &quotes, true)?.ok_or_else(io)?;
+            let path = vault_files::create_note(&folder, &quote.stem, &quote.content)?;
             Ok(display_name(&path))
         }
 
@@ -438,6 +459,49 @@ mod desktop {
         }
 
         #[test]
+        fn a_quote_goes_to_its_folder_or_the_notes_folder_and_never_replaces_one() {
+            let (dir, store) = granted();
+            let quote = |content: &str| NewVaultQuote {
+                stem: "Emma - 2026-01-02".into(),
+                content: content.into(),
+            };
+            set(&store, NOTES_FOLDER, "Notes");
+            store.create_quote(&quote("one")).unwrap();
+            assert!(dir.path().join("Notes/Emma - 2026-01-02.md").is_file());
+            set(&store, QUOTES_FOLDER, "Quotes");
+            store.create_quote(&quote("two")).unwrap();
+            assert_eq!(
+                store.create_quote(&quote("three")).unwrap(),
+                "Emma - 2026-01-02 (2).md"
+            );
+            let first = dir.path().join("Quotes/Emma - 2026-01-02.md");
+            assert_eq!(fs::read_to_string(first).unwrap(), "two");
+        }
+
+        #[test]
+        fn a_quote_is_not_the_note_of_its_book() {
+            let (_dir, store) = granted();
+            let content = format!("---\nminima_id: \"{ID}\"\nminima_highlight: \"h\"\n---\n");
+            let stem = "Emma".into();
+            store
+                .create_quote(&NewVaultQuote { stem, content })
+                .unwrap();
+            assert!(matches!(
+                store.find(&ExportSession::default(), ID),
+                Ok(NoteLookup::Missing)
+            ));
+        }
+
+        #[test]
+        fn a_quote_without_a_vault_is_denied() {
+            let quote = NewVaultQuote {
+                stem: "Emma".into(),
+                content: String::new(),
+            };
+            denied(store().create_quote(&quote));
+        }
+
+        #[test]
         fn a_cover_lands_in_its_folder_and_an_empty_setting_exports_none() {
             let (dir, store) = granted();
             let cover = VaultCover {
@@ -584,6 +648,23 @@ pub(crate) async fn create_vault_note(
     #[cfg(not(desktop))]
     {
         let _ = (app, note);
+        Err(NoteFileError::new(NoteFileCode::Unavailable))
+    }
+}
+
+/// Create the note of one quote in the quotes folder; returns the file name used.
+#[tauri::command]
+pub(crate) async fn create_vault_quote(
+    app: AppHandle,
+    quote: NewVaultQuote,
+) -> Result<String, NoteFileError> {
+    #[cfg(desktop)]
+    {
+        desktop::with_store(app, move |_, store| store.create_quote(&quote)).await
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, quote);
         Err(NoteFileError::new(NoteFileCode::Unavailable))
     }
 }

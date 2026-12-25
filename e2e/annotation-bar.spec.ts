@@ -8,6 +8,7 @@
 // triggers or the sync outbox. "Saved" means a write to the preview's reading-state store, counted
 // by a hook on IDBObjectStore.put, which stands in for "no sync operation was staged". The Android
 // Back action reaches the app only through the native plugin, so its routing is not exercised here.
+import { readFile } from 'node:fs/promises';
 import { test, expect, type Page, type Frame, type Locator } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { annotationStrings } from '../src/lib/strings';
@@ -117,19 +118,19 @@ const contextMenus = (frame: Frame) => frame.evaluate(() => (window as unknown a
 test.describe('selection bar, desktop', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('a selection shows the Annotation toolbar with Highlight then Add note and nothing else', async ({ page }) => {
+  test('a selection shows the Annotation toolbar with Highlight, Add note and Export quote and nothing else', async ({ page }) => {
     await open(page);
     await selectRange(await frameOf(page), FIRST);
     const names = await selectionBar(page).getByRole('button').evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label')));
-    expect(names).toEqual([annotationStrings.highlight, annotationStrings.addNote]);
+    expect(names).toEqual([annotationStrings.highlight, annotationStrings.addNote, annotationStrings.exportQuote]);
   });
 
-  test('the floating button is gone: no button name continues "Highlight", and the bar has no Remove and no Export quote', async ({ page }) => {
+  test('the floating button is gone: no button name continues "Highlight", and the bar has no Remove', async ({ page }) => {
     await open(page);
     await selectRange(await frameOf(page), FIRST);
     await expect(selectionBar(page)).toBeVisible();
     // The bar's own names are pinned by the test above; here no button of the page may be a longer "Highlight ..." name.
-    await expect(page.getByRole('button', { name: /^Highlight\s|Remove|Export/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Highlight\s|Remove/ })).toHaveCount(0);
   });
 
   test('a collapsed caret takes the bar away', async ({ page }) => {
@@ -355,22 +356,28 @@ test.describe('selection bar, desktop', () => {
     await expect(page.locator('dialog[open], [role=toolbar][aria-label="Annotation"], aside.book-map')).toHaveCount(0);
   });
 
-  test('E never acts, with the bar open on a selection or on a highlight', async ({ page }) => {
+  test('E highlights a selection, or merges it, and exports the passage; on a highlight it exports that one', async ({ page }) => {
     await open(page);
     const frame = await frameOf(page);
+    const quote = async () => {
+      const download = page.waitForEvent('download');
+      await page.keyboard.press('e');
+      const content = await readFile(await (await download).path(), 'utf8');
+      await expect(selectionBar(page)).toHaveCount(0);
+      return { id: /minima_highlight: "(.+)"/.exec(content)![1], text: content.split('---\n\n')[1].split('\n')[0] };
+    };
+    const text = await frame.evaluate(() => document.querySelector('p')!.textContent!);
     await selectRange(frame, FIRST);
-    const before = await page.locator('main').innerHTML();
-    await page.keyboard.press('e');
-    await settled(page);
-    expect(await page.locator('main').innerHTML()).toBe(before);
-    await highlightSelection(page);
-    await settled(page);
+    const first = await quote();
+    expect(first.text).toBe(text.slice(0, 30).trim());
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await selectRange(frame, { paragraph: 0, start: 20, end: 40 });
+    const merged = await quote();
+    expect(merged).toEqual({ id: first.id, text: text.slice(0, 40).trim() });
+    await expect(page.getByText(annotationStrings.highlightsMerged)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
     await tapHighlight(page, frame, FIRST);
-    await expect(barButton(page, 'Remove')).toBeVisible();
-    const onHighlight = await page.locator('main').innerHTML();
-    await page.keyboard.press('E');
-    await settled(page);
-    expect(await page.locator('main').innerHTML()).toBe(onHighlight);
+    expect(await quote()).toEqual(merged);
   });
 
   test('a drag selection released in the page-turn zone leaves the page where it was', async ({ page }) => {

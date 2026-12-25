@@ -1189,7 +1189,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 57 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 58 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
@@ -1203,7 +1203,7 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 | `write_obsidian_note` | token, merged content | Guarded native write; no arbitrary path argument. |
 | `read_vault`, `choose_vault_folder`, `choose_vault_subfolder` | none | Vault display name and state, never its path; a folder relative to the vault. |
 | `find_vault_note` | book fingerprint | Missing, ambiguous, or a one-use token with content and filename. |
-| `create_vault_note`, `write_vault_cover` | sanitized stem, content or Base64 image | New file in the configured folder, never a replacement. |
+| `create_vault_note`, `create_vault_quote`, `write_vault_cover` | sanitized stem, content or Base64 image | New file in the configured folder, never a replacement. |
 | `read_book_details` | book fingerprint | Catalog metadata of one book. |
 | `read_sync_snapshot` | include pending flag | Local revision, serialized document, optional oldest pending snapshot. |
 | `commit_sync_snapshot` | expected revision, document, optional sequence | Boolean CAS result; exact pending acknowledgement in same transaction. |
@@ -1532,7 +1532,8 @@ This matrix provides a compact requirement-to-code/evidence index. A status of A
 | Highlights and personal notes | `model.ts`, `App.svelte`, engine annotation adapter, Rust state storage | A/P; native selection and conflict projection open |
 | OBS-001–007 | `export.ts`, `obsidian-note.ts`, `obsidian-export.ts`, `obsidian_file.rs`, tests | A/I; native interactive workflow not proven |
 | OBS-009–011, OBS-015 | `new-note.ts`, `vault-export.ts`, `vault.rs`, `vault_files.rs`, `ObsidianSettings.svelte`, tests | A on desktop with mocked IPC; installed and Flatpak runs not proven; mobile N |
-| OBS-012–014 | canvas and quote export | N |
+| OBS-012–013 | canvas export | N |
+| OBS-014 | `quote-note.ts`, `quote-export.ts`, `vault.rs`, `SelectionBar.svelte`, `QuoteSettings.svelte`, tests | A on desktop with mocked IPC; installed runs not proven; the mobile share sheet N |
 | OBS-008 | mobile export | N |
 | SYN-013–020 | `journal.ts`, `engine.ts`, `persistent.ts`, `sync_store.rs`, `sync_schema.sql`, tests | A for components; P for orchestration |
 | SYN-022–023 | `publications.ts`, `publication-providers.ts`, tests | A for domain/contracts; N for native binary transport |

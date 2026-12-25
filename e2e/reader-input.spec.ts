@@ -341,10 +341,10 @@ test.describe('the Selection bar (bible §6.4)', () => {
     const frame = await frameOf(page);
     await selectRange(frame);
     await expect(bar(page)).toBeVisible();
-    await expect(bar(page).getByRole('button')).toHaveCount(2);
+    await expect(bar(page).getByRole('button')).toHaveCount(3);
     await expect(bar(page).getByRole('button', { name: 'Highlight', exact: true })).toBeVisible();
     await expect(bar(page).getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Export quote' })).toHaveCount(0);
+    await expect(bar(page).getByRole('button', { name: 'Export quote', exact: true })).toBeVisible();
     await page.keyboard.press('h');
     await expect(bar(page)).toHaveCount(0);
     await expect(page.locator('section.reader')).toBeFocused();
@@ -358,7 +358,7 @@ test.describe('the Selection bar (bible §6.4)', () => {
     await highlightSelection(page);
     const before = await offset(page);
     await tapHighlight(page, frame);
-    await expect(bar(page).getByRole('button')).toHaveCount(2);
+    await expect(bar(page).getByRole('button')).toHaveCount(3);
     await expect(bar(page).getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
     await expect(bar(page).getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
     expect(await offset(page)).toBe(before);
@@ -380,11 +380,11 @@ test.describe('the Selection bar (bible §6.4)', () => {
     await expect(bar(page)).toHaveCount(0);
   });
 
-  test('H closes the bar on a highlight; chords, E and a held H do nothing; Escape drops a selection without highlighting', async ({ page }) => {
+  test('H closes the bar on a highlight; chords and a held H do nothing; Escape drops a selection without highlighting', async ({ page }) => {
     await open(page);
     const frame = await frameOf(page);
     await selectRange(frame);
-    for (const chord of ['Control+h', 'Meta+h', 'Alt+h', 'e', 'E']) await page.keyboard.press(chord);
+    for (const chord of ['Control+h', 'Meta+h', 'Alt+h', 'Control+e', 'Meta+e', 'Alt+e']) await page.keyboard.press(chord);
     await expect(bar(page)).toBeVisible();
     await page.keyboard.down('h');
     await expect(bar(page)).toHaveCount(0);

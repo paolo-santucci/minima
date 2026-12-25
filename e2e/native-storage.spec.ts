@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 import { closeSettings, openRemovedBooks, openSettings, openSyncPanel, settingsPage, syncPanel } from './support/sync-ui';
-import { EXPORT, PLACEHOLDER_SECTIONS, REMOVED_BOOKS_ROW, SETTINGS } from './support/names';
+import { EXPORT, REMOVED_BOOKS_ROW, SETTINGS } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -227,7 +227,7 @@ test('browser preview shows the gear and the preview sentence, and invokes no na
   await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(1);
   await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
   await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.section })).toBeVisible();
-  await expect(settingsPage(page).getByText(SETTINGS.placeholderNote, { exact: true })).toHaveCount(PLACEHOLDER_SECTIONS.length);
+  await expect(settingsPage(page).getByText(SETTINGS.placeholderNote, { exact: true })).toHaveCount(1);
   await expect(syncPanel(page)).toHaveCount(0);
   await openRemovedBooks(page);
   await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();

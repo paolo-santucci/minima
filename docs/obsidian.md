@@ -1,6 +1,6 @@
 # Obsidian integration (v0.3 in development)
 
-> **Built (2026-12-25), desktop only:** the vault folder granted in Settings, note names and content from templates with metadata placeholders, notes found by `minima_id`, and cover export (OBS-001, OBS-002, OBS-007, OBS-009 to OBS-011, OBS-015). **Not built yet:** the book-map canvas (OBS-012, OBS-013), single-quote export (OBS-014), and any vault or share sheet on mobile. Tested with unit, Rust and mocked-IPC browser tests; no installed Linux or Flatpak run has been made.
+> **Built (2026-12-25), desktop only:** the vault folder granted in Settings, note names and content from templates with metadata placeholders, notes found by `minima_id`, cover export and single-quote export (OBS-001, OBS-002, OBS-007, OBS-009 to OBS-011, OBS-014, OBS-015). **Not built yet:** the book-map canvas (OBS-012, OBS-013), and any vault or share sheet on mobile. Tested with unit, Rust and mocked-IPC browser tests; no installed Linux or Flatpak run has been made.
 
 Minima creates one Markdown note per publication fingerprint. A new note is named by the note title template (default `{{title}} - {{author}}`) and filled from the note template; its `minima_id` property holds the publication identity and is added when the template lacks it. Templates apply to new notes only: changing one never rewrites a note.
 
@@ -18,9 +18,17 @@ If the vault folder is missing or not writable, the export stops and asks to cho
 
 - Export Markdown downloads a new managed note. It and Update Markdown copy are not offered where Save to vault is available: they deliver by browser download, which the native WebView does not handle.
 - Update Markdown copy reads an existing .md selected by the user and downloads an updated copy. It never writes the original; inspect the result before replacing it.
+## Single quotes
+
+`Export quote` in the selection bar, or `E`, saves one passage as a note of its own (OBS-014). A selection becomes a highlight first, with the usual merge rules; a merge is saved at once, so it offers no `Undo`. The note goes to the quotes folder (Settings → Quote export; empty means the notes folder), named and filled from the quote templates. A taken name gets ` (2)`. Without a vault, the save dialog opens; a file that already exists is refused, never replaced. The browser preview downloads the note.
+
+A quote note is a snapshot: minima never finds or updates it again. When its frontmatter holds `minima_id`, `minima_highlight` is added if the template lacks it, so the note never passes for the book's own. On mobile the action is not offered yet: it needs the share sheet.
+
+## Destinations
+
 - Save to vault without a vault folder, and Export Markdown… with one, open the native desktop save dialog. Select the Markdown file in the Obsidian vault (the same file for future exports). A new file is created if absent. Existing notes are read, merged, checked for changes and replaced via a temporary file. The command accepts no arbitrary path from JavaScript; the dialog grants a one-use selection. Direct mobile vault writing is not implemented and the desktop-only control is hidden on mobile. File-copy updates require valid UTF-8 and preserve the original BOM and line endings outside the managed section.
 
-Every export action resolves to a typed `ExportOutcome`: saved, unchanged, cancelled, denied, vault-denied, unavailable, refused or copy-made. When a native write is denied or unavailable, the outcome carries the merged note as a safe copy, which the user can download instead; the original file is never written by that path. Messages are fixed text and never contain a path, note text or marker.
+Every export action resolves to a typed `ExportOutcome`: saved, quote-saved, unchanged, cancelled, denied, vault-denied, unavailable, refused or copy-made. When a native write is denied or unavailable, the outcome carries the merged note as a safe copy, which the user can download instead; the original file is never written by that path. Messages are fixed text and never contain a path, note text or marker.
 
 Keep personal text, links, tags and custom frontmatter outside the minima-begin/minima-end section. The checksum detects edits inside the managed region and refuses the update; move manual edits outside it before retrying. Unknown/legacy notes and mismatched publication identities are refused. Legacy snapshots can be kept and their personal text copied outside the new managed section; no automatic destructive conversion. A removed highlight disappears only from an unchanged managed region.
 

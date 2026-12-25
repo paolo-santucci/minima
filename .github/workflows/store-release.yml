@@ -63,7 +63,7 @@ permissions:
 
 concurrency:
   group: store-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -123,31 +123,37 @@ jobs:
           printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 --check --strict
           echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
 
-      # The versions scripts/native/android.sh pins; its generate stage requires
-      # them, the emulator included, and the Rust target of the emulator.
+      # A stable NDK: the one scripts/native/android.sh pins is a beta, under a
+      # licence this image has not accepted. The other packages are the lane's.
       - name: Install the Android toolchain
         run: |
           set -euo pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            'platform-tools' 'emulator' 'platforms;android-37.0' \
-            'build-tools;36.0.0' 'ndk;29.0.13846066' > /dev/null
-          echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          log="$RUNNER_TEMP/sdkmanager.log"
+          "$sdkmanager" --install 'platforms;android-37.0' 'build-tools;36.0.0' \
+            'ndk;29.0.14206865' > "$log" < /dev/null || { tail -c 4000 "$log"; exit 1; }
+          echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android armv7-linux-androideabi \
             i686-linux-android x86_64-linux-android
 
+      # As the generate stage of scripts/native/android.sh, which also wants an
+      # emulator: the deep link is merged in and the brand icons replace the
+      # template's.
       - name: Generate the Android project
         run: |
           set -euo pipefail
-          MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
-          export MINIMA_NATIVE_COMMIT
-          out="$RUNNER_TEMP/android-generate"
-          mkdir -p "$out"
-          bash scripts/native/android.sh generate "$out" || { cat "$out"/*; exit 1; }
+          npm ci
+          node_modules/.bin/tauri android init --ci --skip-targets-install
+          main=src-tauri/gen/android/app/src/main
+          bash -c 'source scripts/native/android.sh && merge_android_intent_filter "$@"' merge \
+            "$main/AndroidManifest.xml" src-tauri/mobile/android-intent-filter.xml
+          cp -R src-tauri/icons/android/. "$main/res/"
+          rm -f "$main/res/drawable/ic_launcher_background.xml" \
+            "$main/res/drawable-v24/ic_launcher_foreground.xml"
 
       - name: Build the release bundle
         env:
-          VITE_MINIMA_DROPBOX_APP_KEY: ${{ secrets.MINIMA_DROPBOX_APP_KEY }}
+          VITE_MINIMA_DROPBOX_APP_KEY: ${{ env.PUBLISHING == 'true' && secrets.MINIMA_DROPBOX_APP_KEY || '' }}
         run: |
           set -euo pipefail
           node_modules/.bin/tauri android build --ci --aab \

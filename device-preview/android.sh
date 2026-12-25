@@ -17,8 +17,14 @@ lane() {
 # What a flow can open or choose in the system pickers: the smoke EPUB in
 # Download and an empty vault folder, Documents/Reading.
 provide_files() {
+    local attempt
+    # Shared storage is mounted a little after the emulator says it has booted.
+    for attempt in {1..30}; do
+        adb -s "$ANDROID_SERIAL" shell mkdir -p /sdcard/Download /sdcard/Documents/Reading && break
+        (( attempt < 30 )) || return 1
+        sleep 2
+    done
     adb -s "$ANDROID_SERIAL" push tests/fixtures/native-smoke/minima-smoke.epub /sdcard/Download/
-    adb -s "$ANDROID_SERIAL" shell mkdir -p /sdcard/Documents/Reading
 }
 
 case "${1:-}" in

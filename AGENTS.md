@@ -268,6 +268,47 @@ Local development: `npm run dev` for browser preview; `npm run tauri -- dev` for
 
 Never report a test/build as passed unless the relevant execution actually completed successfully. A queued or in-progress CI run is pending, not green. Record test scope, failures, unavailable tools and unverified behavior.
 
+## Looking at the app on a device (Device preview)
+
+You have no emulator or simulator in a cloud session or in the development container without `/dev/kvm`, and iOS builds need macOS. To see or operate the packaged application, use the `Device preview` workflow (`.github/workflows/device-preview.yml`): GitHub-hosted runners build the app through `scripts/native/android.sh` and `scripts/native/ios.sh`, run one Maestro flow on the Android emulator and on an iOS simulator, and return screenshots, the view hierarchy and logs. It is a batch run, not a live session: you write the whole interaction first, then read what happened. Expect about 20 minutes or more per run, so plan a flow that answers several questions at once.
+
+When to use it: before declaring a UI increment done on mobile, to compare a screen with its mockup, or to check that a build launches. When not to: for anything `npm test`, `npm run test:e2e` or the Rust tests can answer.
+
+1. **Write the flow** as a `.yaml` file under `.maestro/` (start from `.maestro/preview.yaml`; reference: <https://docs.maestro.dev>). Select elements by the accessible names the application already exposes (visible text, `aria-label`); never add a test hook, id or IPC command for a flow. Add `takeScreenshot: <name>` after every step you want to see. Commit and push the flow on your branch. A pull request that changes `.maestro/**` or the workflow starts a run by itself.
+2. **Dispatch** on your branch (the workflow must already be on `main`; pushing and dispatching follow the same authorization as any other push):
+
+   ```sh
+   gh api -X POST repos/paolo-santucci/minima/actions/workflows/device-preview.yml/dispatches \
+     -f ref=<branch> -f 'inputs[target]=both' -f 'inputs[flow]=.maestro/<flow>.yaml'
+   ```
+
+   `target` is `both`, `android` or `ios`; pick one when the question is about one platform.
+3. **Find the run and wait.** Do not poll in a loop: check when you are woken, or after a delay of several minutes.
+
+   ```sh
+   gh api 'repos/paolo-santucci/minima/actions/workflows/device-preview.yml/runs?branch=<branch>&per_page=1' \
+     --jq '.workflow_runs[0] | [.id, .head_sha, .status, .conclusion] | @tsv'
+   gh api repos/paolo-santucci/minima/actions/runs/<run-id>/jobs \
+     --jq '.jobs[] | [.id, .name, .status, .conclusion] | @tsv'
+   ```
+
+   Confirm `head_sha` is the commit you mean to look at.
+4. **Read the result.** The job log always works; it carries the Maestro output, the lane logs on failure and the screenshots as base64 between `BEGIN DEVICE PREVIEW PNG` and `END DEVICE PREVIEW PNG` markers:
+
+   ```sh
+   gh api repos/paolo-santucci/minima/actions/jobs/<job-id>/logs > job.log
+   awk '/^[^ ]+ -----BEGIN DEVICE PREVIEW PNG/ { name = $0; sub(/^.*PNG (android|ios) /, "", name); sub(/-----$/, "", name)
+          gsub(/\//, "_", name); out = name ".b64"; next }
+        /^[^ ]+ -----END DEVICE PREVIEW PNG/ { close(out); out = ""; next }
+        out != "" { sub(/^[^ ]+ /, ""); print > out }' job.log
+   for f in *.b64; do openssl base64 -d -in "$f" -out "${f%.b64}"; done
+   ```
+
+   Then open the PNG files and look at them. The step "Print the accessible text of the last screen" lists the names a flow can select; when a flow fails, the screenshot Maestro took at the failing step is among the printed ones. The complete record (every screenshot, `hierarchy.json`, the Maestro report) is the artifact `device-preview-android` or `device-preview-ios`; downloading it needs the artifact store host in the session's network (`gh api repos/paolo-santucci/minima/actions/artifacts/<id>/zip`).
+5. **Report what you observed**, with the run URL and the commit. A failed, cancelled or timed-out run is not a look at the app.
+
+A preview is not evidence. Never record it in `docs/evidence/register.json`, never count it toward `MC-03` or a release gate, and never describe a lane as smoke-tested because of it: the import, open, navigate, reopen and SQLite steps of `docs/native-smoke.md` remain an operator's observation. A hosted emulator or simulator is also not a physical device: gestures, the on-screen keyboard, performance and e-ink behaviour stay unverified.
+
 ## Autonomous development workflow
 
 Use the approved roadmap and `DEVELOPMENT.md`; advance the next dependency-ordered increment rather than inventing requirements. At the start of each execution:

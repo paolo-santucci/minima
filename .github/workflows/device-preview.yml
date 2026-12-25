@@ -205,6 +205,15 @@ jobs:
             serial=$(android-headless start)
             trap "android-headless stop" EXIT
             export MINIMA_ANDROID_SERIAL=$serial
+            # A software-rendered emulator on a hosted runner is slow enough
+            # for Android to offer "not responding" dialogs, which would
+            # cover the application. Hide them and skip animations on this
+            # throwaway emulator.
+            adb=$ANDROID_HOME/platform-tools/adb
+            "$adb" -s "$serial" shell settings put global hide_error_dialogs 1
+            for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+              "$adb" -s "$serial" shell settings put global "$scale" 0
+            done
             for stage in generate build install launch; do
               mkdir -p "$out/lane/$stage"
               bash scripts/native/android.sh "$stage" "$out/lane/$stage"
@@ -233,13 +242,24 @@ jobs:
         if: failure()
         run: |
           set -euo pipefail
-          [ -d "$OUT_REL/android/lane" ] || exit 0
-          find "$OUT_REL/android/lane" -type f \( -name '*.log' -o -name 'provenance.json' \) -print0 \
+          [ -d "$OUT_REL/android" ] || exit 0
+          find "$OUT_REL/android" -type f \( -name '*.log' -o -name 'provenance.json' \) -print0 \
             | sort -z | while IFS= read -r -d '' file; do
               echo "::group::${file}"
               tail -n 150 "$file"
               echo "::endgroup::"
             done
+
+      # The names a flow can select: the text and accessible text of the
+      # last screen, read from Maestro's view hierarchy.
+      - name: Print the accessible text of the last screen
+        if: always()
+        run: |
+          set -euo pipefail
+          [ -s "$OUT_REL/android/hierarchy.json" ] || exit 0
+          jq -r '.. | objects | .attributes? // empty
+                 | [(.text // ""), (.accessibilityText // "")] | map(select(. != "")) | join(" | ")
+                 | select(. != "")' "$OUT_REL/android/hierarchy.json" | head -n 200 || true
 
       - name: Print the screenshots to the log
         if: always() && env.LOG_SCREENSHOTS == 'true'
@@ -368,8 +388,8 @@ jobs:
         if: failure()
         run: |
           set -euo pipefail
-          [ -d "$OUT_REL/ios/lane" ] || exit 0
-          find "$OUT_REL/ios/lane" -type f \( -name '*.log' -o -name 'provenance.json' \) -print0 \
+          [ -d "$OUT_REL/ios" ] || exit 0
+          find "$OUT_REL/ios" -type f \( -name '*.log' -o -name 'provenance.json' \) -print0 \
             | sort -z | while IFS= read -r -d '' file; do
               echo "::group::${file}"
               tail -n 150 "$file"
@@ -389,6 +409,17 @@ jobs:
           maestro --device "$MINIMA_IOS_UDID" hierarchy > "$out/hierarchy.json" || true
           xcrun simctl io "$MINIMA_IOS_UDID" screenshot "$out/final-screen.png" || true
           exit "$status"
+
+      # The names a flow can select: the text and accessible text of the
+      # last screen, read from Maestro's view hierarchy.
+      - name: Print the accessible text of the last screen
+        if: always()
+        run: |
+          set -euo pipefail
+          [ -s "$OUT_REL/ios/hierarchy.json" ] || exit 0
+          jq -r '.. | objects | .attributes? // empty
+                 | [(.text // ""), (.accessibilityText // "")] | map(select(. != "")) | join(" | ")
+                 | select(. != "")' "$OUT_REL/ios/hierarchy.json" | head -n 200 || true
 
       - name: Print the screenshots to the log
         if: always() && env.LOG_SCREENSHOTS == 'true'

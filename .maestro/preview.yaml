@@ -11,6 +11,13 @@ appId: io.github.paolosantucci.minima
 ---
 - launchApp:
     clearState: true
+# A slow hosted emulator can still raise an Android "isn't responding" dialog
+# over the application; choose Wait, as a person would.
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
 - extendedWaitUntil:
     visible: 'minima'
     timeout: 90000

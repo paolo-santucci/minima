@@ -200,6 +200,11 @@ jobs:
           # shellcheck disable=SC2016 # expanded by the shell in the container
           "$RUNNER_TEMP/in-box" bash -lc '
             set -euo pipefail
+            # The result is carried in a variable, not in the exit status: a
+            # login shell runs ~/.bash_logout on exit, and its status would
+            # replace the one given to exit.
+            result=1
+            trap "android-headless stop || true; echo device-preview: container script result \$result; exit \$result" EXIT
             export MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
             out=/workspace/$OUT_REL/android
             lane() {
@@ -211,7 +216,6 @@ jobs:
             lane generate
             lane build
             serial=$(android-headless start)
-            trap "rc=\$?; android-headless stop || true; echo device-preview: container script exit \$rc; exit \$rc" EXIT
             export MINIMA_ANDROID_SERIAL=$serial
             # A software-rendered emulator on a hosted runner is slow enough
             # for Android to offer "not responding" dialogs, which would
@@ -257,7 +261,8 @@ jobs:
             done
             maestro --device "$serial" hierarchy > "$out/hierarchy.json" || true
             android-headless screenshot "$out/final-screen.png" || true
-            exit "$status"
+            result=$status
+            exit "$result"
           ' || {
             echo "device-preview: container exit status $?"
             sudo find /var/lib/docker/volumes/minima-home/_data/.local/state/android-headless \

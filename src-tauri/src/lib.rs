@@ -10,7 +10,11 @@ mod cover_objects;
 mod cover_thumbnails;
 mod epub_metadata;
 mod epub_preflight;
+#[cfg(target_os = "android")]
+mod export_plugin;
 mod highlight_clear;
+#[cfg(target_os = "ios")]
+mod ios_sheets;
 #[cfg(target_os = "ios")]
 mod ios_viewport;
 mod ipc_support;
@@ -18,6 +22,7 @@ mod library_store;
 mod local_import;
 mod materialization_commands;
 mod materialization_store;
+mod note_share;
 mod object_download;
 mod obsidian_file;
 mod reader_lease;
@@ -34,8 +39,17 @@ mod sync_secret;
 mod sync_store;
 mod sync_verify;
 mod vault;
+#[cfg(target_os = "android")]
+mod vault_android;
 #[cfg(desktop)]
+mod vault_desktop;
+#[cfg(any(target_os = "android", test))]
+mod vault_documents;
+#[cfg(not(target_os = "android"))]
 mod vault_files;
+#[cfg(target_os = "ios")]
+mod vault_ios;
+mod vault_port;
 use book_details::read_book_details;
 use catalog_backfill::{backfill_catalog_metadata, CatalogBackfill};
 use cover_object_store::CoverObjectStore;
@@ -49,6 +63,7 @@ use materialization_commands::{
     redownload_sync_content, remove_sync_publication, resolve_sync_annotation,
     restore_sync_publication,
 };
+use note_share::share_note;
 use object_download::{cancel_remote_download, download_remote_object};
 use obsidian_file::{
     choose_obsidian_note, supports_obsidian_file_export, write_obsidian_note, ExportSession,
@@ -82,7 +97,7 @@ use sync_store::{
 use tauri::{webview::PageLoadEvent, Manager};
 use vault::{
     choose_vault_folder, choose_vault_subfolder, create_vault_note, create_vault_quote,
-    find_vault_note, read_vault, write_vault_cover,
+    find_vault_note, read_vault, write_vault_cover, VaultStore,
 };
 
 /// Non-secret native state shared by the provider-scoped commands.
@@ -194,8 +209,10 @@ where
     app.manage(Mutex::new(LibraryStore::open(db)?));
     app.manage(Mutex::new(SettingsStore::open(db)?));
     app.manage(Mutex::new(CatalogBackfill::open(db)?));
-    #[cfg(desktop)]
-    app.manage(Mutex::new(vault::VaultStore::open(db)?));
+    app.manage(Mutex::new(VaultStore::open(
+        db,
+        vault::platform::host(app, db),
+    )?));
     app.manage(RemoteTransfers::default());
     app.manage(Mutex::new(CoverStore::open(db)?));
     app.manage(Mutex::new(CoverObjectStore::open(db)?));
@@ -237,6 +254,8 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(export_plugin::init());
     builder
         .manage(ExportSession::default())
         .setup(|app| {
@@ -260,6 +279,7 @@ pub fn run() {
             choose_obsidian_note,
             write_obsidian_note,
             supports_obsidian_file_export,
+            share_note,
             read_sync_snapshot,
             commit_sync_snapshot,
             apply_sync_highlights,
@@ -578,8 +598,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 58);
-        assert_eq!(handlers.len(), 58);
+        assert_eq!(manifest.len(), 59);
+        assert_eq!(handlers.len(), 59);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

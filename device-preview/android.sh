@@ -14,6 +14,13 @@ lane() {
     bash scripts/native/android.sh "$1" "$DEVICE_PREVIEW_OUT/lane/$1"
 }
 
+# What a flow can open or choose in the system pickers: the smoke EPUB in
+# Download and an empty vault folder, Documents/Reading.
+provide_files() {
+    adb -s "$ANDROID_SERIAL" push tests/fixtures/native-smoke/minima-smoke.epub /sdcard/Download/
+    adb -s "$ANDROID_SERIAL" shell mkdir -p /sdcard/Documents/Reading
+}
+
 case "${1:-}" in
     build)
         lane generate
@@ -21,6 +28,7 @@ case "${1:-}" in
         ;;
     install)
         export MINIMA_ANDROID_SERIAL="$ANDROID_SERIAL"
+        provide_files
         lane install
         lane launch
         ;;

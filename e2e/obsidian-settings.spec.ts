@@ -16,6 +16,8 @@ interface Options {
   /** What the picker inside the vault answers. */
   subfolder?: string | { code: string };
   failSave?: boolean;
+  /** A phone: no save dialog, a share sheet instead. */
+  mobile?: boolean;
   appearance?: string;
 }
 
@@ -34,7 +36,7 @@ async function start(page: Page, options: Options = {}) {
             case 'list_reading_marks': return { items: [] };
             case 'list_library': return [];
             case 'read_sync_settings': return { secureStorage: 'available', provider: null };
-            case 'supports_obsidian_file_export': return true;
+            case 'supports_obsidian_file_export': return !options.mobile;
             case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             case 'read_vault': return vault;
             case 'choose_vault_folder':
@@ -182,6 +184,15 @@ test.describe('Quote export', () => {
     await expect(field(page, EXPORT.quotesFolder)).toHaveValue('Books/Quotes');
     await field(page, EXPORT.quoteTemplate).fill('> {{quote}}');
     await expect.poll(() => stored(page)).toEqual({ 'quote.folder': 'Books/Quotes', 'quote.template': '> {{quote}}' });
+  });
+
+  test('on a phone a quote is shared, so it has templates and no folder', async ({ page }) => {
+    await start(page, { vault: READING, mobile: true });
+    const quotes = section(page, EXPORT.quoteSection);
+    await expect(quotes.getByText(EXPORT.quotesShared)).toBeVisible();
+    await expect(quotes.getByRole('textbox', { name: EXPORT.quotesFolder })).toHaveCount(0);
+    await expect(field(page, EXPORT.quoteTemplate)).toBeEnabled();
+    await expect(field(page, EXPORT.notesFolder)).toBeEnabled();
   });
 
   test('its reset leaves the note templates alone', async ({ page }) => {

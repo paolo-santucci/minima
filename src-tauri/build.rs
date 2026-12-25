@@ -13,6 +13,7 @@ const COMMANDS: &[&str] = &[
     "choose_obsidian_note",
     "write_obsidian_note",
     "supports_obsidian_file_export",
+    "share_note",
     "read_sync_snapshot",
     "commit_sync_snapshot",
     "apply_sync_highlights",

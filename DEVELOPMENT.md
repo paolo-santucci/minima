@@ -200,6 +200,22 @@ Four WebKit shards instead of two; no CI run on `main` for a tree that passed in
 - The marker is named after the Git tree, not the commit: a merge commit is always new, its files usually are not. It is an artifact because caches of a pull request cannot be read from `main`.
 - A `CI` run on `main` with skipped jobs is green because its tree passed elsewhere: cite the pull request run its log names as evidence.
 
+## Increment: export on Android and iOS (2026-12-25)
+
+OBS-008, OBS-009 and OBS-014 on mobile: the vault folder, the note, the map and the share sheet. One command, `share_note` (59 in total). The interface is the desktop one; only `Share note…` and the Quote export section differ.
+
+Decisions worth keeping:
+
+- `vault.rs` knows two traits (`vault_port.rs`), and each platform implements them. Desktop and iOS share the path code; Android has no paths, so `vault_documents.rs` keeps the same rules over documents.
+- Those Android rules are in Rust, behind a small trait, because Linux can test them there. The Kotlin plugin only carries calls and has no capability, so the page cannot reach it.
+- An Android document cannot be replaced atomically. The note is copied to the app's own storage before the write and restored when what is found is a beginning of the new text; anything else is somebody's edit and is left alone.
+- A separate plugin crate was not used: a path dependency would break the image's `cargo fetch`, which sees only `Cargo.toml` and `Cargo.lock`.
+- iOS uses typed UIKit bindings (`objc2`, already in the tree) and no Swift. The security scope of the last opened vault stays open until the next one, because the guarded write follows the search in another command.
+- `cargo check` for the Android and iOS targets runs on Linux with a stub C compiler; it checks the types, and the device preview builds the rest.
+- Nothing is reported after a share, on either platform: Android never says what was done.
+
+Limits: a note iCloud keeps only online is not found; no `NSFileCoordinator`; nothing here ran on a physical phone.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

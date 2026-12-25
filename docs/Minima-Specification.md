@@ -1192,7 +1192,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 58 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 59 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
@@ -1204,6 +1204,7 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 | `supports_obsidian_file_export` | none | Desktop capability boolean. |
 | `choose_obsidian_note` | proposed filename | Cancel or one-use token, existing content and selected filename. |
 | `write_obsidian_note` | token, merged content | Guarded native write; no arbitrary path argument. |
+| `share_note` | sanitized stem, content | Opens the mobile share sheet with the note as text and as a `.md` file; `unavailable` on desktop. |
 | `read_vault`, `choose_vault_folder`, `choose_vault_subfolder` | none | Vault display name and state, never its path; a folder relative to the vault. |
 | `find_vault_note` | `note` or `canvas`, book fingerprint | Missing, ambiguous, or a one-use token with content and filename. |
 | `create_vault_note`, `create_vault_quote`, `write_vault_cover` | sanitized stem, content or Base64 image | New file in the configured folder, never a replacement. |
@@ -1218,7 +1219,7 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 
 ## 14. Mobile platform integration
 
-The two mobile targets are the primary products. The current repository includes shared Tauri-compatible code and a mobile entry-point attribute, but no initialized Android or iOS projects, mobile CI or signed application builds. The desktop-only dialog dependency and file-export capability gate deliberately exclude current native vault writing on mobile. A successful browser test is useful evidence of web behavior, not of native OS integration.
+The two mobile targets are the primary products. The current repository includes shared Tauri-compatible code and a mobile entry-point attribute, but no initialized Android or iOS projects, mobile CI or signed application builds. The save dialog is desktop only; mobile writes into the vault the user granted and otherwise opens the share sheet. A successful browser test is useful evidence of web behavior, not of native OS integration.
 
 ### 14.1 iOS requirements
 

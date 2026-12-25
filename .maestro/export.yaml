@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview: the export on a phone (spec OBS-008, OBS-009, OBS-012). It
+# imports the smoke EPUB, chooses Documents/Reading (Android) or On My iPhone,
+# Reading (iOS) as the vault, writes the note and the map there twice, and opens
+# the share sheet. The files come from device-preview/<platform>.sh.
+#
+# The system pickers are not ours: their steps are best guesses for the images
+# of the workflow, each with a screenshot.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+
+# The book
+- tapOn: 'Import EPUB'
+- waitForAnimationToEnd
+- takeScreenshot: 01-import-picker
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'minima-smoke.epub'
+          commands:
+            - tapOn: 'Show roots'
+            - tapOn: 'Downloads'
+      - tapOn: 'minima-smoke.epub'
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow:
+          when:
+            visible: 'Choose File.*'
+          commands:
+            - tapOn: 'Choose File.*'
+      - waitForAnimationToEnd
+      - takeScreenshot: 01-import-picker-files
+      - runFlow:
+          when:
+            notVisible: 'minima-smoke.*'
+          commands:
+            - tapOn: 'Browse'
+            - tapOn:
+                text: 'On My iPhone'
+                optional: true
+      - tapOn: 'minima-smoke.*'
+      - tapOn:
+          text: 'Open'
+          optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 02-library
+
+# The vault
+- tapOn: 'Settings'
+- scrollUntilVisible:
+    element: 'Choose: Vault folder'
+    direction: DOWN
+- takeScreenshot: 03-settings-no-vault
+- tapOn: 'Choose: Vault folder'
+- waitForAnimationToEnd
+- takeScreenshot: 04-vault-picker
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'Documents'
+          commands:
+            - tapOn: 'Show roots'
+            - takeScreenshot: 04-vault-picker-roots
+            - tapOn: '.*(sdk|Android|phone).*'
+      - tapOn: 'Documents'
+      - tapOn: 'Reading'
+      - tapOn: '(?i)use this folder'
+      - takeScreenshot: 05-vault-consent
+      - tapOn: '(?i)allow'
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'Reading.*'
+          commands:
+            - tapOn: 'Browse'
+            - tapOn:
+                text: 'On My iPhone'
+                optional: true
+      - tapOn: 'Reading.*'
+      - waitForAnimationToEnd
+      - takeScreenshot: 05-vault-folder
+      - tapOn: 'Open'
+- waitForAnimationToEnd
+- takeScreenshot: 06-settings-vault
+- scrollUntilVisible:
+    element: '.*a quote opens the share sheet.*'
+    direction: DOWN
+- takeScreenshot: 07-settings-quotes
+- tapOn: 'Back.*'
+
+# The export, from the actions of the book
+- longPressOn: '.*[Ss]moke.*'
+- waitForAnimationToEnd
+- takeScreenshot: 08-book-actions
+- tapOn: 'Export…'
+- waitForAnimationToEnd
+- takeScreenshot: 09-export-sheet
+- tapOn: 'Save to vault.*'
+- extendedWaitUntil:
+    visible: 'Note saved.*'
+    timeout: 20000
+- takeScreenshot: 10-note-saved
+- tapOn: 'Save to vault.*'
+- extendedWaitUntil:
+    visible: 'Note already up to date.*'
+    timeout: 20000
+- tapOn: 'Export map.*'
+- extendedWaitUntil:
+    visible: 'Map saved.*'
+    timeout: 20000
+- takeScreenshot: 11-map-saved
+- tapOn: 'Export map.*'
+- extendedWaitUntil:
+    visible: 'Map already up to date.*'
+    timeout: 20000
+- tapOn: 'Share note….*'
+- waitForAnimationToEnd
+- takeScreenshot: 12-share-sheet

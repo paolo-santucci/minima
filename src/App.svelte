@@ -154,10 +154,12 @@
     exportOutcomeMessage,
     exportSnapshot,
     exportToFile,
-    nativeExportAvailable,
+    noteDelivery,
     readNoteFile,
     saveCopy,
+    shareBookNote,
     type ExportOutcome,
+    type NoteDelivery,
   } from './lib/obsidian-export';
 
   /** The one shelf. Written only by the refresh owner's `publish` port. */
@@ -234,7 +236,8 @@
   let exportOutcome = $state<ExportOutcome | null>(null);
   let exportBusy = $state(false);
   let noteInput = $state<HTMLInputElement>();
-  let nativeExport = $state(false);
+  /** Null until the native side has told. */
+  let delivery = $state<NoteDelivery | null>(isTauri() ? null : 'download');
   /** Shared by the export sections of Settings; read each time the page draws them. */
   const exportSettings = new ExportSettings(settings, exportStrings);
   let controls = $state(false);
@@ -294,9 +297,7 @@
   let refusal = $state<string | null>(null);
   /** What the page and the book map show: the saved highlights with the pending change applied. */
   const shownHighlights = $derived(reading ? applyPending(reading.highlights, pending) : []);
-  /** Not offered where a quote could not be delivered: the mobile shells have no share sheet yet (OBS-014). */
-  const canExportQuote = $derived(nativeExport || !isTauri());
-  const quoteActions = $derived<readonly SelectionBarAction[]>(canExportQuote ? ['export-quote'] : []);
+  const quoteActions = $derived<readonly SelectionBarAction[]>(delivery ? ['export-quote'] : []);
   const selectionActions = $derived<readonly SelectionBarAction[]>(['highlight', 'add-note', ...quoteActions]);
   /** The bar beside a highlight offers Edit note when it has a note and Add note when it has none. */
   const highlightActions = $derived<readonly SelectionBarAction[]>([
@@ -719,7 +720,7 @@
       readingFonts = fonts;
       engine?.setFontFaces(fonts.css);
     }).catch(e => console.error('Minima: reading fonts unavailable, using system fonts', e));
-    nativeExportAvailable().then(value => { if (!destroyed) nativeExport = value; }).catch(fail);
+    noteDelivery().then(value => { if (!destroyed) delivery = value; }).catch(fail);
     // The shelf shows from the first list; the metadata fill starts only after it and
     // never delays it. A book under a reader lease is skipped natively, so closing the
     // reader and every library refresh request another fill. A rejected list starts none.
@@ -1822,7 +1823,7 @@
     } finally { await session.close(); }
   }
   /** Exports the open book, or the library book the sheet was opened for. `file` is the note a browser copy is merged into. */
-  async function exportBookTo(destination: 'vault' | 'map' | 'dialog' | 'download', file?: File) {
+  async function exportBookTo(destination: 'vault' | 'map' | 'dialog' | 'share' | 'download', file?: File) {
     const book = exportBook ? metadataOf(exportBook) : current ? $state.snapshot(current) : null;
     if (!book || exportBusy) return;
     if (!exportBook) commitPending(); // the export holds what the reader sees
@@ -1840,6 +1841,7 @@
       if (toMap) exportOutcome = await exportMap(draftMap(draft, source, stored), cover);
       else if (destination === 'vault') exportOutcome = await exportToVault(draft, cover);
       else if (destination === 'dialog') exportOutcome = await exportToFile(draft);
+      else if (destination === 'share') exportOutcome = await shareBookNote(draft);
       else {
         // A refused read (size, encoding) is already an outcome; otherwise merge into the copy.
         const note = file ? await readNoteFile(file) : null;
@@ -1855,7 +1857,7 @@
    * rules of Highlight; a refused merge has said why, and nothing is exported.
    */
   async function exportQuoteTargeted() {
-    if (!current || !canExportQuote || exportBusy) return;
+    if (!current || !delivery || exportBusy) return;
     exportBusy = true; exportOutcome = null; error = '';
     const book = $state.snapshot(current);
     try {
@@ -1866,8 +1868,7 @@
       commitPending(); // the quote holds what the reader sees, and names a highlight that is saved
       dismissBar();
       const [stored, details] = await Promise.all([settings.load(), readBookDetails(books.find(({ id }) => id === book.id) ?? book)]);
-      const outcome = await exportQuote(renderQuoteNote(book, quoted, stored, details, new Date()));
-      exportOutcome = outcome.kind === 'cancelled' ? null : outcome; // a dismissed dialog says nothing (OBS-014)
+      exportOutcome = await exportQuote(renderQuoteNote(book, quoted, stored, details, new Date()), delivery);
     } catch (e) { fail(e); }
     finally { exportBusy = false; }
   }
@@ -2335,7 +2336,7 @@
   <MapSettings form={exportSettings} strings={exportStrings} />
 {/snippet}
 {#snippet quoteSettings()}
-  <QuoteSettings form={exportSettings} strings={exportStrings} />
+  <QuoteSettings form={exportSettings} strings={exportStrings} shared={delivery === 'share'} />
 {/snippet}
 {#snippet exportNotice()}
   {#if exportView}
@@ -2535,7 +2536,7 @@
   {/if}
   <!-- Over the book map from its header, or over the library from the book actions (bible §6.3.1). -->
   {#if exportOpen}
-    <ExportSheet strings={exportStrings} native={nativeExport} {vault} {notesFolder} {canvasFolder} busy={exportBusy}
+    <ExportSheet strings={exportStrings} {delivery} {vault} {notesFolder} {canvasFolder} busy={exportBusy}
       onaction={chooseExport} onclose={closeExport} notices={sheetNotices} />
     <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
   {:else}

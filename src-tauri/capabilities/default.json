@@ -9,6 +9,7 @@
     "allow-choose-obsidian-note",
     "allow-write-obsidian-note",
     "allow-supports-obsidian-file-export",
+    "allow-share-note",
     "allow-read-sync-snapshot",
     "allow-commit-sync-snapshot",
     "allow-apply-sync-highlights",

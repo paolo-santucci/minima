@@ -33,13 +33,16 @@ pub(crate) const MAX_CALLBACK_QUERY: usize = 8 * 1024;
 /// Upper bound for one token-endpoint reply body.
 pub(crate) const MAX_TOKEN_REPLY: usize = 64 * 1024;
 
+/// Mobile callback address, opened by the operating system.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+pub(crate) const DEEP_LINK_REDIRECT_URI: &str = "minima://oauth";
+
 /// The single redirect URI shared by the authorization URL and the exchange.
+/// The Dropbox app must list the value of every platform it is used on.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) const REDIRECT_URI: &str = "http://127.0.0.1:53682/callback";
-
-/// Mobile callback adapter target; compiled only for mobile targets.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub(crate) const REDIRECT_URI: &str = "minima://oauth";
+pub(crate) const REDIRECT_URI: &str = DEEP_LINK_REDIRECT_URI;
 
 const PKCE_BYTES: usize = 32;
 const PKCE_ENTROPY_BYTES: usize = PKCE_BYTES * 2;

@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview: the Dropbox sign-in leaves for the browser and comes back.
+#
+# It needs no account: the app key is made up, so Dropbox shows an error page,
+# and the flow then opens the callback links itself, as a browser would. A link
+# with another state must leave the sign-in waiting; a denial must end it. No
+# credential is stored and nothing is synchronized, so this is not the live
+# provider check of docs/two-device-sync-checklist.md.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+- tapOn: 'Settings'
+# The row reads "Secure storage isn't available" when the platform has none.
+- extendedWaitUntil:
+    visible: 'Not connected'
+    timeout: 20000
+- assertNotVisible: 'Secure storage.*'
+- takeScreenshot: 01-settings
+- tapOn: 'Not connected'
+- extendedWaitUntil:
+    visible: 'Dropbox app key'
+    timeout: 10000
+- tapOn: 'Dropbox app key'
+- inputText: 'abcdefghijklmno'
+- takeScreenshot: 02-app-key
+- hideKeyboard
+- scrollUntilVisible:
+    element: 'Connect'
+    direction: DOWN
+- tapOn: 'Connect'
+- extendedWaitUntil:
+    notVisible: 'Dropbox app key'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 03-browser
+- openLink: 'minima://oauth?code=made-up&state=another'
+- runFlow:
+    when:
+      visible: 'Open'
+    commands:
+      - tapOn: 'Open'
+- extendedWaitUntil:
+    visible: 'Connecting to the provider.*'
+    timeout: 20000
+- takeScreenshot: 04-foreign-link-ignored
+- openLink: 'minima://oauth?error=access_denied'
+- runFlow:
+    when:
+      visible: 'Open'
+    commands:
+      - tapOn: 'Open'
+- extendedWaitUntil:
+    visible: 'The authorization was denied.*'
+    timeout: 20000
+- takeScreenshot: 05-denied

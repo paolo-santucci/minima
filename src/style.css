@@ -54,12 +54,12 @@ h2, h3 { overflow-wrap: anywhere; }
 .book span:not(.cover):not(.cover *) { font-size: .75rem; color: var(--page-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Header, panel, toolbar and chapter time are rows, so a panel ends where the toolbar begins
    however often it wraps. The publication spans the first three rows: it does not resize when
-   the controls come and go. Notices and the selection button stay out of the flow. */
+   the controls come and go. Notices stay out of the flow. */
 .reader { height: 100%; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto auto; position: relative; }
 /* The book frame keeps its own scheme: one that differs from the app's is painted opaque white. */
 .publication { color-scheme: normal; grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; margin-top: env(safe-area-inset-top); }
 .status { grid-area: 4 / 1; border: 0; border-radius: 0; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); color: var(--page-ink-muted); width: 100%; }
-.reader-top, .reader-tools, .panel, .selection, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
+.reader-top, .reader-tools, .panel, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
 /* Bible §6.2: a quiet top bar, a position row and four tab items; no bordered boxes. */
 .reader-top, .reader-tools { border: 0; }
 .reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: .25rem .5rem; padding-top: max(.25rem, env(safe-area-inset-top)); display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
@@ -110,7 +110,6 @@ main[data-appearance="eink"] .tab[aria-pressed="true"] .tab-icon { background: v
 .quote { font-family: var(--page-serif); line-height: 1.5; }
 /* A text field is a form field like the inputs: a 1 px page.ink-muted edge and radius.control (bible §5). */
 textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; padding: .5rem .75rem; background: transparent; border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); }
-.selection { bottom: 7rem; left: 50%; transform: translateX(-50%); padding: .3rem; border-radius: .5rem; white-space: nowrap; z-index: 4; }
 /* Notices keep to the content width on wide screens (bible §6.7). */
 /* E-ink has no second paper tone, so its edges are 1.5 px (bible §8.2), as the separators are. */
 .notice { border-width: var(--page-rule-width); border-radius: 16px; position: fixed; top: max(.5rem, env(safe-area-inset-top)); left: .5rem; right: .5rem; z-index: 6; padding: .8rem; max-width: 46rem; margin-inline: auto; }
@@ -128,6 +127,18 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; paddi
 /* The map makes room, so the toast covers neither its header nor its filters. */
 .has-toast .book-map { padding-top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2rem); }
 .reader-notice + .reader-notice { top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2.6rem); }
+/* Annotation toast (bible §6.7): the removal-toast offset, kept under the banners. The old selector stays until its markup is renamed. */
+.annotation-toast { top: calc(max(.5rem, env(safe-area-inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
+/* Selection bar (bible §6.4): icon actions of one target each, 8 px apart, on chrome tokens. The reader sets its position inline.
+   <!-- CANON GAP: OQ-14. The bible gives the bar no surface, edge or radius token; it takes the §6.7 card values
+   (page.card surface, 1 px page.ink-muted edge, 16 px corners, no shadow). Revisit when the owner picks others. --> */
+.selection-bar { position: absolute; z-index: 4; display: flex; align-items: center; gap: .5rem; padding: .5rem; background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-ink-muted); border-radius: 16px; white-space: nowrap; animation: chrome-fade-in var(--motion-toast, 0ms) ease-out; }
+.selection-bar button { display: inline-grid; place-items: center; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--page-ink); }
+.selection-bar button:disabled { color: var(--page-ink-muted); }
+/* E-ink: a 2 px solid black stroke, no grey, and an instant inversion on press (§8.2). */
+main[data-appearance="eink"] .selection-bar { border: 2px solid var(--page-ink); background: var(--page-sheet); }
+main[data-appearance="eink"] .selection-bar button { transition: none; }
+main[data-appearance="eink"] .selection-bar button:active:not(:disabled) { background: var(--page-ink); color: var(--page-sheet); transition: none; }
 /* Inside the controls' position row, on their opaque surface: never over the page's text (bible §6.7). */
 .position .save-line { margin: .25rem 0 0; display: block; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
 
@@ -297,6 +308,18 @@ main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0
 .sheet:focus-visible, .series-folder:focus-visible, .settings-page:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
 @media (min-width: 600px) {
   .sheet { inset-block: 0; inset-inline: auto 0; width: min(100%, 24rem); height: 100%; max-height: 100%; padding-top: max(.5rem, env(safe-area-inset-top)); }
+}
+/* Compact sheet (note sheet, bible §6.4): the §6.3.1 placement with a content-fit height, so the top bar and a strip of the page stay visible.
+   Below 600 px it already sits on the bottom edge; from 600 px it stays a side sheet at panel.width, anchored to the bottom edge.
+   <!-- CANON GAP: OQ-15. §6.3.1 gives no compact side-sheet surface or edge; it keeps page.card and the sheet edge above
+   (E-ink: white with the 1.5 px black edge) and a 24 px top corner. Revisit when the owner picks others. --> */
+.sheet.compact { height: auto; animation: chrome-fade-in var(--motion-controls-in, 0ms) ease-out; }
+@media (min-width: 600px) {
+  .sheet.compact { inset-block: auto 0; height: auto; max-height: calc(100dvh - 4rem); padding-top: .5rem; }
+}
+/* Reduced motion: the bar, the compact sheet and the toast appear in one frame (bible §7, motion at 0). */
+@media (prefers-reduced-motion: reduce) {
+  .selection-bar, .selection-bar button, .sheet.compact, .annotation-toast { animation: none; transition: none; }
 }
 .grab-handle { display: block; width: 2.25rem; height: .25rem; margin-inline: auto; border-radius: .125rem; background: var(--page-ink-muted); }
 .sheet h2 { margin: 0; font-size: 1rem; font-weight: 600; }

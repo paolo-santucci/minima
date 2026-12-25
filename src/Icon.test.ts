@@ -149,3 +149,44 @@ describe('book action sheet icons (bible §5, §6.6)', () => {
     expect(outside('not-a-glyph')).toBe(icon('close'));
   });
 });
+
+describe('reading action icons highlight and note (bible §5, §6.4)', () => {
+  const READING = ['highlight', 'note'] as const satisfies readonly IconName[];
+
+  it('draws each as one 24 px svg in currentColor, hidden from assistive technology, with no colour literal', () => {
+    for (const name of READING) {
+      const body = icon(name);
+      expect(body.match(/<svg /g), name).toHaveLength(1);
+      expect(body).toContain('viewBox="0 0 24 24"');
+      expect(body).toContain('stroke="currentColor"');
+      expect(body).toContain('aria-hidden="true"');
+      expect(body).not.toContain('#');
+      expect(body).not.toContain('<text');
+    }
+  });
+
+  it('draws highlight as a tint behind a serif a and a solid underline, and note as a quill over a dotted underline', () => {
+    const highlight = icon('highlight');
+    for (const part of ['tint', 'serif-a', 'underline']) expect(highlight).toMatch(new RegExp('class="' + part + '[ "]'));
+    const note = icon('note');
+    expect(note).toContain('stroke-dasharray');
+    expect(note).not.toMatch(/class="tint[ "]/);
+  });
+
+  it('keeps E-ink to the underline on the appearance stroke, without a tint or a letter', () => {
+    const style = source.slice(source.indexOf('<style>'));
+    expect(style).toMatch(/\[data-appearance="eink"\][^{]*\.serif-a[^{]*\{[^}]*display: none/);
+    expect(style).toMatch(/\[data-appearance="eink"\][^{]*\.tint[^{]*\{[^}]*display: none/);
+    for (const name of READING) expect(icon(name)).not.toContain('stroke-width');
+  });
+
+  it('differs from every other glyph and leaves trash drawing', () => {
+    for (const name of READING) {
+      const mine = strokes(icon(name)).join('|');
+      for (const other of [...FAMILY, ...SHEET_ICONS]) {
+        expect(mine, name + ' vs ' + other).not.toBe(strokes(icon(other)).join('|'));
+      }
+    }
+    expect(icon('trash')).toContain('M6 7l1 13h10l1-13');
+  });
+});

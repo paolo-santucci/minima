@@ -7,12 +7,16 @@
    * The sheet of bible §6.3.1: a modal dialog, at the bottom on a phone and at the trailing
    * edge from 600 px. It opens when mounted; its owner removes it in `onclose` and then
    * restores the focus. The close button and Escape both end in the native `close` event.
+   * `compact` fits the height to the content and `lightDismiss` lets a tap on the backdrop close
+   * it too (the note sheet, bible §6.4); both default to false, which leaves every other sheet as it was.
    */
-  let { title, subtitle = null, closeLabel, onclose, children }: {
+  let { title, subtitle = null, closeLabel, compact = false, lightDismiss = false, onclose, children }: {
     title: string;
     /** An optional line under the title, as the book actions sheet has (bible §6.6). */
     subtitle?: string | null;
     closeLabel: string;
+    compact?: boolean;
+    lightDismiss?: boolean;
     onclose: () => void;
     children: Snippet;
   } = $props();
@@ -29,10 +33,21 @@
   function onkeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') event.stopPropagation();
   }
+
+  /**
+   * A click on the dialog's own box is its backdrop only when it lands outside the painted sheet:
+   * the sheet's padding is also "the dialog" as an event target, so the pointer position decides.
+   */
+  function onclick(event: MouseEvent) {
+    if (!lightDismiss || event.target !== dialog || !dialog) return;
+    const box = dialog.getBoundingClientRect();
+    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (!inside) dialog.close();
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog class="sheet" bind:this={dialog} aria-labelledby={titleId} aria-describedby={subtitle ? subtitleId : undefined} {onclose} {onkeydown}>
+<dialog class={compact ? 'sheet compact' : 'sheet'} bind:this={dialog} aria-labelledby={titleId} aria-describedby={subtitle ? subtitleId : undefined} {onclose} {onkeydown} {onclick}>
   <span class="grab-handle" aria-hidden="true"></span>
   <header>
     <h2 id={titleId}>{title}</h2>

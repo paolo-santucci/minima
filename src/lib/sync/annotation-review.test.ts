@@ -1048,4 +1048,15 @@ describe('conflictedHighlights', () => {
     ]);
     expect(conflictedHighlights(journal)).toEqual({ [BOOK]: [HIGHLIGHT] });
   });
+
+  it('stops listing a highlight once a single head remains', () => {
+    const forked = [
+      bookOperation(),
+      highlightOperation(uuid(1), highlight({ note: 'a' })),
+      highlightOperation(uuid(2), highlight({ note: 'b' })),
+    ];
+    expect(conflictedHighlights(rawJournal(forked))).toEqual({ [BOOK]: [HIGHLIGHT] });
+    const resolved = [...forked, highlightOperation(uuid(3), highlight({ note: 'c' }), [uuid(1), uuid(2)])];
+    expect(conflictedHighlights(rawJournal(resolved))).toEqual({});
+  });
 });

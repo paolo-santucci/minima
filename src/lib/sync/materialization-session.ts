@@ -109,6 +109,8 @@ export interface MaterializationResumePorts {
   readonly localDeviceId: () => Promise<string> | string;
   readonly readBody: (bookId: string) => Promise<ArrayBuffer | null>;
   readonly createLocator: () => Promise<LocatorValidator> | LocatorValidator;
+  /** Positions of a book the reader already chose between; absent means none. */
+  readonly answered?: (bookId: string) => ReadonlySet<string>;
 }
 
 /** Explicit confirmed transfer port implemented by `SelectedBookMaterializer.transfer`. */
@@ -544,6 +546,7 @@ export class MaterializationSession {
           localDeviceId,
           localCfi: snapshot.expected.state?.cfi ?? null,
           journal: snapshot.journal,
+          answered: resume.answered?.(bookId),
         });
       } catch (error) {
         return mappedOutcome(error);

@@ -138,6 +138,7 @@
   import { loadStatusMode, nextStatusMode, saveStatusMode, statusLabel, statusShort, statusText, type StatusMode } from './lib/status-line';
   import { motionFor, motionVariables } from './lib/motion';
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
+  import { answeredPositions, rememberAnswer } from './lib/resume-answers';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
   import { importSelection, type ImportPorts, type ImportRefusal } from './lib/publication-import';
   import { ReadingPace } from './lib/reading-pace';
@@ -1270,6 +1271,7 @@
       read: readRemotePublication,
       nextRequestId: nextAdmissionRequestId,
       // Without the local identity the session composes no resume review.
+      answeredPositions,
       localDeviceId: async () => {
         const journal = nativeJournalRepository();
         if (!journal) throw new Error('Native journal unavailable');
@@ -1704,6 +1706,7 @@
     if (outcome.kind === 'deferred' || outcome.kind === 'refused') {
       return { message: reasonMessage(outcome.reason) };
     }
+    rememberAnswer(book.id, result.review.candidates.map(({ operationId }) => operationId));
     if (confirmed.leaseReleaseFailed) return { message: MATERIALIZATION_RELEASE_MESSAGE };
     await openChosen(book);
     return null;
@@ -1711,8 +1714,9 @@
 
   function keepLocalPosition() {
     if (!resume) return;
-    const { book, flow } = resume;
+    const { book, result, flow } = resume;
     flow.cancel();
+    rememberAnswer(book.id, result.review.candidates.map(({ operationId }) => operationId));
     void openChosen(book);
   }
 

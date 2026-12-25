@@ -29,6 +29,10 @@ main[data-appearance="eink"] button:not(.filled-button):active:not(:disabled) { 
 input, select { font: inherit; color: inherit; background: inherit; border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); padding: .4rem; }
 button, select, input:not([type=range], [type=checkbox], [type=radio]) { min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--page-accent); outline-offset: 3px; }
+/* A form field has an edge of its own: its ring is drawn over that edge, so the field never wears two lines. */
+:is(textarea, select, input:not([type=range], [type=checkbox], [type=radio])):focus-visible { outline-offset: -1px; }
+/* WebKitGTK paints its native frame behind the field's own edge; the field draws its arrow instead. */
+select { appearance: none; padding: .5rem 2.25rem .5rem .75rem; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%); background-size: 5px 5px; background-position: right 1.0625rem center, right .75rem center; background-repeat: no-repeat; }
 /* Border-less buttons sit against a clipping edge, so their outline is drawn inside. */
 .toc:focus-visible, .quote:focus-visible, .status:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
 /* After a tap WebKit still matches :focus-visible on a control that minima focuses itself, such as Back

@@ -1890,7 +1890,8 @@ describe('resume review load and adoption orchestration', () => {
       {deviceId: RESUME_LOCAL_DEVICE, heads: [RESUME_LOCAL_HEAD]},
     ]);
     expect(result.keepLocal).toEqual({deviceId: RESUME_LOCAL_DEVICE, cfi: RESUME_CFI_LOCAL});
-    expect(result.offer).toBe('multiple');
+    // This device read last, so nothing is asked; the facts stay complete.
+    expect(result.offer).toBe('none');
     expect(result.review).toMatchObject({
       bookId: f.id,
       revision: 7,

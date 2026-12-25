@@ -211,7 +211,7 @@ jobs:
             lane generate
             lane build
             serial=$(android-headless start)
-            trap "android-headless stop" EXIT
+            trap "rc=\$?; android-headless stop || true; echo device-preview: container script exit \$rc; exit \$rc" EXIT
             export MINIMA_ANDROID_SERIAL=$serial
             # A software-rendered emulator on a hosted runner is slow enough
             # for Android to offer "not responding" dialogs, which would
@@ -243,10 +243,12 @@ jobs:
               --test-output-dir "$out/maestro" \
               --debug-output "$out/debug" --flatten-debug-output \
               "$FLOW" || status=$?
+            echo "device-preview: flow exit status $status"
             maestro --device "$serial" hierarchy > "$out/hierarchy.json" || true
             android-headless screenshot "$out/final-screen.png" || true
             exit "$status"
           ' || {
+            echo "device-preview: container exit status $?"
             sudo find /var/lib/docker/volumes/minima-home/_data/.local/state/android-headless \
               -name '*.log' -exec tail -40 {} + || true
             exit 1

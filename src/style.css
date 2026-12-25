@@ -346,6 +346,8 @@ main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0
   .sheet.anchored { inset: var(--card-top, 1rem) var(--card-right, 1rem) auto auto; width: 18rem; max-width: calc(100% - 2rem); height: auto; max-height: var(--card-max-height, calc(100dvh - 2rem)); padding: .5rem 1rem 1rem; border: 1px solid var(--page-ink-muted); border-radius: 1rem; }
   main[data-appearance="eink"] .sheet.anchored { border: var(--page-edge); }
   .sheet.anchored > .grab-handle { display: none; }
+  /* The pair shares one row; at large text it wraps as before. */
+  .sheet.anchored .direction label { flex: 1 0 auto; padding-inline: .75rem; }
 }
 /* Reduced motion: the bar, the compact sheet and the toast appear in one frame (bible §7, motion at 0). */
 @media (prefers-reduced-motion: reduce) {

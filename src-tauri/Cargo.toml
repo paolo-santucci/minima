@@ -43,6 +43,12 @@ secret-service = { version = "6", features = ["crypto-rust"] }
 # (alpn/session-tickets) and a macOS deployment-target flag we do not need.
 security-framework = { version = "3", default-features = false }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+# Typed access to the web view's UIScrollView (ios_viewport.rs). Both crates are
+# already in the tree through wry, at these versions.
+objc2 = "0.6"
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIScrollView", "UIView", "UIResponder"] }
+
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 # Mobile-only `minima://` callback transport; desktop uses the loopback listener
 # and must not register a deep-link scheme.

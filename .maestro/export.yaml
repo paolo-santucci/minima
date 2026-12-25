@@ -75,7 +75,12 @@ appId: ${APP_ID}
     element: '.*a quote opens the share sheet.*'
     direction: DOWN
 - takeScreenshot: 07-settings-quotes
-- tapOn: 'Back.*'
+# The access to the folder must outlive the app: start it again, state kept.
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 60000
 
 # The book
 - tapOn: 'Import EPUB'

@@ -7,6 +7,7 @@
 /** Which library-level layers are open, in topmost-first order. */
 export interface LibraryLayers {
   settings: boolean;
+  exportSheet: boolean;
   confirmation: boolean;
   bookActions: boolean;
   review: boolean;
@@ -17,6 +18,7 @@ export interface LibraryLayers {
 
 export type LibraryLayerId =
   | 'settings'
+  | 'export'
   | 'confirmation'
   | 'book-actions'
   | 'review'
@@ -35,6 +37,7 @@ export type LibraryLayerId =
  */
 export function topLibraryLayer(open: LibraryLayers): LibraryLayerId | null {
   if (open.settings) return 'settings';
+  if (open.exportSheet) return 'export';
   if (open.confirmation) return 'confirmation';
   if (open.bookActions) return 'book-actions';
   if (open.review) return 'review';

@@ -327,6 +327,7 @@ function previewReading({ id, cfi, fraction, highlights }: ReadingState): LocalR
     positioned: typeof cfi === 'string',
     fraction: storedFraction(typeof fraction === 'number' ? fraction : undefined) ?? null,
     highlights: Array.isArray(highlights) ? highlights.length : 0,
+    notes: Array.isArray(highlights) ? highlights.filter(({ note }) => note?.trim()).length : 0,
   };
 }
 
@@ -344,7 +345,7 @@ export async function readingMarks(): Promise<Map<string, BookMarks>> {
   return deriveBookMarks(rows.map(previewReading), {
     finished: new Map(records.map(record => [record.id, { finished: record.finishedAt !== null, heads: [] }])),
     latestFraction: new Map(),
-    annotated: new Set(),
+    annotations: new Map(),
   });
 }
 

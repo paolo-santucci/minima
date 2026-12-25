@@ -1,18 +1,18 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
-  import { cubicOut } from 'svelte/easing';
-  import { fade } from 'svelte/transition';
+  import type { Snippet } from 'svelte';
   import Icon, { type IconName } from './Icon.svelte';
+  import Sheet from './Sheet.svelte';
   import type { ExportStrings } from './lib/export-strings';
   import type { VaultState } from './lib/vault';
 
   export type ExportAction = 'vault' | 'dialog' | 'download' | 'update-copy';
 
   /**
-   * The export sheet over the book map (bible §6.3.1). It lists only the destinations this
+   * The export sheet over the book map or the library (bible §6.3.1). It lists only the destinations this
    * platform supports and reports the one chosen; the application exports.
    */
-  let { strings, native, vault, notesFolder, busy, fadeOut, onaction, onclose }: {
+  let { strings, native, vault, notesFolder, busy, onaction, onclose, notices }: {
     strings: ExportStrings;
     /** A note can be written to a file the reader chooses. */
     native: boolean;
@@ -21,9 +21,10 @@
     /** Vault-relative folder new notes go to; empty is the vault itself. */
     notesFolder: string;
     busy: boolean;
-    fadeOut: number;
     onaction: (action: ExportAction) => void;
     onclose: () => void;
+    /** The application's notices, which the modal sheet would otherwise make inert. */
+    notices: Snippet;
   } = $props();
 
   interface Row { action: ExportAction; icon: IconName; label: string; detail: string }
@@ -41,14 +42,9 @@
     ];
   });
   const footer = $derived(vault?.name ? strings.vaultFooter(vault.name) : vault?.supported ? strings.noVaultFooter : '');
-
-  let sheet: HTMLElement;
-  // Takes the focus when it opens; the map under it is inert while it is the topmost layer.
-  $effect(() => { sheet.focus({ preventScroll: true }); });
 </script>
 
-<aside class="panel over-map" aria-label={strings.sheetTitle} tabindex="-1" bind:this={sheet} out:fade={{ duration: fadeOut, easing: cubicOut }}>
-  <header><h2>{strings.sheetTitle}</h2><button class="icon-button" aria-label={strings.close} onclick={onclose}><Icon name="close" /></button></header>
+<Sheet title={strings.sheetTitle} closeLabel={strings.close} {onclose}>
   <div class="sheet-rows">
     {#each rows as row (row.action)}
       <button class="sheet-row" onclick={() => onaction(row.action)} disabled={busy}>
@@ -61,4 +57,5 @@
     {/each}
   </div>
   {#if footer}<p class="settings-note">{footer}</p>{/if}
-</aside>
+  {@render notices()}
+</Sheet>

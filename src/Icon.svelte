@@ -75,10 +75,10 @@
       <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5zM9.5 10.5 14.5 15.5M14.5 10.5 9.5 15.5" />
     {:else if name === 'highlight'}
       <!-- The selection bar's Highlight (bible §5, owner choice H2): a serif a on the page.highlight
-           tint over a solid underline. The tint and the a are CSS-driven, so E-ink, whose tint equals
-           the sheet and which draws no letter here, keeps the underline alone. -->
+           tint over a solid underline. The letter is Literata's own outline, filled. E-ink has no
+           tint: it draws the letter and the underline. -->
       <rect class="tint" x="3" y="4.5" width="18" height="12.5" rx="2" />
-      <path class="serif-a" d="M13.5 8v7.5M13.5 10.2c-1.1-1.3-4.2-1.2-4.2 1.9s3.1 3.2 4.2 1.9M13.5 15.5h1.6" />
+      <path class="serif-a" d="M10.19 16.2Q9.06 16.2 8.37 15.54Q7.68 14.87 7.68 13.78Q7.68 12.79 8.17 12.18Q8.66 11.57 9.79 11.26Q10.92 10.94 12.83 10.85V9.61Q12.83 8.88 12.62 8.41Q12.41 7.95 11.99 7.72Q11.57 7.5 10.89 7.5Q10.4 7.5 9.93 7.65Q9.45 7.8 9.22 8.04Q9.4 8.3 9.51 8.5Q9.61 8.7 9.66 8.83Q9.7 8.97 9.7 9.06Q9.7 9.4 9.43 9.63Q9.15 9.87 8.73 9.87Q8.25 9.87 7.98 9.62Q7.71 9.38 7.71 8.93Q7.71 8.3 8.19 7.78Q8.66 7.25 9.44 6.92Q10.22 6.6 11.14 6.6Q12.27 6.6 13.01 6.95Q13.76 7.3 14.13 8.02Q14.49 8.74 14.49 9.83V14.17Q14.49 14.57 14.7 14.76Q14.91 14.96 15.3 14.96Q15.5 14.96 15.7 14.93Q15.89 14.89 16.15 14.82L16.32 15.48Q16 15.79 15.53 15.99Q15.07 16.2 14.67 16.2Q13.9 16.2 13.48 15.8Q13.06 15.39 12.97 14.6Q12.63 15.14 12.22 15.49Q11.8 15.84 11.3 16.02Q10.8 16.2 10.19 16.2ZM10.87 14.98Q11.43 14.98 11.87 14.73Q12.31 14.48 12.57 14.05Q12.83 13.62 12.83 13.08V11.77Q11.68 11.77 10.91 11.97Q10.15 12.16 9.78 12.57Q9.42 12.97 9.42 13.58Q9.42 14.23 9.81 14.6Q10.21 14.98 10.87 14.98Z" />
       <path class="underline" d="M4 19.5h16" />
     {:else if name === 'note'}
       <!-- The selection bar's Add note (bible §5, owner choice Q1): a line quill over a dotted
@@ -106,8 +106,9 @@
   .glyph { display: inline-flex; width: var(--size); height: var(--size); align-items: center; justify-content: center;
     font: 400 calc(var(--size) * .875)/1 var(--page-serif); }
   [data-mark]::before { content: attr(data-mark); }
-  /* Highlight: the tint follows the appearance. E-ink draws the underline alone, on the 1.9 px stroke. */
+  /* Highlight: the tint follows the appearance. E-ink draws none. */
+  .serif-a { fill: currentColor; stroke: none; }
   .tint { fill: var(--page-highlight); stroke: none; }
-  :global(main[data-appearance="eink"]) .tint, :global(main[data-appearance="eink"]) .serif-a { display: none; }
+  :global(main[data-appearance="eink"]) .tint { display: none; }
   .quotes { font-size: var(--size); padding-top: calc(var(--size) * .375); box-sizing: border-box; }
 </style>

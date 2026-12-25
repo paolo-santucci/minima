@@ -31,6 +31,9 @@ button, select, input:not([type=range], [type=checkbox], [type=radio]) { min-wid
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--page-accent); outline-offset: 3px; }
 /* Border-less buttons sit against a clipping edge, so their outline is drawn inside. */
 .toc:focus-visible, .quote:focus-visible, .status:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
+/* After a tap WebKit still matches :focus-visible on a control that minima focuses itself, such as Back
+   when a page opens. The ring is for the keyboard; a text field keeps it, since typing goes there. */
+:root[data-input="pointer"] :focus-visible:not(input, select, textarea) { outline: none; }
 button:disabled, .icon-button[aria-disabled=true] { color: var(--page-ink-muted); cursor: default; }
 .library { max-width: 46rem; margin: auto; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); height: 100%; overflow: auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
@@ -60,9 +63,9 @@ h2, h3 { overflow-wrap: anywhere; }
 .publication { color-scheme: normal; grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; margin-top: env(safe-area-inset-top); }
 .status { grid-area: 4 / 1; border: 0; border-radius: 0; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); color: var(--page-ink-muted); width: 100%; }
 .reader-top, .reader-tools, .panel, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
-/* Bible §6.2: a quiet top bar, a position row and four tab items; no bordered boxes. */
+/* Bible §6.2: a quiet top bar, a position row and three tab items; no bordered boxes. */
 .reader-top, .reader-tools { border: 0; }
-.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: .25rem .5rem; padding-top: max(.25rem, env(safe-area-inset-top)); display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
+.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: env(safe-area-inset-top) .5rem 0; display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
 /* A 48 px button: the chapter and sync state opens the sync detail (bible §6.2). */
 .reader-title { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: var(--minima-touch-target); padding: 0 .25rem; border: 0; background: transparent; color: inherit; }
 /* The title and the chapter wrap and stop at a few lines, so they stay whole at 200% text (WCAG 1.4.4); the top bar grows with them. */
@@ -73,21 +76,23 @@ h2, h3 { overflow-wrap: anywhere; }
 .icon-button { display: inline-grid; place-items: center; width: var(--minima-touch-target); height: var(--minima-touch-target); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--page-ink); }
 /* The cap keeps the controls within a short screen; further rows scroll. */
 /* Spans the status row too: with the controls open the status line lives in the position row, so the bar reaches the bottom edge. */
-.reader-tools { grid-row: 3 / 5; grid-column: 1; position: static; max-height: 50dvh; overflow-y: auto; padding: .75rem .5rem max(.75rem, env(safe-area-inset-bottom)); border-top: var(--page-rule-width) solid var(--page-rule); }
+.reader-tools { grid-row: 3 / 5; grid-column: 1; position: static; max-height: 50dvh; overflow-y: auto; padding: .75rem .5rem max(.25rem, env(safe-area-inset-bottom)); }
 /* Approved mockup: a 6 px rounded track, the part read in ink; chapter and status value under it. */
-.position { padding: 0 1.5rem; }
+.position { padding: 0 1rem; }
 .position .track { height: 6px; background: var(--page-rule); border-radius: 3px; overflow: hidden; }
 .position .track span { display: block; height: 100%; background: var(--page-ink); border-radius: 3px; }
 /* E-ink (bible §6.6, §8.2): the rule is black, so the track is a 1 px outline and the part read a 3 px bar. */
 main[data-appearance="eink"] .position .track { height: 5px; background: transparent; border: 1px solid var(--page-ink); }
 main[data-appearance="eink"] .position .track span { height: 3px; border-radius: 0; }
-.position p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 1rem; margin: .25rem 0 0; font-size: .75rem; color: var(--page-ink-muted); font-variant-numeric: tabular-nums; }
+.position p:not(.save-line) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 1rem; min-height: 1.25rem; margin: .25rem 0 0; font-size: .75rem; color: var(--page-ink-muted); font-variant-numeric: tabular-nums; }
 /* Wraps rather than truncates: the page's own status line stays on one line, this copy has room (§6.2). */
 .position p span { overflow-wrap: anywhere; }
 .status.concealed { visibility: hidden; }
-.position .status { grid-area: auto; width: auto; min-width: 0; padding: 0 0 0 .5rem; background: transparent; overflow: visible; text-overflow: clip; white-space: normal; text-align: right; overflow-wrap: anywhere; }
+/* Its 48 px target reaches up over the track, which takes no taps, so the row stays one line high as drawn. */
+.position .status { grid-area: auto; width: auto; min-width: 0; margin-block: -22px -6px; padding: 16px 0 0 .5rem; background: transparent; overflow: visible; text-overflow: clip; white-space: normal; text-align: right; overflow-wrap: anywhere; }
 /* Three equal items; at 200% text a label's longest word no longer fits a third, so the row wraps rather than overlap. */
-.reader-tools nav { display: flex; flex-wrap: wrap; }
+/* The one separator of the panel: position above it, tabs below (approved mockup). */
+.reader-tools nav { display: flex; flex-wrap: wrap; margin: .5rem -.5rem 0; padding: .25rem .5rem 0; border-top: var(--page-rule-width) solid var(--page-rule); }
 .tab { flex: 1 1 0; min-width: min-content; display: flex; flex-direction: column; align-items: center; gap: .2rem; min-height: 3.5rem; padding: .25rem 0; border: 0; background: transparent; color: var(--page-ink-muted); font-size: .75rem; text-align: center; }
 .tab-icon { display: inline-grid; place-items: center; width: 3.5rem; height: 2rem; border-radius: 1rem; color: var(--page-ink); }
 /* The open sheet's item: a page.rule pill behind the icon and a semibold accent label; E-ink inverts the pill (§5.1). */
@@ -99,13 +104,9 @@ main[data-appearance="eink"] .tab[aria-pressed="true"] .tab-icon { background: v
 /* Drawn mid-page so it never covers the bars it opens. */
 .reveal:focus-visible { z-index: 5; width: auto; height: 3rem; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0 1rem; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--page-sheet); border: 1px solid var(--page-accent); border-radius: 1.5rem; overflow: visible; }
 .panel { grid-area: 2 / 1; position: static; justify-self: end; width: min(100%, 24rem); min-height: 0; overflow: auto; padding: 1rem; border: 0; border-radius: 1.5rem 1.5rem 0 0; box-shadow: 0 -1px 0 var(--page-rule); }
-/* Over the book map the export sheet is the topmost layer (bible §6.3.1). */
-.panel.over-map { grid-area: 1 / 1 / 5 / 2; align-self: end; max-height: 70dvh; z-index: 5; background: var(--page-card); border: var(--page-edge); }
 .panel header { display: flex; justify-content: space-between; align-items: center; }
 .panel h2 { font-size: 1rem; }
 .toc, .quote { display: block; width: 100%; border: 0; text-align: left; }
-.highlight { border-bottom: 1px solid var(--page-rule); padding: .8rem 0; }
-.highlight.active { border-left: 3px solid var(--page-highlight-mark); }
 .quote { font-family: var(--page-serif); line-height: 1.5; }
 /* A text field is a form field like the inputs: a 1 px page.ink-muted edge and radius.control (bible §5). */
 textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; padding: .5rem .75rem; background: transparent; border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); }
@@ -120,26 +121,23 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; paddi
 .error { border-color: var(--page-danger); display: flex; justify-content: space-between; gap: 1rem; }
 .reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 /* The first notice is one target high plus its padding, border and top offset. */
-/* Containers that take the focus programmatically (the page, the map, the export sheet) draw no ring: the ring belongs to controls. */
-.reader:focus, .book-map:focus, .panel.over-map:focus { outline: none; }
+/* Containers that take the focus programmatically (the page, the map) draw no ring: the ring belongs to controls. */
+.reader:focus, .book-map:focus { outline: none; }
 .removal-toast { top: calc(max(.5rem, env(safe-area-inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
 /* The map makes room, so the toast covers neither its header nor its filters. */
 .has-toast .book-map { padding-top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2rem); }
 .reader-notice + .reader-notice { top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2.6rem); }
 /* Annotation toast (bible §6.7): the removal-toast offset, kept under the banners. The old selector stays until its markup is renamed. */
 .annotation-toast { top: calc(max(.5rem, env(safe-area-inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
-/* Selection bar (bible §6.4): icon actions of one target each, 8 px apart, on chrome tokens. The reader sets its position inline.
-   <!-- CANON GAP: OQ-14. The bible gives the bar no surface, edge or radius token; it takes the §6.7 card values
-   (page.card surface, 1 px page.ink-muted edge, 16 px corners, no shadow). Revisit when the owner picks others. --> */
-.selection-bar { position: absolute; z-index: 4; display: flex; align-items: center; gap: .5rem; padding: .5rem; background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-ink-muted); border-radius: 16px; white-space: nowrap; animation: chrome-fade-in var(--motion-toast, 0ms) ease-out; }
-.selection-bar button { display: inline-grid; place-items: center; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--page-ink); }
+/* Selection bar (bible §6.4): icon actions of one target each, 8 px apart, on a page.card pill with a
+   page.rule edge and no shadow, as in the approved mockup. The reader sets its position inline. */
+.selection-bar { position: absolute; z-index: 4; display: flex; align-items: center; gap: .5rem; padding: .25rem .5rem; background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-radius: calc(var(--minima-touch-target) / 2 + .25rem); white-space: nowrap; animation: chrome-fade-in var(--motion-toast, 0ms) ease-out; }
+.selection-bar button { display: inline-grid; place-items: center; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--page-ink); }
 .selection-bar button:disabled { color: var(--page-ink-muted); }
 /* E-ink: a 2 px solid black stroke, no grey, and an instant inversion on press (§8.2). */
 main[data-appearance="eink"] .selection-bar { border: 2px solid var(--page-ink); background: var(--page-sheet); }
 main[data-appearance="eink"] .selection-bar button { transition: none; }
 main[data-appearance="eink"] .selection-bar button:active:not(:disabled) { background: var(--page-ink); color: var(--page-sheet); transition: none; }
-/* Inside the controls' position row, on their opaque surface: never over the page's text (bible §6.7). */
-.position .save-line { margin: .25rem 0 0; display: block; font-size: .75rem; color: var(--page-ink-muted); text-align: center; }
 
 /* Native controls drawn in the appearance's own inks, so E-ink stays black and white (bible §8.2).
    :where keeps the specificity low, so the sheets' own radios still win. */
@@ -273,6 +271,9 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .folder-subtitle { margin: 0 0 1.5rem; font-size: .875rem; color: var(--page-ink-muted); overflow-wrap: anywhere; }
 /* Settings (bible §6.8): the section is set off by a 1 px page.rule; rows bleed into the page padding so
    their text lines up with the title and their pressed fill reaches the page edge. No shadows. */
+/* Settings puts the title beside Back; the series folder keeps it below, as each is drawn in its mockup. */
+.settings-title { justify-content: flex-start; gap: .25rem; }
+.settings-page .settings-title h2 { min-width: 0; margin: 0; }
 .settings-page .folder-subtitle { margin-bottom: 1rem; }
 .settings-section { border-top: var(--page-rule-width) solid var(--page-rule); }
 .settings-section-label { margin: 1rem 0 .5rem; font-size: .875rem; font-weight: 600; text-transform: uppercase; color: var(--page-ink-muted); }
@@ -339,6 +340,8 @@ main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0
 .grab-handle { display: block; width: 2.25rem; height: .25rem; margin-inline: auto; border-radius: .125rem; background: var(--page-ink-muted); }
 .sheet h2 { margin: 0; font-size: 1rem; font-weight: 600; }
 /* The optional line under the sheet title: the author style of bible §6.6. */
+/* A book's title (book actions). */
+.sheet h2.book-title { font: 600 1.25rem/1.2 var(--page-serif); overflow-wrap: anywhere; }
 .sheet-subtitle { margin: .25rem 0 0; font-size: .875rem; color: var(--page-ink-muted); overflow-wrap: anywhere; }
 .sheet fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .choices legend { padding: .5rem 0 0; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); }
@@ -347,7 +350,7 @@ main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0
 /* The mockups' radio: an ink ring, and a dot inside it when chosen, with no native white fill. */
 .choices input { appearance: none; flex: none; width: 1.25rem; height: 1.25rem; margin: 0; padding: .1875rem; border: 1.5px solid var(--page-ink); border-radius: 50%; background: transparent; }
 .choices input:checked { background: var(--page-ink); background-clip: content-box; }
-.choices label:has(:checked), .direction label:has(:checked) { font-weight: 600; }
+.direction label:has(:checked) { font-weight: 600; }
 /* The direction pair: radios drawn as pills, the chosen one filled. The radio covers its pill, so it
    takes the click and draws the focus ring; unlike a filter button it is a form field, so it keeps
    the form field's 1 px edge (§5). */
@@ -393,31 +396,51 @@ main[data-appearance="eink"] .sheet-row.danger { font-weight: 700; }
 .library:has(> [data-lifecycle-status]) { scroll-padding-bottom: 7rem; }
 
 /* Book map (bible §6.3): full screen over the reader, a rail down the leading edge. */
-.book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: max(.5rem, env(safe-area-inset-top)) 1rem max(.5rem, env(safe-area-inset-bottom)); }
-.book-map header { display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); column-gap: .5rem; align-items: center; }
-.book-map header .icon-button { grid-row: 1 / 4; align-self: start; }
-.book-map header .icon-button.trailing { grid-column: 3; }
-.book-map header h2, .book-map header p { grid-column: 2; }
+.book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: max(.5rem, env(safe-area-inset-top)) 1.5rem max(.5rem, env(safe-area-inset-bottom)); }
+.book-map header { display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
+/* Close and Export hold the first row; the glyphs, not their targets, line up with the text edge. The text runs under them. */
+.book-map header .icon-button { grid-row: 1; }
+.book-map header .leading { grid-column: 1; margin-inline-start: -.75rem; }
+.book-map header .trailing { grid-column: 3; justify-self: end; margin-inline-end: -.75rem; }
+.book-map header h2, .book-map header p { grid-column: 1 / -1; }
 .book-map h2 { margin: .25rem 0 0; font: 600 1.5rem/1.2 var(--page-serif); }
-.book-map .author { margin: .1rem 0 0; }
-.book-map .summary { margin: .25rem 0 0; font-size: .8rem; color: var(--page-ink-muted); }
-.book-map .filters { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 .5rem; }
+.book-map .author { margin: .25rem 0 0; font-size: .875rem; color: var(--page-ink-muted); }
+.book-map .summary { margin: .5rem 0 0; font-size: .8rem; color: var(--page-ink-muted); }
+.book-map .filters { display: flex; flex-wrap: wrap; gap: 0 .25rem; margin: .5rem 0; }
 /* Pills carry selection by fill, not by line: bordered pill buttons are not part of the system (bible §5.1). */
-.book-map .filters button { border: 0; border-radius: 1.5rem; padding: .25rem 1rem; }
-.book-map .filters button[aria-pressed="true"] { background: var(--page-ink); color: var(--page-sheet); }
+/* The fill is drawn inside the 48 px target, 10 px in from its top and bottom, so the pill is as slim as in the mockup. */
+.book-map .filters button { position: relative; isolation: isolate; padding: .25rem .75rem; font-size: .875rem; color: var(--page-ink-muted); }
+.book-map .filters button::before { content: ''; position: absolute; z-index: -1; inset: 10px 0; border-radius: 1.5rem; }
+.book-map .filters button[aria-pressed="true"] { color: var(--page-sheet); }
+.book-map .filters button[aria-pressed="true"]::before { background: var(--page-ink); }
+.book-map .filters button[aria-pressed="false"]:active { color: var(--page-ink); }
+main[data-appearance="eink"] .book-map .filters button:active { background: transparent; color: var(--page-sheet); }
+main[data-appearance="eink"] .book-map .filters button:active::before { background: var(--page-ink); }
 .book-map .rail { list-style: none; margin: 0; padding: 0 0 0 1.75rem; flex: 1 0 auto; position: relative; }
 .book-map .rail li { position: relative; padding: .1rem 0; }
-.book-map .rail li::before { content: ''; position: absolute; left: -1.05rem; top: 0; bottom: 0; width: 1.5px; background: var(--page-rule); }
-.book-map .rail li.read::before, .book-map .rail li.current::before { background: var(--page-ink); }
-.book-map .node { position: absolute; left: -1.5rem; top: 1.1rem; width: .625rem; height: .625rem; border-radius: 50%; border: 1.5px solid var(--page-ink); background: var(--page-sheet); z-index: 1; }
+.book-map .rail li::before { content: ''; position: absolute; left: -1.125rem; top: 0; bottom: 0; width: 1.5px; background: var(--page-rule); }
+.book-map .rail li:first-child::before { top: 1.6rem; }
+.book-map .rail li.read::before { background: var(--page-ink); }
+/* Read as far as the reader's own node. */
+.book-map .rail li.current::before { background: linear-gradient(var(--page-ink) 1.6rem, var(--page-rule) 1.6rem); }
+.book-map .node { position: absolute; left: calc(-1.4375rem + .75px); top: 1.29rem; width: .625rem; height: .625rem; border-radius: 50%; border: 1.5px solid var(--page-ink); background: var(--page-sheet); z-index: 1; }
 .book-map .read .node { background: var(--page-ink); }
-.book-map .current .node { left: -1.7rem; top: .85rem; width: 1.125rem; height: 1.125rem; border: 2px solid var(--page-accent); }
-.book-map .quote-row .node { border: 0; background: var(--page-sheet); color: var(--page-highlight-mark); font: 1.25rem/1 var(--page-serif); width: auto; height: auto; top: .9rem; left: -1.45rem; }
-.book-map .toc { font-family: var(--page-serif); font-size: 1.05rem; margin: 0; padding-top: .75rem; padding-bottom: .75rem; }
-.book-map .here { margin: -.4rem 0 .4rem; font-size: .8rem; color: var(--page-accent); }
-.book-map .highlight { background: var(--page-card); border: var(--page-edge); border-radius: 1rem; padding: .75rem 1rem; margin: .25rem 0 .5rem; }
-.book-map .highlight .quote { font-style: italic; }
+.book-map .current .node { left: calc(-1.6875rem + .75px); top: 1.04rem; width: 1.125rem; height: 1.125rem; border: 2px solid var(--page-accent); }
+.book-map .quote-row .node { border: 0; background: var(--page-sheet); color: var(--page-highlight-mark); font: 1.25rem/1 var(--page-serif); width: auto; height: auto; top: .9rem; left: -1.4rem; }
+.book-map .toc { font-family: var(--page-serif); font-size: 1.05rem; margin: 0; padding: .75rem 0; }
+.book-map .current .toc { font-weight: 600; }
+/* The lines under a title belong to it: they sit in the bottom of its 48 px target. */
+.book-map .opening, .book-map .here { margin: 0 0 .25rem; overflow-wrap: anywhere; pointer-events: none; }
+.book-map .toc + p { margin-top: -.6rem; }
+.book-map .opening { font: italic .875rem/1.4 var(--page-serif); color: var(--page-ink-muted); }
+.book-map .here { font-size: .8rem; color: var(--page-accent); }
+.book-map .highlight { position: relative; margin: .25rem 0 .5rem; background: var(--page-card); border: var(--page-edge); border-radius: var(--radius-control); }
 .book-map .highlight.active { outline: 2px solid var(--page-highlight-mark); }
+/* A long press opens the card's actions, so the system's own selection and callout stay out of it. */
+.book-map .quote { padding: .75rem 1rem; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.book-map .quote span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.book-map .passage { font-style: italic; font-size: .95rem; line-height: 1.4; }
+.book-map .note { margin-top: .25rem; font: .8rem/1.4 system-ui, sans-serif; color: var(--page-ink-muted); }
 .book-map .empty { color: var(--page-ink-muted); padding: 1rem 0; }
 .book-map .empty::before { display: none; }
 /* E-ink: whole pages, black edges instead of a second paper tone, no greys. */

@@ -11,20 +11,21 @@ import {
   type SettingsBackState,
 } from './back-stack';
 
-const ORDER = ['settings', 'confirmation', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
-const IDS = ['settings', 'confirmation', 'book-actions', 'review', 'view-sheet', 'series-folder', 'sync-panel'] as const;
+const ORDER = ['settings', 'exportSheet', 'confirmation', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
+const IDS = ['settings', 'export', 'confirmation', 'book-actions', 'review', 'view-sheet', 'series-folder', 'sync-panel'] as const;
 const ALL = (1 << ORDER.length) - 1;
 
 function layersFromMask(mask: number): LibraryLayers {
   const on = (i: number) => (mask & (1 << i)) !== 0;
   return {
     settings: on(0),
-    confirmation: on(1),
-    bookActions: on(2),
-    review: on(3),
-    viewSheet: on(4),
-    seriesFolder: on(5),
-    syncPanel: on(6),
+    exportSheet: on(1),
+    confirmation: on(2),
+    bookActions: on(3),
+    review: on(4),
+    viewSheet: on(5),
+    seriesFolder: on(6),
+    syncPanel: on(7),
   };
 }
 
@@ -36,6 +37,7 @@ function openCount(open: LibraryLayers): number {
 function closeLayer(open: LibraryLayers, id: LibraryLayerId): LibraryLayers {
   switch (id) {
     case 'settings': return { ...open, settings: false };
+    case 'export': return { ...open, exportSheet: false };
     case 'confirmation': return { ...open, confirmation: false };
     case 'book-actions': return { ...open, bookActions: false };
     case 'review': return { ...open, review: false };
@@ -79,7 +81,7 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
     expect(seen).toEqual([...IDS, null]);
   });
 
-  it('is the first true field for every one of the 128 combinations', () => {
+  it('is the first true field for every one of the 256 combinations', () => {
     let checked = 0;
     for (let mask = 0; mask <= ALL; mask++) {
       const open = layersFromMask(mask);
@@ -88,7 +90,7 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
       expect(topLibraryLayer(open) === null).toBe(openCount(open) === 0);
       checked++;
     }
-    expect(checked).toBe(128);
+    expect(checked).toBe(256);
   });
 
   it('never names a stale or two-layer answer for any open state', () => {
@@ -108,7 +110,7 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
   });
 
   it('does not mutate a frozen input and is repeatable', () => {
-    const input = Object.freeze(layersFromMask((1 << 2) | (1 << 4)));
+    const input = Object.freeze(layersFromMask((1 << 3) | (1 << 5)));
     expect(topLibraryLayer(input)).toBe('book-actions');
     expect(topLibraryLayer(input)).toBe('book-actions');
   });

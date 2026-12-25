@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<!-- The durability of the reading position as one quiet line (bible §6.7). It is drawn inside the
-     controls' position row, on the controls' own opaque surface, so it can never sit over the
-     book's text. A failed save is not shown here: it is a banner (ReaderNotices). -->
+<!-- The durability of the reading position (bible §6.2, §6.7), for assistive technology only: saving
+     is the normal case, so the controls draw nothing for it. A failed save is a banner (ReaderNotices). -->
 <script lang="ts">
   import type { SaveStatus } from './lib/reader-session';
 
@@ -11,5 +10,5 @@
 </script>
 
 {#if saveStatus.kind !== 'failed'}
-  <p class="save-line">{SAVE_LINES[saveStatus.kind]}</p>
+  <p class="save-line visually-hidden">{SAVE_LINES[saveStatus.kind]}</p>
 {/if}

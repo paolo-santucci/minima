@@ -401,7 +401,7 @@ describe('browser preview storage composition', () => {
 
   it('derives preview marks and round-trips finishedAt and null', async () => {
     const {idb,storage,marks} = await preview();
-    expect(await marks()).toEqual({mark:{kind:'progress',fraction:0.4},annotated:true,finishedBasis:[]});
+    expect(await marks()).toEqual({mark:{kind:'progress',fraction:0.4},highlights:2,notes:1,finishedBasis:[]});
 
     expect(await storage.bookActions.markFinished(BOOK)).toEqual({kind:'done'});
     expect(idb.stores.marks.get(BOOK)).toEqual({id:BOOK,finishedAt:expect.stringMatching(/^\d{4}-\d\d-\d\dT/)});
@@ -425,7 +425,7 @@ describe('browser preview storage composition', () => {
   it('gives a malformed preview row no progress and no highlights', async () => {
     const {idb,marks} = await preview();
     idb.stores.states.set(BOOK,{id:BOOK,cfi:'x',highlights:'bad',fraction:'x'});
-    expect(await marks()).toEqual({mark:{kind:'none'},annotated:false,finishedBasis:[]});
+    expect(await marks()).toEqual({mark:{kind:'none'},highlights:0,notes:0,finishedBasis:[]});
   });
 
   it('clears highlights and keeps cfi, pace and fraction', async () => {
@@ -483,7 +483,7 @@ describe('native marks and book actions composition', () => {
     const storage = await import('./storage');
     expect(commands()).toEqual([]);
     expect((await storage.readingMarks()).get(BOOK))
-      .toEqual({mark:{kind:'finished'},annotated:true,finishedBasis:[HEAD]});
+      .toEqual({mark:{kind:'finished'},highlights:1,notes:0,finishedBasis:[HEAD]});
     expect(commands().sort()).toEqual(['list_reading_marks','read_sync_snapshot']);
     expect(open).not.toHaveBeenCalled();
   });

@@ -501,13 +501,11 @@ const checkBookCard: Checker = (raw) => {
   never('disabled-row logic', /actionsDisabled/);
   never('menu placement or outside dismissal', /addEventListener|getBoundingClientRect|requestAnimationFrame/);
   never('the menu props', /\bmenuOpen\b|\bonmenu\b|\bonaction\b|\brows\b/);
-  never('gestures withheld from cloud cards', /oncontextmenu=\{[^}]*availability/);
   never('the trigger withheld from cloud cards', /\{#if\s+!availability\}\s*<button[^>]*book-actions/);
-  if (/availability/.test(functionBody(source, 'startLongPress'))) problems.push('a long press withheld from cloud cards');
-  must('the contextmenu gesture', /oncontextmenu=/);
-  must('the keyboard menu key', /['"]ContextMenu['"]/);
-  must('the long-press movement slop', /onpointermove=/);
-  must('the pointercancel cancellation', /onpointercancel=/);
+  // The gestures themselves are `press-actions.ts`, tested there.
+  must('the shared press gestures, for every card', /new PressActions\(trigger => onactions\(trigger\)\)/);
+  must('the gestures on the cover', /class="book"[^>]*\{\.\.\.press\.handlers\}/);
+  must('a release that is no tap', /press\.click\(\)/);
   must('aria-haspopup dialog on the trigger', /aria-haspopup="dialog"/);
   must('aria-expanded on the trigger', /aria-expanded=\{/);
   must('the book title as the trigger description', /aria-describedby=\{'book-title-' \+ entry\.id\}/);
@@ -519,7 +517,7 @@ const checkBookCard: Checker = (raw) => {
   return [...problems, ...checkNoCanonGap(raw)];
 };
 
-/** The sheet is the shared Sheet with the model's rows: omitted when inapplicable, never disabled, no Export row. */
+/** The sheet is the shared Sheet with the model's rows: omitted when inapplicable, never disabled, an Export row. */
 const checkBookActionsSheet: Checker = (raw) => {
   const source = stripComments(raw);
   const problems: string[] = [];
@@ -539,7 +537,7 @@ const checkBookActionsSheet: Checker = (raw) => {
   must('the notices inside the dialog', /\{@render notices\(\)\}/);
   must('the row report with its trigger', /onaction\(row, event\.currentTarget\)/);
   never('a disabled row', /\bdisabled\b/);
-  never('an Export row', /Export|'export'/);
+  must('the Export row', /export: strings\.bookMenuExport/);
   never('an anchored listener', /addEventListener|getBoundingClientRect/);
   for (const text of libraryLiterals().filter((t) => [`'${t}'`, `"${t}"`, `>${t}<`].some((form) => source.includes(form)))) {
     problems.push(`catalog literal: ${text}`);
@@ -563,17 +561,15 @@ const checkSheetRowCss: Checker = (css) => {
 };
 
 const BOOK_CARD_FIXTURE = [
-  '<button class="book" oncontextmenu={event => { event.preventDefault(); onactions(element); }}',
-  ' onkeydown={event => { if (event.key === \'ContextMenu\') onactions(element); }}',
-  ' onpointermove={moved} onpointercancel={cancelLongPress}></button>',
+  'const press = new PressActions(trigger => onactions(trigger));',
+  '<button class="book" {...press.handlers} onclick={() => { if (press.click()) onopen(); }}></button>',
   '<button class="reveal book-actions" aria-haspopup="dialog" aria-expanded={actionsOpen}',
   " aria-describedby={'book-title-' + entry.id}>{strings.bookActions}</button>",
   'onactions: (trigger: HTMLElement) => void;',
-  'function startLongPress() { timer = 1; }',
 ].join('\n');
 const SHEET_FIXTURE = [
   '<Sheet title={model.title} subtitle={sub} closeLabel={strings.close} {onclose}>',
-  '{strings.bookStateOnDevice}{strings.bookStateNotOnDevice}',
+  'export: strings.bookMenuExport {strings.bookStateOnDevice}{strings.bookStateNotOnDevice}',
   '{#each model.rows as row}<hr class="sheet-divider" />',
   '<button class="sheet-row" class:danger={row === \'clear\' || row === \'remove\'} onclick={event => onaction(row, event.currentTarget)}>',
   "{'trash'}{'cloud-off'}{'clear'}</button>{/each}{@render notices()}</Sheet>",
@@ -599,15 +595,14 @@ describe('book components source policy: checkers fail on a seeded violation', (
     ['an outside listener', checkBookCard, BOOK_CARD_FIXTURE + "\ndocument.addEventListener('pointerdown', f);"],
     ['a disabled-row prop', checkBookCard, BOOK_CARD_FIXTURE + '\nactionsDisabled: boolean;'],
     ['a hard-coded label', checkBookCard, BOOK_CARD_FIXTURE + '\n<button>Remove from library</button>'],
-    ['no contextmenu', checkBookCard, BOOK_CARD_FIXTURE.replace('oncontextmenu=', 'onauxclick=')],
-    ['no pointercancel', checkBookCard, BOOK_CARD_FIXTURE.replace('onpointercancel=', 'onpointerup=')],
-    ['no movement slop', checkBookCard, BOOK_CARD_FIXTURE.replace('onpointermove=', 'onpointerup=')],
+    ['no gestures', checkBookCard, BOOK_CARD_FIXTURE.replace('{...press.handlers} ', '')],
+    ['a long press that also opens', checkBookCard, BOOK_CARD_FIXTURE.replace('if (press.click()) ', '')],
     ['no haspopup', checkBookCard, BOOK_CARD_FIXTURE.replace('aria-haspopup="dialog" ', '')],
     ['a trigger for local books only', checkBookCard, BOOK_CARD_FIXTURE + '\n{#if !availability}<button class="reveal book-actions"></button>{/if}'],
-    ['a long press withheld from cloud cards', checkBookCard, BOOK_CARD_FIXTURE.replace('{ timer = 1; }', '{ if (availability) return; }')],
+    ['a long press withheld from cloud cards', checkBookCard, BOOK_CARD_FIXTURE.replace('trigger => onactions(trigger)', 'trigger => { if (!availability) onactions(trigger); }')],
     ['a stale CANON GAP', checkBookCard, BOOK_CARD_FIXTURE + '\n<!-- CANON GAP: old -->'],
     ['a disabled row', checkBookActionsSheet, SHEET_FIXTURE.replace('class="sheet-row"', 'class="sheet-row" disabled={busy}')],
-    ['an Export row', checkBookActionsSheet, SHEET_FIXTURE + "\n{#if x}<button class=\"sheet-row\">{'export'}</button>{/if}"],
+    ['no Export row', checkBookActionsSheet, SHEET_FIXTURE.replace('export: strings.bookMenuExport', '')],
     ['no divider', checkBookActionsSheet, SHEET_FIXTURE.replace('<hr class="sheet-divider" />', '')],
     ['no notices', checkBookActionsSheet, SHEET_FIXTURE.replace('{@render notices()}', '')],
     ['a plain Dialog instead of Sheet', checkBookActionsSheet, SHEET_FIXTURE.replace('<Sheet ', '<dialog ')],

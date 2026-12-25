@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame, type Locator } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
-import { highlightSelection } from './support/annotation';
+import { cardNotes, deleteCard, highlightSelection, writeCardNote } from './support/annotation';
 
 /**
  * Keyboard-only accessibility walkthrough of the Linux browser preview.
@@ -268,7 +268,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     }
     await status.focus();
 
-    // Highlights: create one so the textarea, the quote button and Delete are enumerated.
+    // Highlights: create one so the quote button and its actions button are enumerated.
     await createHighlight(page);
     await status.focus(); // the activated selection button is removed; restart from a mounted control
     await tabTo(page, 'Highlights', e => e.includes('"Highlights"'));
@@ -279,7 +279,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     violations.push(...highlights.violations);
 
     // Whole-page coverage of the named set the plan enumerates.
-    expect(reached.some(e => e.startsWith('textarea'))).toBe(true);
+    expect(reached.some(e => e.includes('"Highlight actions"'))).toBe(true);
     expect(reached.some(e => e.startsWith('button.quote'))).toBe(true);
     expect(reached.some(e => e.startsWith('button.toc'))).toBe(true);
     expect(reached.some(e => e.startsWith('summary'))).toBe(true);
@@ -418,8 +418,8 @@ test.describe('focus around the book map and the export sheet (bible §9.3, §11
     await revealControls(page);
     await page.locator('[data-tab="highlights"]').click();
     await page.getByRole('button', { name: 'Export', exact: true }).click();
-    const sheet = page.locator('aside[aria-label="Export"]');
-    await expect(sheet).toBeFocused();
+    const sheet = page.getByRole('dialog', { name: 'Export', exact: true });
+    await expect(sheet.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
     await expect(page.locator('aside.book-map')).toHaveAttribute('inert', '');
     for (let step = 0; step < 6; step += 1) {
       await page.keyboard.press('Tab');
@@ -504,9 +504,11 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     // Export is a sheet over the map, opened from the map's header.
     await page.getByRole('button', { name: 'Contents', exact: true }).click();
     await page.getByRole('button', { name: 'Export', exact: true }).click();
-    await expect(page.locator('aside[aria-label="Export"]')).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
     await collect('reader Export');
     await page.keyboard.press('Escape');
+    // The focus comes back once the sheet is gone; an Escape before that would still be the sheet's.
+    await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('aside.book-map')).toHaveCount(0);
     await page.getByRole('button', { name: 'Library', exact: true }).click();
@@ -521,14 +523,13 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
     // The three typography ranges, the three fonts, the two alignments, the three appearance choices, Follow system,
     // the three page extras, the two status line modes and the two tap zone presets
-    // (both measured by their label) and the note field must actually have been measured.
+    // (both measured by their label) and the highlight card must actually have been measured.
     // Show battery is offered only where the WebView reports a level (Chromium does, WebKit doesn't).
     const battery = await page.evaluate(() => 'getBattery' in navigator) ? 1 : 0;
     expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(18 + battery);
-    const notes = all.filter(m => m.element.startsWith('reader Highlights: textarea'));
-    expect(notes).toHaveLength(1);
-    // The note field was already 4rem high and is never made smaller.
-    expect(notes[0].height).toBeGreaterThanOrEqual(64);
+    // The card on the map is one target; its note is written in the note sheet.
+    expect(all.filter(m => m.element === 'reader Highlights: button "Reading is the quiet beginning."')).toHaveLength(1);
+    expect(all.filter(m => m.element.startsWith('reader Highlights: textarea'))).toEqual([]);
   });
 });
 
@@ -747,11 +748,11 @@ test.describe('library (bible §6.6)', () => {
     expect(writes.filter(value => JSON.parse(value).minutes === null)).toEqual([]);
   });
 
-  test('the Saved line is centred in the controls', async ({ page }) => {
+  test('the Saved line is announced and never drawn', async ({ page }) => {
     await openFixture(page);
     await revealControls(page);
     await expect(page.locator('.save-line')).toHaveText('Saved');
-    expect(await page.locator('.save-line').evaluate(line => getComputedStyle(line).textAlign + ' ' + getComputedStyle(line).display)).toBe('center block');
+    expect(await page.locator('.save-line').boundingBox()).toMatchObject({ width: 1, height: 1 });
   });
 });
 
@@ -902,7 +903,7 @@ test.describe('text scale and component specs (bible §2, §5, §6)', () => {
     expect(await page.locator('.library').evaluate(library => library.scrollWidth <= library.clientWidth + 1)).toBe(true);
   });
 
-  test('filter pills have no border, the note field and notices are rounded, and "You are here" is short', async ({ page }) => {
+  test('filter pills have no border, a card shows no field, notices are rounded, and "You are here" is short', async ({ page }) => {
     await openFixture(page);
     await createHighlight(page);
     await revealControls(page);
@@ -912,13 +913,54 @@ test.describe('text scale and component specs (bible §2, §5, §6)', () => {
     await expect(map.getByText('You are here', { exact: false })).not.toContainText('in chapter');
     for (const pill of await map.locator('.filters button').all()) await expect(pill).toHaveCSS('border-top-width', '0px');
     await map.getByRole('button', { name: 'Highlights', exact: true }).click();
-    const note = map.getByRole('textbox', { name: 'Personal note' });
-    await expect(note).toHaveCSS('border-top-width', '1px');
-    await expect(note).toHaveCSS('border-top-left-radius', '14px');
-    await map.getByRole('button', { name: 'Delete' }).click();
+    await expect(map.getByRole('textbox')).toHaveCount(0);
+    await expect(map.getByRole('button', { name: 'Delete' })).toHaveCount(0);
+    await deleteCard(page);
     const toast = page.locator('.notice.annotation-toast');
     await expect(toast).toBeVisible();
     await expect(toast).toHaveCSS('border-top-left-radius', '16px');
+  });
+
+  test('a held press on a card opens its actions, a tap goes to the passage, and a note is written from the actions', async ({ page }) => {
+    await openFixture(page);
+    await createHighlight(page);
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Highlights', exact: true }).click();
+    const quote = page.locator('.book-map .quote');
+    await expect(cardNotes(page)).toHaveCount(0);
+    await writeCardNote(page, 'a quiet note');
+    await expect(cardNotes(page)).toHaveText('a quiet note');
+    await expect(quote).toBeFocused();
+
+    const box = await boxOf(quote);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    const actions = page.getByRole('dialog', { name: 'Highlight', exact: true });
+    await expect(actions).toBeVisible();
+    await page.mouse.up();
+    await expect(actions).toBeVisible();
+    await expect(actions.getByRole('group').getByRole('button')).toHaveText(['Edit note', 'Delete']);
+    await page.keyboard.press('Escape');
+    await expect(actions).toHaveCount(0);
+    await expect(quote).toBeFocused();
+    await quote.click({ button: 'right' });
+    await expect(actions).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(actions).toHaveCount(0);
+
+    await quote.click();
+    await expect(page.locator('aside.book-map')).toHaveCount(0);
+  });
+
+  test('each chapter on the map shows its first words, and the Highlights filter leaves them out', async ({ page }) => {
+    await openFixture(page);
+    await createHighlight(page);
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    const map = page.locator('aside.book-map');
+    await expect(map.locator('.opening').first()).toHaveText(/^Reading is the quiet beginning/);
+    await map.getByRole('button', { name: 'Highlights', exact: true }).click();
+    await expect(map.locator('.opening')).toHaveCount(0);
   });
 
   test('the running head has a line of its own: the text starts below it and never moves with the controls', async ({ page }) => {

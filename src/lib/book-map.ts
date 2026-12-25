@@ -12,8 +12,11 @@ export type ChapterState = 'read' | 'current' | 'unread';
 
 /** One row of the map. A chapter without `href` holds highlights whose chapter is not in the contents. */
 export type MapRow =
-  | { kind: 'chapter'; key: string; label: string; href: string | null; depth: number; state: ChapterState }
-  | { kind: 'highlight'; key: string; highlight: Highlight };
+  | { kind: 'chapter'; key: string; label: string; href: string | null; depth: number; state: ChapterState;
+      /** The chapter's first words, when they are known and the filter shows them. */
+      opening?: string }
+  /** `state` is its chapter's: the rail is drawn as read beside the highlights of a read chapter. */
+  | { kind: 'highlight'; key: string; highlight: Highlight; state: ChapterState };
 
 interface Chapter { label: string; href: string; depth: number }
 
@@ -31,9 +34,11 @@ function stateOf(index: number, current: number): ChapterState {
  * Builds the rows for one filter. Highlights are matched to chapters by the
  * chapter title recorded when they were made, in the order they were made;
  * highlights whose title is not in the contents follow under their own title.
- * `Highlights` keeps only chapters that have highlights; `Chapters` drops the highlights.
+ * `Highlights` keeps only chapters that have highlights, without their openings; `Chapters` drops the highlights.
+ * `openings` are the chapters' first words by href.
  */
-export function bookMapRows(toc: TocItem[], highlights: Highlight[], currentHref: string | null, filter: MapFilter): MapRow[] {
+export function bookMapRows(toc: TocItem[], highlights: Highlight[], currentHref: string | null, filter: MapFilter,
+  openings: ReadonlyMap<string, string> = new Map()): MapRow[] {
   const list = chapters(toc);
   const current = currentHref === null ? -1 : list.findIndex(chapter => chapter.href === currentHref);
   const byChapter = new Map<string, Highlight[]>();
@@ -51,9 +56,10 @@ export function bookMapRows(toc: TocItem[], highlights: Highlight[], currentHref
     const own = listed.has(chapter.label) ? [] : byChapter.get(chapter.label) ?? [];
     listed.add(chapter.label);
     if (filter === 'highlights' && own.length === 0) continue;
-    rows.push({ kind: 'chapter', key, ...chapter });
+    const opening = filter === 'highlights' || chapter.href === null ? undefined : openings.get(chapter.href);
+    rows.push({ kind: 'chapter', key, ...chapter, ...(opening === undefined ? {} : { opening }) });
     if (filter === 'chapters') continue;
-    for (const highlight of own) rows.push({ kind: 'highlight', key: 'h' + highlight.id, highlight });
+    for (const highlight of own) rows.push({ kind: 'highlight', key: 'h' + highlight.id, highlight, state: chapter.state });
   }
   return rows;
 }

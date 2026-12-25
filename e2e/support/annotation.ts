@@ -3,6 +3,7 @@
 // change to its label or actions is a one-line edit. Every helper reaches the bar by role, as a
 // reader's assistive technology does.
 import { expect, type Frame, type Locator, type Page } from '@playwright/test';
+import { annotationStrings } from '../../src/lib/strings';
 
 /** A run of characters inside one paragraph of the book frame. */
 export interface TextRange { paragraph?: number; start?: number; end?: number }
@@ -85,3 +86,26 @@ export const awaitCommitted = (page: Page): Promise<void> =>
 /** The text in the note sheet's field. */
 export const readNote = (page: Page): Promise<string> =>
   page.getByRole('textbox', { name: 'Note', exact: true }).inputValue();
+
+/** The note a book-map card shows under its passage; a card without a note has none. */
+export const cardNotes = (page: Page): Locator => page.locator('.book-map .quote .note');
+
+/** Opens the actions of a book-map card from its focus-only button, as the keyboard would. */
+export async function openCardActions(page: Page, index = 0): Promise<Locator> {
+  await page.getByRole('button', { name: annotationStrings.highlightActions, exact: true }).nth(index).press('Enter');
+  const actions = page.getByRole('dialog', { name: annotationStrings.highlight, exact: true });
+  await expect(actions).toBeVisible();
+  return actions;
+}
+
+/** Writes the note of a book-map card through its actions and the note sheet. */
+export async function writeCardNote(page: Page, text: string, index = 0): Promise<void> {
+  await (await openCardActions(page, index)).getByRole('button', { name: /^(Add|Edit) note$/ }).click();
+  await page.getByRole('textbox', { name: 'Note', exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+}
+
+/** Deletes the highlight of a book-map card through its actions. */
+export async function deleteCard(page: Page, index = 0): Promise<void> {
+  await (await openCardActions(page, index)).getByRole('button', { name: annotationStrings.deleteHighlight, exact: true }).click();
+}

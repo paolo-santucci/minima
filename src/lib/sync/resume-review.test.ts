@@ -187,7 +187,8 @@ describe('buildResumeReview', () => {
     expect(review.localDeviceId).toBe(LOCAL_DEVICE);
     expect(review.localCfi).toBe(localCfi);
     expect(result.keepLocal).toEqual({ deviceId: LOCAL_DEVICE, cfi: localCfi });
-    expect(result.offer).toBe('multiple');
+    // This device read last, so nothing is asked; the facts stay complete.
+    expect(result.offer).toBe('none');
 
     const candidates = review.candidates;
     const aCandidates = candidates.filter(item => item.deviceId === DEVICE_A);
@@ -667,6 +668,34 @@ describe('resume offer', () => {
     const two = [remote(20, DEVICE_B), remote(21, DEVICE_C, remoteCfiA)];
     expect(offerOf(two, null)).toBe('multiple');
     expect(offerOf(two, localCfi)).toBe('multiple');
+  });
+
+  describe('when this device has a position of its own', () => {
+    const at = (id: number, device: string, cfi: string, readAt: string) =>
+      progressOperation(uuid(id), device, { cfi, wordsPerMinute: 230, readAt });
+    const here = at(50, LOCAL_DEVICE, localCfi, '2026-12-04T12:00:00Z');
+    const offer = (operations: Operation[], answered: string[] = []) => buildResumeReview(reviewInput({
+      journal: journalOf([bookOperation(uuid(1)), ...operations]), localCfi, answered: new Set(answered),
+    })).offer;
+
+    it('is none when this device read last', () => {
+      expect(offer([here, at(20, DEVICE_B, remoteCfiB, '2026-12-04T11:59:59Z')])).toBe('none');
+      expect(offer([here, at(20, DEVICE_B, remoteCfiB, '2026-12-01T10:00:00Z'), at(21, DEVICE_C, remoteCfiA, '2026-12-02T10:00:00Z')])).toBe('none');
+    });
+
+    it('is multiple when another device read later or at the same time', () => {
+      expect(offer([here, at(20, DEVICE_B, remoteCfiB, '2026-12-04T12:00:01Z')])).toBe('multiple');
+      expect(offer([here, at(20, DEVICE_B, remoteCfiB, '2026-12-04T12:00:00Z')])).toBe('multiple');
+    });
+
+    it('is none for a later position that was answered, until that device reads on', () => {
+      expect(offer([here, at(20, DEVICE_B, remoteCfiB, '2026-12-05T10:00:00Z')], [uuid(20)])).toBe('none');
+      expect(offer([here, at(22, DEVICE_B, remoteCfiA, '2026-12-05T11:00:00Z')], [uuid(20)])).toBe('multiple');
+    });
+
+    it('is none when the other device is at the same place', () => {
+      expect(offer([here, at(20, DEVICE_B, localCfi, '2026-12-05T10:00:00Z')])).toBe('none');
+    });
   });
 
   it('is none for zero usable or only malformed candidates', () => {

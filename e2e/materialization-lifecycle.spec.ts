@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import {
-  bookActionsSheet, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openRemovedBooks, openSyncPanel,
+  bookActionsSheet, closeSyncPanel, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openRemovedBooks, openSyncPanel,
   removedBookRows, settingsPage, sheetRow, syncDetails,
 } from './support/sync-ui';
 import { BOOK_ACTIONS, LIBRARY, SETTINGS } from './support/names';
@@ -440,6 +440,7 @@ test('a remote-only publication shows its own availability label and leaves its 
   await expect(row.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0);
   // Its shelf card says it is not here; with synchronization off, activating it opens and transfers nothing.
   await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
+  await closeSyncPanel(page);
   await libraryRow(page).click();
   await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
   for (const command of ['acquire_book_lease', 'read_publication_v2', 'download_remote_object', 'sync_provider_binary', 'install_sync_content']) {
@@ -952,6 +953,7 @@ test('an eviction keeps the record, ignores the legacy copy and can be undone', 
   expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
 
   await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
+  await closeSyncPanel(page);
   await libraryRow(page).click();
   await publicationFrame(page, 'Reading is the quiet beginning.');
   expect(await commandCount(page, 'redownload_sync_content')).toBe(1);
@@ -1015,7 +1017,8 @@ test('disconnect cancels an in-flight download instead of waiting for its body',
     holdObject: true,
   });
   await page.goto('/');
-  await syncDetails(page).click();
+  await openSyncPanel(page);
+  await closeSyncPanel(page);
   await libraryRow(page).click();
   await expect.poll(() => commandCount(page, 'download_remote_object')).toBe(1);
 
@@ -1046,6 +1049,7 @@ test('the journal-only success stays shown alongside the materialization rows', 
   await expect.poll(() => commandCount(page, 'finish_sync_run')).toBe(1);
   await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
 
+  await closeSyncPanel(page);
   await libraryRow(page).click();
   await publicationFrame(page, 'Reading is the quiet beginning.');
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');

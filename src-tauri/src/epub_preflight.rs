@@ -33,8 +33,11 @@ const LOCAL_LENGTH: usize = 30;
 
 /// Encrypted, strong-encryption and masked-header general purpose bits.
 const FLAGS_ENCRYPTION: u16 = 0x2041;
-/// Deflate level (bits 1-2), data descriptor (3) and UTF-8 names (11).
-const FLAGS_SUPPORTED: u16 = 0x080e;
+/// Deflate level (bits 1-2), data descriptor (3), UTF-8 names (11) and the
+/// reserved "enhanced deflating" bit (4). Some publisher tools set bit 4 on
+/// every entry; readers ignore it, because the method field alone selects the
+/// decoder, so it cannot make two parsers disagree.
+const FLAGS_SUPPORTED: u16 = 0x081e;
 const FLAG_DESCRIPTOR: u16 = 0x0008;
 const FLAG_UTF8: u16 = 0x0800;
 const METHOD_STORED: u16 = 0;
@@ -773,6 +776,12 @@ mod tests {
             ("info-zip unicode path", with(unicode)),
             ("alignment padding", with(aligned)),
             ("timestamp extra", with(timestamped)),
+            // Publisher tools set bit 4 on every entry, the stored mimetype too.
+            ("reserved deflate bit", {
+                let mut entries = epub_entries();
+                entries.iter_mut().for_each(|e| e.flags = UTF8 | 0x0016);
+                zip(&entries, b"")
+            }),
             ("directory entry", with(stored("OEBPS/", b""))),
             ("archive comment", zip(&epub_entries(), b"made by a tool")),
             (

@@ -6,9 +6,11 @@
   import type { LibraryStrings } from './lib/strings';
 
   /** Grouping and sorting (bible §6.6): each choice is reported at once, with no apply step. */
-  let { view, strings, onchange, onclose, notices }: {
+  let { view, strings, anchor, onchange, onclose, notices }: {
     view: LibraryView;
     strings: LibraryStrings;
+    /** The View button, which the card hangs under on a wide window. */
+    anchor: HTMLElement | undefined;
     /** Called per changed choice; choosing the selected value again raises no change event. */
     onchange: (next: LibraryView) => void;
     onclose: () => void;
@@ -20,7 +22,7 @@
   const sorts = $derived<[SortBy, string][]>([['published', strings.publicationDate], ['author', strings.author], ['title', strings.title]]);
 </script>
 
-<Sheet title={strings.view} closeLabel={strings.close} {onclose}>
+<Sheet title={strings.view} closeLabel={strings.close} {onclose} {anchor} lightDismiss>
   <fieldset class="choices">
     <legend>{strings.groupBy}</legend>
     {#each groupings as [value, label] (value)}

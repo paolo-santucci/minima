@@ -137,6 +137,13 @@ export async function openSyncPanel(page: Page): Promise<void> {
   await expect(cloudPanel(page)).toBeVisible();
 }
 
+/** Closes the sync details, which float over the shelf, so the books under them can be pressed again. */
+export async function closeSyncPanel(page: Page): Promise<void> {
+  const trigger = syncDetails(page);
+  if ((await trigger.getAttribute('aria-expanded')) === 'true') await trigger.click();
+  await expect(cloudPanel(page)).toBeHidden();
+}
+
 /**
  * Closes the Settings page and returns to the library. From the setup level it takes
  * Back twice (setup to page, page to library), as a user would.

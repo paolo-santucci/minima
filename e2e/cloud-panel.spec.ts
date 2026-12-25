@@ -295,6 +295,53 @@ const STATES: { name: string; options: MockOptions; run?: boolean; state: string
 ];
 
 test.describe('the sync details', () => {
+  for (const [name, viewport] of [['phone', { width: 390, height: 844 }], ['desktop', { width: 1280, height: 800 }], ['short', { width: 844, height: 390 }]] as const) {
+    test('float over the library without moving it, inside the window: ' + name, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await installNative(page, { provider: WEBDAV });
+      const below = page.locator('.library > :is(.empty, .shelf-header)');
+      const before = (await below.boundingBox())!;
+      await openSyncPanel(page);
+      expect((await below.boundingBox())!).toEqual(before);
+      const card = (await panel(page).boundingBox())!;
+      expect(card.y).toBeLessThan(before.y + before.height);
+      expect(card.x).toBeGreaterThanOrEqual(0);
+      expect(card.x + card.width).toBeLessThanOrEqual(viewport.width);
+      expect(card.y + card.height).toBeLessThanOrEqual(viewport.height);
+    });
+  }
+
+  test('close on a press outside, which gives the focus back and does nothing else', async ({ page }) => {
+    await installNative(page, { provider: WEBDAV });
+    await openSyncPanel(page);
+    const size = page.viewportSize()!;
+    await page.mouse.click(size.width - 20, size.height - 20);
+    await expect(panel(page)).toBeHidden();
+    await expect(detailsButton(page)).toBeFocused();
+    await expect(page.locator('.library')).toBeVisible();
+  });
+
+  test('close when Tab moves on to the shelf, so the focus is never hidden under them', async ({ page }) => {
+    await installNative(page, { provider: WEBDAV });
+    await openSyncPanel(page);
+    await reviewTrigger(page).focus();
+    // WebKit reaches buttons with Option+Tab only, so the focus is moved and the key reported.
+    await page.locator('.view-button').evaluate(button => {
+      button.focus();
+      button.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', bubbles: true }));
+    });
+    await expect(panel(page)).toBeHidden();
+    await expect(page.locator('.view-button')).toBeFocused();
+  });
+
+  test('leave the cloud in the header live while open', async ({ page }) => {
+    await installNative(page, { provider: WEBDAV });
+    await openSyncPanel(page);
+    await syncNow(page).click();
+    await expect(panel(page)).toBeVisible();
+    await expect.poll(() => commandCount(page, 'acquire_sync_session')).toBe(1);
+  });
+
   for (const { name, options, run, state } of STATES) {
     test('shows the status, Materialization and the list, no second sync action, and no setup, for ' + name, async ({ page }) => {
       await installNative(page, options);

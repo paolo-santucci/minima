@@ -213,7 +213,8 @@
   }
 
   async function cancelReview() {
-    if (busy) return;
+    // The dialog's close event comes in a later task: by then a second Escape may have closed the list, and the focus is settled.
+    if (busy || !review) return;
     review = null;
     await tick();
     if (reviewTrigger?.isConnected) reviewTrigger.focus();

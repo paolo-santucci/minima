@@ -879,7 +879,7 @@ An operation supersedes exactly its declared parents. An entity's current heads 
 
 **SYN-015.** A new local edit references only the operation(s) actually observed by the reader. A remote version fetched into the journal but not shown/applied to the reader SHALL NOT become an implicit parent of a later local edit. Explicit resolution may reference multiple conflicting heads only after the user deliberately reviews them.
 
-**SYN-016.** Device identity is a persistent randomly generated UUID, not a hardware identifier, account identifier or device name. A reinstall or cleared local database may create a new logical device. Clock timestamps are informative for session ordering and UI, not causal authority. The implementation retains progress per device. The target resume policy is to offer a recent valid session, with explicit confirmation when there is ambiguity, never select the largest CFI merely because it appears farther into a book. Automatic selection rules and clock-skew tolerance remain to be approved.
+**SYN-016.** Device identity is a persistent randomly generated UUID, not a hardware identifier, account identifier or device name. A reinstall or cleared local database may create a new logical device. Clock timestamps are informative for session ordering and UI, not causal authority. The implementation retains progress per device. The target resume policy is to offer a recent valid session, with explicit confirmation when there is ambiguity, never select the largest CFI merely because it appears farther into a book. The offer is made once per position: a position already answered on this device, at the same place, or read before this device's own last reading is not offered again (owner, 2026-12-25). Automatic selection rules and clock-skew tolerance remain to be approved.
 
 ### 10.5 Conflict examples and resolution requirements
 
@@ -1308,7 +1308,7 @@ Treat every EPUB, remote journal, remote object, metadata field, CFI, Markdown n
 
 ### 15.4 DRM and future rights abstraction
 
-MVP accepts DRM-free EPUB. The current preflight conservatively rejects encrypted entries and archive paths matching protection-related files, including font-obfuscation `encryption.xml`. This means some legitimate DRM-free publications with obfuscated fonts are currently refused. Do not bypass these checks to improve compatibility without explicitly distinguishing obfuscation from rights restrictions and testing the change.
+MVP accepts DRM-free EPUB. The current preflight conservatively rejects encrypted entries and archive paths matching protection-related files, including font-obfuscation `encryption.xml`. This means some legitimate DRM-free publications with obfuscated fonts are currently refused. Do not bypass these checks to improve compatibility without explicitly distinguishing obfuscation from rights restrictions and testing the change. The reserved ZIP "enhanced deflating" flag (general purpose bit 4), which some publisher tools set on every entry, does not change how an entry is read and is accepted.
 
 **DRM-001.** Future publication providers shall expose reading, copy, highlight, export and sync permissions through a rights-aware contract. A denied or unknown right fails closed. No decrypted protected EPUB, DRM key, license token or activation secret shall be stored in a cloud object or exported as if it were unrestricted content.
 

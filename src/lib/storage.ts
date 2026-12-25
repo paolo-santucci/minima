@@ -232,6 +232,8 @@ export interface NativeMaterializationSessionOptions {
   readonly refresh?: (bookId: string) => Promise<void>;
   /** Local sync-document device identity supplied to resume review. */
   readonly localDeviceId?: string | (() => Promise<string> | string);
+  /** Positions of a book the reader already chose between, which the review does not ask about again. */
+  readonly answeredPositions?: (bookId: string) => ReadonlySet<string>;
   /** Isolated offline locator validator factory; defaults to the pinned engine. */
   readonly locator?: () => Promise<LocatorValidator> | LocatorValidator;
 }
@@ -300,7 +302,7 @@ export function nativeMaterializationSession(
     return new FoliateLocatorValidator();
   });
   const resume = localDeviceId && readBody
-    ? {localDeviceId, readBody, createLocator}
+    ? {localDeviceId, readBody, createLocator, answered: options.answeredPositions}
     : undefined;
   return new MaterializationSession({
     gate: readerSessionGate,

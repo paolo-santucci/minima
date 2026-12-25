@@ -22,6 +22,8 @@ export interface ResumeReviewInput {
   localDeviceId: string;
   localCfi: string | null;
   journal: Journal;
+  /** Operations of the positions the reader already chose between on this device. */
+  answered?: ReadonlySet<string>;
 }
 
 /** Complete current progress head facts for one device. */
@@ -37,8 +39,9 @@ export interface ResumeReviewResult {
   keepLocal: { deviceId: string; cfi: string | null };
   /**
    * What the resume dialog may offer; never a ranking or a preselection.
-   * 'multiple': more than one usable position. 'single-remote': this device has no
-   * position and exactly one usable position, from another device, exists.
+   * 'multiple': more than one usable position, and at least one of another device is still
+   * a question. 'single-remote': this device has no position and exactly one usable
+   * position, from another device, exists.
    */
   offer: ResumeOffer;
 }
@@ -259,15 +262,31 @@ export function buildResumeReview(input: ResumeReviewInput): ResumeReviewResult 
     },
     deviceHeads,
     keepLocal: { deviceId: input.localDeviceId, cfi: input.localCfi },
-    offer: resumeOffer(input.localCfi, input.localDeviceId, candidates),
+    offer: resumeOffer(input, candidates),
   };
 }
 
-function resumeOffer(
-  localCfi: string | null,
-  localDeviceId: string,
-  candidates: ResumeReview['candidates'],
-): ResumeOffer {
+/**
+ * Whether a position of another device is worth asking about: the reader has not answered it yet, it is
+ * not where this device already is, and this device did not read later. Times only spare a question here;
+ * equal or unreadable ones still ask, and they never choose a position.
+ */
+function isOpenQuestion(
+  candidate: ResumeReview['candidates'][number],
+  { localCfi, localDeviceId, answered }: ResumeReviewInput,
+  localReadAt: number,
+): boolean {
+  if (candidate.deviceId === localDeviceId || answered?.has(candidate.operationId)) return false;
+  if (localCfi === null) return true;
+  return candidate.cfi !== localCfi && !(Date.parse(candidate.declaredReadAt) < localReadAt);
+}
+
+function resumeOffer(input: ResumeReviewInput, candidates: ResumeReview['candidates']): ResumeOffer {
+  const { localCfi, localDeviceId } = input;
+  const localReadAt = Math.max(...candidates
+    .filter(({ deviceId }) => deviceId === localDeviceId)
+    .map(({ declaredReadAt }) => Date.parse(declaredReadAt)));
+  if (!candidates.some(candidate => isOpenQuestion(candidate, input, localReadAt))) return 'none';
   if (candidates.length > 1) return 'multiple';
   if (localCfi !== null || candidates.length === 0) return 'none';
   return candidates[0].deviceId === localDeviceId ? 'none' : 'single-remote';

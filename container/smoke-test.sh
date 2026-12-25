@@ -25,6 +25,12 @@
 #   --emulator  (with any level) also boots the headless Android emulator,
 #               takes a screenshot and stops it: a few minutes, needs
 #               /dev/kvm.
+#   --skip-android
+#               (with any level) for a container where the bootstrap ran with
+#               --skip-android-sdk and --skip-android-emulator: the Android
+#               SDK, NDK_HOME, the headless emulator and the Android lane
+#               preflight are not checked. What the image itself ships for
+#               Android (JDK 17, the Rust targets) is still checked.
 #
 # Exit status: 0 when every check passed (warnings allowed), 1 otherwise.
 
@@ -59,6 +65,26 @@ CC_ANDROID_PACKAGES=(
 CC_ANDROID_EMULATOR_API=36
 CC_ANDROID_EMULATOR_AVD=minima-api36
 ANDROID_RUST_TARGETS=(aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android)
+
+SKIP_ANDROID=0
+
+skip_android_option() {
+    case "$1" in
+        --skip-android) SKIP_ANDROID=1; CC_SHIFT=1 ;;
+    esac
+}
+
+skip_android_usage() {
+    cat <<'USAGE'
+  --skip-android
+               do not check the Android SDK, NDK_HOME, the headless emulator
+               and the Android lane preflight (for a container bootstrapped
+               without the SDK)
+USAGE
+}
+
+CC_SMOKE_OPTION_HANDLERS+=(skip_android_option)
+CC_SMOKE_USAGE_HANDLERS+=(skip_android_usage)
 
 shellcheck_works() {
     printf '#!/usr/bin/env bash\necho "ok"\n' > "$CC_WORK/s.sh" && shellcheck "$CC_WORK/s.sh"
@@ -119,13 +145,21 @@ cc_smoke_image() {
     else
         cc_bad "JAVA_HOME" "JAVA_HOME '${JAVA_HOME:-<unset>}' is not a JDK 17"
     fi
-    cc_android_sdk_smoke
-    if [[ -d "${NDK_HOME:-}" ]]; then
-        cc_ok "NDK_HOME is the NDK ($NDK_HOME)"
+    if ((SKIP_ANDROID)); then
+        cc_section "Android SDK and headless emulator"
+        echo "  SKIP  not checked (--skip-android)"
+        if ((CC_ANDROID_EMULATOR_BOOT)); then
+            cc_bad "--emulator" "--emulator cannot be combined with --skip-android"
+        fi
     else
-        cc_missing "NDK_HOME" "NDK_HOME '${NDK_HOME:-<unset>}' does not exist yet: run 'minima-bootstrap'"
+        cc_android_sdk_smoke
+        if [[ -d "${NDK_HOME:-}" ]]; then
+            cc_ok "NDK_HOME is the NDK ($NDK_HOME)"
+        else
+            cc_missing "NDK_HOME" "NDK_HOME '${NDK_HOME:-<unset>}' does not exist yet: run 'minima-bootstrap'"
+        fi
+        cc_android_emulator_smoke
     fi
-    cc_android_emulator_smoke
 
     cc_section "Tauri 2 Linux prerequisites"
     for pc in webkit2gtk-4.1 javascriptcoregtk-4.1 libsoup-3.0 gtk+-3.0 ayatana-appindicator3-0.1 librsvg-2.0 openssl; do
@@ -168,7 +202,9 @@ cc_smoke_project() {
     cc_check "cargo test --lib --locked (src-tauri)" cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
 
     cc_section "Android lane (preflight)"
-    if [[ -z "${MINIMA_FOLIATE_SOURCE:-}" ]]; then
+    if ((SKIP_ANDROID)); then
+        echo "  SKIP  not checked (--skip-android)"
+    elif [[ -z "${MINIMA_FOLIATE_SOURCE:-}" ]]; then
         cc_warn "MINIMA_FOLIATE_SOURCE is not set: the Android lane preflight needs the Foliate archive, skipped"
     else
         cc_check "Android lane: scripts/native/android.sh preflight" native_preflight android

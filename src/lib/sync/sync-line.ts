@@ -6,6 +6,7 @@
  * the last journal success of the current configuration and the time.
  */
 import { FOREGROUND_STATE_LABELS, type JournalSuccessView, type SyncDisplayState } from './foreground-status';
+import { syncStrings } from './sync-strings';
 
 const PROVIDERS = { dropbox: 'Dropbox', webdav: 'WebDAV' } as const;
 
@@ -17,22 +18,21 @@ export function timeAgo(iso: string, now: Date): string | null {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return null;
   const minutes = Math.floor((now.getTime() - at) / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return syncStrings.justNow;
+  if (minutes < 60) return syncStrings.minutesAgo(minutes);
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? '1 day ago' : `${days} days ago`;
+  if (hours < 24) return syncStrings.hoursAgo(hours);
+  return syncStrings.daysAgo(Math.floor(hours / 24));
 }
 
 /** The muted line under the library header. It is also the way to the sync details, so it speaks in every state. */
 export function librarySyncLine(state: SyncDisplayState, lastSuccess: JournalSuccessView | null, now: Date): string {
-  if (state === 'disabled') return 'Sync off';
+  if (state === 'disabled') return syncStrings.syncOff;
   if (NEEDS_READER.has(state)) return FOREGROUND_STATE_LABELS[state];
-  if (state === 'synchronizing') return 'Syncing…';
+  if (state === 'synchronizing') return syncStrings.syncing;
   const ago = state === 'idle' && lastSuccess ? timeAgo(lastSuccess.completedAt, now) : null;
-  if (!lastSuccess || ago === null) return 'Not synced yet';
-  return `Synced with ${PROVIDERS[lastSuccess.scope.kind]} ${ago}`;
+  if (!lastSuccess || ago === null) return syncStrings.notSyncedYet;
+  return syncStrings.syncedWith(PROVIDERS[lastSuccess.scope.kind], ago);
 }
 
 /**
@@ -51,7 +51,7 @@ export function syncMark(state: SyncDisplayState, lastSuccess: JournalSuccessVie
 
 /** The reader top bar's sync state: `Synced`, `Not synced yet`, `Syncing…` or `Sync off`. */
 export function readerSyncState(state: SyncDisplayState, lastSuccess: JournalSuccessView | null): string {
-  if (state === 'disabled') return 'Sync off';
-  if (state === 'synchronizing') return 'Syncing…';
-  return state === 'idle' && lastSuccess ? 'Synced' : 'Not synced yet';
+  if (state === 'disabled') return syncStrings.syncOff;
+  if (state === 'synchronizing') return syncStrings.syncing;
+  return state === 'idle' && lastSuccess ? syncStrings.synced : syncStrings.notSyncedYet;
 }

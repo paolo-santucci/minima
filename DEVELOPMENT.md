@@ -193,6 +193,14 @@ Decisions worth keeping:
 
 The layout was looked at in a drawing of the JSON, not in Obsidian. Not built: the mobile vault and share sheet. Rubric v1 unchanged.
 
+## Increment: Italian interface (2026-12-25)
+
+- The interface follows the device: `ui-language.ts` takes the first preferred language that is English or Italian, else English, once at start. There is no setting for it. `<html lang>` follows, and `Info.ios.plist` declares both languages, so iOS draws its own menus over the app in the same one.
+- The text that was written in components and modules moved to catalogs with both languages: `reader-strings.ts` and `sync/sync-strings.ts` are new, `strings.ts` and `export-strings.ts` grew. The English wording did not change.
+- `untranslated-text.test.ts` parses every component and fails on text outside a catalog; `catalogs.test.ts` checks that both languages have the same entries. Unit tests always read English (`src/test-language.ts`). `e2e/italian.spec.ts` walks the library, the reader and Settings in Italian at 320 px and fails on cut text.
+- Still English in Italian: technical errors outside the closed error lists (for example an IndexedDB failure), and the `Section N` name a highlight stores when its book has no contents, which is synchronized data.
+- Not verified: the language minima reads in an installed Android, iOS or Flatpak app. The Italian wording has not been read by a second person.
+
 ## Increment: faster CI (2026-12-25)
 
 Four WebKit shards instead of two; no CI run on `main` for a tree that passed in its pull request; no Flatpak build on pull requests that do not touch the packaging. The rules are in [development setup](docs/development.md#continuous-integration).

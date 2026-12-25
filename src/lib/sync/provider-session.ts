@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { messageFor } from './settings';
+import { syncStrings } from './sync-strings';
 
 /** Provider kinds a single active synchronization session can target. */
 export type ProviderKind = 'dropbox' | 'webdav';
@@ -232,12 +233,6 @@ export type SyncAvailability =
   | { status: 'available' }
   | { status: 'unavailable'; reason: 'browser-preview' };
 
-/**
- * Message of the generic failure. It intentionally says nothing about the
- * provider, the path, the credential or the rejected value.
- */
-const GENERIC_FAILURE_MESSAGE = 'The synchronization request failed.';
-
 /** Runtime membership of the closed union, derived from the same array. */
 const KNOWN_CODES: ReadonlySet<string> = new Set(SYNC_ERROR_CODES);
 
@@ -335,8 +330,9 @@ function normalizeRejection(error: unknown): SyncError {
   return { code: error.code, message: messageFor(error.code) };
 }
 
+/** The generic failure intentionally says nothing about the provider, the path, the credential or the rejected value. */
 function invalidShape(): SyncError {
-  return { code: 'provider-request-failed', message: GENERIC_FAILURE_MESSAGE };
+  return { code: 'provider-request-failed', message: syncStrings.requestFailed };
 }
 
 /**

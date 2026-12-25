@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { syncStrings } from './sync-strings';
 import type { Highlight } from '../model';
 import { encodeJournal, heads, mergeJournals, type Journal, type Operation } from './journal';
 import {
@@ -62,8 +63,7 @@ export type AnnotationResolutionResult =
  * parents are declared metadata only; they never order, rank or select an
  * alternative.
  */
-export const ANNOTATION_PROVENANCE_LABEL =
-  'Declared metadata: operation ID, declared creation time and causal parents; never orders, ranks or selects an alternative.';
+export const ANNOTATION_PROVENANCE_LABEL = syncStrings.provenance;
 
 const FINGERPRINT = /^[a-f0-9]{64}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;

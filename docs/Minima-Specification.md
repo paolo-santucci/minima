@@ -1341,7 +1341,7 @@ Numerical values in this section are proposed initial engineering targets, not m
 | NFR-010 | Maintainability | Shared domain code, explicit interfaces, regression tests, no duplicated mobile business logic; review complexity and dependency boundaries. |
 | NFR-011 | Reproducibility | Commit npm/Cargo lockfiles, use locked installs in CI, pin engine and relevant actions, record toolchain and image revisions. Current baseline lacks lockfiles. |
 | NFR-012 | Observability | Useful local error categories and optional redacted diagnostic reports; never leak content or credentials. |
-| NFR-013 | Internationalization | Unicode metadata, text and filenames; RTL and multilingual word counting validation. UI strings currently English; localization architecture and supported languages TBD. |
+| NFR-013 | Internationalization | Unicode metadata, text and filenames; RTL and multilingual word counting validation. UI in English and Italian, following the device language (`docs/canon/ui-design-bible.md` §10). |
 | NFR-014 | Resilience | OS termination, disk full, storage revocation, expired tokens and intermittent connectivity do not corrupt previously committed data. |
 
 ## 17. Error handling and recovery

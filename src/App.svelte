@@ -88,7 +88,6 @@
   } from './lib/sync/foreground-status';
   import { nativeJournalRepository, nativeMaterializationIpc } from './lib/sync/native-repository';
   import { librarySyncLine, readerSyncState, syncMark } from './lib/sync/sync-line';
-  import { BACKFILL_FAILED_MESSAGE } from './lib/catalog-backfill';
   import { libraryRefresh } from './lib/library-refresh';
   import { shelfLoader } from './lib/shelf-loader';
   import type { ShelfEntry, ShelfKey } from './lib/shelf';
@@ -122,6 +121,8 @@
   import SeriesFolder from './SeriesFolder.svelte';
   import { exportStrings } from './lib/export-strings';
   import { strings, settingsStrings, annotationStrings } from './lib/strings';
+  import { readerStrings } from './lib/reader-strings';
+  import { syncStrings } from './lib/sync/sync-strings';
   import SelectionBar, { type SelectionBarAction } from './SelectionBar.svelte';
   import NoteSheet from './NoteSheet.svelte';
   import type { AnnotationTarget } from './lib/engine';
@@ -140,7 +141,7 @@
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
   import { answeredPositions, rememberAnswer } from './lib/resume-answers';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
-  import { importSelection, type ImportPorts, type ImportRefusal } from './lib/publication-import';
+  import { importSelection, type ImportPorts } from './lib/publication-import';
   import { ReadingPace } from './lib/reading-pace';
   import { chapterOpenings } from './lib/chapter-openings';
   import { noteKey } from './lib/input-modality';
@@ -253,7 +254,7 @@
   let openSections: ReadonlyMap<string, number> = new Map();
   /** What an export takes from the publication beside its catalog row. */
   interface ExportSource { highlights: Highlight[]; toc: TocItem[]; sections: ReadonlyMap<string, number>; cover: CoverSource }
-  const PANEL_TITLES = { toc: 'Contents', highlights: 'Highlights', appearance: 'Appearance', sync: 'Synchronization' } as const;
+  const PANEL_TITLES = { toc: readerStrings.contents, highlights: readerStrings.highlights, appearance: readerStrings.appearance, sync: readerStrings.synchronization } as const;
   let toc = $state<TocItem[]>([]);
   let selection = $state<Selection|null>(null);
   let minutes = $state<number|null>(null);
@@ -403,7 +404,7 @@
     failed: (stage, e) => {
       if (stage === 'list') { fail(e); return; }
       console.error('Minima: catalog metadata backfill failed', e);
-      if (!destroyed) error = BACKFILL_FAILED_MESSAGE;
+      if (!destroyed) error = strings.detailsNotRead;
     },
     isCancelled: () => destroyed,
   });
@@ -447,21 +448,6 @@
   const exportView = $derived(exportOutcome ? exportOutcomeMessage(exportOutcome) : null);
   /** The merged note a denied or unavailable export carries, offered as a download. */
   const exportCopy = $derived(exportOutcome && 'copy' in exportOutcome ? exportOutcome.copy : null);
-  /** Fixed, path-free text per refusal category of a local import. */
-  const IMPORT_REFUSALS: Record<ImportRefusal, string> = {
-    'too-large': 'This EPUB is too large to import. Nothing was added to the library.',
-    'protected': 'This EPUB is protected and cannot be imported. Nothing was added to the library.',
-    'unsafe-path': 'This EPUB contains unsafe file paths. Nothing was added to the library.',
-    'removed': 'This book was removed from the synchronized library and was not imported again.',
-    'invalid-encoding': 'This file is not a readable EPUB. Nothing was added to the library.',
-    'invalid-metadata': 'This EPUB has invalid metadata. Nothing was added to the library.',
-    'identity-mismatch': 'This EPUB could not be verified. Nothing was added to the library.',
-    'malformed': 'This EPUB is damaged or malformed. Nothing was added to the library.',
-    'limits': 'This EPUB exceeds the supported limits. Nothing was added to the library.',
-    'not-epub': 'This file is not an EPUB. Nothing was added to the library.',
-    'unreadable-epub': 'This file could not be opened as an EPUB. Nothing was added to the library.',
-  };
-  const IMPORT_UNAVAILABLE = 'The selected file could not be read. Nothing was added to the library.';
   const importPorts: ImportPorts = {
     open: async file => {
       const publication = await openPublication(file);
@@ -631,7 +617,7 @@
   /** Under the library header (bible §6.6); null until the settings are read, so it never claims a state it does not know. */
   const syncLine = $derived.by<string | null>(() => {
     if (!isTauri() || syncSnapshotReady) return librarySyncLine(syncStatusView.state, currentSuccess, now);
-    return syncUnreadable ? 'Sync status unavailable' : null;
+    return syncUnreadable ? syncStrings.statusUnavailable : null;
   });
   /** The cloud's mark: the state in a shape, which the line beside it says in words. */
   const syncIconMark = $derived(syncMark(syncStatusView.state, currentSuccess));
@@ -898,7 +884,7 @@
       if (result.leaseReleaseFailed) notice = MATERIALIZATION_RELEASE_MESSAGE;
     } catch (reason) {
       console.error('Minima:', reason);
-      notice = 'Synchronized changes could not be applied on this device. Synchronize again to retry.';
+      notice = syncStrings.changesNotApplied;
     }
     if (destroyed) return report;
     try {
@@ -1067,8 +1053,8 @@
     try {
       const outcome = await importSelection(file, importPorts);
       if (outcome.kind === 'cancelled') return;
-      if (outcome.kind === 'refused') { error = IMPORT_REFUSALS[outcome.reason]; return; }
-      if (outcome.kind === 'unavailable') { error = IMPORT_UNAVAILABLE; return; }
+      if (outcome.kind === 'refused') { error = strings.importRefused[outcome.reason]; return; }
+      if (outcome.kind === 'unavailable') { error = strings.importUnavailable; return; }
       // Imported and duplicate both open the stored record: no second one exists.
       await shelfRefresh.reload();
       await showBook(books.find(book => book.id === outcome.book.id) ?? outcome.book);
@@ -1081,7 +1067,7 @@
     openingReader = true;
     try {
       const session = await openReaderSession(book.id);
-      if (!session) throw new Error('Book is being synchronized; please retry.');
+      if (!session) throw new Error(readerStrings.bookSynchronizing);
       readerSession = session;
       saveStatus = { kind: 'idle' }; resumeFallback = false;
       // Removed by stopReader before this session's lease is released; the guard keeps a
@@ -1356,7 +1342,7 @@
         expected = {...expected, state: (await state.getV2(request.entry.bookId)) ?? null};
       }
     } catch {
-      lifecycleMessage = 'Could not read the current book state. Refresh and try again.';
+      lifecycleMessage = syncStrings.bookStateUnreadable;
       void closeBookActions();
       return;
     } finally {
@@ -1549,11 +1535,11 @@
 
   /** The fixed sentence of a committed lifecycle action. */
   function lifecycleSuccessCopy(action: LifecycleConfirmationPlan['action']): string {
-    if (action === 'download') return 'Book downloaded to this device.';
-    if (action === 'redownload') return 'Book downloaded again on this device.';
-    if (action === 'evict') return 'Downloaded copy removed from this device.';
+    if (action === 'download') return syncStrings.downloaded;
+    if (action === 'redownload') return syncStrings.redownloaded;
+    if (action === 'evict') return syncStrings.evicted;
     if (action === 'remove') return strings.removedSuccess;
-    return 'Remote copy verified.';
+    return syncStrings.copyVerified;
   }
 
   async function confirmLifecycle(): Promise<void> {
@@ -1587,7 +1573,7 @@
         }
       }
     } catch {
-      message = 'The action did not complete. Review the catalog and start a fresh action.';
+      message = syncStrings.actionIncomplete;
     } finally {
       lifecycleBusy = false;
       await closeLifecyclePanel(origin);
@@ -1759,7 +1745,7 @@
         }
         const refresh = confirmed.refresh.kind === 'failed' ? ` ${MATERIALIZATION_REFRESH_MESSAGE}` : '';
         const release = confirmed.leaseReleaseFailed ? ` ${MATERIALIZATION_RELEASE_MESSAGE}` : '';
-        return { applied: true, message: `Annotation conflict resolved on this device.${refresh}${release}` };
+        return { applied: true, message: `${syncStrings.annotationResolved}${refresh}${release}` };
       },
       cancel: flow.cancel,
     };
@@ -2310,7 +2296,7 @@
 <!-- The cloud that synchronizes (bible §6.2, §6.6), written once for the library header and the reader's
      top bar. It is aria-disabled, not disabled, while no run can start: a tap then shows the reason. -->
 {#snippet syncCloud(describedBy: string)}
-  <button class="icon-button" aria-label="Synchronize now" aria-describedby={describedBy} aria-disabled={syncDisabledReason !== null} data-sync-mark={syncIconMark} onclick={tapSyncCloud}><Icon name="sync" mark={syncIconMark} /></button>
+  <button class="icon-button" aria-label={syncStrings.synchronizeNow} aria-describedby={describedBy} aria-disabled={syncDisabledReason !== null} data-sync-mark={syncIconMark} onclick={tapSyncCloud}><Icon name="sync" mark={syncIconMark} /></button>
 {/snippet}
 
 <!-- The full foreground status, written once for the library's and the reader's sync details. -->
@@ -2341,8 +2327,8 @@
   {#if exportView}
     <div class="notice" role={exportView.success ? 'status' : 'alert'}>
       {exportView.text}
-      {#if exportCopy}<button class="text-button" onclick={downloadCopy}>Download a copy</button>{/if}
-      <button class="text-button" onclick={() => exportOutcome = null}>Dismiss</button>
+      {#if exportCopy}<button class="text-button" onclick={downloadCopy}>{exportStrings.downloadCopy}</button>{/if}
+      <button class="text-button" onclick={() => exportOutcome = null}>{exportStrings.dismiss}</button>
     </div>
   {/if}
 {/snippet}
@@ -2352,9 +2338,9 @@
   {@render appNotices()}
 {/snippet}
 {#snippet appNotices()}
-  {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
+  {#if busy}<div class="notice" role="status">{strings.openingBook}</div>{/if}
   {#if cloudToast && !current}<div class="notice" role="status">{cloudToast}</div>{/if}
-  {#if error}<div class="notice error" role="alert">{error}<button class="text-button" onclick={() => error = ''}>Dismiss</button></div>{/if}
+  {#if error}<div class="notice error" role="alert">{error}<button class="text-button" onclick={() => error = ''}>{strings.dismiss}</button></div>{/if}
 {/snippet}
 
 <main data-appearance={appearance} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
@@ -2364,12 +2350,12 @@
       <header>
         <h1>minima</h1>
         {@render syncCloud('sync-line')}
-        <button class="icon-button" aria-label="Import EPUB" bind:this={importButton} onclick={() => { dismissSyncPanel(); input?.click(); }} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
+        <button class="icon-button" aria-label={strings.importEpub} bind:this={importButton} onclick={() => { dismissSyncPanel(); input?.click(); }} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
         <button class="icon-button" aria-label={settingsStrings.settings} bind:this={gearButton} onclick={openSettings} disabled={busy || closingReader || (resume !== null && !resumeAdopting) || (lifecyclePlan !== null && !lifecycleBusy)}><Icon name="settings" /></button>
       </header>
       <!-- The state in words, and the way to the sync details, as the reader's title line is (bible §6.2, §6.6). -->
       <p class="sync-line" id="sync-line" aria-live="polite">
-        {#if syncLine}<button aria-label={syncLine.replace(/\.$/, '') + '. Show synchronization status'} aria-expanded={syncPanelOpen} bind:this={syncLineButton} onclick={() => void (syncPanelOpen ? closeSyncPanel() : openSyncPanel())}><span>{syncLine}</span><Icon name="forward" /></button>{/if}
+        {#if syncLine}<button aria-label={syncLine.replace(/\.$/, '') + '. ' + syncStrings.showStatus} aria-expanded={syncPanelOpen} bind:this={syncLineButton} onclick={() => void (syncPanelOpen ? closeSyncPanel() : openSyncPanel())}><span>{syncLine}</span><Icon name="forward" /></button>{/if}
       </p>
       <!-- Opened by the header's gear; a modal page of its own (bible §6.8), above the library and its sync details. -->
       {#if settingsOpen}
@@ -2390,16 +2376,16 @@
       </div>
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
       {#if shelfEntries.length === 0}
-        <p class="empty">Nothing but the book. Import an EPUB to begin.</p>
+        <p class="empty">{strings.emptyLibrary}</p>
       {/if}
       {#if continueBook}
         {@const book = continueBook}
         {@const where = lastRead ? lastReadWhere(lastRead) : ''}
         <!-- Named "Continue reading" and described by the book, so the title names only its cover below. -->
-        <button class="continue" bind:this={continueButton} aria-label="Continue reading" aria-describedby="continue-details" onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}>
+        <button class="continue" bind:this={continueButton} aria-label={strings.continueReading} aria-describedby="continue-details" onclick={() => openExisting(book)} disabled={busy || closingReader || resume !== null}>
           <span class="continue-cover"><BookCover title={book.title} author={book.author} language={book.language} src={coverUrls[book.id]} /></span>
           <span class="continue-text" id="continue-details">
-            <span class="eyebrow">Continue reading</span>
+            <span class="eyebrow">{strings.continueReading}</span>
             <strong lang={book.language ?? undefined}>{book.title}</strong>
             {#if book.author}<span class="muted" lang={book.language ?? undefined}>{book.author}</span>{/if}
             {#if where}<span class="where">{where}</span>{/if}
@@ -2419,7 +2405,7 @@
         {@const { plan, title } = pendingClear}
         <ConfirmDialog title={strings.clearTitle(plan.highlights, plan.notes)}
           body={isTauri() ? strings.clearBody(title, plan.highlights) : strings.clearBodyLocal(title, plan.highlights)}
-          cancelLabel="Cancel" confirmLabel={strings.clearConfirm} pending={clearing} oncancel={cancelClear} onconfirm={confirmClear} />
+          cancelLabel={strings.cancel} confirmLabel={strings.clearConfirm} pending={clearing} oncancel={cancelClear} onconfirm={confirmClear} />
       {/if}
       <!-- The one question of the lifecycle (bible §6.7): a modal dialog above the sheet and the folder. Eviction asks nothing. -->
       {#if lifecyclePlan && lifecyclePlan.action !== 'evict'}
@@ -2436,14 +2422,14 @@
       {#if !openFolder}{@render libraryFlows()}{/if}
     </section>
   {:else}
-    <section class="reader" class:has-toast={pending || refusal} class:has-running-head={extras.runningHead} aria-label="Reader" tabindex="-1" bind:this={readerSurface}>
+    <section class="reader" class:has-toast={pending || refusal} class:has-running-head={extras.runningHead} aria-label={readerStrings.reader} tabindex="-1" bind:this={readerSurface}>
       <!-- Under the book map the page, its keyboard ways and the status line are inert, so Tab and a
            screen reader stay on the map (bible §9.3, §11). -->
       <div class="publication" bind:this={host} inert={mapOpen}></div>
       <!-- Keyboard and screen reader ways to what taps and arrow keys do; drawn only while
            focused, so the page keeps only the book and the status line (P1, bible §6.2). -->
-      <button class="reveal" inert={mapOpen} onclick={() => nav(-1)}>Previous page</button>
-      <button class="reveal" inert={mapOpen} onclick={revealControls} aria-expanded={controls}>Reading controls</button>
+      <button class="reveal" inert={mapOpen} onclick={() => nav(-1)}>{readerStrings.previousPage}</button>
+      <button class="reveal" inert={mapOpen} onclick={revealControls} aria-expanded={controls}>{readerStrings.readingControls}</button>
       <!-- A tap switches between the time and the pages left (bible §4.5); it no longer opens the controls. -->
       <!-- Hidden, not removed, while the controls show it in the position row: its row keeps its
            height, so the publication never resizes (bible §6.1). -->
@@ -2452,7 +2438,7 @@
       {#if extras.runningHead && chapterLabel && !controls}<p class="running-head" aria-hidden="true">{chapterLabel}</p>{/if}
       {#if extras.clock}<span class="page-extra clock" aria-hidden="true">{clockText(now)}</span>{/if}
       {#if extras.battery && batteryText(batteryLevel)}<span class="page-extra battery" aria-hidden="true">{batteryText(batteryLevel)}</span>{/if}
-      <button class="reveal" inert={mapOpen} onclick={() => nav(1)}>Next page</button>
+      <button class="reveal" inert={mapOpen} onclick={() => nav(1)}>{readerStrings.nextPage}</button>
       <!-- Notices are toasts and banners (bible §6.7); the wrapper is out of the grid flow so the
            saved line cannot resize the publication. -->
       <div style="position:absolute;top:calc(env(safe-area-inset-top) + var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
@@ -2476,9 +2462,9 @@
       {/if}
       {#if controls && !mapOpen}
         <header class="reader-top" out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
-          <button class="icon-button" aria-label="Library" bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
+          <button class="icon-button" aria-label={readerStrings.library} bind:this={libraryButton} onclick={closeBook} disabled={busy || exportBusy || closingReader}><Icon name="library" /></button>
           <!-- The chapter and sync state is a 48 px button that opens the sync detail (bible §6.2). -->
-          <button class="reader-title" aria-label={current.title + '. ' + (chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync) + '. Show synchronization status'} aria-expanded={panel === 'sync'} onclick={() => { panel = panel === 'sync' ? null : 'sync'; }}><span class="book-title">{current.title}</span><span class="chapter">{chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync}</span></button>
+          <button class="reader-title" aria-label={current.title + '. ' + (chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync) + '. ' + syncStrings.showStatus} aria-expanded={panel === 'sync'} onclick={() => { panel = panel === 'sync' ? null : 'sync'; }}><span class="book-title">{current.title}</span><span class="chapter">{chapterLabel ? chapterLabel + ' · ' + readerSync : readerSync}</span></button>
           {@render syncCloud('reader-sync')}
           <!-- Says the outcome of a tap on the cloud, whose mark alone a screen reader does not hear. -->
           <span class="visually-hidden" id="reader-sync" role="status">{readerSync}</span>
@@ -2492,7 +2478,7 @@
             <!-- On the controls' own surface, so it never lies over the book's text (bible §6.7). -->
             <SaveLine {saveStatus} />
           </div>
-          <nav aria-label="Reading controls" bind:this={toolsNav}>
+          <nav aria-label={readerStrings.readingControls} bind:this={toolsNav}>
             {#each [['toc', 'contents'], ['highlights', 'highlights'], ['appearance', 'appearance']] as const as [id, icon] (id)}
               <button class="tab" data-tab={id} aria-pressed={panel === id} onclick={() => openPanel(id)}><span class="tab-icon"><Icon name={icon} /></span><span>{PANEL_TITLES[id]}</span></button>
             {/each}
@@ -2520,7 +2506,7 @@
       {/if}
       {#if panel === 'sync'}
         <aside class="panel" aria-label={PANEL_TITLES[panel]} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
-          <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label="Close" onclick={closePanel}><Icon name="close" /></button></header>
+          <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label={readerStrings.close} onclick={closePanel}><Icon name="close" /></button></header>
             <!-- The same status the library's sync line opens (bible §6.2). -->
             {@render syncStatus()}
         </aside>

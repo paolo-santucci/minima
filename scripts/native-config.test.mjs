@@ -244,6 +244,10 @@ test('iOS plist declares exactly one minima URL scheme', () => {
   );
 });
 
+test('iOS plist declares the languages of the interface', () => {
+  assert.deepEqual(pythonJson(PLIST_DUMP, IOS_PLIST).CFBundleLocalizations, ['en', 'it']);
+});
+
 test('Android fragment declares exactly one minima VIEW/BROWSABLE intent filter', () => {
   const raw = readText('mobile/android-intent-filter.xml', ANDROID_FRAGMENT);
   assertSingleMinima('mobile/android-intent-filter.xml', raw);

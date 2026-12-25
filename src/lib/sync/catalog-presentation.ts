@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { CatalogAvailabilityEntry } from './catalog-availability';
 import type { CatalogVersion } from './remote-catalog';
+import { syncStrings } from './sync-strings';
 
 export interface CatalogPresentation {
   status: string;
@@ -17,15 +18,15 @@ export interface CatalogPresentation {
  * summaries never carry notes, anchors, quotes or bytes. */
 export function presentCatalogEntry(entry: CatalogAvailabilityEntry): CatalogPresentation {
   let status: string;
-  if (entry.removed) status = 'Removed from the library on all devices';
-  else if (entry.status === 'conflict') status = 'Two versions: choose one';
-  else if (entry.pendingCapture) status = 'Changes waiting to synchronize';
-  else if (entry.status === 'tombstone') status = 'Removed on another device';
-  else status = 'Synchronized';
+  if (entry.removed) status = syncStrings.bookRemoved;
+  else if (entry.status === 'conflict') status = syncStrings.bookInConflict;
+  else if (entry.pendingCapture) status = syncStrings.bookPending;
+  else if (entry.status === 'tombstone') status = syncStrings.bookRemovedElsewhere;
+  else status = syncStrings.bookSynchronized;
   let availability: string;
-  if (entry.content.kind === 'present') availability = 'On this device';
-  else if (entry.content.kind === 'absent') availability = 'Not downloaded';
-  else availability = 'Availability unknown';
+  if (entry.content.kind === 'present') availability = syncStrings.onDevice;
+  else if (entry.content.kind === 'absent') availability = syncStrings.notDownloaded;
+  else availability = syncStrings.availabilityUnknown;
   const reason = entry.transfer.kind === 'none' ? entry.transfer.message : null;
   const versions = entry.versions.map(version => ({
     operationId:version.operationId,

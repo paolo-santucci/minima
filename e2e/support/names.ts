@@ -5,7 +5,8 @@ import { CATALOG, SETTINGS_CATALOG } from '../../src/lib/strings';
 /**
  * The accessible names and sentences the specs assert, read from the English catalogs the app renders from
  * (FR-33). A renamed label changes here once, and a spec that spells a sentence out by hand no longer drifts
- * from the application. The UI language is fixed to English, so only the `en` entries are exported.
+ * from the application. The specs run on an English device unless they say
+ * otherwise (`italian.spec.ts`), so only the `en` entries are exported.
  *
  * `SETTINGS` names the Settings page and its levels; `LIBRARY` names the library, the book-actions sheet, the
  * lifecycle confirmations and the review dialogs that the later suites drive.

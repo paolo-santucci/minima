@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 
 /**
- * English and Italian entries for the strings the library UI adds. Wording follows the UI design
- * bible §10 and, where it has none, the library grouping spec. Older app strings are not held here.
+ * English and Italian entries for the library, Settings and the annotation tools. Wording follows the
+ * UI design bible §10. The reading view, synchronization and export have catalogs of their own
+ * (`reader-strings.ts`, `sync/sync-strings.ts`, `export-strings.ts`).
  */
-export type UiLanguage = 'en' | 'it';
+import type { ImportRefusal } from './publication-import';
+import { counter, UI_LANGUAGE, type UiLanguage } from './ui-language';
+
+export { UI_LANGUAGE, type UiLanguage };
 
 export interface LibraryStrings {
   view: string; close: string; back: string; order: string;
@@ -93,12 +97,17 @@ export interface LibraryStrings {
   conflictMessage: string;
   /** Fixed removed reason; points to restoring in Settings. */
   reasonRemoved: string;
-}
 
-/** Counted nouns. Only the `one` and `other` plural categories are reachable for library sizes. */
-function counter(language: UiLanguage, one: string, other: string): (count: number) => string {
-  const rules = new Intl.PluralRules(language);
-  return (count) => `${count} ${rules.select(count) === 'one' ? one : other}`;
+  /** The library frame: its header, the empty shelf and the Continue reading card. */
+  importEpub: string; emptyLibrary: string; continueReading: string;
+  /** Accessible name of the shelf. */
+  library: string;
+  openingBook: string; dismiss: string;
+  /** Why an import added nothing. */
+  importRefused: Readonly<Record<ImportRefusal, string>>;
+  importUnavailable: string;
+  /** The catalog metadata could not be filled in at start. */
+  detailsNotRead: string;
 }
 
 const englishBooks = counter('en', 'book', 'books');
@@ -210,6 +219,25 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
 
     conflictMessage: 'Two versions of a book need your choice. Choose in Synchronized books.',
     reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
+
+    importEpub: 'Import EPUB', emptyLibrary: 'Nothing but the book. Import an EPUB to begin.',
+    continueReading: 'Continue reading', library: 'Library',
+    openingBook: 'Opening book…', dismiss: 'Dismiss',
+    importRefused: {
+      'too-large': 'This EPUB is too large to import. Nothing was added to the library.',
+      protected: 'This EPUB is protected and cannot be imported. Nothing was added to the library.',
+      'unsafe-path': 'This EPUB contains unsafe file paths. Nothing was added to the library.',
+      removed: 'This book was removed from the synchronized library and was not imported again.',
+      'invalid-encoding': 'This file is not a readable EPUB. Nothing was added to the library.',
+      'invalid-metadata': 'This EPUB has invalid metadata. Nothing was added to the library.',
+      'identity-mismatch': 'This EPUB could not be verified. Nothing was added to the library.',
+      malformed: 'This EPUB is damaged or malformed. Nothing was added to the library.',
+      limits: 'This EPUB exceeds the supported limits. Nothing was added to the library.',
+      'not-epub': 'This file is not an EPUB. Nothing was added to the library.',
+      'unreadable-epub': 'This file could not be opened as an EPUB. Nothing was added to the library.',
+    },
+    importUnavailable: 'The selected file could not be read. Nothing was added to the library.',
+    detailsNotRead: 'Book details could not be read; the library still works.',
   },
   it: {
     view: 'Vista', close: 'Chiudi', back: 'Indietro', order: 'Ordine',
@@ -311,11 +339,27 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
 
     conflictMessage: 'Due versioni di un libro richiedono una scelta. Scegli in Libri sincronizzati.',
     reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
+
+    importEpub: 'Importa EPUB', emptyLibrary: 'Nient’altro che il libro. Importa un EPUB per iniziare.',
+    continueReading: 'Continua a leggere', library: 'Libreria',
+    openingBook: 'Apertura del libro…', dismiss: 'Ignora',
+    importRefused: {
+      'too-large': 'Questo EPUB è troppo grande da importare. Non è stato aggiunto nulla alla libreria.',
+      protected: 'Questo EPUB è protetto e non si può importare. Non è stato aggiunto nulla alla libreria.',
+      'unsafe-path': 'Questo EPUB contiene percorsi di file non sicuri. Non è stato aggiunto nulla alla libreria.',
+      removed: 'Questo libro è stato rimosso dalla libreria sincronizzata e non è stato importato di nuovo.',
+      'invalid-encoding': 'Questo file non è un EPUB leggibile. Non è stato aggiunto nulla alla libreria.',
+      'invalid-metadata': 'Questo EPUB ha metadati non validi. Non è stato aggiunto nulla alla libreria.',
+      'identity-mismatch': 'Non è stato possibile verificare questo EPUB. Non è stato aggiunto nulla alla libreria.',
+      malformed: 'Questo EPUB è danneggiato o malformato. Non è stato aggiunto nulla alla libreria.',
+      limits: 'Questo EPUB supera i limiti supportati. Non è stato aggiunto nulla alla libreria.',
+      'not-epub': 'Questo file non è un EPUB. Non è stato aggiunto nulla alla libreria.',
+      'unreadable-epub': 'Non è stato possibile aprire questo file come EPUB. Non è stato aggiunto nulla alla libreria.',
+    },
+    importUnavailable: 'Non è stato possibile leggere il file scelto. Non è stato aggiunto nulla alla libreria.',
+    detailsNotRead: 'Non è stato possibile leggere i dettagli dei libri. La libreria funziona comunque.',
   },
 };
-
-/** Fixed to English whatever the device language is; choosing a language is a later increment. */
-export const UI_LANGUAGE: UiLanguage = 'en';
 
 export const strings: LibraryStrings = CATALOG[UI_LANGUAGE];
 

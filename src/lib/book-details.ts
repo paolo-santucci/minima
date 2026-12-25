@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { exportStrings } from './export-strings';
 import type { BookMetadata, LibraryEntry } from './model';
 import { entryDetails, type BookDetails } from './new-note';
 
@@ -14,6 +15,6 @@ export async function readBookDetails(book: BookMetadata & Partial<LibraryEntry>
   try {
     return await invoke<BookDetails>('read_book_details', { bookId: book.id });
   } catch {
-    throw new Error('The book’s details could not be read. Export again.');
+    throw new Error(exportStrings.detailsUnreadable);
   }
 }

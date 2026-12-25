@@ -12,6 +12,7 @@
   } from './lib/sync/foreground-status';
   import { formatMaterialization } from './lib/sync/foreground-status';
   import type { MaterializationReport } from './lib/sync/materialization-contract';
+  import { syncStrings } from './lib/sync/sync-strings';
 
   interface Props {
     /** The single derived state of the library; an unknown outcome is displayed as error. */
@@ -49,14 +50,14 @@
   const materializationRows = $derived(formatMaterialization(materialization ?? outcome?.materialization));
 </script>
 
-<section class="sync-status" aria-label="Synchronization status">
+<section class="sync-status" aria-label={syncStrings.statusRegion}>
   <div class="sync-state" role="status" data-sync-state={status.state}>
     <p><strong>{stateLabel}</strong></p>
     {#if reasonMessage}<p class="sync-reason">{reasonMessage}</p>{/if}
     {#if detailMessage}<p class="sync-detail" data-sync-detail={status.detail}>{detailMessage}</p>{/if}
   </div>
   {#if running && progress && progress.captured > 0}
-    <p class="sync-progress" data-sync-progress>Synchronizing {progress.captured === 1 ? '1 change' : progress.captured + ' changes'}.</p>
+    <p class="sync-progress" data-sync-progress>{syncStrings.synchronizingChanges(progress.captured)}</p>
   {/if}
   {#if outcomeRows.length > 0}
     <dl class="sync-outcomes">
@@ -79,7 +80,7 @@
   <p class="sync-retention">{LOCAL_RETENTION_COPY}</p>
   {#if running}
     <div class="sync-actions">
-      <button class="text-button" onclick={oncancel}>Cancel synchronization</button>
+      <button class="text-button" onclick={oncancel}>{syncStrings.cancelSynchronization}</button>
     </div>
   {/if}
 </section>

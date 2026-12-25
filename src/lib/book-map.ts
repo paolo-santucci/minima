@@ -6,6 +6,7 @@
  * component owns rendering, measuring and navigation.
  */
 import type { Highlight, TocItem } from './model';
+import { readerStrings, type ReaderStrings } from './reader-strings';
 
 export type MapFilter = 'everything' | 'chapters' | 'highlights';
 export type ChapterState = 'read' | 'current' | 'unread';
@@ -65,18 +66,19 @@ export function bookMapRows(toc: TocItem[], highlights: Highlight[], currentHref
 }
 
 /** `Chapter 2 of 61` for the reader's place in the contents, or null when it is not in them. */
-export function chapterPosition(toc: TocItem[], currentHref: string | null): string | null {
+export function chapterPosition(toc: TocItem[], currentHref: string | null, strings: ReaderStrings = readerStrings): string | null {
   const list = chapters(toc);
   const index = currentHref === null ? -1 : list.findIndex(chapter => chapter.href === currentHref);
-  return index < 0 ? null : 'Chapter ' + (index + 1) + ' of ' + list.length;
+  return index < 0 ? null : strings.chapterOf(index + 1, list.length);
 }
 
 /** The muted line under the map's title: `Chapter 2 of 61 · 4% read · 3 highlights`. */
-export function mapSummary(toc: TocItem[], currentHref: string | null, fraction: number, highlightCount: number): string {
-  const position = chapterPosition(toc, currentHref);
+export function mapSummary(toc: TocItem[], currentHref: string | null, fraction: number, highlightCount: number,
+  strings: ReaderStrings = readerStrings): string {
+  const position = chapterPosition(toc, currentHref, strings);
   const parts = position === null ? [] : [position];
-  parts.push(Math.round(Math.min(1, Math.max(0, fraction)) * 100) + '% read');
-  parts.push(highlightCount === 0 ? 'No highlights' : highlightCount + (highlightCount === 1 ? ' highlight' : ' highlights'));
+  parts.push(strings.percentRead(Math.round(Math.min(1, Math.max(0, fraction)) * 100)));
+  parts.push(strings.highlightCount(highlightCount));
   return parts.join(' · ');
 }
 

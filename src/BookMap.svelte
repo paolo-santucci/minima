@@ -12,6 +12,7 @@
   import type { Highlight, TocItem } from './lib/model';
   import { PressActions } from './lib/press-actions';
   import type { AnnotationStrings } from './lib/strings';
+  import { readerStrings } from './lib/reader-strings';
 
   interface Props {
     title: string;
@@ -43,9 +44,7 @@
   let { title, author, toc, highlights, openings, strings, filter, currentHref, fraction, remaining, activeCfi, paged,
     onfilter, ongo, onactions, onclose, onexport, covered = false, fadeOut = 0 }: Props = $props();
 
-  const FILTERS: { id: MapFilter; label: string }[] = [
-    { id: 'everything', label: 'Everything' }, { id: 'chapters', label: 'Chapters' }, { id: 'highlights', label: 'Highlights' },
-  ];
+  const FILTERS: readonly MapFilter[] = ['everything', 'chapters', 'highlights'];
   const rows = $derived(bookMapRows(toc, highlights, currentHref, filter, openings));
   const summary = $derived(mapSummary(toc, currentHref, fraction, highlights.length));
   /** The row the map opens on: the active highlight, else the current chapter. */
@@ -99,18 +98,18 @@
   });
 </script>
 
-<aside class="book-map" class:paged inert={covered} tabindex="-1" bind:this={element} aria-label={filter === 'highlights' ? 'Highlights' : 'Contents'} out:fade|global={{ duration: fadeOut, easing: cubicOut }}>
+<aside class="book-map" class:paged inert={covered} tabindex="-1" bind:this={element} aria-label={filter === 'highlights' ? readerStrings.highlights : readerStrings.contents} out:fade|global={{ duration: fadeOut, easing: cubicOut }}>
   <header>
-    <button class="icon-button leading" aria-label="Close" onclick={onclose}><Icon name="close" /></button>
+    <button class="icon-button leading" aria-label={readerStrings.close} onclick={onclose}><Icon name="close" /></button>
     <h2>{title}</h2>
     {#if author}<p class="author">{author}</p>{/if}
     <p class="summary">{summary}</p>
     <!-- Export acts on the whole book, so it sits opposite Close in the map's header (bible §6.3). -->
-    <button class="icon-button trailing" aria-label="Export" onclick={onexport}><Icon name="export" /></button>
+    <button class="icon-button trailing" aria-label={readerStrings.exportBook} onclick={onexport}><Icon name="export" /></button>
   </header>
-  <div class="filters" role="group" aria-label="Show">
-    {#each FILTERS as item (item.id)}
-      <button aria-pressed={filter === item.id} onclick={() => onfilter(item.id)}>{item.label}</button>
+  <div class="filters" role="group" aria-label={readerStrings.show}>
+    {#each FILTERS as item (item)}
+      <button aria-pressed={filter === item} onclick={() => onfilter(item)}>{readerStrings.mapFilter[item]}</button>
     {/each}
   </div>
   <ol class="rail" bind:this={list}>
@@ -125,7 +124,7 @@
             <p class="toc">{row.label}</p>
           {/if}
           {#if row.opening}<p class="opening">{row.opening}</p>{/if}
-          {#if row.state === 'current'}<p class="here">You are here{remaining ? ' · ' + remaining : ''}</p>{/if}
+          {#if row.state === 'current'}<p class="here">{readerStrings.youAreHere}{remaining ? ' · ' + remaining : ''}</p>{/if}
         {:else}
           {@const item = row.highlight}
           <span class="node" aria-hidden="true">“</span>
@@ -140,16 +139,16 @@
         {/if}
       </li>
     {:else}
-      <li class="empty">{filter === 'highlights' ? 'No highlights yet.' : 'No table of contents.'}</li>
+      <li class="empty">{filter === 'highlights' ? readerStrings.noHighlights : readerStrings.noContents}</li>
     {/each}
   </ol>
   <!-- Always drawn in E-ink, so the list's measured height already leaves room for it. -->
   {#if paged}
-    <nav class="pager" aria-label="Map pages">
+    <nav class="pager" aria-label={readerStrings.mapPages}>
       <!-- A button that can't be used is hidden with its space kept, never dimmed (bible §8.2). -->
-      <button aria-label="Previous map page" style:visibility={page === 0 ? 'hidden' : 'visible'} onclick={() => page -= 1}>‹</button>
-      <span>Page {page + 1} of {starts.length}</span>
-      <button aria-label="Next map page" style:visibility={page === starts.length - 1 ? 'hidden' : 'visible'} onclick={() => page += 1}>›</button>
+      <button aria-label={readerStrings.previousMapPage} style:visibility={page === 0 ? 'hidden' : 'visible'} onclick={() => page -= 1}>‹</button>
+      <span>{readerStrings.pageOf(page + 1, starts.length)}</span>
+      <button aria-label={readerStrings.nextMapPage} style:visibility={page === starts.length - 1 ? 'hidden' : 'visible'} onclick={() => page += 1}>›</button>
     </nav>
   {/if}
 </aside>

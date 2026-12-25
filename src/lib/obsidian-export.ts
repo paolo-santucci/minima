@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { downloadNote } from './export';
+import { exportStrings, type ExportStrings } from './export-strings';
 import type { MapChanges } from './map-canvas';
 import type { NoteDraft } from './new-note';
 import { mergeNote } from './obsidian-note';
@@ -40,22 +41,6 @@ const refusalByCode: Readonly<Record<string, ExportRefusal>> = {
   expired: 'changed-since-selection',
 };
 
-const refusalMessages: Readonly<Record<ExportRefusal, string>> = {
-  'managed-region-edited': 'The highlights section of this note was edited. Move your changes outside it and try again. The note was not changed.',
-  'foreign-publication': 'This note belongs to a different book. The note was not changed.',
-  'invalid-markers': 'This note has missing or damaged highlight markers. The note was not changed.',
-  'invalid-encoding': 'This note is not valid UTF-8 text. The note was not changed.',
-  'too-large': 'This note is larger than 8 MiB. The note was not changed.',
-  'changed-since-selection': 'The note changed after you chose it. Export again. The note was not changed.',
-  'invalid-selection': 'This file cannot be used for the export. Choose a regular Markdown file.',
-  'ambiguous-note': 'Two notes claim this book. Keep one and export again.',
-  'file-exists': 'A file with this name already exists. Choose another name. The file was not changed.',
-  'ambiguous-map': 'Two maps claim this book. Keep one and export again.',
-  'invalid-map': 'minima can’t update the map of this book. Move it out of the canvas folder and export again to make a new one. The map was not changed.',
-  'map-changed': 'The map changed during the export. Export again. The map was not changed.',
-  'map-too-large': 'This map is larger than 8 MiB. The map was not changed.',
-};
-
 export function nativeErrorCode(error: unknown): string | null {
   if (typeof error !== 'object' || error === null || !('code' in error)) return null;
   return typeof error.code === 'string' ? error.code : null;
@@ -71,7 +56,7 @@ export function outcomeFromNativeError(error: unknown, copy: NoteCopy | null): E
   if (code === 'unavailable') return { kind: 'unavailable', copy };
   const reason = code === null ? undefined : refusalByCode[code];
   if (reason) return { kind: 'refused', reason };
-  throw new Error('The note could not be exported because of a file system error.');
+  throw new Error(exportStrings.fileSystemError);
 }
 
 export async function nativeExportAvailable(): Promise<boolean> {
@@ -159,25 +144,30 @@ export function saveCopy(copy: NoteCopy): ExportOutcome {
 }
 
 /** `Map updated · 3 added · 1 kept as you edited it`; counts of zero are left out. */
-function mapUpdatedText({ added, updated, kept, removed }: MapChanges): string {
-  const counts = [[added, 'added'], [updated, 'updated'], [removed, 'removed'], [kept, 'kept as you edited it']] as const;
-  const title = added + updated + removed > 0 ? 'Map updated' : 'Map already up to date';
-  return [title, ...counts.filter(([count]) => count > 0).map(([count, what]) => `${count} ${what}`)].join(' · ');
+function mapUpdatedText({ added, updated, kept, removed }: MapChanges, strings: ExportStrings): string {
+  const title = added + updated + removed > 0 ? strings.mapUpdated : strings.mapUnchanged;
+  return [
+    title,
+    ...(added > 0 ? [strings.cardsAdded(added)] : []),
+    ...(updated > 0 ? [strings.cardsUpdated(updated)] : []),
+    ...(removed > 0 ? [strings.cardsRemoved(removed)] : []),
+    ...(kept > 0 ? [strings.cardsKept(kept)] : []),
+  ].join(' · ');
 }
 
 /** Fixed user-facing text per outcome; it never contains a path, note text or marker. */
-export function exportOutcomeMessage(outcome: ExportOutcome): { text: string; success: boolean } {
+export function exportOutcomeMessage(outcome: ExportOutcome, strings: ExportStrings = exportStrings): { text: string; success: boolean } {
   switch (outcome.kind) {
-    case 'saved': return { text: 'Note saved.', success: true };
-    case 'quote-saved': return { text: 'Quote saved', success: true };
-    case 'map-saved': return { text: 'Map saved', success: true };
-    case 'map-updated': return { text: mapUpdatedText(outcome.changes), success: true };
-    case 'unchanged': return { text: 'Note already up to date.', success: true };
-    case 'copy-made': return { text: 'A copy of the note was downloaded.', success: true };
-    case 'cancelled': return { text: 'Export cancelled. Nothing was written.', success: false };
-    case 'denied': return { text: outcome.copy ? 'minima is not allowed to write that file. You can download a copy instead.' : 'minima is not allowed to access that file.', success: false };
-    case 'unavailable': return { text: outcome.copy ? 'Writing to a chosen file is not available here. You can download a copy instead.' : 'Writing to a chosen file is not available here.', success: false };
-    case 'vault-denied': return { text: 'minima can’t write to the vault folder. Choose it again in Settings.', success: false };
-    case 'refused': return { text: refusalMessages[outcome.reason], success: false };
+    case 'saved': return { text: strings.noteSaved, success: true };
+    case 'quote-saved': return { text: strings.quoteSaved, success: true };
+    case 'map-saved': return { text: strings.mapSaved, success: true };
+    case 'map-updated': return { text: mapUpdatedText(outcome.changes, strings), success: true };
+    case 'unchanged': return { text: strings.noteUnchanged, success: true };
+    case 'copy-made': return { text: strings.noteCopied, success: true };
+    case 'cancelled': return { text: strings.exportCancelled, success: false };
+    case 'denied': return { text: outcome.copy ? `${strings.writeDenied} ${strings.copyOffered}` : strings.accessDenied, success: false };
+    case 'unavailable': return { text: outcome.copy ? `${strings.writeUnavailable} ${strings.copyOffered}` : strings.writeUnavailable, success: false };
+    case 'vault-denied': return { text: strings.vaultDenied, success: false };
+    case 'refused': return { text: strings.refused[outcome.reason], success: false };
   }
 }

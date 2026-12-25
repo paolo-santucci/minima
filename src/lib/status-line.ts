@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { readerStrings, type ReaderStrings } from './reader-strings';
 /**
  * The one line minima keeps on the page (bible §4.5, P1). A tap on it switches
  * between the time and the pages left in the chapter (owner decision,
@@ -19,13 +20,13 @@ export function formatMinutes(minutes: number): string {
  * pages (scrolled layout, or before the first layout); the line then shows the
  * time rather than a guess.
  */
-export function statusText(mode: StatusMode, minutes: number | null, pagesLeft: number | null): string {
+export function statusText(mode: StatusMode, minutes: number | null, pagesLeft: number | null,
+  strings: ReaderStrings = readerStrings): string {
   if (mode === 'pages' && pagesLeft !== null) {
-    if (pagesLeft === 0) return 'Last page of chapter';
-    return pagesLeft === 1 ? '1 page left in chapter' : pagesLeft + ' pages left in chapter';
+    return pagesLeft === 0 ? strings.lastPageOfChapter : strings.pagesLeftInChapter(pagesLeft);
   }
-  if (minutes === null) return 'Chapter time unavailable';
-  return minutes === 0 ? 'End of chapter' : formatMinutes(minutes) + ' left in chapter';
+  if (minutes === null) return strings.chapterTimeUnknown;
+  return minutes === 0 ? strings.endOfChapter : strings.timeLeftInChapter(formatMinutes(minutes));
 }
 
 /**
@@ -33,13 +34,13 @@ export function statusText(mode: StatusMode, minutes: number | null, pagesLeft: 
  * the same value without "in chapter", since the row already sits under the chapter. Empty where
  * the value is unknown, so the map says only "You are here" rather than guessing.
  */
-export function statusShort(mode: StatusMode, minutes: number | null, pagesLeft: number | null): string {
+export function statusShort(mode: StatusMode, minutes: number | null, pagesLeft: number | null,
+  strings: ReaderStrings = readerStrings): string {
   if (mode === 'pages' && pagesLeft !== null) {
-    if (pagesLeft === 0) return 'Last page';
-    return pagesLeft === 1 ? '1 page left' : pagesLeft + ' pages left';
+    return pagesLeft === 0 ? strings.lastPage : strings.pagesLeft(pagesLeft);
   }
   if (minutes === null) return '';
-  return minutes === 0 ? 'End of chapter' : formatMinutes(minutes) + ' left';
+  return minutes === 0 ? strings.endOfChapter : strings.timeLeft(formatMinutes(minutes));
 }
 
 /**
@@ -47,9 +48,10 @@ export function statusShort(mode: StatusMode, minutes: number | null, pagesLeft:
  * name), then the action a tap does (bible §11), for example
  * `12 min left in chapter. Show pages left`.
  */
-export function statusLabel(mode: StatusMode, minutes: number | null, pagesLeft: number | null): string {
+export function statusLabel(mode: StatusMode, minutes: number | null, pagesLeft: number | null,
+  strings: ReaderStrings = readerStrings): string {
   const showsPages = mode === 'pages' && pagesLeft !== null;
-  return statusText(mode, minutes, pagesLeft) + (showsPages ? '. Show time left' : '. Show pages left');
+  return statusText(mode, minutes, pagesLeft, strings) + '. ' + (showsPages ? strings.showTimeLeft : strings.showPagesLeft);
 }
 
 export function nextStatusMode(mode: StatusMode): StatusMode {

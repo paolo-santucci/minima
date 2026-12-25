@@ -1015,7 +1015,7 @@ describe('purity', () => {
     const source = readFileSync(new URL('./annotation-review.ts', import.meta.url), 'utf8');
     const runtime = runtimeSpecifiers(source);
     expect(forbiddenRuntimeSpecifiers(source)).toEqual([]);
-    expect([...runtime].sort()).toEqual(['./journal', './materialization-contract']);
+    expect([...runtime].sort()).toEqual(['./journal', './materialization-contract', './sync-strings']);
     expect(source).not.toMatch(/@tauri-apps|\bsvelte\b|\bsqlite\b|\bdocument\.|\bwindow\./i);
     expect(source).toMatch(/^\/\* SPDX-License-Identifier: MPL-2\.0 \*\/$/m);
   });

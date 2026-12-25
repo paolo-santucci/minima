@@ -4,6 +4,7 @@
      "Saved" line lives in the controls (SaveLine.svelte), not over the page. -->
 <script lang="ts">
   import type { SaveStatus } from './lib/reader-session';
+  import { readerStrings } from './lib/reader-strings';
 
   interface Props {
     /** Durability of the newest captured reading position. */
@@ -21,13 +22,13 @@
      controls hidden. No notice takes focus: they are reachable by Tab only. -->
 {#if saveStatus.kind === 'failed'}
   <div class="notice reader-notice error" role="alert">
-    <span>Reading position could not be saved.</span>
-    <button class="text-button" type="button" onclick={onretry}>Retry</button>
+    <span>{readerStrings.positionNotSaved}</span>
+    <button class="text-button" type="button" onclick={onretry}>{readerStrings.retry}</button>
   </div>
 {/if}
 {#if resumeFallback}
   <div class="notice reader-notice" role="status">
-    <span>Your saved position could not be restored. The book opened at a nearby position.</span>
-    <button class="text-button" type="button" onclick={ondismissFallback}>Dismiss</button>
+    <span>{readerStrings.positionNotRestored}</span>
+    <button class="text-button" type="button" onclick={ondismissFallback}>{readerStrings.dismiss}</button>
   </div>
 {/if}

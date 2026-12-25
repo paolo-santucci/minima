@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * English and Italian entries for the export sheet and the export settings (bible §6.3.1, §6.8).
- * The app shows English; the Italian is provisional until the translator review.
+ * The templates themselves are the reader's own text and are never translated.
  */
-import { UI_LANGUAGE, type UiLanguage } from './strings';
+import type { ExportRefusal } from './obsidian-export';
+import { UI_LANGUAGE, type UiLanguage } from './ui-language';
 
 export interface ExportStrings {
   sheetTitle: string; close: string;
@@ -45,7 +46,37 @@ export interface ExportStrings {
   /** What each placeholder gives, one line each. */
   placeholder: Readonly<Record<string, string>>;
   listExample: string;
+
+  /** The toast after an export. */
+  noteSaved: string; noteUnchanged: string; noteCopied: string;
+  quoteSaved: string;
+  mapSaved: string; mapUpdated: string; mapUnchanged: string;
+  /** Parts of the `mapUpdated` line, left out at zero. */
+  cardsAdded(cards: number): string; cardsUpdated(cards: number): string;
+  cardsRemoved(cards: number): string; cardsKept(cards: number): string;
+  exportCancelled: string;
+  writeDenied: string; accessDenied: string; writeUnavailable: string; vaultDenied: string;
+  /** Follows a refusal that carries a copy of the note. */
+  copyOffered: string;
+  downloadCopy: string; dismiss: string;
+  refused: Readonly<Record<ExportRefusal, string>>;
+  fileSystemError: string; detailsUnreadable: string;
+
+  /** Inline errors of a setting; `name` is a placeholder without its braces. */
+  placeholderOpen: string;
+  placeholderUnknown(name: string): string;
+  modifierUnknown(name: string): string;
+  linkRefused(name: string): string;
+  notInFileName(name: string): string;
+  titleOneLine: string;
+  highlightsAlone: string; highlightsOnce: string;
+  valueForbidden: string; valueTooLong: string; valueRefused: string;
+  folderInvalid: string;
 }
+
+const italianRules = new Intl.PluralRules('it');
+const italianCards = (cards: number, one: string, other: string): string =>
+  `${cards} ${italianRules.select(cards) === 'one' ? one : other}`;
 
 export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
   en: {
@@ -97,6 +128,47 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
       highlight_id: 'the identity of the highlight', created: 'the date you made the highlight',
     },
     listExample: 'authors and genres become a list when they are the whole value of a property. Add |link to turn a value into Obsidian links:',
+
+    noteSaved: 'Note saved.', noteUnchanged: 'Note already up to date.', noteCopied: 'A copy of the note was downloaded.',
+    quoteSaved: 'Quote saved',
+    mapSaved: 'Map saved', mapUpdated: 'Map updated', mapUnchanged: 'Map already up to date',
+    cardsAdded: (cards) => `${cards} added`, cardsUpdated: (cards) => `${cards} updated`,
+    cardsRemoved: (cards) => `${cards} removed`, cardsKept: (cards) => `${cards} kept as you edited it`,
+    exportCancelled: 'Export cancelled. Nothing was written.',
+    writeDenied: 'minima is not allowed to write that file.', accessDenied: 'minima is not allowed to access that file.',
+    writeUnavailable: 'Writing to a chosen file is not available here.',
+    vaultDenied: 'minima can’t write to the vault folder. Choose it again in Settings.',
+    copyOffered: 'You can download a copy instead.',
+    downloadCopy: 'Download a copy', dismiss: 'Dismiss',
+    refused: {
+      'managed-region-edited': 'The highlights section of this note was edited. Move your changes outside it and try again. The note was not changed.',
+      'foreign-publication': 'This note belongs to a different book. The note was not changed.',
+      'invalid-markers': 'This note has missing or damaged highlight markers. The note was not changed.',
+      'invalid-encoding': 'This note is not valid UTF-8 text. The note was not changed.',
+      'too-large': 'This note is larger than 8 MiB. The note was not changed.',
+      'changed-since-selection': 'The note changed after you chose it. Export again. The note was not changed.',
+      'invalid-selection': 'This file cannot be used for the export. Choose a regular Markdown file.',
+      'ambiguous-note': 'Two notes claim this book. Keep one and export again.',
+      'file-exists': 'A file with this name already exists. Choose another name. The file was not changed.',
+      'ambiguous-map': 'Two maps claim this book. Keep one and export again.',
+      'invalid-map': 'minima can’t update the map of this book. Move it out of the canvas folder and export again to make a new one. The map was not changed.',
+      'map-changed': 'The map changed during the export. Export again. The map was not changed.',
+      'map-too-large': 'This map is larger than 8 MiB. The map was not changed.',
+    },
+    fileSystemError: 'The note could not be exported because of a file system error.',
+    detailsUnreadable: 'The book’s details could not be read. Export again.',
+
+    placeholderOpen: 'A placeholder is not closed: expected }}.',
+    placeholderUnknown: (name) => `Unknown placeholder {{${name}}}.`,
+    modifierUnknown: (name) => `Unknown modifier in {{${name}}}. Only |link exists.`,
+    linkRefused: (name) => `{{${name}}} does not accept |link.`,
+    notInFileName: (name) => `{{${name}}} cannot be part of a file name.`,
+    titleOneLine: 'A title template must be a single line.',
+    highlightsAlone: '{{highlights}} must stand alone on its own line, outside the frontmatter.',
+    highlightsOnce: 'A note template needs {{highlights}} exactly once.',
+    valueForbidden: 'This value contains characters that cannot be stored.',
+    valueTooLong: 'This value is too long.', valueRefused: 'This value cannot be saved.',
+    folderInvalid: 'Enter a folder inside the vault, such as Books/Notes, or leave it empty.',
   },
   it: {
     sheetTitle: 'Esporta', close: 'Chiudi',
@@ -147,6 +219,47 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
       highlight_id: 'l’identità dell’evidenziazione', created: 'la data in cui hai evidenziato',
     },
     listExample: 'authors e genres diventano un elenco quando sono l’intero valore di una proprietà. Aggiungi |link per trasformare un valore in link di Obsidian:',
+
+    noteSaved: 'Nota salvata.', noteUnchanged: 'La nota è già aggiornata.', noteCopied: 'È stata scaricata una copia della nota.',
+    quoteSaved: 'Citazione salvata',
+    mapSaved: 'Mappa salvata', mapUpdated: 'Mappa aggiornata', mapUnchanged: 'La mappa è già aggiornata',
+    cardsAdded: (cards) => italianCards(cards, 'aggiunta', 'aggiunte'), cardsUpdated: (cards) => italianCards(cards, 'aggiornata', 'aggiornate'),
+    cardsRemoved: (cards) => italianCards(cards, 'rimossa', 'rimosse'), cardsKept: (cards) => italianCards(cards, 'lasciata come l’hai modificata', 'lasciate come le hai modificate'),
+    exportCancelled: 'Esportazione annullata. Non è stato scritto nulla.',
+    writeDenied: 'minima non ha il permesso di scrivere quel file.', accessDenied: 'minima non ha il permesso di accedere a quel file.',
+    writeUnavailable: 'Qui non è possibile scrivere in un file scelto da te.',
+    vaultDenied: 'minima non può scrivere nella cartella del vault. Sceglila di nuovo nelle Impostazioni.',
+    copyOffered: 'Puoi invece scaricare una copia.',
+    downloadCopy: 'Scarica una copia', dismiss: 'Ignora',
+    refused: {
+      'managed-region-edited': 'La sezione delle evidenziazioni di questa nota è stata modificata. Sposta le tue modifiche fuori dalla sezione e riprova. La nota non è stata modificata.',
+      'foreign-publication': 'Questa nota appartiene a un altro libro. La nota non è stata modificata.',
+      'invalid-markers': 'In questa nota mancano i marcatori delle evidenziazioni o sono danneggiati. La nota non è stata modificata.',
+      'invalid-encoding': 'Questa nota non è un testo UTF-8 valido. La nota non è stata modificata.',
+      'too-large': 'Questa nota supera gli 8 MiB. La nota non è stata modificata.',
+      'changed-since-selection': 'La nota è cambiata dopo che l’hai scelta. Esporta di nuovo. La nota non è stata modificata.',
+      'invalid-selection': 'Questo file non si può usare per l’esportazione. Scegli un normale file Markdown.',
+      'ambiguous-note': 'Due note risultano di questo libro. Tienine una ed esporta di nuovo.',
+      'file-exists': 'Esiste già un file con questo nome. Scegli un altro nome. Il file non è stato modificato.',
+      'ambiguous-map': 'Due mappe risultano di questo libro. Tienine una ed esporta di nuovo.',
+      'invalid-map': 'minima non può aggiornare la mappa di questo libro. Spostala fuori dalla cartella dei canvas ed esporta di nuovo per crearne una nuova. La mappa non è stata modificata.',
+      'map-changed': 'La mappa è cambiata durante l’esportazione. Esporta di nuovo. La mappa non è stata modificata.',
+      'map-too-large': 'Questa mappa supera gli 8 MiB. La mappa non è stata modificata.',
+    },
+    fileSystemError: 'Impossibile esportare la nota per un errore del file system.',
+    detailsUnreadable: 'Impossibile leggere i dettagli del libro. Esporta di nuovo.',
+
+    placeholderOpen: 'Un segnaposto non è chiuso: manca }}.',
+    placeholderUnknown: (name) => `Segnaposto sconosciuto: {{${name}}}.`,
+    modifierUnknown: (name) => `Modificatore sconosciuto in {{${name}}}. Esiste solo |link.`,
+    linkRefused: (name) => `{{${name}}} non accetta |link.`,
+    notInFileName: (name) => `{{${name}}} non può far parte di un nome di file.`,
+    titleOneLine: 'Il modello di un titolo deve stare su una sola riga.',
+    highlightsAlone: '{{highlights}} deve stare da solo sulla sua riga, fuori dal frontmatter.',
+    highlightsOnce: 'Il modello di una nota deve contenere {{highlights}} una sola volta.',
+    valueForbidden: 'Questo valore contiene caratteri che non si possono salvare.',
+    valueTooLong: 'Questo valore è troppo lungo.', valueRefused: 'Questo valore non si può salvare.',
+    folderInvalid: 'Inserisci una cartella dentro il vault, per esempio Libri/Note, oppure lascia vuoto.',
   },
 };
 

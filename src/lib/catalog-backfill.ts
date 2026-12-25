@@ -19,9 +19,6 @@ export interface BackfillReport {
   failed: number;
 }
 
-/** Fixed notice when a drain fails: no native text, and not the sync or settings sentence. */
-export const BACKFILL_FAILED_MESSAGE = 'Book details could not be read; the library still works.';
-
 /** Upper bound on calls per drain: with the native default batch of 8 books this
  * covers over a thousand books, and the rest continues on the next launch. */
 export const MAX_BACKFILL_CALLS = 128;

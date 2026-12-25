@@ -2,6 +2,7 @@
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { zipSync, unzipSync, strToU8 } from 'fflate';
+import { highlightSelection } from './support/annotation';
 const fixture = () => Buffer.from(zipSync({
   mimetype: [strToU8('application/epub+zip'), { level: 0 }],
   'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
@@ -56,7 +57,7 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
     const selection = doc.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
     doc.dispatchEvent(new Event('selectionchange'));
   });
-  await page.getByRole('button',{name:'Highlight selection'}).click();
+  await highlightSelection(page);
   await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Highlights',exact:true}).click();
   await expect(page.getByRole('button',{name:'Reading is the quiet beginning.'})).toBeVisible();

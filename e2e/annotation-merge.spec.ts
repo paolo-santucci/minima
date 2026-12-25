@@ -158,8 +158,8 @@ async function cards(page: Page): Promise<{ quotes: string[]; notes: string[] }>
   if (!(await entry.isVisible())) await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await entry.click();
   await expect(page.locator('.highlight .quote, :text("No highlights yet.")').first()).toBeVisible();
-  const quotes = (await page.locator('.highlight .quote').allTextContents()).map(q => q.replace(/[“”"]/g, '').trim());
-  const notes = await page.getByLabel('Personal note').evaluateAll(all => all.map(n => (n as HTMLTextAreaElement).value));
+  const quotes = (await page.locator('.highlight .passage').allTextContents()).map(q => q.replace(/[“”"]/g, '').trim());
+  const notes = await page.locator('.highlight').evaluateAll(all => all.map(card => card.querySelector('.note')?.textContent ?? ''));
   await page.keyboard.press('Escape');
   await expect(page.locator('.highlight .quote, :text("No highlights yet.")')).toHaveCount(0);
   return { quotes, notes };

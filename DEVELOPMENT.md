@@ -151,7 +151,18 @@ Decisions worth keeping:
 - A template without `minima_id`, or with another value for it, is corrected when the note is rendered; otherwise the next export would create a second note.
 - `Reset to default` restores both note templates and offers `Undo reset` until the next edit.
 
-Not built: book-map canvas, quote export, `Export…` in the library, mobile. Unverified: an installed Linux or Flatpak run, in particular that the portal keeps the granted folder after a restart. Rubric v1 unchanged.
+Not built: book-map canvas, quote export, mobile. Unverified: an installed Linux or Flatpak run, in particular that the portal keeps the granted folder after a restart. Rubric v1 unchanged.
+
+## Increment: the UI matches the mockups (2026-12-25)
+
+Owner request: fix every difference between the app and `docs/references/mockups/`. The bible sections that disagreed with the mockups were corrected (§5, §6.2 to §6.4, §6.6, §6.8, §9.3).
+
+- The focus ring follows the keyboard (`src/lib/input-modality.ts`): WebKit matches `:focus-visible` when code moves the focus after a tap, so Back and Close wore a ring on iOS and Linux.
+- Book map: title under Close, each chapter's first words (`src/lib/chapter-openings.ts`, read once per book when the controls first open), and cards with only the passage and its note. Their actions open from a long press, right-click, the menu key or a focus-only button (`src/lib/press-actions.ts`, shared with the library covers).
+- `Export…` in the library book actions opens the same export sheet. The highlights are read under a book lease that is released before anything is written.
+- The page never moves for the controls (bible §6.1), so the top bar was made slimmer instead of pushing the text down.
+
+Not built: the book-map canvas and its Settings section (`Export quote` followed, below). Checked in the browser preview and with a mocked native layer only, not on a device.
 
 ## Increment: single-quote export (2026-12-25)
 
@@ -165,7 +176,7 @@ Decisions worth keeping:
 - The action is left out on the mobile shells until there is a share sheet. The browser preview downloads the note.
 - The export sections of Settings share one `ExportSettings` (`export-settings.svelte.ts`), so choosing the vault enables the folders of all of them. The book-map section will use it too.
 
-Not built: book-map canvas, `Export…` in the library, the mobile vault and share sheet. Rubric v1 unchanged.
+Not built: book-map canvas, the mobile vault and share sheet. Rubric v1 unchanged.
 
 ## Work remaining
 

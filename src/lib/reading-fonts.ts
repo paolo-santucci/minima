@@ -9,12 +9,13 @@ import literata400 from '@fontsource/literata/files/literata-latin-400-normal.wo
 import literata400i from '@fontsource/literata/files/literata-latin-400-italic.woff2?url';
 import literata700 from '@fontsource/literata/files/literata-latin-700-normal.woff2?url';
 import literata700i from '@fontsource/literata/files/literata-latin-700-italic.woff2?url';
+import literata600 from '@fontsource/literata/files/literata-latin-600-normal.woff2?url';
 import atkinson400 from '@fontsource/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-400-normal.woff2?url';
 import atkinson400i from '@fontsource/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-400-italic.woff2?url';
 import atkinson700 from '@fontsource/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-700-normal.woff2?url';
 import atkinson700i from '@fontsource/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-700-italic.woff2?url';
 
-export interface FontFace { family: string; weight: 400 | 700; style: 'normal' | 'italic'; url: string }
+export interface FontFace { family: string; weight: 400 | 600 | 700; style: 'normal' | 'italic'; url: string }
 
 export const BUNDLED_FACES: readonly FontFace[] = [
   { family: 'minima Literata', weight: 400, style: 'normal', url: literata400 },
@@ -25,6 +26,15 @@ export const BUNDLED_FACES: readonly FontFace[] = [
   { family: 'minima Atkinson', weight: 400, style: 'italic', url: atkinson400i },
   { family: 'minima Atkinson', weight: 700, style: 'normal', url: atkinson700 },
   { family: 'minima Atkinson', weight: 700, style: 'italic', url: atkinson700i },
+];
+
+/**
+ * The app's own document adds the semibold of its book titles (bible §4.3). The publication
+ * frame does not get it: a book's text knows only regular and bold.
+ */
+export const CHROME_FACES: readonly FontFace[] = [
+  ...BUNDLED_FACES,
+  { family: 'minima Literata', weight: 600, style: 'normal', url: literata600 },
 ];
 
 /** One @font-face rule per face; `swap` keeps the fallback on screen until a face arrives. */

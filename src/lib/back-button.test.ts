@@ -10,9 +10,10 @@ import {
   type SettingsBackState,
 } from './back-stack';
 
-const ORDER = ['settings', 'confirmation', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
+const ORDER = ['settings', 'exportSheet', 'confirmation', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
 const CLOSED: LibraryLayers = {
   settings: false,
+  exportSheet: false,
   confirmation: false,
   bookActions: false,
   review: false,
@@ -51,6 +52,7 @@ function close(state: DriverState, step: Step): DriverState {
   }
   switch (step) {
     case 'settings': return { ...state, layers: { ...state.layers, settings: false } };
+    case 'export': return { ...state, layers: { ...state.layers, exportSheet: false } };
     case 'confirmation': return { ...state, layers: { ...state.layers, confirmation: false } };
     case 'book-actions': return { ...state, layers: { ...state.layers, bookActions: false } };
     case 'review': return { ...state, layers: { ...state.layers, review: false } };

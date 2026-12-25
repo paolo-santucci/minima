@@ -20,6 +20,7 @@ export interface LibraryStrings {
   /** Accessible name of a progress bar; the percentage is never drawn. */
   markRead(percent: number): string;
   markFinished: string;
+  bookMenuExport: string;
   bookMenuFinish: string; bookMenuUnfinish: string; bookMenuClear: string;
   /** Title of the confirmation; the notes part is left out when there are none. */
   clearTitle(highlights: number, notes: number): string;
@@ -46,8 +47,11 @@ export interface LibraryStrings {
 
   /** Book-actions sheet heading, also the accessible name of its focus-only trigger. */
   bookActions: string;
-  /** Row labels that were older app strings; `Export…` is reserved and has none yet. */
   bookMenuEvict: string; bookMenuRemove: string;
+  /** Line under `bookMenuEvict`: what the eviction keeps. */
+  bookMenuEvictHint: string;
+  /** Sheet header, after the copy's state; the notes part is left out when there are none. */
+  annotationCount(highlights: number, notes: number): string;
   /** Sheet header state decided by the shelf entry's origin. */
   bookStateOnDevice: string; bookStateNotOnDevice: string;
   /** Named removal confirmation; only the supplied title is interpolated. */
@@ -121,6 +125,7 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookNumber: (position) => `Book ${englishPosition.format(position)}`,
     markRead: (percent) => `${percent}% read`,
     markFinished: 'finished',
+    bookMenuExport: 'Export…',
     bookMenuFinish: 'Mark as finished', bookMenuUnfinish: 'Mark as unfinished',
     bookMenuClear: 'Clear highlights and notes',
     clearTitle: (highlights, notes) =>
@@ -148,6 +153,8 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
 
     bookActions: 'Book actions',
     bookMenuEvict: 'Remove downloaded copy',
+    bookMenuEvictHint: 'Highlights and notes stay. It downloads again when opened.',
+    annotationCount: (highlights, notes) => englishHighlights(highlights) + (notes === 0 ? '' : `, ${englishNotes(notes)}`),
     bookMenuRemove: 'Remove from library',
     bookStateOnDevice: 'On this device',
     bookStateNotOnDevice: 'Not on this device',
@@ -216,6 +223,7 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookNumber: (position) => `Libro ${italianPosition.format(position)}`,
     markRead: (percent) => `Letto al ${percent}%`,
     markFinished: 'letto',
+    bookMenuExport: 'Esporta…',
     bookMenuFinish: 'Segna come letto', bookMenuUnfinish: 'Segna come da leggere',
     bookMenuClear: 'Cancella evidenziazioni e note',
     clearTitle: (highlights, notes) =>
@@ -243,6 +251,8 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
 
     bookActions: 'Azioni libro',
     bookMenuEvict: 'Rimuovi la copia scaricata',
+    bookMenuEvictHint: 'Evidenziazioni e note restano. Si scarica di nuovo quando lo apri.',
+    annotationCount: (highlights, notes) => italianHighlights(highlights) + (notes === 0 ? '' : `, ${italianNotes(notes)}`),
     bookMenuRemove: 'Rimuovi dalla libreria',
     bookStateOnDevice: 'Su questo dispositivo',
     bookStateNotOnDevice: 'Non su questo dispositivo',
@@ -473,6 +483,9 @@ export interface AnnotationStrings {
   editNote: string;
   exportQuote: string;
   remove: string;
+  /** The sheet a long press on a map card opens, and the name of its focus-only button. */
+  highlightActions: string;
+  deleteHighlight: string;
   noteTitle: string;
   noteLabel: string;
   done: string;
@@ -491,6 +504,8 @@ export const ANNOTATION_CATALOG: Record<UiLanguage, AnnotationStrings> = {
     editNote: 'Edit note',
     exportQuote: 'Export quote',
     remove: 'Remove',
+    highlightActions: 'Highlight actions',
+    deleteHighlight: 'Delete',
     noteTitle: 'Note',
     noteLabel: 'Note',
     done: 'Done',
@@ -511,6 +526,8 @@ export const ANNOTATION_CATALOG: Record<UiLanguage, AnnotationStrings> = {
     editNote: 'Modifica nota',
     exportQuote: 'Esporta citazione',
     remove: 'Rimuovi',
+    highlightActions: 'Azioni evidenziazione',
+    deleteHighlight: 'Elimina',
     noteTitle: 'Nota',
     noteLabel: 'Nota',
     done: 'Fine',

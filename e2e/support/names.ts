@@ -23,10 +23,13 @@ export const REMOVED_BOOKS_ROW = new RegExp('^' + SETTINGS.removedBooks);
 /** The book-actions sheet: its name, the row labels and the named confirmations. */
 export const BOOK_ACTIONS = {
   sheet: LIBRARY.bookActions,
+  export: LIBRARY.bookMenuExport,
   finish: LIBRARY.bookMenuFinish,
   unfinish: LIBRARY.bookMenuUnfinish,
   clear: LIBRARY.bookMenuClear,
   evict: LIBRARY.bookMenuEvict,
+  /** The whole text of the row: its label, then the hint that describes it. */
+  evictText: LIBRARY.bookMenuEvict + LIBRARY.bookMenuEvictHint,
   remove: LIBRARY.bookMenuRemove,
   removeConfirm: LIBRARY.removeConfirm,
   clearConfirm: LIBRARY.clearConfirm,

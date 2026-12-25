@@ -173,9 +173,10 @@ describe('reading action icons highlight and note (bible §5, §6.4)', () => {
     expect(note).not.toMatch(/class="tint[ "]/);
   });
 
-  it('keeps E-ink to the underline on the appearance stroke, without a tint or a letter', () => {
+  it('draws the letter in every appearance and drops only the tint in E-ink', () => {
     const style = source.slice(source.indexOf('<style>'));
-    expect(style).toMatch(/\[data-appearance="eink"\][^{]*\.serif-a[^{]*\{[^}]*display: none/);
+    expect(style).not.toMatch(/\.serif-a[^{]*\{[^}]*display: none/);
+    expect(style).toMatch(/\.serif-a \{ fill: currentColor; stroke: none/);
     expect(style).toMatch(/\[data-appearance="eink"\][^{]*\.tint[^{]*\{[^}]*display: none/);
     for (const name of READING) expect(icon(name)).not.toContain('stroke-width');
   });

@@ -107,6 +107,7 @@
   import SaveLine from './SaveLine.svelte';
   import Icon from './Icon.svelte';
   import BookMap from './BookMap.svelte';
+  import HighlightActionsSheet from './HighlightActionsSheet.svelte';
   import BookCover from './BookCover.svelte';
   import BookCard from './BookCard.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -138,6 +139,8 @@
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
   import { importSelection, type ImportPorts, type ImportRefusal } from './lib/publication-import';
   import { ReadingPace } from './lib/reading-pace';
+  import { chapterOpenings } from './lib/chapter-openings';
+  import { noteKey } from './lib/input-modality';
   import { ChapterIndex } from './lib/chapter-index';
   import {
     DEFAULT_APPEARANCE, chooseAppearance, cssVariables, loadAppearance, resolveAppearance, saveAppearance, setFollowSystem,
@@ -173,7 +176,7 @@
       if (!destroyed && sequence === marksSequence) marks = next;
     } catch (e) { console.error('Minima: reading marks unavailable', e); }
   }
-  const NO_MARKS: BookMarks = { mark: { kind: 'none' }, annotated: false, finishedBasis: [] };
+  const NO_MARKS: BookMarks = { mark: { kind: 'none' }, highlights: 0, notes: 0, finishedBasis: [] };
   /** The device's grouping and sort choice (FR-20). */
   let libraryView = $state(loadLibraryView());
   let viewOpen = $state(false);
@@ -235,6 +238,8 @@
   /** The open panel; Export is a sheet over the book map (bible §6.3.1), tracked apart so it can be the topmost layer. */
   let panel = $state<'toc'|'highlights'|'appearance'|'sync'|null>(null);
   let exportOpen = $state(false);
+  /** The library book the export sheet acts on; null for the open book. */
+  let exportBook = $state.raw<BookMetadata | null>(null);
   /** The vault as the open export sheet knows it; null while it is read. */
   let vault = $state<VaultState | null>(null);
   let notesFolder = $state('');
@@ -292,6 +297,8 @@
     'remove',
   ]);
   /** The highlight the note sheet edits and the note it opened with; the sheet owns the draft after that. */
+  /** The map card whose actions are open. */
+  let cardActions = $state.raw<Highlight | null>(null);
   let noteTarget = $state.raw<{ id: string; note: string } | null>(null);
   let noteSheet = $state<ReturnType<typeof NoteSheet>>();
   let toast = $state<HTMLElement | null>(null);
@@ -976,13 +983,24 @@
   // stable place to return focus to: a removed focused node leaves WebKit without a sequential
   // focus starting point.
   let statusButton = $state<HTMLButtonElement | null>(null);
+  /** Each chapter's first words, for the book map; read once per book, when the controls first open. */
+  let openings = $state.raw<ReadonlyMap<string, string>>(new Map());
+  let readOpenings: (() => Promise<void>) | null = null;
+  $effect(() => {
+    if (!controls || !readOpenings) return;
+    const read = readOpenings;
+    readOpenings = null;
+    void read();
+  });
   /** The status line lives in the position row while the controls are open, so focus goes to the page's copy once it is drawn again. */
   function toggle() { resetPace(); controls = !controls; if (!controls) { panel = null; exportOpen = false; void tick().then(focusPage); } }
   /** The resting focus while reading is the page itself, so Space and Enter act on it (bible §9.3). */
   function focusPage() { readerSurface?.focus({ preventScroll: true }); }
   let libraryButton = $state<HTMLButtonElement | null>(null);
-  /** Opens the export sheet and reads its destinations; one that cannot be read is not offered. */
-  async function openExport() {
+  /** Opens the export sheet and reads its destinations; one that cannot be read is not offered. `book` is a library book; null is the open one. */
+  async function openExport(book: BookMetadata | null) {
+    exportBook = book;
+    exportOutcome = null;
     vault = null;
     exportOpen = true;
     try {
@@ -1015,6 +1033,9 @@
   /** Escape closes the topmost layer: the export sheet, then the open panel, and only then the controls (bible §9.3). */
   function closeExport() {
     exportOpen = false;
+    const book = exportBook;
+    exportBook = null;
+    if (book) { void tick().then(() => focusBook(book.id, { preventScroll: true })); return; }
     void tick().then(() => readerSurface?.querySelector<HTMLElement>('.book-map .trailing')?.focus());
   }
   /** Contents opens the map on everything, Highlights on the highlights (bible §6.3); a second tap closes. */
@@ -1027,7 +1048,6 @@
     if (filter === 'highlights') { panel = 'highlights'; return; }
     mapFilter = filter; panel = 'toc';
   }
-  function editNote(item: Highlight, note: string) { item.note = note; persist(); }
   /** Handles both `change` and `cancel` of the file chooser: an empty selection is the cancel path. */
   async function importFile(event: Event) {
     const chooser = event.currentTarget as HTMLInputElement;
@@ -1085,6 +1105,8 @@
       void covers.remember(book.id, () => publication.getCover?.() ?? null).then(made => { if (made && !destroyed) void loadCover(book.id); });
       openCover = async () => await publication.getCover?.() ?? null;
       toc = publication.toc ?? [];
+      openings = new Map();
+      readOpenings = () => chapterOpenings(publication).then(found => { if (!destroyed && readerSession === session) openings = found; });
       const chapterIndex = new ChapterIndex(publication);
       if (!host) { publication.destroy?.(); throw new Error('Reader host unavailable'); }
       engine = new ReaderEngine(host, publication, $state.snapshot(reading).highlights, {
@@ -1132,7 +1154,7 @@
         // A tap on the page while the bar is up only dismisses the bar (bible §9.1); it never opens the controls.
         toggle: () => { if (!destroyed && readerSession === session) { refusal = null; if (barHighlight) barHighlight = null; else toggle(); } },
         controlsOpen: () => controls || panel !== null || barHighlight !== null,
-        key: event => { if (!destroyed && readerSession === session) key(event); },
+        key: event => { noteKey(document.documentElement, event.key); if (!destroyed && readerSession === session) key(event); },
         // A turn ends the toast and leaves the highlight the bar was beside.
         turned: () => { if (!destroyed && readerSession === session) { barHighlight = null; refusal = null; commitPending(); } },
         // A failure is reported in the library on return: the reading view shows no toast.
@@ -1405,10 +1427,17 @@
     else focusBook(key, { preventScroll: true });
   }
 
+  /** The export sheet replaces the actions; closing it returns the focus to the book. */
+  async function exportFromSheet(book: BookMetadata): Promise<void> {
+    await closeBookActions();
+    await openExport(book);
+  }
+
   function runSheetRow(row: Exclude<BookMenuRow, 'divider'>, trigger: HTMLButtonElement): void {
     const item = bookActionsKey === null ? undefined : entriesByKey.get(bookActionsKey);
     if (!item) return;
     if (row === 'evict' || row === 'remove') requestLibraryLifecycle(row, item.bookId, trigger);
+    else if (row === 'export') { if (item.origin === 'local') void exportFromSheet(item.entry); }
     else if (row === 'clear') void requestClear(item.key, item.book.title, trigger);
     else void markFromSheet(item.key, item.book.title, row === 'finish');
   }
@@ -1732,7 +1761,7 @@
     ++locationVersion; resetPace();
     const previousEngine = engine;
     engine = undefined;
-    current = null; reading = null; selection = null; barHighlight = null; noteTarget = null; refusal = null; panel = null; exportOpen = false; controls = false; activeAnnotation = null;
+    current = null; reading = null; selection = null; barHighlight = null; noteTarget = null; cardActions = null; refusal = null; panel = null; exportOpen = false; controls = false; activeAnnotation = null;
     try { previousEngine?.dispose(); }
     finally { await session?.close(); }
   }
@@ -1760,18 +1789,43 @@
   function chooseExport(action: ExportAction) {
     if (action === 'update-copy') noteInput?.click(); else void exportNote(action);
   }
-  /** Exports the open book. `file` is the note a browser copy is merged into. */
-  async function exportNote(destination: 'vault' | 'dialog' | 'download', file?: File) {
-    if (!current || !reading || exportBusy) return;
-    commitPending(); // the export holds what the reader sees
-    exportBusy = true; exportOutcome = null; error = '';
-    const book = $state.snapshot(current);
-    const highlights = $state.snapshot(reading).highlights;
-    const cover = openCover;
+  /**
+   * The highlights of a library book and, when asked, its cover. The lease is released before anything
+   * is written, because a system dialog may stay open for long. Null when the book is in use.
+   */
+  async function readExportSource(bookId: string, withCover: boolean): Promise<{ highlights: Highlight[]; cover: Blob | null } | null> {
+    const session = await openReaderSession(bookId);
+    if (!session) return null;
     try {
-      const [stored, details] = await templateInputs(book);
+      const { highlights } = await session.readState();
+      if (!withCover) return { highlights, cover: null };
+      const publication = await openPublication(new File([await session.readBook()], bookId + '.epub', { type: 'application/epub+zip' }));
+      // A cover that cannot be read is left out: the note matters more.
+      try { return { highlights, cover: await publication.getCover?.() ?? null }; }
+      catch { return { highlights, cover: null }; }
+      finally { publication.destroy?.(); }
+    } finally { await session.close(); }
+  }
+  /** Exports the open book, or the library book the sheet was opened for. `file` is the note a browser copy is merged into. */
+  async function exportNote(destination: 'vault' | 'dialog' | 'download', file?: File) {
+    const book = exportBook ? metadataOf(exportBook) : current ? $state.snapshot(current) : null;
+    if (!book || exportBusy) return;
+    if (!exportBook) commitPending(); // the export holds what the reader sees
+    exportBusy = true; exportOutcome = null; error = '';
+    let highlights = reading ? $state.snapshot(reading).highlights : [];
+    let cover = openCover;
+    try {
+      const stored = await settings.load();
+      const withCover = destination === 'vault' && stored['obsidian.coversFolder'] !== '';
+      if (exportBook) {
+        const source = await readExportSource(book.id, withCover);
+        if (!source) { error = strings.actionBusy(book.title); return; }
+        highlights = source.highlights;
+        cover = async () => source.cover;
+      }
+      const details = await readBookDetails(books.find(({ id }) => id === book.id) ?? book);
       const draft = draftNote(book, highlights, stored, details, new Date());
-      if (destination === 'vault') exportOutcome = await exportToVault(draft, stored['obsidian.coversFolder'] ? cover : null);
+      if (destination === 'vault') exportOutcome = await exportToVault(draft, withCover ? cover : null);
       else if (destination === 'dialog') exportOutcome = await exportToFile(draft);
       else {
         // A refused read (size, encoding) is already an outcome; otherwise merge into the copy.
@@ -1782,10 +1836,6 @@
       }
     } catch (e) { fail(e); }
     finally { exportBusy = false; }
-  }
-  /** What every note template needs beside the highlights: the reader's settings and the book's catalog facts. */
-  function templateInputs(book: BookMetadata) {
-    return Promise.all([settings.load(), readBookDetails(books.find(({ id }) => id === book.id) ?? book)]);
   }
   /**
    * Exports one highlight as a note of its own (OBS-014). A selection becomes a highlight first, with the
@@ -1802,7 +1852,7 @@
       const quoted = $state.snapshot(item);
       commitPending(); // the quote holds what the reader sees, and names a highlight that is saved
       dismissBar();
-      const [stored, details] = await templateInputs(book);
+      const [stored, details] = await Promise.all([settings.load(), readBookDetails(books.find(({ id }) => id === book.id) ?? book)]);
       const outcome = await exportQuote(renderQuoteNote(book, quoted, stored, details, new Date()));
       exportOutcome = outcome.kind === 'cancelled' ? null : outcome; // a dismissed dialog says nothing (OBS-014)
     } catch (e) { fail(e); }
@@ -1911,10 +1961,11 @@
   }
   /** Saves an unsaved draft now; the sheet stays open. */
   function flushNote() { noteSheet?.flush(); }
-  /** The sheet has saved and is going: focus returns to the text (FR-18). */
+  /** The sheet has saved and is going: focus returns to the text (FR-18), or to the card on the map. */
   function closeNote() {
+    const id = noteTarget?.id;
     noteTarget = null;
-    void tick().then(focusPage);
+    void tick().then(() => focusFront(id));
   }
   function barAction(action: SelectionBarAction) {
     if (action === 'highlight') void highlight();
@@ -1934,7 +1985,7 @@
     reading.highlights = committedHighlights(reading.highlights, pending);
     pending = null; toastHovered = toastFocused = false;
     persist();
-    if (held) void tick().then(() => focusAfterRemoval());
+    if (held) void tick().then(() => focusFront());
   }
   /** Drops the pending change. Nothing was saved, so Undo never calls persist(). */
   function undoPending() {
@@ -1946,13 +1997,28 @@
       engine?.replaceMarks([pending.after], pending.before).catch(e => { if (!destroyed && readerSession === session) fail(e); });
     }
     pending = null; toastHovered = toastFocused = false;
-    void tick().then(() => focusAfterRemoval(restored?.id));
+    void tick().then(() => focusFront(restored?.id));
   }
-  /** Focus stays on the surface in front: the restored card or the map's Close, else the page. */
-  function focusAfterRemoval(restored?: string) {
+  /** Focus stays on the surface in front: the map card named by `id` or the map's Close, else the page. */
+  function focusFront(id?: string) {
     if (!mapOpen) { focusPage(); return; }
-    const card = restored ? readerSurface?.querySelector<HTMLElement>('.book-map [data-id="' + CSS.escape(restored) + '"] .quote') : null;
+    const card = id ? readerSurface?.querySelector<HTMLElement>('.book-map [data-id="' + CSS.escape(id) + '"] .quote') : null;
     (card ?? readerSurface?.querySelector<HTMLElement>('.book-map .icon-button'))?.focus();
+  }
+  function closeCardActions() {
+    const id = cardActions?.id;
+    cardActions = null;
+    void tick().then(() => focusFront(id));
+  }
+  function noteFromCard() {
+    const item = cardActions;
+    cardActions = null;
+    if (item) openNote(item);
+  }
+  function deleteFromCard() {
+    const item = cardActions;
+    cardActions = null;
+    if (item) void deleteHighlight(item);
   }
   async function deleteHighlight(item: Highlight) {
     const session = readerSession;
@@ -2020,7 +2086,7 @@
   });
   $effect(() => {
     // The toast waits behind the open sheet, so closing it unchanged still leaves the Undo.
-    if (!pending || toastHovered || toastFocused || noteTarget) return;
+    if (!pending || toastHovered || toastFocused || noteTarget || cardActions) return;
     const timer = setTimeout(commitPending, 6000);
     return () => clearTimeout(timer);
   });
@@ -2072,6 +2138,7 @@
   /** Whether Back has something of the app's to close. */
   const libraryLayers = $derived<LibraryLayers>({
     settings: settingsOpen,
+    exportSheet: exportOpen,
     // An eviction runs without a question, so its plan is no layer.
     confirmation: pendingClear !== null || (lifecyclePlan !== null && lifecyclePlan.action !== 'evict'),
     bookActions: sheetModel !== null,
@@ -2115,6 +2182,7 @@
     if (!current) {
       switch (topLibraryLayer(libraryLayers)) {
         case 'settings': if (!settingsPage?.back()) void closeSettings(); break;
+        case 'export': closeExport(); break;
         case 'confirmation': if (pendingClear) void cancelClear(); else void cancelLifecycle(); break;
         case 'book-actions': void closeBookActions(); break;
         case 'review': escapeInner(); break;
@@ -2126,6 +2194,7 @@
       return;
     }
     if (noteTarget) { noteSheet?.flush(); closeNote(); }
+    else if (cardActions) closeCardActions();
     else if (selection || barHighlight) dismissBar();
     else if (exportOpen) closeExport();
     else if (panel) closePanel();
@@ -2238,6 +2307,20 @@
 {/snippet}
 {#snippet quoteSettings()}
   <QuoteSettings form={exportSettings} strings={exportStrings} />
+{/snippet}
+{#snippet exportNotice()}
+  {#if exportView}
+    <div class="notice" role={exportView.success ? 'status' : 'alert'}>
+      {exportView.text}
+      {#if exportCopy}<button class="text-button" onclick={downloadCopy}>Download a copy</button>{/if}
+      <button class="text-button" onclick={() => exportOutcome = null}>Dismiss</button>
+    </div>
+  {/if}
+{/snippet}
+<!-- The modal export sheet makes everything outside it inert, so it draws the notices itself. -->
+{#snippet sheetNotices()}
+  {@render exportNotice()}
+  {@render appNotices()}
 {/snippet}
 {#snippet appNotices()}
   {#if busy}<div class="notice" role="status">Opening book…</div>{/if}
@@ -2395,16 +2478,14 @@
         <NoteSheet bind:this={noteSheet} note={target.note} strings={annotationStrings} onsave={note => saveNote(target.id, note)} onclose={closeNote} />
       {/if}
       {#if mapOpen && current && reading}
-        <BookMap title={current.title} author={current.author} {toc} highlights={shownHighlights}
+        <BookMap title={current.title} author={current.author} {toc} highlights={shownHighlights} {openings} strings={annotationStrings}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
           remaining={statusBrief} activeCfi={activeAnnotation} paged={appearance === 'eink'} covered={exportOpen} fadeOut={motion.controlsOut}
-          onfilter={showMap} ongo={go} onnote={editNote} ondelete={deleteHighlight} onclose={closePanel} onexport={openExport} />
+          onfilter={showMap} ongo={go} onactions={item => { cardActions = item; }} onclose={closePanel} onexport={() => void openExport(null)} />
       {/if}
-      {#if exportOpen && mapOpen}
-        <!-- The export sheet opens over the book map from its header (bible §6.3, §6.3.1). -->
-        <ExportSheet strings={exportStrings} native={nativeExport} {vault} {notesFolder} busy={exportBusy} fadeOut={motion.controlsOut}
-          onaction={chooseExport} onclose={closeExport} />
-        <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
+      {#if cardActions}
+        <HighlightActionsSheet hasNote={cardActions.note.trim() !== ''} strings={annotationStrings}
+          onnote={noteFromCard} ondelete={deleteFromCard} onclose={closeCardActions} />
       {/if}
       {#if panel === 'sync'}
         <aside class="panel" aria-label={PANEL_TITLES[panel]} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
@@ -2421,13 +2502,14 @@
       {/if}
     </section>
   {/if}
-  {#if exportView}
-    <div class="notice" role={exportView.success ? 'status' : 'alert'}>
-      {exportView.text}
-      {#if exportCopy}<button class="text-button" onclick={downloadCopy}>Download a copy</button>{/if}
-      <button class="text-button" onclick={() => exportOutcome = null}>Dismiss</button>
-    </div>
+  <!-- Over the book map from its header, or over the library from the book actions (bible §6.3.1). -->
+  {#if exportOpen}
+    <ExportSheet strings={exportStrings} native={nativeExport} {vault} {notesFolder} busy={exportBusy}
+      onaction={chooseExport} onclose={closeExport} notices={sheetNotices} />
+    <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
+  {:else}
+    {@render exportNotice()}
   {/if}
   <!-- Rendered once: inside the View sheet while it is open. -->
-  {#if !viewOpen && !openFolder && !settingsOpen}{@render appNotices()}{/if}
+  {#if !viewOpen && !openFolder && !settingsOpen && !exportOpen}{@render appNotices()}{/if}
 </main>

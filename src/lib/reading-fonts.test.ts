@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BUNDLED_FACES, fontFaceCSS, loadReadingFonts } from './reading-fonts';
+import { BUNDLED_FACES, CHROME_FACES, fontFaceCSS, loadReadingFonts } from './reading-fonts';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -11,6 +11,11 @@ describe('bundled reading fonts', () => {
       'minima Literata 400 normal', 'minima Literata 400 italic', 'minima Literata 700 normal', 'minima Literata 700 italic',
       'minima Atkinson 400 normal', 'minima Atkinson 400 italic', 'minima Atkinson 700 normal', 'minima Atkinson 700 italic',
     ]);
+  });
+
+  it('adds the semibold of the titles to the app document only', () => {
+    expect(CHROME_FACES.slice(0, BUNDLED_FACES.length)).toEqual(BUNDLED_FACES);
+    expect(CHROME_FACES.slice(BUNDLED_FACES.length)).toMatchObject([{ family: 'minima Literata', weight: 600, style: 'normal' }]);
   });
 
   it('writes one quoted @font-face rule per face', () => {

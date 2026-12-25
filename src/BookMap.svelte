@@ -10,12 +10,17 @@
   import Icon from './Icon.svelte';
   import { bookMapRows, mapPages, mapSummary, type MapFilter } from './lib/book-map';
   import type { Highlight, TocItem } from './lib/model';
+  import { PressActions } from './lib/press-actions';
+  import type { AnnotationStrings } from './lib/strings';
 
   interface Props {
     title: string;
     author: string;
     toc: TocItem[];
     highlights: Highlight[];
+    /** Each chapter's first words by href; empty until they are read. */
+    openings: ReadonlyMap<string, string>;
+    strings: AnnotationStrings;
     filter: MapFilter;
     currentHref: string | null;
     fraction: number;
@@ -25,8 +30,8 @@
     paged: boolean;
     onfilter: (filter: MapFilter) => void;
     ongo: (target: string) => void;
-    onnote: (item: Highlight, note: string) => void;
-    ondelete: (item: Highlight) => void;
+    /** A long press, the context menu, the menu key or the focus-only button asks for a card's actions. */
+    onactions: (item: Highlight) => void;
     onclose: () => void;
     /** Opens the export sheet over the map (bible §6.3). */
     onexport: () => void;
@@ -35,17 +40,24 @@
     /** `motion.controls` fade-out in ms (bible §7); 0 in E-ink and under reduced motion. */
     fadeOut?: number;
   }
-  let { title, author, toc, highlights, filter, currentHref, fraction, remaining, activeCfi, paged,
-    onfilter, ongo, onnote, ondelete, onclose, onexport, covered = false, fadeOut = 0 }: Props = $props();
+  let { title, author, toc, highlights, openings, strings, filter, currentHref, fraction, remaining, activeCfi, paged,
+    onfilter, ongo, onactions, onclose, onexport, covered = false, fadeOut = 0 }: Props = $props();
 
   const FILTERS: { id: MapFilter; label: string }[] = [
     { id: 'everything', label: 'Everything' }, { id: 'chapters', label: 'Chapters' }, { id: 'highlights', label: 'Highlights' },
   ];
-  const rows = $derived(bookMapRows(toc, highlights, currentHref, filter));
+  const rows = $derived(bookMapRows(toc, highlights, currentHref, filter, openings));
   const summary = $derived(mapSummary(toc, currentHref, fraction, highlights.length));
   /** The row the map opens on: the active highlight, else the current chapter. */
   const anchor = $derived(Math.max(0, rows.findIndex(row => row.kind === 'highlight'
     ? row.highlight.cfi === activeCfi : activeCfi === null && row.state === 'current')));
+
+  /** The card a press started on; one press is followed at a time. */
+  const press = new PressActions(trigger => {
+    const item = highlights.find(({ id }) => id === trigger.closest<HTMLElement>('[data-id]')?.dataset.id);
+    if (item) onactions(item);
+  });
+  $effect(() => () => press.cancel());
 
   let element = $state<HTMLElement>();
   /**
@@ -89,7 +101,7 @@
 
 <aside class="book-map" class:paged inert={covered} tabindex="-1" bind:this={element} aria-label={filter === 'highlights' ? 'Highlights' : 'Contents'} out:fade|global={{ duration: fadeOut, easing: cubicOut }}>
   <header>
-    <button class="icon-button" aria-label="Close" onclick={onclose}><Icon name="close" /></button>
+    <button class="icon-button leading" aria-label="Close" onclick={onclose}><Icon name="close" /></button>
     <h2>{title}</h2>
     {#if author}<p class="author">{author}</p>{/if}
     <p class="summary">{summary}</p>
@@ -103,7 +115,7 @@
   </div>
   <ol class="rail" bind:this={list}>
     {#each rows as row, index (row.key)}
-      <li class={row.kind === 'chapter' ? 'chapter ' + row.state : 'quote-row'} hidden={!measuring && (index < first || index >= end)}>
+      <li class={row.kind === 'chapter' ? 'chapter ' + row.state : row.state === 'read' ? 'quote-row read' : 'quote-row'} hidden={!measuring && (index < first || index >= end)}>
         {#if row.kind === 'chapter'}
           <span class="node" aria-hidden="true"></span>
           {#if row.href !== null}
@@ -112,14 +124,18 @@
           {:else}
             <p class="toc">{row.label}</p>
           {/if}
+          {#if row.opening}<p class="opening">{row.opening}</p>{/if}
           {#if row.state === 'current'}<p class="here">You are here{remaining ? ' · ' + remaining : ''}</p>{/if}
         {:else}
           {@const item = row.highlight}
           <span class="node" aria-hidden="true">“</span>
           <section class="highlight" data-id={item.id} class:active={activeCfi === item.cfi}>
-            <button class="quote" onclick={() => ongo(item.cfi)}>{item.text}</button>
-            <textarea aria-label="Personal note" placeholder="Personal note" value={item.note} oninput={e => onnote(item, e.currentTarget.value)}></textarea>
-            <button class="text-button danger" onclick={() => ondelete(item)}>Delete</button>
+            <!-- The whole card is the target: a tap goes to the passage, a long press opens the actions. -->
+            <button class="quote" id={'quote-' + item.id} {...press.handlers} onclick={() => { if (press.click()) ongo(item.cfi); }}>
+              <span class="passage">{item.text}</span>
+              {#if item.note.trim()}<span class="note">{item.note}</span>{/if}
+            </button>
+            <button class="reveal" aria-haspopup="dialog" aria-describedby={'quote-' + item.id} onclick={() => onactions(item)}>{strings.highlightActions}</button>
           </section>
         {/if}
       </li>

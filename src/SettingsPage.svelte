@@ -235,8 +235,10 @@
 <dialog class="settings-page" bind:this={dialog} aria-labelledby={titleId} {onclose} {oncancel}>
   <div class="folder-page">
     {#if level === 'page'}
-      <button class="icon-button folder-back" bind:this={backButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
-      <h2 id={titleId}>{strings.pageTitle}</h2>
+      <header class="settings-title">
+        <button class="icon-button folder-back" bind:this={backButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
+        <h2 id={titleId}>{strings.pageTitle}</h2>
+      </header>
       <p class="folder-subtitle">{strings.deviceLocal}</p>
       <section class="settings-section" aria-labelledby="{titleId}-sync">
         <h3 class="settings-section-label" id="{titleId}-sync">{strings.syncSection}</h3>
@@ -283,8 +285,10 @@
       </section>
       {@render quotes()}
     {:else if level === 'sync-setup'}
-      <button class="icon-button folder-back" bind:this={subBackButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
-      <h2 id={titleId}>{strings.syncTitle}</h2>
+      <header class="settings-title">
+        <button class="icon-button folder-back" bind:this={subBackButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
+        <h2 id={titleId}>{strings.syncTitle}</h2>
+      </header>
       {#if ready}
         <SyncSettings bind:this={setup} {snapshot} {foregroundReason} {onbeforechange} {onchanged} />
       {:else if unreadable}

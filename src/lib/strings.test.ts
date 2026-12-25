@@ -25,6 +25,8 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     storageBusy: 'Storage is busy. Start a fresh action.',
     bookActions: 'Book actions',
     bookMenuEvict: 'Remove downloaded copy',
+    bookMenuExport: 'Export…',
+    bookMenuEvictHint: 'Highlights and notes stay. It downloads again when opened.',
     bookMenuRemove: 'Remove from library',
     bookStateOnDevice: 'On this device',
     bookStateNotOnDevice: 'Not on this device',
@@ -86,6 +88,8 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     storageBusy: 'L’archivio è occupato. Ripeti l’azione.',
     bookActions: 'Azioni libro',
     bookMenuEvict: 'Rimuovi la copia scaricata',
+    bookMenuExport: 'Esporta…',
+    bookMenuEvictHint: 'Evidenziazioni e note restano. Si scarica di nuovo quando lo apri.',
     bookMenuRemove: 'Rimuovi dalla libreria',
     bookStateOnDevice: 'Su questo dispositivo',
     bookStateNotOnDevice: 'Non su questo dispositivo',
@@ -132,7 +136,7 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
 };
 const formatters = [
   'libraryHeading', 'books', 'booksInLibrary', 'bookNumber',
-  'markRead', 'clearTitle', 'clearBody', 'clearBodyLocal', 'actionBusy', 'actionChanged',
+  'markRead', 'clearTitle', 'clearBody', 'clearBodyLocal', 'actionBusy', 'actionChanged', 'annotationCount',
   'stateDownloading', 'downloadPercent',
   'removeTitle', 'positionThroughBook', 'annotationKeepVersion', 'deviceNumbered', 'readAt',
 ] as const;
@@ -417,6 +421,12 @@ describe('string catalog', () => {
   it('formats the progress accessible name', () => {
     expect(CATALOG.en.markRead(42)).toBe('42% read');
     expect(CATALOG.it.markRead(42)).toBe('Letto al 42%');
+  });
+
+  it('counts highlights and notes, and leaves out notes when there are none', () => {
+    expect(CATALOG.en.annotationCount(42, 7)).toBe('42 highlights, 7 notes');
+    expect(CATALOG.en.annotationCount(1, 0)).toBe('1 highlight');
+    expect(CATALOG.it.annotationCount(2, 1)).toBe('2 evidenziazioni, 1 nota');
   });
 
   it.each([

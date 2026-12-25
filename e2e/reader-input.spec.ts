@@ -2,7 +2,7 @@
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { annotationStrings } from '../src/lib/strings';
-import { highlightSelection, rightClickHighlight, selectionBar, selectRange, tapHighlight } from './support/annotation';
+import { cardNotes, deleteCard, highlightSelection, rightClickHighlight, selectionBar, selectRange, tapHighlight, writeCardNote } from './support/annotation';
 
 const sentence = 'The quiet reader turns another page and finds the story waiting exactly where it was left. ';
 const fixture = () => Buffer.from(zipSync({
@@ -189,13 +189,12 @@ async function highlightAndOpenMap(page: Page) {
   return { select, openMap };
 }
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo', exact: true });
-const remove = (page: Page) => page.getByRole('button', { name: 'Delete', exact: true }).click();
 
 test('highlighting the removed passage again brings it back with its note', async ({ page }) => {
   await open(page);
   const { select, openMap } = await highlightAndOpenMap(page);
-  await page.getByLabel('Personal note').fill('keep me');
-  await remove(page);
+  await writeCardNote(page, 'keep me');
+  await deleteCard(page);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await select();
   await highlightSelection(page);
@@ -203,13 +202,13 @@ test('highlighting the removed passage again brings it back with its note', asyn
   await page.keyboard.press('Escape'); // closes the controls the map was opened from, if still up
   if (!(await page.getByRole('button', { name: 'Highlights', exact: true }).count())) await openMap();
   else await page.getByRole('button', { name: 'Highlights', exact: true }).click();
-  await expect(page.getByLabel('Personal note')).toHaveValue('keep me');
+  await expect(cardNotes(page)).toHaveText('keep me');
 });
 
 test('a resize keeps Undo, and Undo keeps the focus on the map', async ({ page }) => {
   await open(page);
   await highlightAndOpenMap(page);
-  await remove(page);
+  await deleteCard(page);
   await expect(undo(page)).toBeFocused();
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.waitForTimeout(500);
@@ -281,19 +280,19 @@ test('a removed highlight can be undone and is committed when the toast ends', a
   };
   await openMap();
   const quote = page.locator('.highlight .quote');
-  await page.getByLabel('Personal note').fill('keep me');
+  await writeCardNote(page, 'keep me');
   await page.waitForTimeout(1000); // the highlight and its note are saved before the baseline is taken
   const baseline = await stateWrites(page);
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await deleteCard(page);
   await expect(quote).toHaveCount(0);
   expect(await stateWrites(page)).toBe(baseline); // the deletion waits for its toast
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(quote).toHaveCount(1);
-  await expect(page.getByLabel('Personal note')).toHaveValue('keep me');
+  await expect(cardNotes(page)).toHaveText('keep me');
   await page.waitForTimeout(500);
   expect(await stateWrites(page)).toBe(baseline); // Undo costs no save
   // Left alone, the toast ends after 6 s and the deletion is saved.
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await deleteCard(page);
   await page.waitForTimeout(5000);
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(1);
   expect(await stateWrites(page)).toBe(baseline);
@@ -324,9 +323,9 @@ test('a second Delete while a toast is pending commits the first once and shows 
   await expect(page.locator('.highlight .quote')).toHaveCount(2);
   await page.waitForTimeout(1000);
   const baseline = await stateWrites(page);
-  await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
+  await deleteCard(page);
   await expect(page.locator('.highlight .quote')).toHaveCount(1);
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await deleteCard(page);
   await expect(page.locator('.highlight .quote')).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: 'Highlight removed' })).toHaveCount(1);
   await expect(undo(page)).toHaveCount(1);
@@ -421,7 +420,7 @@ test.describe('the Selection bar (bible §6.4)', () => {
     await expect(removedToast(page)).toHaveCount(0);
     await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Highlights', exact: true }).click();
-    await remove(page);
+    await deleteCard(page);
     await expect(removedToast(page)).toHaveCount(1);
     await expect(undo(page)).toBeVisible();
   });
@@ -505,9 +504,8 @@ test('a merge whose note would pass 200000 characters is refused and changes not
   await highlightSelection(page);
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Highlights', exact: true }).click();
-  const notes = page.getByLabel('Personal note');
-  await notes.nth(0).fill('a'.repeat(100000));
-  await notes.nth(1).fill('b'.repeat(99999)); // 100000 + 2 + 99999 = 200001
+  await writeCardNote(page, 'a'.repeat(100000), 0);
+  await writeCardNote(page, 'b'.repeat(99999), 1); // 100000 + 2 + 99999 = 200001
   await page.waitForTimeout(1000);
   const baseline = await stateWrites(page);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -638,7 +636,7 @@ test.describe('Remove and Undo (spec 7.2)', () => {
     await reopenBook(page);
     await openMap(page);
     await expect(page.locator('.highlight .quote')).toHaveCount(1);
-    await expect(page.getByLabel('Personal note')).toHaveValue('keep me');
+    await expect(cardNotes(page)).toHaveText('keep me');
   });
 
   test('after the 6 s have passed Undo is no longer offered', async ({ page }) => {
@@ -697,7 +695,7 @@ test.describe('Remove and Undo (spec 7.2)', () => {
     await reopenBook(page);
     await openMap(page);
     await expect(page.locator('.highlight .quote')).toHaveCount(1);
-    await expect(page.getByLabel('Personal note')).toHaveValue('other');
+    await expect(cardNotes(page)).toHaveText('other');
   });
 
   test('a merge pending when a removal starts is committed once and the removal toast replaces it', async ({ page }) => {
@@ -717,14 +715,14 @@ test.describe('Remove and Undo (spec 7.2)', () => {
     test(route + ' raises the same toast and Undo, hides and restores the card, and saves once at commit', async ({ page }) => {
       const { frame, baseline } = await prepare(page, { both: false });
       if (route === 'the bar Remove') { await removeWithBar(page, frame); await openMap(page); }
-      else { await openMap(page); await remove(page); }
+      else { await openMap(page); await deleteCard(page); }
       await expect(removedToast(page)).toHaveText(new RegExp('^\\s*' + annotationStrings.highlightRemoved + '\\s*' + annotationStrings.undo + '\\s*$'));
       await expect(page.locator('.highlight .quote')).toHaveCount(0);
       expect(await stateWrites(page)).toBe(baseline.writes);
       await undo(page).click();
       await expect(page.locator('.highlight .quote')).toHaveCount(1);
       expect(await stateWrites(page)).toBe(baseline.writes); // Undo costs no save
-      await remove(page);
+      await deleteCard(page);
       await expect(removedToast(page)).toHaveCount(0, { timeout: 8000 });
       await expect.poll(() => writes(page)).toBe(baseline.changes + 1);
       expect((await settled(page)).changes).toBe(baseline.changes + 1);

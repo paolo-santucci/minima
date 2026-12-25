@@ -1,6 +1,6 @@
 # Obsidian integration (v0.3 in development)
 
-> **Built (2026-12-25), desktop only:** the vault folder granted in Settings, note names and content from templates with metadata placeholders, notes found by `minima_id`, cover export and single-quote export (OBS-001, OBS-002, OBS-007, OBS-009 to OBS-011, OBS-014, OBS-015). **Not built yet:** the book-map canvas (OBS-012, OBS-013), export from the library, and any vault or share sheet on mobile. Tested with unit, Rust and mocked-IPC browser tests; no installed Linux or Flatpak run has been made.
+> **Built (2026-12-25), desktop only:** the vault folder granted in Settings, note names and content from templates with metadata placeholders, notes found by `minima_id`, cover export and single-quote export (OBS-001, OBS-002, OBS-007, OBS-009 to OBS-011, OBS-014, OBS-015). **Not built yet:** the book-map canvas (OBS-012, OBS-013), and any vault or share sheet on mobile. Tested with unit, Rust and mocked-IPC browser tests; no installed Linux or Flatpak run has been made.
 
 Minima creates one Markdown note per publication fingerprint. A new note is named by the note title template (default `{{title}} - {{author}}`) and filled from the note template; its `minima_id` property holds the publication identity and is added when the template lacks it. Templates apply to new notes only: changing one never rewrites a note.
 

@@ -39,6 +39,15 @@ describe('book map rows (bible §6.3)', () => {
     expect(rows[0]).toMatchObject({ kind: 'chapter', href: null });
   });
 
+  it('gives a chapter its first words, except with Highlights', () => {
+    const openings = new Map([['one.xhtml', 'It is a truth…']]);
+    const opening = (filter: 'everything' | 'chapters' | 'highlights') =>
+      bookMapRows(toc, [highlight('a', 'One')], null, filter, openings).map(row => row.kind === 'chapter' ? row.opening : null);
+    expect(opening('chapters')).toEqual(['It is a truth…', undefined, undefined, undefined]);
+    expect(opening('everything')[0]).toBe('It is a truth…');
+    expect(opening('highlights')).toEqual([undefined, null]);
+  });
+
   it('with no position every chapter is unread', () => {
     expect(shape(bookMapRows(toc, [], null, 'chapters')).every(row => row.startsWith('unread:'))).toBe(true);
   });

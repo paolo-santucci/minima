@@ -5,9 +5,10 @@ import type { LocatorResolution, LocatorValidator } from './sync/materialization
 import '@foliate/view.js';
 import { makeBook } from '@foliate/view.js';
 import { Overlayer } from '@foliate/overlayer.js';
-import { readerCSS, type Typography, DEFAULT_TYPOGRAPHY } from './typography';
+import { pageLayout, readerCSS, type PageLayout, type Typography, DEFAULT_TYPOGRAPHY } from './typography';
 import { tapAction, type TapPreset } from './tap-zones';
 import { pageGeometry } from './page-geometry';
+import { EdgeScroll, type ScrollDirection, type ScrollEdges } from './edge-scroll';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
 import type { AnchorRect } from './selection-bar-placement';
 import { HIGHLIGHT_LIMITS, type TextSpan, type UnionRange } from './highlight-merge';
@@ -40,12 +41,12 @@ interface View extends HTMLElement {
   deleteAnnotation(annotation: { value: string }): Promise<unknown>;
   /**
    * `page` and `pages` count the paginator's pages, including one empty page at each end.
-   * `atEnd`, `scrolled`, `viewSize` and `end` exist on the paginator only; the fixed-layout renderer
-   * has none of them.
+   * `atEnd`, `scrolled`, `viewSize`, `size`, `start` and `end` exist on the paginator only; the
+   * fixed-layout renderer has none of them. Scrolled, the sizes are pixels along the chapter.
    */
   renderer: HTMLElement & {
     setStyles?: (css: string) => void; page?: number; pages?: number;
-    atEnd?: boolean; scrolled?: boolean; viewSize?: number; end?: number;
+    atEnd?: boolean; scrolled?: boolean; viewSize?: number; size?: number; start?: number; end?: number;
     next?: (distance?: number) => Promise<unknown>; prev?: (distance?: number) => Promise<unknown>;
     getContents(): { doc: Document; index?: number; overlayer?: { hitTest(event: MouseEvent): unknown[] } }[];
   };
@@ -124,6 +125,8 @@ export interface EngineEvents {
   key?: (event: KeyboardEvent) => void;
   /** The reader turned or jumped, as opposed to the page being laid out again. */
   turned?: () => void;
+  /** The text moved under the reader in the Scroll layout, so anything placed beside it is misplaced. */
+  scrolled?: () => void;
   /** A forward page turn was requested while the book's last page was shown; nothing turns. */
   pastEnd?: () => void;
 }
@@ -135,6 +138,15 @@ const SWIPE_GESTURE_INSET = 24;
 // <!-- CANON GAP: bible §9.2 gives no swipe distance and no gesture inset width. -->
 /** The anchor of a tapped highlight whose range reported no rects; it only keeps the bar on screen. */
 const ORIGIN_RECT: AnchorRect = { left: 0, top: 0, right: 0, bottom: 0 };
+
+/** CSS pixels of one wheel line, for the devices that report lines. */
+const EDGE_WHEEL_LINE = 20;
+/** Lines of the last screen kept in view when a scrolled page turns, so no line is cut in two. */
+const TURN_OVERLAP_LINES = 2;
+/** Lines an arrow key moves the text in the Scroll layout. */
+const ARROW_LINES = 3;
+/** Longer than the paginator's own 250 ms wait before it reports where a scroll ended. */
+const SCROLL_REPORT_DELAY = 400;
 
 export class ReaderEngine {
   private view: View;
@@ -159,7 +171,11 @@ export class ReaderEngine {
   /** Whether the last press began with text selected: the press itself may drop the selection before the click. */
   private pressedOnSelection = false;
   /** The document that last reported a selection, so a relayout can report it again; null once it was cleared. */
-  private reported: { doc: Document; section: number } | null = null;
+  private reported: { doc: Document; section: number; selection: Selection } | null = null;
+  private layout: PageLayout = 'pages';
+  /** The scroll offset of the last relocate, to notice a scroll the paginator did not report. */
+  private reportedStart = 0;
+  private scrollReport: ReturnType<typeof setTimeout> | undefined;
   constructor(private host: HTMLElement, readonly book: Publication, highlights: Highlight[], private events: EngineEvents) {
     this.annotations = [...highlights];
     this.view = document.createElement('foliate-view') as View;
@@ -196,8 +212,8 @@ export class ReaderEngine {
   }
   /** Content pages after the visible one in this section, for the status line (bible §4.5). */
   private pagesLeft(): number | null {
-    const { page, pages } = this.view.renderer;
-    if (typeof page !== 'number' || typeof pages !== 'number' || pages <= 2) return null;
+    const { page, pages, scrolled } = this.view.renderer;
+    if (scrolled || typeof page !== 'number' || typeof pages !== 'number' || pages <= 2) return null;
     return Math.max(0, pages - 2 - page);
   }
   private on(name: string, listener: (event: CustomEvent) => void) {
@@ -228,6 +244,13 @@ export class ReaderEngine {
       this.resize = new ResizeObserver(() => { if (this.host.clientWidth !== this.width) this.applyGeometry(); });
       this.resize.observe(this.host);
     }
+    // Ahead of the view's own listener, which builds the location: a scroll by finger, wheel or
+    // scrollbar is the reader's own move, like a turn, though it does not pass through navigate().
+    this.view.renderer.addEventListener?.('relocate', event => {
+      if ((event as CustomEvent<{ reason?: string }>).detail?.reason === 'scroll') this.navigated = true;
+      this.reportedStart = this.view.renderer.start ?? 0;
+    }, { signal: this.abort.signal, capture: true });
+    this.view.renderer.addEventListener?.('scroll', () => this.followScroll(), { signal: this.abort.signal });
     // A swipe turns inside the paginator, without passing through navigate().
     this.view.renderer.addEventListener?.('relocate', event => {
       if ((event as CustomEvent<{ reason?: string }>).detail?.reason === 'snap') this.events.turned?.();
@@ -240,14 +263,98 @@ export class ReaderEngine {
    * the button is released (foliate-js `checkPointerSelection`). Making a selection never turns a page
    * (FR-38), so a turn that `navigate()` did not ask for is dropped. Taps, keys and the page buttons
    * all go through `navigate()`; a swipe snaps inside the paginator without `next` or `prev`.
+   *
+   * Scrolled, a turn also gets its distance here, and one past either end of the book is dropped: the
+   * paginator would look for a section that does not exist, throw, and refuse every later turn.
    */
   private refuseSelectionTurns() {
     const { renderer } = this.view;
     for (const direction of ['next', 'prev'] as const) {
       const turn = renderer[direction]?.bind(renderer);
       if (!turn) continue;
-      renderer[direction] = (distance?: number) => this.navigating ? turn(distance) : Promise.resolve();
+      const step = direction === 'next' ? 1 : -1;
+      renderer[direction] = (distance?: number) => {
+        if (!this.navigating) return Promise.resolve();
+        if (!renderer.scrolled) return turn(distance);
+        if (this.atEdge(step) && !this.hasSectionBeyond(step)) return Promise.resolve();
+        return turn(distance ?? this.screenDistance());
+      };
     }
+  }
+  private lineHeight(): number { return this.typography.lineHeight * 16 * this.typography.size / 100; }
+  /** How far one turn scrolls: a screen, less the lines kept in view; never less than half a screen. */
+  private screenDistance(): number {
+    const size = this.view.renderer.size ?? 0;
+    return Math.max(size / 2, size - TURN_OVERLAP_LINES * this.lineHeight());
+  }
+  /** Which ends of the chapter are on screen; the 2 px are the paginator's own tolerance. */
+  private scrollEdges(): ScrollEdges {
+    const { scrolled, start = 0, end = 0, viewSize = 0 } = this.view.renderer;
+    return { start: !!scrolled && start <= 2, end: !!scrolled && viewSize - end <= 2 };
+  }
+  private atEdge(direction: ScrollDirection): boolean {
+    const edges = this.scrollEdges();
+    return direction > 0 ? edges.end : edges.start;
+  }
+  private hasSectionBeyond(direction: ScrollDirection): boolean {
+    const index = this.view.renderer.getContents()[0]?.index;
+    if (index === undefined) return false;
+    const beyond = direction > 0 ? this.book.sections.slice(index + 1) : this.book.sections.slice(0, index);
+    return beyond.some(section => section.linear !== 'no');
+  }
+  /** Leaves the chapter by scrolling on. The end of the book is no turn past it (`pastEnd`): only a key or a tap is. */
+  private async crossChapter(direction: ScrollDirection) {
+    if (this.navigating || this.disposed || !this.hasSectionBeyond(direction)) return;
+    this.navigating = true;
+    this.navigated = true;
+    this.events.turned?.();
+    try { await (direction > 0 ? this.view.renderer.next?.() : this.view.renderer.prev?.()); }
+    finally { this.navigated = false; this.navigating = false; }
+  }
+  /**
+   * Moves the text by a few lines, for the arrow keys of the Scroll layout. A press at the chapter's
+   * end goes on to the next one; `held` keys stop there, so holding ↓ never runs through the book.
+   */
+  async scrollLines(direction: ScrollDirection, held = false) {
+    if (this.navigating || this.disposed || !this.view.renderer.scrolled) return;
+    if (this.atEdge(direction)) { if (!held) await this.crossChapter(direction); return; }
+    const { renderer } = this.view;
+    const distance = ARROW_LINES * this.lineHeight();
+    this.navigating = true;
+    this.navigated = true;
+    try { await (direction > 0 ? renderer.next?.(distance) : renderer.prev?.(distance)); }
+    finally { this.navigated = false; this.navigating = false; }
+  }
+  /** Keeps a selection's anchor on its text while the page scrolls, and sees that the place is reported. */
+  private followScroll() {
+    if (this.disposed || !this.view.renderer.scrolled) return;
+    this.events.scrolled?.();
+    if (this.reported) {
+      const { doc, selection } = this.reported;
+      const live = doc.getSelection();
+      const rect = live?.rangeCount ? this.windowRect(live.getRangeAt(0), doc) : null;
+      if (rect) this.events.select({ ...selection, rect });
+    }
+    clearTimeout(this.scrollReport);
+    this.scrollReport = setTimeout(() => this.reportMissedScroll().catch(this.events.error), SCROLL_REPORT_DELAY);
+  }
+  /**
+   * After each jump or relayout the paginator ignores one scroll, taking it for its own. When its
+   * jump moved nothing (the start of a chapter), the scroll it ignores is the reader's, and the
+   * place would be neither saved nor kept. A turn of no distance makes it report where it is.
+   */
+  private async reportMissedScroll() {
+    const { renderer } = this.view;
+    if (this.navigating || this.disposed || !renderer.scrolled) return;
+    if (Math.abs((renderer.start ?? 0) - this.reportedStart) <= 1) return;
+    const edges = this.scrollEdges();
+    if (edges.start && edges.end) return;
+    this.navigating = true;
+    this.navigated = true;
+    try {
+      // `next` reads 0 as "a whole screen", so back at the start the distance is the least above it.
+      await (edges.start ? renderer.next?.(Number.MIN_VALUE) : renderer.prev?.(0));
+    } finally { this.navigated = false; this.navigating = false; }
   }
   private bindDocument(doc: Document, section: number) {
     if (this.documents.get(section) === doc) return;
@@ -276,6 +383,7 @@ export class ReaderEngine {
       this.tap((frame?.left ?? page.left) + e.clientX, (frame?.top ?? page.top) + e.clientY);
     }, options);
     this.bindSwipe(doc);
+    this.bindEdgeScroll(doc);
   }
   /**
    * Tells the application what is selected in `doc` now: the selection with its anchor rect, or null.
@@ -300,12 +408,13 @@ export class ReaderEngine {
     prefix.selectNodeContents(doc.body);
     prefix.setEnd(range.startContainer, range.startOffset);
     try {
-      this.reported = { doc, section };
-      this.events.select({
+      const selection: Selection = {
         cfi: this.view.getCFI(section, range), text: s.toString().trim(),
         section, chapter: this.location?.tocItem?.label ?? 'Section ' + (section + 1),
         offset: prefix.toString().length, clear: () => s.removeAllRanges(), rect,
-      });
+      };
+      this.reported = { doc, section, selection };
+      this.events.select(selection);
     } catch (e) { this.events.error(e); }
   }
   /**
@@ -378,6 +487,29 @@ export class ReaderEngine {
       const dx = touch.screenX - from.x;
       const forward = this.book.dir === 'rtl' ? dx : -dx;
       if (forward > SWIPE_MIN_DISTANCE && forward > Math.abs(touch.screenY - from.y)) this.events.pastEnd?.();
+    }, options);
+  }
+  /** Scrolling on at a chapter's end goes to the next chapter, by finger or wheel (Scroll layout only). */
+  private bindEdgeScroll(doc: Document) {
+    const options = { signal: this.abort.signal, passive: true };
+    const edges = new EdgeScroll(() => this.scrollEdges(), direction => { this.crossChapter(direction).catch(this.events.error); });
+    const selecting = () => !!doc.getSelection()?.toString().trim();
+    doc.addEventListener('wheel', e => {
+      if (!this.view.renderer.scrolled || e.ctrlKey || selecting()) return;
+      // Lines and pages, which some mice report, are far more than the distance that counts.
+      edges.wheel(e.deltaMode === 0 ? e.deltaY : e.deltaY * EDGE_WHEEL_LINE, e.timeStamp);
+    }, options);
+    doc.addEventListener('touchstart', e => {
+      const touch = e.changedTouches[0];
+      if (touch && e.touches.length === 1 && !selecting() && (window.visualViewport?.scale ?? 1) <= 1) {
+        edges.startTouch({ x: touch.screenX, y: touch.screenY });
+      } else edges.cancelTouch();
+    }, options);
+    doc.addEventListener('touchcancel', () => edges.cancelTouch(), options);
+    doc.addEventListener('touchend', e => {
+      const touch = e.changedTouches[0];
+      if (touch && !selecting()) edges.endTouch({ x: touch.screenX, y: touch.screenY });
+      else edges.cancelTouch();
     }, options);
   }
   /**
@@ -537,9 +669,10 @@ export class ReaderEngine {
     this.typography = typography;
     this.moreContrast = moreContrast;
     this.view.renderer.setStyles?.(readerCSS(appearance, typography, this.fontFaces, moreContrast));
-    this.applyGeometry();
-    if (appearance === this.appearance) return;
+    const recoloured = appearance !== this.appearance;
     this.appearance = appearance;
+    this.applyGeometry();
+    if (!recoloured) return;
     // addAnnotation replaces an existing mark, so drawn highlights take the new style.
     for (const h of this.annotations) this.draw(h);
   }
@@ -557,9 +690,14 @@ export class ReaderEngine {
     const { renderer } = this.view;
     const { margin, size, font } = this.typography;
     renderer.setAttribute('margin', margin + 'px');
+    const layout = pageLayout(this.appearance, this.typography);
+    if (layout !== this.layout) {
+      this.layout = layout;
+      renderer.setAttribute('flow', layout === 'scroll' ? 'scrolled' : 'paginated');
+    }
     this.width = this.host.clientWidth ?? 0;
     if (this.width) {
-      const geometry = pageGeometry({ width: this.width, margin, size, font });
+      const geometry = pageGeometry({ width: this.width, margin, size, font, layout });
       renderer.setAttribute('gap', geometry.gap);
       renderer.setAttribute('max-column-count', String(geometry.columns));
       // Last: this is the attribute the paginator renders again for.
@@ -571,6 +709,7 @@ export class ReaderEngine {
   dispose() {
     this.disposed = true;
     this.resize?.disconnect();
+    clearTimeout(this.scrollReport);
     this.abort.abort();
     this.view.close();
     this.book.destroy?.();

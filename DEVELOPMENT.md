@@ -52,6 +52,13 @@ Follow-ups:
 - Done: the reader header, panel, toolbar and chapter time are grid rows, so an open panel ends where a wrapped toolbar begins; on a short screen the toolbar scrolls.
 - Open, out of scope here: the selection button (`bottom: 7rem`) can still overlap a wrapped toolbar.
 
+## Scroll layout and volume keys (2026-12-25)
+
+- `Layout: Pages · Scroll` and, on Android, `Volume keys turn pages` in the Appearance panel (bible §4.4, §6.5, §9). Both are device-local. E-ink stays in pages and has the volume keys on by default.
+- The pinned paginator throws and stays locked when a scrolled book is turned past either end, and ignores the first scroll after a jump that moved nothing. `engine.ts` guards both; keep its tests when the engine is updated.
+- The volume keys need Kotlin in the generated Android project: `src-tauri/mobile/kotlin/` is copied after `android init`. New shell code goes there in its own file.
+- Checked in Chromium and by unit tests. No physical device, touch momentum or e-ink panel has been tried.
+
 ## Owner decision (2026-12-18) — library cover thumbnails
 
 - Covers are a device-local cache (LIB-003): table `cover_thumbnails` (fingerprint, MIME, ≤ 256 KiB bytes) applied by `CoverStore::open` with `CREATE TABLE IF NOT EXISTS`, no migration version and no sync trigger. Commands `read_cover_thumbnail` / `write_cover_thumbnail` (base64 `{ mime, encoded }`, JPEG/PNG/WebP checked by magic bytes, visible catalog books only).

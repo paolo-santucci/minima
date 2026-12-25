@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { closeSettings, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, settingsPage } from './support/sync-ui';
-import { PLACEHOLDER_SECTIONS, REMOVED_BOOKS_ROW, SETTINGS } from './support/names';
+import { REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './support/names';
 
 /**
  * Appearance, accessibility, size and timing checks of the surfaces the Settings page
@@ -264,12 +264,12 @@ for (const appearance of APPEARANCES) {
       expect(painted.minHeight).toBeGreaterThanOrEqual(47.5);
     });
 
-    test('should_draw_the_two_inert_sections_as_a_muted_uppercase_label_and_one_muted_note_in_' + appearance, async ({ page }) => {
+    test('should_draw_the_inert_section_as_a_muted_uppercase_label_and_one_muted_note_in_' + appearance, async ({ page }) => {
       await openLibrary(page, appearance);
       await openSettings(page);
       const [muted, rule] = [await tokenColour(settingsPage(page), '--page-ink-muted'), await tokenColour(settingsPage(page), '--page-rule')];
 
-      const sections = await settingsPage(page).locator('section.settings-section').evaluateAll(list => list.slice(2).map(section => {
+      const sections = await settingsPage(page).locator('section.settings-section').evaluateAll(list => list.slice(2, 3).map(section => {
         const label = getComputedStyle(section.querySelector('h3')!);
         const note = getComputedStyle(section.querySelector('.settings-note')!);
         return {
@@ -280,12 +280,12 @@ for (const appearance of APPEARANCES) {
         };
       }));
 
-      expect(sections).toEqual(PLACEHOLDER_SECTIONS.map(name => ({
-        heading: name,
+      expect(sections).toEqual([{
+        heading: SETTINGS.placeholderBookMap,
         label: { color: muted, transform: 'uppercase', weight: '600', size: '14px' },
         note: { color: muted, size: '14px', text: SETTINGS.placeholderNote },
         rule,
-      })));
+      }]);
     });
 
     test('should_draw_the_removed_books_rows_and_their_restore_in_the_chrome_tokens_in_' + appearance, async ({ page }) => {
@@ -522,12 +522,12 @@ test.describe('200% root text size, Removed books and the inert sections (NFR-03
       expect(await layoutOf(settingsPage(page), '[role=listitem]')).toEqual({ rows: REMOVED.length, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
     });
 
-    test('should_keep_the_inert_sections_whole_and_inside_the_screen_at_' + width + '_px', async ({ page }) => {
+    test('should_keep_the_sections_whole_and_inside_the_screen_at_' + width + '_px', async ({ page }) => {
       await openLibrary(page, 'paper', width);
       await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
       await openSettings(page);
 
-      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: 2 + PLACEHOLDER_SECTIONS.length, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
+      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: SETTINGS_SECTIONS.length, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
     });
   }
 });

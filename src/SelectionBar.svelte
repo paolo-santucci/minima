@@ -3,8 +3,7 @@
      presents and reports only; the reader decides what an action does. Its surface, edge and E-ink
      inversion live in style.css (.selection-bar). -->
 <script module lang="ts">
-  /** The bar has no export action until the export milestone (FR-13). */
-  export type SelectionBarAction = 'highlight' | 'add-note' | 'edit-note' | 'remove';
+  export type SelectionBarAction = 'highlight' | 'add-note' | 'edit-note' | 'export-quote' | 'remove';
 </script>
 
 <script lang="ts">
@@ -23,10 +22,10 @@
   } = $props();
 
   const ICONS: Record<SelectionBarAction, IconName> = {
-    highlight: 'highlight', 'add-note': 'note', 'edit-note': 'note', remove: 'trash',
+    highlight: 'highlight', 'add-note': 'note', 'edit-note': 'note', 'export-quote': 'export-quote', remove: 'trash',
   };
   const label = (action: SelectionBarAction): string => ({
-    highlight: strings.highlight, 'add-note': strings.addNote, 'edit-note': strings.editNote, remove: strings.remove,
+    highlight: strings.highlight, 'add-note': strings.addNote, 'edit-note': strings.editNote, 'export-quote': strings.exportQuote, remove: strings.remove,
   })[action];
 
   let barWidth = $state(0);

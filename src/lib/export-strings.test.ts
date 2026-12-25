@@ -6,8 +6,8 @@ import { placeholdersFor } from './export-template';
 describe('export strings', () => {
   it('shows English', () => expect(exportStrings).toBe(EXPORT_CATALOG.en));
 
-  it.each(['en', 'it'] as const)('describes exactly the note placeholders in %s', (language) => {
-    expect(Object.keys(EXPORT_CATALOG[language].placeholder).sort()).toEqual(placeholdersFor('note').sort());
+  it.each(['en', 'it'] as const)('describes exactly the note and quote placeholders in %s', (language) => {
+    expect(Object.keys(EXPORT_CATALOG[language].placeholder).sort()).toEqual([...new Set([...placeholdersFor('note'), ...placeholdersFor('quote')])].sort());
   });
 
   it.each(['en', 'it'] as const)('has no empty entry and a lowercase brand in %s', (language) => {

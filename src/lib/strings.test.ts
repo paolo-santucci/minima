@@ -195,7 +195,6 @@ describe('settings string catalog', () => {
     );
     expect(en.restoreFailed).toBe('Couldn’t restore. Nothing was changed.');
     expect(en.placeholderBookMap).toBe('Book map');
-    expect(en.placeholderQuoteExport).toBe('Quote export');
     expect(en.placeholderNote).toBe('These settings aren’t available yet.');
   });
 
@@ -261,7 +260,6 @@ describe('settings string catalog', () => {
     ['removedBooksEmpty', 'Nessun libro rimosso.', 'No removed books.'],
     ['restore', 'Ripristina', 'Restore'],
     ['placeholderBookMap', 'Mappa del libro', 'Book map'],
-    ['placeholderQuoteExport', 'Esportazione citazioni', 'Quote export'],
     ['placeholderNote', 'Queste impostazioni non sono ancora disponibili.', 'These settings aren’t available yet.'],
   ] as const)('keeps the provisional Italian for %s distinct and non-empty', (key, italian, english) => {
     expect(it_[key]).toBe(italian);
@@ -386,7 +384,7 @@ describe('string catalog', () => {
     expect(CATALOG.it.readAt('9:30')).not.toBe('');
     for (const key of [
       'back', 'removedBooks', 'removedBooksEmpty', 'restore', 'restoreSuccess', 'restoreFailed',
-      'placeholderBookMap', 'placeholderQuoteExport', 'placeholderNote',
+      'placeholderBookMap', 'placeholderNote',
     ] as const) {
       expect(typeof SETTINGS_CATALOG.en[key], key).toBe('string');
       expect(typeof SETTINGS_CATALOG.it[key], key).toBe('string');

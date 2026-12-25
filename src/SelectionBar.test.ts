@@ -26,14 +26,13 @@ describe('SelectionBar.svelte', () => {
     expect(markup).toContain('aria-label={label(action)}');
     expect(markup).toMatch(/title=\{fine \? label\(action\) : undefined\}/);
     expect(markup).toMatch(/onpointerdown=\{e => e\.preventDefault\(\)\}/);
-    for (const key of ['strings.highlight', 'strings.addNote', 'strings.editNote', 'strings.remove']) {
+    for (const key of ['strings.highlight', 'strings.addNote', 'strings.editNote', 'strings.exportQuote', 'strings.remove']) {
       expect(source).toContain(key);
     }
   });
 
-  it('places itself with placeSelectionBar and offers no export', () => {
+  it('places itself with placeSelectionBar', () => {
     expect(source).toContain('placeSelectionBar');
-    expect(source).not.toMatch(/export[ -]quote|Export quote/i);
   });
 
   it('carries no colour or px literal', () => {
@@ -42,10 +41,10 @@ describe('SelectionBar.svelte', () => {
     expect(source).not.toMatch(/\d\s*px\b/);
   });
 
-  it('declares exactly four actions', () => {
+  it('declares exactly five actions', () => {
     const decl = source.match(/export type SelectionBarAction\s*=([^;]+);/);
     expect(decl).not.toBeNull();
     const members = [...decl![1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-    expect(members).toEqual(['highlight', 'add-note', 'edit-note', 'remove']);
+    expect(members).toEqual(['highlight', 'add-note', 'edit-note', 'export-quote', 'remove']);
   });
 });

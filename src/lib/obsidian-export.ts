@@ -8,12 +8,13 @@ const MAX_NOTE_BYTES = 8 * 1024 * 1024;
 
 export type ExportRefusal =
   | 'managed-region-edited' | 'foreign-publication' | 'invalid-markers'
-  | 'invalid-encoding' | 'too-large' | 'changed-since-selection' | 'invalid-selection' | 'ambiguous-note';
+  | 'invalid-encoding' | 'too-large' | 'changed-since-selection' | 'invalid-selection' | 'ambiguous-note' | 'file-exists';
 
 export interface NoteCopy { readonly filename: string; readonly content: string; }
 
 export type ExportOutcome =
   | { kind: 'saved'; filename: string }
+  | { kind: 'quote-saved' }
   | { kind: 'unchanged'; filename: string }
   | { kind: 'cancelled' }
   | { kind: 'denied'; copy: NoteCopy | null }
@@ -43,6 +44,7 @@ const refusalMessages: Readonly<Record<ExportRefusal, string>> = {
   'changed-since-selection': 'The note changed after you chose it. Export again. The note was not changed.',
   'invalid-selection': 'This file cannot be used for the export. Choose a regular Markdown file.',
   'ambiguous-note': 'Two notes claim this book. Keep one and export again.',
+  'file-exists': 'A file with this name already exists. Choose another name. The file was not changed.',
 };
 
 export function nativeErrorCode(error: unknown): string | null {
@@ -98,6 +100,21 @@ export async function exportToFile(draft: NoteDraft): Promise<ExportOutcome> {
   return writeSelected(selection, result.content);
 }
 
+/** Asks where to save a new file. A file already there is refused, never replaced. */
+export async function saveNewNote(stem: string, content: string): Promise<ExportOutcome> {
+  const copy = { filename: stem + '.md', content };
+  if (!await nativeExportAvailable()) return { kind: 'unavailable', copy };
+  let selection: NoteSelection | null;
+  try {
+    selection = await invoke<NoteSelection | null>('choose_obsidian_note', { filename: copy.filename });
+  } catch (error) {
+    return outcomeFromNativeError(error, copy);
+  }
+  if (!selection) return { kind: 'cancelled' };
+  if (selection.content !== null) return { kind: 'refused', reason: 'file-exists' };
+  return writeSelected(selection, content);
+}
+
 /** The guarded write of a note chosen in the dialog or found in the vault. */
 export async function writeSelected(selection: NoteSelection, content: string): Promise<ExportOutcome> {
   const copy = { filename: selection.filename, content };
@@ -136,6 +153,7 @@ export function saveCopy(copy: NoteCopy): ExportOutcome {
 export function exportOutcomeMessage(outcome: ExportOutcome): { text: string; success: boolean } {
   switch (outcome.kind) {
     case 'saved': return { text: 'Note saved.', success: true };
+    case 'quote-saved': return { text: 'Quote saved', success: true };
     case 'unchanged': return { text: 'Note already up to date.', success: true };
     case 'copy-made': return { text: 'A copy of the note was downloaded.', success: true };
     case 'cancelled': return { text: 'Export cancelled. Nothing was written.', success: false };

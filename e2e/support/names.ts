@@ -14,14 +14,8 @@ export const SETTINGS = SETTINGS_CATALOG.en;
 export const LIBRARY = CATALOG.en;
 export const EXPORT = EXPORT_CATALOG.en;
 
-/** The two inert export sections after Obsidian, in the order the page draws them (bible 6.8). */
-export const PLACEHOLDER_SECTIONS = [
-  SETTINGS.placeholderBookMap,
-  SETTINGS.placeholderQuoteExport,
-] as const;
-
 /** Every section heading of the Settings page, in order. */
-export const SETTINGS_SECTIONS = [SETTINGS.syncSection, EXPORT.section, ...PLACEHOLDER_SECTIONS] as const;
+export const SETTINGS_SECTIONS = [SETTINGS.syncSection, EXPORT.section, SETTINGS.placeholderBookMap, EXPORT.quoteSection] as const;
 
 /** The row that opens the Removed books level; its accessible name starts with the row title and may add a count. */
 export const REMOVED_BOOKS_ROW = new RegExp('^' + SETTINGS.removedBooks);

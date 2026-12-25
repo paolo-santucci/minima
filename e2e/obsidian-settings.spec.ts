@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS } from '../src/lib/settings';
 import { EXPORT } from './support/names';
 import { closeSettings, openSettings, settingsPage } from './support/sync-ui';
 
-/** The Obsidian section of Settings (bible §6.8, spec UX-017) over a native mock that keeps the settings and the vault. */
+/** The Obsidian and Quote export sections of Settings (bible §6.8, spec UX-017) over a native mock that keeps the settings and the vault. */
 type Vault = { supported: boolean; name: string | null; reachable: boolean; folderPicker: boolean };
 const NONE: Vault = { supported: true, name: null, reachable: false, folderPicker: false };
 const READING: Vault = { supported: true, name: 'Reading', reachable: true, folderPicker: true };
@@ -58,8 +58,10 @@ async function start(page: Page, options: Options = {}) {
   await openSettings(page);
 }
 
+/** Placeholders and the reset stand in both export sections, so each control is looked up in its own. */
+const section = (page: Page, name: string) => settingsPage(page).getByRole('region', { name, exact: true });
 const field = (page: Page, name: string) => settingsPage(page).getByRole('textbox', { name, exact: true });
-const button = (page: Page, name: string) => settingsPage(page).getByRole('button', { name, exact: true });
+const button = (page: Page, name: string, of = EXPORT.section) => section(page, of).getByRole('button', { name, exact: true });
 const stored = (page: Page) => page.evaluate(() => Object.fromEntries(
   Object.entries((window as unknown as { __stored: Record<string, string> }).__stored).map(([key, value]) => [key, JSON.parse(value)])));
 
@@ -138,28 +140,62 @@ test('a reset restores the defaults and can be undone', async ({ page }) => {
 
 test('the placeholder list opens on demand and describes each one', async ({ page }) => {
   await start(page);
-  const list = settingsPage(page).locator('details');
+  const list = section(page, EXPORT.section).locator('details');
   await expect(list.getByText('{{authors}}', { exact: true })).toBeHidden();
   await list.getByText(EXPORT.placeholders, { exact: true }).click();
   await expect(list.getByText('{{authors}}', { exact: true })).toBeVisible();
   await expect(list.getByText(EXPORT.placeholder.authors, { exact: true })).toBeVisible();
 });
 
+test.describe('Quote export', () => {
+  test('its folder and templates save as they are typed, and wait for the vault chosen above', async ({ page }) => {
+    await start(page, { picked: READING, subfolder: 'Books/Quotes' });
+    await expect(field(page, EXPORT.quotesFolder)).toBeDisabled();
+    await expect(field(page, EXPORT.quoteTitleTemplate)).toHaveValue(DEFAULT_SETTINGS['quote.titleTemplate']);
+    await expect(field(page, EXPORT.quoteTemplate)).toHaveValue(DEFAULT_SETTINGS['quote.template']);
+    await button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
+    await button(page, EXPORT.chooseFor(EXPORT.quotesFolder), EXPORT.quoteSection).click();
+    await expect(field(page, EXPORT.quotesFolder)).toHaveValue('Books/Quotes');
+    await field(page, EXPORT.quoteTemplate).fill('> {{quote}}');
+    await expect.poll(() => stored(page)).toEqual({ 'quote.folder': 'Books/Quotes', 'quote.template': '> {{quote}}' });
+  });
+
+  test('its reset leaves the note templates alone', async ({ page }) => {
+    await start(page, { vault: READING });
+    await field(page, EXPORT.noteTitleTemplate).fill('{{author}}');
+    await field(page, EXPORT.quoteTitleTemplate).fill('{{chapter}}');
+    await button(page, EXPORT.resetTemplates, EXPORT.quoteSection).click();
+    await expect(field(page, EXPORT.quoteTitleTemplate)).toHaveValue(DEFAULT_SETTINGS['quote.titleTemplate']);
+    await expect(field(page, EXPORT.noteTitleTemplate)).toHaveValue('{{author}}');
+  });
+
+  test('refuses a passage in the file name and lists its own placeholders', async ({ page }) => {
+    await start(page, { vault: READING });
+    await field(page, EXPORT.quoteTitleTemplate).fill('{{quote}}');
+    await expect(section(page, EXPORT.quoteSection).getByRole('alert')).toHaveText('{{quote}} cannot be part of a file name.');
+    const list = section(page, EXPORT.quoteSection).locator('details');
+    await list.getByText(EXPORT.placeholders, { exact: true }).click();
+    await expect(list.getByText(EXPORT.placeholder.quote, { exact: true })).toBeVisible();
+    await expect(list.getByText('{{highlights}}', { exact: true })).toHaveCount(0);
+  });
+});
+
 for (const appearance of ['paper', 'night', 'eink']) {
   for (const scale of [1, 2]) {
-    test(`the section fits a phone in ${appearance} at ${scale * 100}% text, with 48 px targets`, async ({ page }) => {
+    test(`the sections fit a phone in ${appearance} at ${scale * 100}% text, with 48 px targets`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await start(page, { vault: READING, appearance });
       if (scale > 1) await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, scale * 100);
-      await settingsPage(page).locator('summary').click();
-      const section = settingsPage(page).locator('section', { has: page.getByRole('heading', { name: EXPORT.section }) });
-      const { overflow, small } = await section.evaluate(root => ({
-        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        small: [...root.querySelectorAll('button, input, textarea, summary')]
-          .filter(element => { const box = element.getBoundingClientRect(); return box.height < 47.5 || box.width < 47.5; }).length,
-      }));
-      expect(overflow).toBeLessThanOrEqual(0);
-      expect(small).toBe(0);
+      for (const summary of await settingsPage(page).locator('summary').all()) await summary.click();
+      for (const name of [EXPORT.section, EXPORT.quoteSection]) {
+        const { overflow, small } = await section(page, name).evaluate(root => ({
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          small: [...root.querySelectorAll('button, input, textarea, summary')]
+            .filter(element => { const box = element.getBoundingClientRect(); return box.height < 47.5 || box.width < 47.5; }).length,
+        }));
+        expect(overflow, name).toBeLessThanOrEqual(0);
+        expect(small, name).toBe(0);
+      }
     });
   }
 }

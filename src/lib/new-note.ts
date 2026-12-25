@@ -53,7 +53,7 @@ export function draftNote(
   const values = bookValues(book, details, now);
   return {
     book, highlights, values,
-    stem: noteStem(settings['obsidian.noteTitleTemplate'], values),
+    stem: fileStem(settings['obsidian.noteTitleTemplate'], values, 'book'),
     template: settings['obsidian.noteTemplate'],
   };
 }
@@ -84,18 +84,20 @@ export function bookValues(book: BookMetadata, details: BookDetails, now: Date):
   };
 }
 
-function localDate(date: Date): string {
+/** `YYYY-MM-DD` on this device's calendar. */
+export function localDate(date: Date): string {
   const two = (value: number) => String(value).padStart(2, '0');
   return `${String(date.getFullYear()).padStart(4, '0')}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
 /**
  * The file name a title template gives. A separator left hanging by an empty value
- * is dropped, so a book without an author is `Emma`, not `Emma -`.
+ * is dropped, so a book without an author is `Emma`, not `Emma -`. `fallback` names
+ * a file whose template gives nothing.
  */
-function noteStem(template: string, values: TemplateValues): string {
+export function fileStem(template: string, values: TemplateValues, fallback: string): string {
   const rendered = renderTemplate(template, 'title', values).replace(/^[-–—]\s+|\s+[-–—]$/g, '');
-  return sanitizeFileName(rendered) || 'book';
+  return sanitizeFileName(rendered) || fallback;
 }
 
 /** The content of a new note around its managed highlights `block`. */

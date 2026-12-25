@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { test, expect, type Page, type Download } from '@playwright/test';
+import { test, expect, type Frame, type Page, type Download } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { zipSync, strToU8 } from 'fflate';
+import { selectionBar, selectRange, tapHighlight } from './support/annotation';
 
 /**
  * Import and export outcomes at the UI boundary (spec M5 FR-01, FR-02, FR-03, FR-08, FR-09, NFR-03).
@@ -130,6 +131,8 @@ type NativeOptions = {
   highlight?: boolean;
   /** The granted vault; without it none was chosen. */
   vault?: { name: string; lookup: Record<string, unknown> | { code: string } };
+  /** Error thrown by create_vault_quote. */
+  quoteError?: Record<string, unknown>;
   /** Stored setting values. */
   settings?: Record<string, string>;
 };
@@ -183,6 +186,9 @@ async function installNativeMock(page: Page, options: NativeOptions) {
               if ('code' in lookup) throw lookup;
               return lookup;
             }
+            case 'create_vault_quote':
+              if (options.quoteError) throw options.quoteError;
+              return args.quote.stem + '.md';
             case 'create_vault_note': return args.note.stem + '.md';
             case 'choose_obsidian_note': {
               const list = options.selections ?? [null];
@@ -462,5 +468,93 @@ test.describe('export outcomes', () => {
     await expect(exportNotice(page)).toContainText('Note saved.');
     expect((await callsOf(page, 'write_obsidian_note')).map(args => args.token)).toEqual(['token-second']);
     expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(2);
+  });
+});
+
+async function publicationFrame(page: Page, text: string): Promise<Frame> {
+  let found: Frame | undefined;
+  await expect.poll(async () => {
+    for (const candidate of page.frames()) {
+      if (candidate === page.mainFrame()) continue;
+      try {
+        if (await candidate.getByText(text, { exact: true }).isVisible()) {
+          found = candidate;
+          return true;
+        }
+      } catch { /* a paginator frame may have been replaced */ }
+    }
+    return false;
+  }, { message: 'Find publication text: ' + text, timeout: 15000 }).toBe(true);
+  if (!found) throw new Error('Publication frame missing');
+  return found;
+}
+
+test.describe('quote export (OBS-014)', () => {
+  const bar = selectionBar;
+  const vault = { name: 'Reading', lookup: { status: 'missing' } };
+  async function openPage(page: Page, options: NativeOptions) {
+    await installNativeMock(page, nativeExportOptions(options));
+    await page.goto('/');
+    await page.getByRole('button', { name: /Minima Fixture/ }).click();
+    await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
+    return publicationFrame(page, HIGHLIGHT_TEXT);
+  }
+
+  test('E on a selection highlights it and writes one note to the vault, with no dialog', async ({ page }) => {
+    const frame = await openPage(page, { vault, highlight: false });
+    await selectRange(frame);
+    await expect(bar(page)).toBeVisible();
+    await page.keyboard.press('e');
+    await expect(exportNotice(page)).toContainText('Quote saved');
+    await expect(bar(page)).toHaveCount(0);
+    const [{ quote }] = await callsOf(page, 'create_vault_quote');
+    expect(quote.stem).toMatch(/^Minima Fixture - \d{4}-\d\d-\d\d$/);
+    expect(quote.content).toContain('minima_id: "' + FINGERPRINT + '"');
+    expect(quote.content).toContain('\n' + HIGHLIGHT_TEXT.slice(0, 30));
+    const saved = (await callsOf(page, 'write_leased_reading_state')).at(-1)!.input.state.highlights;
+    expect(saved).toHaveLength(1);
+    expect(quote.content).toContain('minima_highlight: "' + saved[0].id + '"');
+    expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
+  });
+
+  test('the bar beside a highlight exports that highlight and creates no other', async ({ page }) => {
+    const frame = await openPage(page, { vault });
+    await tapHighlight(page, frame);
+    await expect(bar(page).getByRole('button')).toHaveCount(3);
+    await bar(page).getByRole('button', { name: 'Export quote', exact: true }).click();
+    await expect(exportNotice(page)).toContainText('Quote saved');
+    const [{ quote }] = await callsOf(page, 'create_vault_quote');
+    expect(quote.content).toContain('minima_highlight: "00000000-0000-4000-8000-000000000040"');
+    for (const { input } of await callsOf(page, 'write_leased_reading_state')) expect(input.state.highlights).toHaveLength(1);
+  });
+
+  test('without a vault the dialog opens, and cancelling it says nothing', async ({ page }) => {
+    const frame = await openPage(page, { selections: [null, { token: 't', content: null, filename: 'mine.md' }] });
+    await tapHighlight(page, frame);
+    await page.keyboard.press('e');
+    await expect.poll(async () => (await callsOf(page, 'choose_obsidian_note')).length).toBe(1);
+    await tapHighlight(page, frame);
+    await expect(bar(page)).toBeVisible();
+    await expect(exportNotice(page)).toHaveCount(0);
+    await page.keyboard.press('e');
+    await expect(exportNotice(page)).toContainText('Quote saved');
+    expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(1);
+  });
+
+  test('a vault that is gone is reported', async ({ page }) => {
+    const frame = await openPage(page, { vault, quoteError: { code: 'denied', message: SECRET_PATH } });
+    await tapHighlight(page, frame);
+    await page.keyboard.press('e');
+    await expect(exportNotice(page)).toContainText('Choose it again in Settings.');
+    await expect(exportNotice(page)).not.toContainText(SECRET_PATH);
+  });
+
+  test('is not offered where a quote cannot be delivered', async ({ page }) => {
+    const frame = await openPage(page, { capability: false });
+    await tapHighlight(page, frame);
+    await expect(bar(page).getByRole('button')).toHaveCount(2);
+    await page.keyboard.press('e');
+    await expect(bar(page)).toBeVisible();
+    expect(await callsOf(page, 'read_vault')).toHaveLength(0);
   });
 });

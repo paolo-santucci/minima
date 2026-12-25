@@ -642,7 +642,7 @@ test('the specification states the adopted touch target and the current command 
   const commands = text.slice(start, text.indexOf('**ARC-004.**', start));
   assert.doesNotMatch(commands, /migrate_reading_state|\bimport_publication\b/);
   assert.doesNotMatch(commands, /\bread_reading_state\b|\bwrite_reading_state\b/);
-  assert.match(commands, /\b57 commands\b/);
+  assert.match(commands, /\b58 commands\b/);
   assert.doesNotMatch(requirement, /not yet covered/);
 });
 
@@ -658,7 +658,7 @@ test('the documents record the reading marks and highlight clear increment', () 
   ]) {
     assert.ok(architecture.includes(name), `docs/architecture.md omits ${name}`);
   }
-  assert.match(architecture, /\b57 registered commands\b/);
+  assert.match(architecture, /\b58 registered commands\b/);
   const sync = read('docs/sync.md');
   assert.match(sync, /\bclear_book_highlights\b/, 'docs/sync.md names the guarded clear');
   assert.match(sync, /\bsetFinished\b/, 'docs/sync.md names the direct finished append');
@@ -1061,7 +1061,7 @@ test('the live documents record the restore action, the single remote offer and 
   assert.match(architecture, /\bSettings page\b[^\n]{0,200}\bRemoved books\b/i, 'docs/architecture.md records the built Settings page');
   assert.match(architecture, /\brestore_publication\.rs\b/);
   assert.doesNotMatch(architecture, /Not built: the Settings page/);
-  assert.match(architecture, /\b57 registered commands\b/);
+  assert.match(architecture, /\b58 registered commands\b/);
 
   const reading = read('docs/reading-core.md');
   assert.match(reading, /\bexactly one usable position\b/i, 'docs/reading-core.md records the single remote offer rule');

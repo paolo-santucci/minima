@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+# TEMPORARY: credential backend round trip, across a restart, then the sign-in.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'PROBE.*'
+    timeout: 120000
+- takeScreenshot: 00-first-start
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: 'PROBE before=Loaded.*'
+    timeout: 90000
+- takeScreenshot: 00-second-start
+- runFlow: sync-setup.yaml

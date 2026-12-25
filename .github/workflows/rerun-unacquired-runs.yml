@@ -1,0 +1,50 @@
+name: Rerun unacquired runs
+
+# Purpose
+# -------
+# GitHub cancels a job that finds no free runner, mostly on macOS, and the run
+# turns red without having started. Every 30 minutes this workflow examines the
+# runs that failed in the last 24 hours and reruns the failed jobs of those
+# that failed only for that reason. The rules and the list of workflows are in
+# scripts/rerun-unacquired-runs.mjs; docs/development.md explains them. A run
+# that can publish is never rerun.
+#
+# GitHub starts scheduled workflows only from the default branch. A manual
+# dispatch only reports, unless `dry_run` is cleared.
+
+on:
+  schedule:
+    # Off the hour, when GitHub delays scheduled runs the most.
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only report what would be rerun'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+  pull-requests: read
+
+concurrency:
+  group: rerun-unacquired-runs
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rerun the runs that found no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name != 'schedule' && inputs.dry_run }}
+        run: node scripts/rerun-unacquired-runs.mjs

@@ -285,7 +285,7 @@ When to use it: before declaring a UI increment done on mobile, to compare a scr
    ```
 
    Then open the PNG files and look at them. The step "Print the accessible text of the last screen" lists the names a flow can select; when a flow fails, the screenshot Maestro took at the failing step is among the printed ones. The complete record (every screenshot, `hierarchy.json`, the Maestro report) is the artifact `device-preview-android` or `device-preview-ios`; downloading it needs the artifact store host in the session's network (`gh api repos/paolo-santucci/minima/actions/artifacts/<id>/zip`).
-5. **Report what you observed**, with the run URL and the commit. A failed, cancelled or timed-out run is not a look at the app.
+5. **Report what you observed**, with the run URL and the commit. A failed, cancelled or timed-out run is not a look at the app. A run whose failed jobs all say "The job was not acquired by Runner" found no free runner: the `Rerun unacquired runs` workflow reruns it within about half an hour (`docs/development.md`, "Runs without a runner").
 
 A preview is not evidence. Never record it in `docs/evidence/register.json`, never count it toward `MC-03` or a release gate, and never describe a lane as smoke-tested because of it: the import, open, navigate, reopen and SQLite steps of `docs/native-smoke.md` remain an operator's observation. A hosted emulator or simulator is also not a physical device: gestures, the on-screen keyboard, performance and e-ink behaviour stay unverified.
 

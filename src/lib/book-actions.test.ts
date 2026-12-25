@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   BookActions, bookActionModel, bookMenuRows,
-  type BookActionPorts, type BookActionSlot, type BookActionsModel,
+  type BookActionPorts, type BookActionsModel,
   type BookMenuRow, type ClearPlan, type FinishedWriter, type HighlightClearer,
 } from './book-actions';
 import type { LibraryBook } from './library-view';
@@ -16,7 +16,7 @@ const at = '2026-12-19T10:00:00.000Z';
 const plan: ClearPlan = { bookId, highlights: 3, notes: 1 };
 
 function marks(mark: ReadingMark, annotated: boolean): BookMarks {
-  return { mark, annotated, finishedBasis: [] };
+  return { mark, highlights: annotated ? 3 : 0, notes: annotated ? 1 : 0, finishedBasis: [] };
 }
 
 describe('bookMenuRows', () => {
@@ -37,7 +37,8 @@ describe('bookMenuRows', () => {
     [unfinished, false, { evict: false, remove: true }, ['finish', 'divider', 'remove']],
     [finished, true, { evict: true, remove: false }, ['unfinish', 'evict', 'divider', 'clear']],
   ])('mark %o, annotated %s, lifecycle %o gives %o', (mark, annotated, lifecycle, rows) => {
-    expect(bookMenuRows({ marks: marks(mark, annotated), lifecycle })).toEqual(rows);
+    expect(bookMenuRows({ onDevice: false, marks: marks(mark, annotated), lifecycle })).toEqual(rows);
+    expect(bookMenuRows({ onDevice: true, marks: marks(mark, annotated), lifecycle })).toEqual(['export', ...rows]);
   });
 });
 
@@ -200,7 +201,7 @@ describe('bookActionModel', () => {
       annotated: true,
       lifecycle: { evict: true, remove: true },
       state: 'on-device',
-      rows: ['finish', 'evict', 'divider', 'clear', 'remove'],
+      rows: ['export', 'finish', 'evict', 'divider', 'clear', 'remove'],
     },
     {
       name: 'local unannotated unfinished with a remote copy',
@@ -209,7 +210,7 @@ describe('bookActionModel', () => {
       annotated: false,
       lifecycle: { evict: true, remove: true },
       state: 'on-device',
-      rows: ['finish', 'evict', 'divider', 'remove'],
+      rows: ['export', 'finish', 'evict', 'divider', 'remove'],
     },
     {
       name: 'local annotated finished with a remote copy',
@@ -218,7 +219,7 @@ describe('bookActionModel', () => {
       annotated: true,
       lifecycle: { evict: true, remove: true },
       state: 'on-device',
-      rows: ['unfinish', 'evict', 'divider', 'clear', 'remove'],
+      rows: ['export', 'unfinish', 'evict', 'divider', 'clear', 'remove'],
     },
     {
       name: 'local-only annotated (no remote copy, no eviction)',
@@ -227,7 +228,7 @@ describe('bookActionModel', () => {
       annotated: true,
       lifecycle: { evict: false, remove: true },
       state: 'on-device',
-      rows: ['finish', 'divider', 'clear', 'remove'],
+      rows: ['export', 'finish', 'divider', 'clear', 'remove'],
     },
     {
       name: 'local-only finished unannotated',
@@ -236,7 +237,7 @@ describe('bookActionModel', () => {
       annotated: false,
       lifecycle: { evict: false, remove: true },
       state: 'on-device',
-      rows: ['unfinish', 'divider', 'remove'],
+      rows: ['export', 'unfinish', 'divider', 'remove'],
     },
     {
       name: 'local annotated with removal unavailable still divides before clear',
@@ -245,7 +246,7 @@ describe('bookActionModel', () => {
       annotated: true,
       lifecycle: { evict: false, remove: false },
       state: 'on-device',
-      rows: ['finish', 'divider', 'clear'],
+      rows: ['export', 'finish', 'divider', 'clear'],
     },
     {
       name: 'cloud unfinished unannotated includes removal',
@@ -281,7 +282,7 @@ describe('bookActionModel', () => {
       annotated: true,
       lifecycle: null,
       state: 'on-device',
-      rows: ['finish', 'divider', 'clear'],
+      rows: ['export', 'finish', 'divider', 'clear'],
     },
     {
       name: 'preview local finished unannotated offers unfinish only',
@@ -290,7 +291,7 @@ describe('bookActionModel', () => {
       annotated: false,
       lifecycle: null,
       state: 'on-device',
-      rows: ['unfinish'],
+      rows: ['export', 'unfinish'],
     },
   ];
 
@@ -301,8 +302,7 @@ describe('bookActionModel', () => {
       lifecycle,
     });
     expect(model).toMatchObject({ state, rows });
-    expect(model.rows as string[]).not.toContain('export');
-    expect(Object.keys(model).sort()).toEqual(['author', 'rows', 'state', 'title']);
+    expect(model.annotations).toEqual(annotated ? { highlights: 3, notes: 1 } : { highlights: 0, notes: 0 });
     expect(model.rows.every(row => typeof row === 'string')).toBe(true);
   });
 
@@ -319,12 +319,14 @@ describe('bookActionModel', () => {
       title: 'Middlemarch',
       author: 'George Eliot',
       state: 'on-device',
-      rows: ['finish'],
+      annotations: { highlights: 0, notes: 0 },
+      rows: ['export', 'finish'],
     });
     expect(bookActionModel({ entry: cloud, marks: undefined, lifecycle: { evict: false, remove: true } })).toEqual({
       title: 'Persuasion',
       author: 'Jane Austen',
       state: 'not-on-device',
+      annotations: { highlights: 0, notes: 0 },
       rows: ['finish', 'divider', 'remove'],
     });
   });
@@ -338,16 +340,9 @@ describe('bookActionModel', () => {
     expect(model.author).toBe('');
   });
 
-  it('reserves the export slot without emitting it', () => {
-    const reserved: BookActionSlot = 'export';
-    expect(reserved).toBe('export');
-    const model = bookActionModel({
-      entry: shelfEntry('local'),
-      marks: marks({ kind: 'finished' }, true),
-      lifecycle: { evict: true, remove: true },
-    });
-    expect(model.rows as string[]).not.toContain('export');
-    expect(model.rows).toEqual(['unfinish', 'evict', 'divider', 'clear', 'remove']);
+  it('offers Export… first, and only for a book on this device', () => {
+    expect(bookActionModel({ entry: shelfEntry('local') }).rows[0]).toBe('export');
+    expect(bookActionModel({ entry: shelfEntry('journal') }).rows).not.toContain('export');
   });
 
   it('does not invent a finished mark or annotations when marks are missing', () => {
@@ -357,7 +352,7 @@ describe('bookActionModel', () => {
         marks: missing,
         lifecycle: { evict: true, remove: true },
       });
-      expect(model.rows).toEqual(['finish', 'evict', 'divider', 'remove']);
+      expect(model.rows).toEqual(['export', 'finish', 'evict', 'divider', 'remove']);
       expect(model.rows).not.toContain('unfinish');
       expect(model.rows).not.toContain('clear');
     }

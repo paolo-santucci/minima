@@ -4,38 +4,37 @@
  * over injected ports, so the native app and the browser preview share one lease and outcome
  * contract.
  */
-import type { BookMarks } from './reading-marks';
+import type { AnnotationCount, BookMarks } from './reading-marks';
 import type { ShelfEntry } from './shelf';
 import type { BookAccessReply } from './sync/inactive-highlights';
 
-/**
- * The LIB-013 action slots. `export` is reserved for milestone E and is never emitted by
- * `bookActionModel`; the divider is a layout row rather than an action.
- */
-export type BookActionSlot = 'finish' | 'unfinish' | 'evict' | 'export' | 'clear' | 'remove';
-export type BookMenuRow = Exclude<BookActionSlot, 'export'> | 'divider';
+/** The LIB-013 action slots; the divider is a layout row rather than an action. */
+export type BookActionSlot = 'export' | 'finish' | 'unfinish' | 'evict' | 'clear' | 'remove';
+export type BookMenuRow = BookActionSlot | 'divider';
 
 /** Header facts and ordered rows of the book-actions sheet. */
 export interface BookActionsModel {
   title: string;
   author: string;
   state: 'on-device' | 'not-on-device';
+  annotations: AnnotationCount;
   rows: BookMenuRow[];
 }
 
-const NO_MARKS: BookMarks = { mark: { kind: 'none' }, annotated: false, finishedBasis: [] };
+const NO_MARKS: BookMarks = { mark: { kind: 'none' }, highlights: 0, notes: 0, finishedBasis: [] };
 
-// <!-- CANON GAP: bible §6.6 "Interim book menu" lists no mark or clear rows (spec OQ-02); the
-// order here follows its "Book actions" paragraph. -->
 /** Bible §6.6 order; rows that do not apply are left out; a divider only before clear or remove. */
-export function bookMenuRows({ marks, lifecycle }: {
+export function bookMenuRows({ onDevice, marks, lifecycle }: {
+  /** Export reads the EPUB's cover and this device's highlights, so the book must be here (OBS-011). */
+  onDevice: boolean;
   marks: BookMarks;
   lifecycle: { evict: boolean; remove: boolean } | null;
 }): BookMenuRow[] {
-  const rows: BookMenuRow[] = [marks.mark.kind === 'finished' ? 'unfinish' : 'finish'];
+  const rows: BookMenuRow[] = onDevice ? ['export'] : [];
+  rows.push(marks.mark.kind === 'finished' ? 'unfinish' : 'finish');
   if (lifecycle?.evict) rows.push('evict');
   const danger: BookMenuRow[] = [];
-  if (marks.annotated) danger.push('clear');
+  if (marks.highlights > 0) danger.push('clear');
   if (lifecycle?.remove) danger.push('remove');
   if (danger.length > 0) rows.push('divider', ...danger);
   return rows;
@@ -56,11 +55,13 @@ export function bookActionModel({ entry, marks, lifecycle }: {
   const lifecycleFacts = lifecycle
     ? { evict: entry.origin === 'local' && lifecycle.evict, remove: lifecycle.remove }
     : null;
+  const { highlights, notes } = marks ?? NO_MARKS;
   return {
     title: entry.book.title,
     author: entry.book.authors[0]?.name ?? '',
     state: entry.origin === 'local' ? 'on-device' : 'not-on-device',
-    rows: bookMenuRows({ marks: marks ?? NO_MARKS, lifecycle: lifecycleFacts }),
+    annotations: { highlights, notes },
+    rows: bookMenuRows({ onDevice: entry.origin === 'local', marks: marks ?? NO_MARKS, lifecycle: lifecycleFacts }),
   };
 }
 

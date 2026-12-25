@@ -23,24 +23,31 @@
 
   const labels = $derived<Record<Exclude<BookMenuRow, 'divider'>, string>>({
     finish: strings.bookMenuFinish, unfinish: strings.bookMenuUnfinish, evict: strings.bookMenuEvict,
+    export: strings.bookMenuExport,
     clear: strings.bookMenuClear, remove: strings.bookMenuRemove,
   });
   /** No icon of its own marks "unfinished": it undoes the check, so it wears it too (bible §6.6, LIB-015). */
   const icons: Record<Exclude<BookMenuRow, 'divider'>, IconName> = {
-    finish: 'check', unfinish: 'check', evict: 'cloud-off', clear: 'clear', remove: 'trash',
+    finish: 'check', unfinish: 'check', evict: 'cloud-off', export: 'export', clear: 'clear', remove: 'trash',
   };
   const copyState = $derived(model.state === 'on-device' ? strings.bookStateOnDevice : strings.bookStateNotOnDevice);
-  const subtitle = $derived(model.author ? `${model.author} · ${copyState}` : copyState);
+  const { highlights, notes } = $derived(model.annotations);
+  const subtitle = $derived([model.author, copyState, highlights > 0 && strings.annotationCount(highlights, notes)].filter(Boolean).join(' · '));
 </script>
 
-<Sheet title={model.title} subtitle={subtitle} closeLabel={strings.close} {onclose}>
+<Sheet title={model.title} bookTitle subtitle={subtitle} closeLabel={strings.close} {onclose}>
   <div class="sheet-rows" role="group" aria-label={strings.bookActions}>
     {#each model.rows as row, index (row === 'divider' ? 'divider-' + index : row)}
       {#if row === 'divider'}
         <hr class="sheet-divider" />
       {:else}
-        <button class="sheet-row" class:danger={row === 'clear' || row === 'remove'} onclick={event => onaction(row, event.currentTarget)}>
-          <Icon name={icons[row]} />{labels[row]}
+        <!-- The hint describes the row; its name stays the label alone. -->
+        <button class="sheet-row" class:danger={row === 'clear' || row === 'remove'}
+          aria-label={row === 'evict' ? labels[row] : undefined} aria-describedby={row === 'evict' ? 'evict-hint' : undefined} onclick={event => onaction(row, event.currentTarget)}>
+          <Icon name={icons[row]} />
+          {#if row === 'evict'}
+            <span class="settings-row-text"><span>{labels[row]}</span><span class="settings-detail" id="evict-hint">{strings.bookMenuEvictHint}</span></span>
+          {:else}{labels[row]}{/if}
         </button>
       {/if}
     {/each}

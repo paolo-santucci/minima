@@ -11,16 +11,16 @@ const finished = (bookId = book): Change => ({ kind: 'finished', bookId, value: 
 const unfinished = (bookId = book): Change => ({ kind: 'finished', bookId, value: null });
 const progress = (device: number, readAt: string, fraction?: number, bookId = book): Change =>
   ({ kind: 'progress', bookId, deviceId: id(device), value: { cfi: null, wordsPerMinute: 225, readAt, fraction } });
-const highlight = (n: number, live: boolean, bookId = book): Change => ({
+const highlight = (n: number, live: boolean, bookId = book, note = ''): Change => ({
   kind: 'highlight', bookId, highlightId: id(n),
-  value: live ? { id: id(n), cfi: 'c', section: 0, offset: 0, chapter: '', text: 't', note: '', createdAt: at } : null,
+  value: live ? { id: id(n), cfi: 'c', section: 0, offset: 0, chapter: '', text: 't', note, createdAt: at } : null,
 });
 const journalOf = (...entries: [Change, number, number[]?][]): Journal => entries.reduce(
   (journal, [change, n, parents = []]) => appendChange(journal, change, id(n), parents.map(id)), emptyJournal());
 const local = (over: Partial<LocalReading> = {}): LocalReading =>
   ({ bookId: book, positioned: true, fraction: null, highlights: 0, ...over });
 const remote = (over: Partial<JournalMarks> = {}): JournalMarks =>
-  ({ finished: new Map(), latestFraction: new Map(), annotated: new Set(), ...over });
+  ({ finished: new Map(), latestFraction: new Map(), annotations: new Map(), ...over });
 const markOf = (reading: LocalReading[], journal = remote()) => deriveBookMarks(reading, journal).get(book)?.mark;
 
 describe('storedFraction', () => {
@@ -63,9 +63,13 @@ describe('finishedOf and journalMarks', () => {
     expect(finishedOf(journal, book).finished).toBe(false);
     expect([...journalMarks(journal).finished.keys()]).toEqual([other]);
   });
+  it('counts each live highlight once, and those with a note', () => {
+    const journal = journalOf([highlight(7, true, book, 'one'), 1], [highlight(7, true, book, 'two'), 2], [highlight(8, true, book, '  '), 3], [highlight(9, true, other), 4]);
+    expect([...journalMarks(journal).annotations]).toEqual([[book, { highlights: 2, notes: 1 }], [other, { highlights: 1, notes: 0 }]]);
+  });
   it('is annotated only with a live highlight head', () => {
-    expect(journalMarks(journalOf([highlight(7, true), 1], [highlight(7, false), 2, [1]])).annotated.size).toBe(0);
-    expect([...journalMarks(journalOf([highlight(7, true), 1], [highlight(7, false), 2])).annotated]).toEqual([book]);
+    expect(journalMarks(journalOf([highlight(7, true), 1], [highlight(7, false), 2, [1]])).annotations.size).toBe(0);
+    expect([...journalMarks(journalOf([highlight(7, true), 1], [highlight(7, false), 2])).annotations]).toEqual([[book, { highlights: 1, notes: 0 }]]);
   });
 });
 
@@ -101,7 +105,7 @@ describe('deriveBookMarks', () => {
 
   it('puts finished above any fraction', () => {
     expect(deriveBookMarks([local({ fraction: 0.8 })], done).get(book))
-      .toEqual({ mark: { kind: 'finished' }, annotated: false, finishedBasis: [id(1)] });
+      .toEqual({ mark: { kind: 'finished' }, highlights: 0, notes: 0, finishedBasis: [id(1)] });
   });
   it('uses the local fraction, or none, for a book positioned here', () => {
     expect(markOf([local({ fraction: 0.2 })], elsewhere)).toEqual({ kind: 'progress', fraction: 0.2 });
@@ -116,16 +120,16 @@ describe('deriveBookMarks', () => {
     expect(markOf([], remote({ latestFraction: new Map([[book, null]]) }))).toEqual({ kind: 'none' });
   });
   it('is annotated by local or journal highlights', () => {
-    expect(deriveBookMarks([local({ highlights: 1 })], remote()).get(book)?.annotated).toBe(true);
-    expect(deriveBookMarks([local()], remote()).get(book)?.annotated).toBe(false);
+    expect(deriveBookMarks([local({ highlights: 1 })], remote()).get(book)?.highlights).toBe(1);
+    expect(deriveBookMarks([local()], remote()).get(book)?.highlights).toBe(0);
   });
   it('keeps entries for books known only from the journal', () => {
     const marks = deriveBookMarks([], remote({
       finished: new Map([[book, { finished: false, heads: [id(1)] }]]),
-      annotated: new Set([other]),
+      annotations: new Map([[other, { highlights: 2, notes: 1 }]]),
     }));
-    expect(marks.get(book)).toEqual({ mark: { kind: 'none' }, annotated: false, finishedBasis: [id(1)] });
-    expect(marks.get(other)).toEqual({ mark: { kind: 'none' }, annotated: true, finishedBasis: [] });
+    expect(marks.get(book)).toEqual({ mark: { kind: 'none' }, highlights: 0, notes: 0, finishedBasis: [id(1)] });
+    expect(marks.get(other)).toEqual({ mark: { kind: 'none' }, highlights: 2, notes: 1, finishedBasis: [] });
   });
   it('does not mutate its inputs', () => {
     const reading = [Object.freeze(local({ fraction: 0.5 }))];

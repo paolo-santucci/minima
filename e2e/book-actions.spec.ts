@@ -248,8 +248,8 @@ test.describe('the book-actions sheet', () => {
     await openMenu(page, 'Alpha');
     await expect(sheet(page)).toHaveAccessibleName('Alpha');
     await expect(sheet(page).getByRole('heading', { level: 2 })).toHaveText('Alpha');
-    await expect(sheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device');
-    await expect(sheet(page)).toHaveAccessibleDescription('Test Author · On this device');
+    await expect(sheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device · 2 highlights');
+    await expect(sheet(page)).toHaveAccessibleDescription('Test Author · On this device · 2 highlights');
   });
 
   test('the Book actions button opens it from the keyboard, takes the focus on Close and names the book it opens', async ({ page }) => {
@@ -261,22 +261,21 @@ test.describe('the book-actions sheet', () => {
     await toggle.press('Enter');
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(closeIcon(page)).toBeFocused();
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
     await item(page, BOOK_ACTIONS.finish).focus();
     await page.keyboard.press('Enter');
     await expect(card(page, 'Alpha')).toHaveAccessibleName(/finished/);
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   });
 
-  test('the rows follow the library order, omit Export and are never disabled', async ({ page }) => {
+  test('the rows follow the library order, start with Export and are never disabled', async ({ page }) => {
     await installNative(page, { source: { verified: true } });
     await openMenu(page, 'Alpha');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.evict, BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
     // The divider sits between the safe rows and the two that are hard to undo, in the order they are drawn.
     const layout = await sheet(page).locator('.sheet-rows').evaluate(group =>
       [...group.children].map(child => child.tagName === 'HR' ? 'divider' : child.textContent!.trim()));
-    expect(layout).toEqual([BOOK_ACTIONS.finish, BOOK_ACTIONS.evict, 'divider', BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
-    await expect(sheet(page).getByText(/Export/)).toHaveCount(0);
+    expect(layout).toEqual([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, 'divider', BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
     for (const row of await rows(page).all()) {
       await expect(row).toBeEnabled();
       await expect(row).not.toHaveAttribute('aria-disabled', /.*/);
@@ -324,7 +323,7 @@ test.describe('the book-actions sheet', () => {
       return found;
     });
     expect(faults).toEqual([]);
-    await expect(rows(page)).toHaveCount(4);
+    await expect(rows(page)).toHaveCount(5);
     for (const row of await rows(page).all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(56);
   });
 });
@@ -339,7 +338,7 @@ test.describe('the book-actions sheet in every appearance', () => {
       await page.mouse.move(0, 0);
       const colour = (name: string) => item(page, name).evaluate(element => getComputedStyle(element).color);
       for (const name of [BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]) expect(await colour(name)).toBe(rgb(tokens.danger));
-      for (const name of [BOOK_ACTIONS.finish, BOOK_ACTIONS.evict]) expect(await colour(name)).toBe(rgb(tokens.ink));
+      for (const name of [BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evict]) expect(await colour(name)).toBe(rgb(tokens.ink));
       const divider = sheet(page).locator('hr.sheet-divider');
       await expect(divider).toHaveCount(1);
       expect(await divider.evaluate(element => getComputedStyle(element).borderTopColor)).toBe(rgb(tokens.rule));
@@ -436,7 +435,7 @@ test.describe('clear highlights and notes', () => {
       }],
     });
     await openMenu(page, 'Bravo');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.unfinish]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.unfinish]);
     await expect(sheet(page).locator('hr')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await askClear(page);
@@ -472,7 +471,7 @@ test.describe('clear highlights and notes', () => {
     expect(input).toMatchObject({ bookId: id(1), leaseId: '00000000-0000-4000-8000-0000000000ee' });
     expect(input.expected).toMatchObject({ cfi: 'epubcfi(/6/4)', fraction: 0.42 });
     await openMenu(page, 'Alpha');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish]);
     await page.keyboard.press('Escape');
     await askClear(page, 'Bravo');
     await expect(dialog(page)).toHaveAccessibleName('Clear 3 highlights?');
@@ -603,10 +602,10 @@ test.describe('clearing in the browser preview', () => {
     await expect(dialog(page)).toHaveCount(0);
     // The row leaves with the reloaded marks, so the write is done before the page reloads.
     await openMenu(page, 'Alpha');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish]);
     await page.reload();
     await openMenu(page, 'Alpha');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish]);
   });
 });
 
@@ -760,7 +759,7 @@ test.describe('the browser preview in every appearance', () => {
 
       await openMenu(page, 'Alpha');
       // The preview offers only what it can do: mark and clear, and no row that needs the sync folder.
-      await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
+      await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
       await page.mouse.move(0, 0);
       await expectBibleColours(page.locator('dialog.sheet, dialog.sheet :is(h2, .sheet-subtitle, .sheet-row, .grab-handle)'));
       await expectTargets(rows(page), 56);
@@ -786,10 +785,10 @@ test.describe('the browser preview in every appearance', () => {
       await button(page, 'Clear').click();
       await expect(dialog(page)).toHaveCount(0);
       await openMenu(page, 'Alpha');
-      await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
+      await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish]);
       await page.reload();
       await openMenu(page, 'Alpha');
-      await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
+      await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish]);
       expect(remote).toEqual([]);
     });
   }

@@ -11,7 +11,7 @@
 import { test, expect, type Page, type Frame, type Locator } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { annotationStrings } from '../src/lib/strings';
-import { awaitCommitted, highlightSelection, pointOn, readNote, rightClickHighlight, selectionBar, selectRange, tapHighlight, trackCommits } from './support/annotation';
+import { awaitCommitted, cardNotes, highlightSelection, pointOn, readNote, rightClickHighlight, selectionBar, selectRange, tapHighlight, trackCommits } from './support/annotation';
 
 const sentence = 'The quiet reader turns another page and finds the story waiting exactly where it was left. ';
 const fixture = () => Buffer.from(zipSync({
@@ -805,7 +805,7 @@ test.describe('note sheet', () => {
     await done(page).click();
     await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Highlights', exact: true }).click();
-    await expect(page.getByLabel('Personal note')).toHaveValue(hostile);
+    await expect(cardNotes(page)).toHaveText(hostile);
     await expect(page.locator('main img[src="x"]')).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { __x?: unknown }).__x)).toBeUndefined();
     expect(await frame.evaluate(() => (window as unknown as { __x?: unknown }).__x)).toBeUndefined();

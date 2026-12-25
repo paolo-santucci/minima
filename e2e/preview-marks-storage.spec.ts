@@ -84,17 +84,16 @@ test.describe('the book-actions sheet in the browser preview (FR-17, FR-24)', ()
   }
   const hasNativeBridge = (page: Page) => page.evaluate(() => '__TAURI_INTERNALS__' in window);
 
-  test('an annotated book offers only Mark as finished and Clear, with no sync-only row, and reaches nothing outside the page', async ({ page }) => {
+  test('an annotated book offers only Export, Mark as finished and Clear, with no sync-only row, and reaches nothing outside the page', async ({ page }) => {
     const foreign = await watch(page);
     await seedVersion2(page, { ...state, highlights: [highlight(1, 'note'), highlight(2, '')] } as typeof state);
     await page.goto('/');
     await openBookActions(page, card(page));
     await expect(bookActionsSheet(page)).toHaveAccessibleName('Seeded Book');
-    await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Seeded Author · On this device');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
+    await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Seeded Author · On this device · 2 highlights, 1 note');
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
     await expect(sheetRow(page, BOOK_ACTIONS.evict)).toHaveCount(0);
     await expect(sheetRow(page, BOOK_ACTIONS.remove)).toHaveCount(0);
-    await expect(bookActionsSheet(page).getByText(/Export/)).toHaveCount(0);
     expect(await hasNativeBridge(page)).toBe(false);
     expect(foreign).toEqual([]);
   });
@@ -104,7 +103,7 @@ test.describe('the book-actions sheet in the browser preview (FR-17, FR-24)', ()
     await seedVersion2(page);
     await page.goto('/');
     await openBookActions(page, card(page));
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish]);
     await sheetRow(page, BOOK_ACTIONS.finish).click();
     await expect(bookActionsSheet(page)).toHaveCount(0);
     await expect(card(page)).toHaveAccessibleName(/finished/);
@@ -123,7 +122,7 @@ test.describe('the book-actions sheet in the browser preview (FR-17, FR-24)', ()
     await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
     await confirmButton(page, BOOK_ACTIONS.cancel).click();
     await expect(confirmDialog(page)).toHaveCount(0);
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
     await expect(sheetRow(page, BOOK_ACTIONS.clear)).toBeFocused();
   });
 });

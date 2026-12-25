@@ -49,8 +49,10 @@
   }
 </script>
 
-<button class="icon-button folder-back" bind:this={backButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
-<h2 id={titleId}>{strings.removedBooks}</h2>
+<header class="settings-title">
+  <button class="icon-button folder-back" bind:this={backButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
+  <h2 id={titleId}>{strings.removedBooks}</h2>
+</header>
 <!-- The status region is always present so that a screen reader announces the sentence put into it;
      an alert is announced as it is inserted. -->
 <div role="status">

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { closeSettings, confirmDisconnect, openSyncPanel } from './support/sync-ui';
+import { cardNotes } from './support/annotation';
 import { LIBRARY, REVIEWS } from './support/names';
 import { EINK_PAINTS, paintedBy, structuralViolations, textLayout, undersizedControls } from './support/dialog-checks';
 import { createHash } from 'node:crypto';
@@ -371,7 +372,7 @@ test('annotation review lists complete facts without preselection and resolves b
   await bookRow(page).click();
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Highlights', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Personal note' })).toHaveValue('first note');
+  await expect(cardNotes(page)).toHaveText('first note');
 });
 
 /** Each radio's label is the target: row-wide, one touch target high, the radio itself unchanged. */

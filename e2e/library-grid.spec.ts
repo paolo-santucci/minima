@@ -580,7 +580,7 @@ test.describe('the book-actions sheet gestures', () => {
     await openLibrary(page);
     const offered = () => actionRows(page).evaluateAll(buttons =>
       buttons.map(button => [button.textContent?.trim(), (button as HTMLButtonElement).disabled]));
-    const expected = [[BOOK_ACTIONS.finish, false], [BOOK_ACTIONS.evict, false], [BOOK_ACTIONS.remove, false]];
+    const expected = [[BOOK_ACTIONS.export, false], [BOOK_ACTIONS.finish, false], [BOOK_ACTIONS.evictText, false], [BOOK_ACTIONS.remove, false]];
     await cover(page, 0).click({ button: 'right' });
     // The rows are drawn after the sheet opens, so they are polled, not sampled once.
     await expect.poll(offered).toEqual(expected);
@@ -1396,7 +1396,7 @@ test.describe('series folder', () => {
     await syncDetails(page).click();
     await folderCard(page).click();
     await folder(page).locator('.book').first().click({ button: 'right' });
-    await expect(actionRows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.evict, BOOK_ACTIONS.remove]);
+    await expect(actionRows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, BOOK_ACTIONS.remove]);
     for (const row of await actionRows(page).all()) await expect(row).toBeEnabled();
     // The sheet takes the first Escape and the folder the second.
     await page.keyboard.press('Escape');

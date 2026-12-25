@@ -69,7 +69,8 @@ describe('annotation chrome in style.css', () => {
   });
 
   it('flags the canon gaps, drops the floating button style and leaves .removal-toast alone', () => {
-    expect(raw).toMatch(/CANON GAP[^]*OQ-14/);
+    expect(raw).not.toMatch(/OQ-14/); // settled by the approved mockup: a page.rule pill
+    expect(raw).toMatch(/\.selection-bar \{[^}]*border: 1px solid var\(--page-rule\)/);
     expect(raw).toMatch(/CANON GAP[^]*OQ-15/);
     expect(matching(/^\.selection$/).length).toBe(0); // the floating button went with the Selection bar (TASK-13)
     expect(matching(/^\.removal-toast$/).length).toBe(1);

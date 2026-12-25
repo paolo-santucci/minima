@@ -5,6 +5,7 @@
   import type { ReadingMark } from './lib/reading-marks';
   import type { CloudCardState } from './lib/sync/cloud-download';
   import type { LibraryStrings } from './lib/strings';
+  import { PressActions } from './lib/press-actions';
   import { spokenPercent } from './lib/reading-marks';
 
   /**
@@ -52,17 +53,9 @@
     element?: HTMLElement;
   } = $props();
 
-  /** How long a press must hold to ask for the actions (bible §6.6). */
-  const LONG_PRESS_MS = 500;
-  /** Movement, in CSS px, past which a press is a scroll or a drag and no longer a long press. */
-  const MOVE_SLOP = 10;
-  type Gesture<E extends Event> = E & { currentTarget: HTMLElement };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let pressStart = { x: 0, y: 0 };
-  /** A primary press is down; a context-menu event during it comes from that press, not from the keyboard. */
-  let pressed = false;
-  /** Set when the actions were asked for by the press, so its release does not also open the book. */
-  let longPressed = false;
+  // Several gestures may report one request; the application's answer is idempotent.
+  const press = new PressActions(trigger => onactions(trigger));
+  $effect(() => () => press.cancel());
   const language = $derived(entry.language ?? undefined);
   const downloading = $derived(download?.kind === 'downloading' ? download : null);
   /** Whole percent received; null while the total is unknown (EC-34). The epsilon absorbs 0.29 * 100. */
@@ -74,52 +67,13 @@
     : strings.stateNotOnDevice);
   const markPhrase = $derived(mark.kind === 'finished' ? strings.markFinished
     : mark.kind === 'progress' ? strings.markRead(spokenPercent(mark.fraction)) : null);
-
-  function startLongPress(event: Gesture<PointerEvent>) {
-    if (event.button !== 0) return;
-    // A release swallowed by the sheet must not carry over to this gesture.
-    longPressed = false;
-    pressed = true;
-    pressStart = { x: event.clientX, y: event.clientY };
-    const trigger = event.currentTarget;
-    clearTimeout(timer);
-    timer = setTimeout(() => { longPressed = true; onactions(trigger); }, LONG_PRESS_MS);
-  }
-  /** A press that drifts past the slop is a scroll: it asks for nothing. */
-  function movePress(event: PointerEvent) {
-    if (Math.hypot(event.clientX - pressStart.x, event.clientY - pressStart.y) > MOVE_SLOP) cancelLongPress();
-  }
-  function cancelLongPress() { clearTimeout(timer); }
-  function endPress() { pressed = false; cancelLongPress(); }
-  $effect(() => cancelLongPress);
-
-  function openFromContextMenu(event: Gesture<MouseEvent>) {
-    event.preventDefault();
-    cancelLongPress();
-    // On touch the long press raises this event too; its release must still open nothing.
-    longPressed = pressed;
-    onactions(event.currentTarget);
-  }
-  /** The menu key and Shift+F10, which not every platform turns into a context-menu event. */
-  function onKeydown(event: Gesture<KeyboardEvent>) {
-    longPressed = false;
-    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-    event.preventDefault();
-    onactions(event.currentTarget);
-  }
-  function onBookClick() {
-    if (longPressed) { longPressed = false; return; }
-    onopen();
-  }
 </script>
 
 <li class="library-row">
   <!-- Book actions open on a long press, right-click or the menu key (bible §6.6); keyboards
        and screen readers reach them through the focus-only Actions button. A tap only opens. -->
   <button class="book" bind:this={element}
-    onclick={onBookClick} oncontextmenu={openFromContextMenu} onkeydown={onKeydown}
-    onpointerdown={startLongPress} onpointermove={movePress} onpointerup={endPress}
-    onpointerleave={endPress} onpointercancel={endPress}
+    {...press.handlers} onclick={() => { if (press.click()) onopen(); }}
     {disabled}>
     <!-- The slot keeps the bar's 9 px under every cover, so titles stay aligned across a row. -->
     <i class="cover-slot">

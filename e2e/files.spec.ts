@@ -369,6 +369,22 @@ test.describe('export outcomes', () => {
     expect(writes[0].content).toContain('> ' + HIGHLIGHT_TEXT);
   });
 
+  test('a book is exported from the library actions with its stored highlights, and the focus returns to it', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({ selections: [{ token: 'token-library', content: null, filename: 'vault-note.md' }] }));
+    await page.goto('/');
+    const card = page.locator('button.book').filter({ hasText: 'Minima Fixture' });
+    await card.click({ button: 'right' });
+    await page.getByRole('button', { name: 'Export…', exact: true }).click();
+    await saveToVault(page).click();
+    await expect(exportNotice(page)).toContainText('Note saved.');
+    const writes = await callsOf(page, 'write_obsidian_note');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toContain('> ' + HIGHLIGHT_TEXT);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(card).toBeFocused();
+  });
+
   test('capability probe false after mount gives a download copy and zero write calls', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({ capability: 'first' }));
     await openReaderWithControls(page);

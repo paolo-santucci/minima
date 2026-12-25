@@ -205,10 +205,8 @@ test('failed save shows a Retry alert with controls hidden; retry clears it and 
   const controls = page.getByRole('navigation', { name: 'Reading controls' });
   await expect(controls).toBeVisible();
   await expect(page.locator('.save-line')).toHaveText('Saved');
-  // The line sits in the controls' own opaque row, never over the book's text (bible §6.7).
-  const line = await page.locator('.save-line').boundingBox();
-  const tools = await page.locator('.reader-tools').boundingBox();
-  expect(line && tools && line.y >= tools.y && line.y + line.height <= tools.y + tools.height).toBe(true);
+  // The line is announced and never drawn (bible §6.2, §6.7).
+  expect(await page.locator('.save-line').boundingBox()).toMatchObject({ width: 1, height: 1 });
   await expect(page.locator('.reader-tools')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   // The redacted notice never carries the raw native message.
   expect(await page.locator('body').innerText()).not.toContain('SQLITE');

@@ -10,8 +10,10 @@
    * `compact` fits the height to the content and `lightDismiss` lets a tap on the backdrop close
    * it too (the note sheet, bible §6.4); both default to false, which leaves every other sheet as it was.
    */
-  let { title, subtitle = null, closeLabel, compact = false, lightDismiss = false, onclose, children }: {
+  let { title, bookTitle = false, subtitle = null, closeLabel, compact = false, lightDismiss = false, onclose, children }: {
     title: string;
+    /** The title is a book's, set in the page serif as every book title is (bible §4.3). */
+    bookTitle?: boolean;
     /** An optional line under the title, as the book actions sheet has (bible §6.6). */
     subtitle?: string | null;
     closeLabel: string;
@@ -50,7 +52,7 @@
 <dialog class={compact ? 'sheet compact' : 'sheet'} bind:this={dialog} aria-labelledby={titleId} aria-describedby={subtitle ? subtitleId : undefined} {onclose} {onkeydown} {onclick}>
   <span class="grab-handle" aria-hidden="true"></span>
   <header>
-    <h2 id={titleId}>{title}</h2>
+    <h2 id={titleId} class:book-title={bookTitle}>{title}</h2>
     <button class="icon-button" aria-label={closeLabel} onclick={() => dialog?.close()}><Icon name="close" /></button>
   </header>
   {#if subtitle}

@@ -126,11 +126,21 @@ appId: ${APP_ID}
           commands:
             - tapOn:
                 point: '17%,27%'
+# An imported book opens by itself; start the app again to be in the library.
+- extendedWaitUntil:
+    visible: 'Chapter One'
+    timeout: 60000
+- takeScreenshot: 02-imported
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: '.*Native Smoke.*'
+    timeout: 60000
 - waitForAnimationToEnd
 - takeScreenshot: 02-library
 
 # The export, from the actions of the book
-- longPressOn: '.*[Ss]moke.*'
+- longPressOn: '.*Native Smoke.*'
 - waitForAnimationToEnd
 - takeScreenshot: 08-book-actions
 - tapOn: 'Export…'

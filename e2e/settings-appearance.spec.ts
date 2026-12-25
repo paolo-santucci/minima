@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { closeSettings, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, settingsPage } from './support/sync-ui';
-import { REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './support/names';
+import { EXPORT, REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './support/names';
 
 /**
  * Appearance, accessibility, size and timing checks of the surfaces the Settings page
@@ -264,26 +264,23 @@ for (const appearance of APPEARANCES) {
       expect(painted.minHeight).toBeGreaterThanOrEqual(47.5);
     });
 
-    test('should_draw_the_inert_section_as_a_muted_uppercase_label_and_one_muted_note_in_' + appearance, async ({ page }) => {
+    test('should_draw_the_book_map_section_with_a_muted_uppercase_label_and_a_rule_in_' + appearance, async ({ page }) => {
       await openLibrary(page, appearance);
       await openSettings(page);
       const [muted, rule] = [await tokenColour(settingsPage(page), '--page-ink-muted'), await tokenColour(settingsPage(page), '--page-rule')];
 
       const sections = await settingsPage(page).locator('section.settings-section').evaluateAll(list => list.slice(2, 3).map(section => {
         const label = getComputedStyle(section.querySelector('h3')!);
-        const note = getComputedStyle(section.querySelector('.settings-note')!);
         return {
           heading: section.querySelector('h3')!.textContent,
           label: { color: label.color, transform: label.textTransform, weight: label.fontWeight, size: label.fontSize },
-          note: { color: note.color, size: note.fontSize, text: section.querySelector('.settings-note')!.textContent },
           rule: getComputedStyle(section).borderTopColor,
         };
       }));
 
       expect(sections).toEqual([{
-        heading: SETTINGS.placeholderBookMap,
+        heading: EXPORT.mapSection,
         label: { color: muted, transform: 'uppercase', weight: '600', size: '14px' },
-        note: { color: muted, size: '14px', text: SETTINGS.placeholderNote },
         rule,
       }]);
     });

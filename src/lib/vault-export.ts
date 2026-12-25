@@ -3,7 +3,7 @@
 import type { NoteDraft } from './new-note';
 import { mergeNote } from './obsidian-note';
 import { nativeErrorCode, outcomeFromNativeError, writeSelected, type ExportOutcome } from './obsidian-export';
-import { createVaultNote, findVaultNote, MAX_COVER_BYTES, writeVaultCover } from './vault';
+import { createVaultFile, findVaultFile, MAX_COVER_BYTES, writeVaultCover, type VaultFileKind } from './vault';
 
 /** Reads the open book's declared cover; null when it has none. */
 export type CoverSource = () => Promise<Blob | null>;
@@ -15,16 +15,16 @@ export type CoverSource = () => Promise<Blob | null>;
  */
 export async function exportToVault(draft: NoteDraft, cover: CoverSource | null): Promise<ExportOutcome> {
   try {
-    const found = await findVaultNote(draft.book.id);
+    const found = await findVaultFile('note', draft.book.id);
     if (found.status === 'ambiguous') return { kind: 'refused', reason: 'ambiguous-note' };
     if (found.status === 'missing') {
-      const values = { ...draft.values, cover: await exportCover(draft.stem, cover) };
+      const values = { ...draft.values, cover: await exportCover('note', draft.stem, cover) };
       const created = await mergeNote({ ...draft, values }, null);
-      return { kind: 'saved', filename: await createVaultNote(draft.book.id, draft.stem, created.content) };
+      return { kind: 'saved', filename: await createVaultFile('note', draft.book.id, draft.stem, created.content) };
     }
     const merged = await mergeNote(draft, found.content);
     if (merged.kind === 'conflict') return { kind: 'refused', reason: merged.code };
-    await exportCover(draft.stem, cover);
+    await exportCover('note', draft.stem, cover);
     if (merged.kind === 'unchanged') return { kind: 'unchanged', filename: found.filename };
     return await writeSelected(found, merged.content);
   } catch (error) {
@@ -32,12 +32,12 @@ export async function exportToVault(draft: NoteDraft, cover: CoverSource | null)
   }
 }
 
-/** The vault path of the cover, or '' for a book without one the vault can hold: the note matters more. */
-async function exportCover(stem: string, source: CoverSource | null): Promise<string> {
+/** The vault path of the cover, or '' for a book without one the vault can hold: the export matters more. */
+export async function exportCover(kind: VaultFileKind, stem: string, source: CoverSource | null): Promise<string> {
   const image = await source?.().catch(() => null);
   if (!image || image.size === 0 || image.size > MAX_COVER_BYTES) return '';
   try {
-    return await writeVaultCover(stem, image);
+    return await writeVaultCover(kind, stem, image);
   } catch (error) {
     if (nativeErrorCode(error) === 'invalid-selection') return ''; // not an image format OBS-011 names
     throw error;

@@ -189,7 +189,7 @@ async function installNativeMock(page: Page, options: NativeOptions) {
             case 'create_vault_quote':
               if (options.quoteError) throw options.quoteError;
               return args.quote.stem + '.md';
-            case 'create_vault_note': return args.note.stem + '.md';
+            case 'create_vault_note': return args.note.stem + (args.note.kind === 'canvas' ? '.canvas' : '.md');
             case 'choose_obsidian_note': {
               const list = options.selections ?? [null];
               const selection = list[Math.min(chosen, list.length - 1)];
@@ -292,6 +292,14 @@ async function openReaderWithControls(page: Page) {
   await page.getByRole('button', { name: 'Contents', exact: true }).click();
   await page.getByRole('button', { name: 'Export', exact: true }).click();
 }
+/** Opens the same sheet from the book's actions in the library; the book itself, which takes the focus back. */
+async function openLibraryExport(page: Page) {
+  await page.goto('/');
+  const card = page.locator('button.book').filter({ hasText: 'Minima Fixture' });
+  await card.click({ button: 'right' });
+  await page.getByRole('button', { name: 'Export…', exact: true }).click();
+  return card;
+}
 const nativeExportOptions = (extra: NativeOptions): NativeOptions =>
   ({ library: [{ id: FINGERPRINT, ...METADATA }], highlight: true, capability: true, ...extra });
 const exportNotice = (page: Page) => page.locator('.notice').filter({ hasNotText: 'Opening book' });
@@ -377,10 +385,7 @@ test.describe('export outcomes', () => {
 
   test('a book is exported from the library actions with its stored highlights, and the focus returns to it', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({ selections: [{ token: 'token-library', content: null, filename: 'vault-note.md' }] }));
-    await page.goto('/');
-    const card = page.locator('button.book').filter({ hasText: 'Minima Fixture' });
-    await card.click({ button: 'right' });
-    await page.getByRole('button', { name: 'Export…', exact: true }).click();
+    const card = await openLibraryExport(page);
     await saveToVault(page).click();
     await expect(exportNotice(page)).toContainText('Note saved.');
     const writes = await callsOf(page, 'write_obsidian_note');
@@ -444,6 +449,39 @@ test.describe('export outcomes', () => {
     expect(created.note.content).toContain(`---\nminima_id: "${FINGERPRINT}"\n---\n\nPages: 320\n<!-- minima-begin:v1:`);
     expect(created.note.content).toContain('> ' + HIGHLIGHT_TEXT);
     expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
+  });
+
+  test('Export map writes the map of the open book, or of a library book, as a canvas', async ({ page }) => {
+    const row = page.getByRole('button', { name: 'Export map Canvas · Books/Maps', exact: true });
+    for (const openSheet of [openReaderWithControls, openLibraryExport]) {
+      await installNativeMock(page, nativeExportOptions({
+        vault: { name: 'Reading', lookup: { status: 'missing' } }, settings: { 'map.canvasFolder': 'Books/Maps' },
+      }));
+      await openSheet(page);
+      await row.click();
+      await expect(exportNotice(page)).toContainText('Map saved');
+      expect(await callsOf(page, 'find_vault_note')).toEqual([{ kind: 'canvas', bookId: FINGERPRINT }]);
+      const [{ note }] = await callsOf(page, 'create_vault_note');
+      expect(note).toMatchObject({ kind: 'canvas', bookId: FINGERPRINT, stem: 'Minima Fixture - Map' });
+      const canvas = JSON.parse(note.content);
+      const texts = canvas.nodes.map((node: { text: string }) => node.text);
+      expect(texts).toHaveLength(3);
+      expect(texts[0]).toContain('# Minima Fixture');
+      expect(texts[2]).toContain(HIGHLIGHT_TEXT);
+      // The chapter comes from the publication's own contents.
+      expect(canvas.nodes[1].id).toMatch(/^minima:toc:[^ ]+:[0-9a-f]{16}$/);
+      expect(canvas.edges).toHaveLength(2);
+    }
+  });
+
+  test('a map that cannot be read is refused and left alone', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({
+      vault: { name: 'Reading', lookup: { status: 'found', token: 't', filename: 'm.canvas', content: '{' } },
+    }));
+    await openReaderWithControls(page);
+    await page.getByRole('button', { name: 'Export map Canvas · Reading', exact: true }).click();
+    await expect(exportNotice(page)).toContainText('minima can’t update the map of this book.');
+    expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(0);
   });
 
   test('a vault keeps the dialog as a second choice', async ({ page }) => {

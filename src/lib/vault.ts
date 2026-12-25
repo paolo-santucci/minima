@@ -22,6 +22,9 @@ export interface VaultState {
 
 export const NO_VAULT: VaultState = Object.freeze({ supported: false, name: null, reachable: false, folderPicker: false });
 
+/** The two files a book has in the vault; each has its folder, its covers folder and its remembered place. */
+export type VaultFileKind = 'note' | 'canvas';
+
 export type NoteLookup = { status: 'missing' } | { status: 'ambiguous' } | ({ status: 'found' } & NoteSelection);
 
 /** Bound on an exported cover; the native side enforces it too. */
@@ -42,13 +45,13 @@ export function chooseVaultSubfolder(): Promise<string | null> {
   return invoke<string | null>('choose_vault_subfolder');
 }
 
-export function findVaultNote(bookId: string): Promise<NoteLookup> {
-  return invoke<NoteLookup>('find_vault_note', { bookId });
+export function findVaultFile(kind: VaultFileKind, bookId: string): Promise<NoteLookup> {
+  return invoke<NoteLookup>('find_vault_note', { kind, bookId });
 }
 
-/** Creates a note without ever replacing a file; resolves with the file name used. */
-export function createVaultNote(bookId: string, stem: string, content: string): Promise<string> {
-  return invoke<string>('create_vault_note', { note: { bookId, stem, content } });
+/** Creates a note or canvas without ever replacing a file; resolves with the file name used. */
+export function createVaultFile(kind: VaultFileKind, bookId: string, stem: string, content: string): Promise<string> {
+  return invoke<string>('create_vault_note', { note: { kind, bookId, stem, content } });
 }
 
 /** Creates the note of one quote without ever replacing a file; resolves with the file name used. */
@@ -56,8 +59,8 @@ export function createVaultQuote(stem: string, content: string): Promise<string>
   return invoke<string>('create_vault_quote', { quote: { stem, content } });
 }
 
-/** Writes a cover, or keeps the file that has its name; resolves with the vault-relative path. */
-export async function writeVaultCover(stem: string, cover: Blob): Promise<string> {
+/** Writes the cover for a note or canvas, or keeps the file that has its name; resolves with the vault-relative path. */
+export async function writeVaultCover(kind: VaultFileKind, stem: string, cover: Blob): Promise<string> {
   const encoded = toBase64(new Uint8Array(await cover.arrayBuffer()));
-  return invoke<string>('write_vault_cover', { cover: { stem, encoded } });
+  return invoke<string>('write_vault_cover', { cover: { kind, stem, encoded } });
 }

@@ -65,7 +65,7 @@ Every scenario below is blocked on the prerequisites above and has not been run.
 | Scenario | Steps | Expected observation |
 | --- | --- | --- |
 | Settings: Removed books and Restore | Remove a book from the library, open Settings, Synchronization, Removed books, choose Restore | The book returns with its highlights and notes; no remote object was deleted by the removal. |
-| Settings: inert placeholders | Open each Settings row that is not built yet | Each shows the fixed unavailable notice and changes nothing. |
+| Settings: export sections | Choose a vault, type a folder and a template in Obsidian, Book map and Quote export, then restart the app | Each value is still there; an invalid one is named under its field and was not stored. |
 | Book actions sheet on a local card | Open the sheet on a book held on this device | Local actions are offered; actions that do not apply are left out, not disabled. |
 | Book actions sheet on a cloud card | Open the sheet on a cloud card | Only the actions that apply to a book not on this device are offered. |
 | Single remote offer | Open a book that has one remote position on another device | One offer shows that position with a choice to use it, keep this device's position or start from the beginning. No auto-adopt: nothing changes until the reader chooses. |

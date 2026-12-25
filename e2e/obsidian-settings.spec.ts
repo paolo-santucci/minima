@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS } from '../src/lib/settings';
 import { EXPORT } from './support/names';
 import { closeSettings, openSettings, settingsPage } from './support/sync-ui';
 
-/** The Obsidian and Quote export sections of Settings (bible §6.8, spec UX-017) over a native mock that keeps the settings and the vault. */
+/** The Obsidian, Book map and Quote export sections of Settings (bible §6.8, spec UX-017) over a native mock that keeps the settings and the vault. */
 type Vault = { supported: boolean; name: string | null; reachable: boolean; folderPicker: boolean };
 const NONE: Vault = { supported: true, name: null, reachable: false, folderPicker: false };
 const READING: Vault = { supported: true, name: 'Reading', reachable: true, folderPicker: true };
@@ -58,9 +58,12 @@ async function start(page: Page, options: Options = {}) {
   await openSettings(page);
 }
 
-/** Placeholders and the reset stand in both export sections, so each control is looked up in its own. */
+/** Placeholders and the reset stand in every export section, so each control is looked up in its own. */
 const section = (page: Page, name: string) => settingsPage(page).getByRole('region', { name, exact: true });
-const field = (page: Page, name: string) => settingsPage(page).getByRole('textbox', { name, exact: true });
+const field = (page: Page, name: string, of?: string) =>
+  (of ? section(page, of) : settingsPage(page)).getByRole('textbox', { name, exact: true });
+/** Both the notes and the map have a covers folder. */
+const noteCovers = (page: Page) => field(page, EXPORT.coversFolder, EXPORT.section);
 const button = (page: Page, name: string, of = EXPORT.section) => section(page, of).getByRole('button', { name, exact: true });
 const stored = (page: Page) => page.evaluate(() => Object.fromEntries(
   Object.entries((window as unknown as { __stored: Record<string, string> }).__stored).map(([key, value]) => [key, JSON.parse(value)])));
@@ -69,7 +72,7 @@ test('the folders wait for a vault, and choosing one enables them', async ({ pag
   await start(page, { picked: READING });
   await expect(field(page, EXPORT.vaultFolder)).toHaveValue(EXPORT.notChosen);
   await expect(field(page, EXPORT.notesFolder)).toBeDisabled();
-  await expect(field(page, EXPORT.coversFolder)).toBeDisabled();
+  await expect(noteCovers(page)).toBeDisabled();
   await button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
   await expect(field(page, EXPORT.vaultFolder)).toHaveValue('Reading');
   await expect(field(page, EXPORT.notesFolder)).toBeEnabled();
@@ -100,7 +103,7 @@ test('an invalid value is named under its field and never stored', async ({ page
   await expect(settingsPage(page).getByRole('alert')).toHaveText('Unknown placeholder {{nope}}.');
   await expect(template).toHaveAttribute('aria-invalid', 'true');
   await expect(template).toHaveAccessibleDescription('Unknown placeholder {{nope}}.');
-  await field(page, EXPORT.coversFolder).fill('../outside');
+  await noteCovers(page).fill('../outside');
   await expect(settingsPage(page).getByRole('alert')).toHaveCount(2);
   expect(await stored(page)).toEqual({});
   await template.fill('{{highlights}}');
@@ -117,7 +120,7 @@ test('a save that fails is reported', async ({ page }) => {
 test('a folder is chosen inside the vault, and one elsewhere is refused', async ({ page }) => {
   await start(page, { vault: READING, subfolder: 'Books/Covers' });
   await button(page, EXPORT.chooseFor(EXPORT.coversFolder)).click();
-  await expect(field(page, EXPORT.coversFolder)).toHaveValue('Books/Covers');
+  await expect(noteCovers(page)).toHaveValue('Books/Covers');
   await expect.poll(() => stored(page)).toEqual({ 'obsidian.coversFolder': 'Books/Covers' });
 });
 
@@ -145,6 +148,27 @@ test('the placeholder list opens on demand and describes each one', async ({ pag
   await list.getByText(EXPORT.placeholders, { exact: true }).click();
   await expect(list.getByText('{{authors}}', { exact: true })).toBeVisible();
   await expect(list.getByText(EXPORT.placeholder.authors, { exact: true })).toBeVisible();
+});
+
+test.describe('Book map', () => {
+  test('its folders and title save as they are typed, and wait for the vault chosen above', async ({ page }) => {
+    await start(page, { picked: READING, subfolder: 'Books/Maps' });
+    const title = field(page, EXPORT.canvasTitleTemplate);
+    await expect(field(page, EXPORT.canvasFolder)).toBeDisabled();
+    await expect(title).toHaveValue(DEFAULT_SETTINGS['map.canvasTitleTemplate']);
+    await button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
+    await button(page, EXPORT.chooseFor(EXPORT.canvasFolder), EXPORT.mapSection).click();
+    await expect(field(page, EXPORT.canvasFolder)).toHaveValue('Books/Maps');
+    await field(page, EXPORT.coversFolder, EXPORT.mapSection).fill('Books/Covers');
+    await title.fill('{{author}} map');
+    await expect.poll(() => stored(page)).toEqual({
+      'map.canvasFolder': 'Books/Maps', 'map.coversFolder': 'Books/Covers', 'map.canvasTitleTemplate': '{{author}} map',
+    });
+    await button(page, EXPORT.resetTemplates, EXPORT.mapSection).click();
+    await expect(title).toHaveValue(DEFAULT_SETTINGS['map.canvasTitleTemplate']);
+    await button(page, EXPORT.undoReset, EXPORT.mapSection).click();
+    await expect(title).toHaveValue('{{author}} map');
+  });
 });
 
 test.describe('Quote export', () => {
@@ -187,7 +211,7 @@ for (const appearance of ['paper', 'night', 'eink']) {
       await start(page, { vault: READING, appearance });
       if (scale > 1) await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, scale * 100);
       for (const summary of await settingsPage(page).locator('summary').all()) await summary.click();
-      for (const name of [EXPORT.section, EXPORT.quoteSection]) {
+      for (const name of [EXPORT.section, EXPORT.mapSection, EXPORT.quoteSection]) {
         const { overflow, small } = await section(page, name).evaluate(root => ({
           overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           small: [...root.querySelectorAll('button, input, textarea, summary')]

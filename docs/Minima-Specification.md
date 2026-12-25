@@ -711,13 +711,15 @@ If exactly one note is found, it is merged under the unchanged OBS-003 to OBS-00
 
 | Existing element | Action |
 |---|---|
-| No `minima:book:<this book>` node, or JSON invalid | `refused`; the file is untouched; the user can export to a new file |
+| No `minima:book:<this book>` node, another book's `minima:book` node, or JSON invalid | `refused`; the file is untouched; the user can export to a new file |
 | Minima node whose text still hashes to `h` (unedited) | text updated to current content, id renamed with the new `h` (every edge referring to it follows), **position, size and colour kept** |
 | Minima node whose text was edited | left exactly as it is; reported as kept |
 | Unedited Minima node whose highlight or chapter no longer qualifies | removed with the edges that touch it |
 | Edited node whose highlight was deleted | kept |
-| New highlight or chapter | added in free space in its parent's sector |
+| New highlight or chapter | added in free space in its parent's sector, with its edge |
 | User node or edge (id without `minima:`), unknown fields | preserved byte-for-byte in meaning; key order may change |
+
+The id of an edge is `minima:edge:<kind>:<key>`, with the kind and key of its child and no `h`, because an edge holds no text. An edge the user deleted is not drawn again. The canvas is found as in OBS-015, by its `minima:book` node: the remembered path, then the canvas folder and its subfolders (5,000 `.canvas` files, 8 MiB each); two canvases of one book are `refused`.
 
 Output is deterministic for the same input. Identical output does not rewrite the file. Replacement uses the OBS-007 guarded write. The outcome reports added, updated, kept-because-edited and removed counts in one toast line, for example `Map updated · 3 added · 1 kept as you edited it`.
 
@@ -1174,6 +1176,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 | `src/lib/storage.ts`, `library-repository.ts`, `state-repository.ts` | Browser storage, native or preview store composition. |
 | `src/lib/native-library.ts`, `native-state.ts` | Tauri IPC adapters. |
 | `src/lib/export.ts`, `new-note.ts`, `obsidian-note.ts`, `obsidian-export.ts`, `vault-export.ts` | Markdown rendering, new notes from templates, managed note merge, export surfaces, vault export. |
+| `src/lib/map-tree.ts`, `map-layout.ts`, `map-canvas.ts`, `map-export.ts` | The book map as a canvas: cards, radial layout, JSON Canvas merge, vault export. |
 | `src/lib/sync/journal.ts`, `engine.ts` | Protocol validation, causal merge, heads and conditional reconciliation. |
 | `src/lib/sync/persistent.ts`, `native-repository.ts` | Persistent journal and outbox capture. |
 | `src/lib/sync/http.ts`, `native-http.ts`, `dropbox.ts`, `webdav.ts` | Journal transport abstraction and provider adapters. |
@@ -1202,7 +1205,7 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 | `choose_obsidian_note` | proposed filename | Cancel or one-use token, existing content and selected filename. |
 | `write_obsidian_note` | token, merged content | Guarded native write; no arbitrary path argument. |
 | `read_vault`, `choose_vault_folder`, `choose_vault_subfolder` | none | Vault display name and state, never its path; a folder relative to the vault. |
-| `find_vault_note` | book fingerprint | Missing, ambiguous, or a one-use token with content and filename. |
+| `find_vault_note` | `note` or `canvas`, book fingerprint | Missing, ambiguous, or a one-use token with content and filename. |
 | `create_vault_note`, `create_vault_quote`, `write_vault_cover` | sanitized stem, content or Base64 image | New file in the configured folder, never a replacement. |
 | `read_book_details` | book fingerprint | Catalog metadata of one book. |
 | `read_sync_snapshot` | include pending flag | Local revision, serialized document, optional oldest pending snapshot. |
@@ -1532,7 +1535,7 @@ This matrix provides a compact requirement-to-code/evidence index. A status of A
 | Highlights and personal notes | `model.ts`, `App.svelte`, engine annotation adapter, Rust state storage | A/P; native selection and conflict projection open |
 | OBS-001–007 | `export.ts`, `obsidian-note.ts`, `obsidian-export.ts`, `obsidian_file.rs`, tests | A/I; native interactive workflow not proven |
 | OBS-009–011, OBS-015 | `new-note.ts`, `vault-export.ts`, `vault.rs`, `vault_files.rs`, `ObsidianSettings.svelte`, tests | A on desktop with mocked IPC; installed and Flatpak runs not proven; mobile N |
-| OBS-012–013 | canvas export | N |
+| OBS-012–013 | `map-tree.ts`, `map-layout.ts`, `map-canvas.ts`, `map-export.ts`, `vault.rs`, `MapSettings.svelte`, tests | A on desktop with mocked IPC; not opened in Obsidian; mobile N |
 | OBS-014 | `quote-note.ts`, `quote-export.ts`, `vault.rs`, `SelectionBar.svelte`, `QuoteSettings.svelte`, tests | A on desktop with mocked IPC; installed runs not proven; the mobile share sheet N |
 | OBS-008 | mobile export | N |
 | SYN-013–020 | `journal.ts`, `engine.ts`, `persistent.ts`, `sync_store.rs`, `sync_schema.sql`, tests | A for components; P for orchestration |

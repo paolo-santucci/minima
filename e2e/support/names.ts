@@ -15,7 +15,7 @@ export const LIBRARY = CATALOG.en;
 export const EXPORT = EXPORT_CATALOG.en;
 
 /** Every section heading of the Settings page, in order. */
-export const SETTINGS_SECTIONS = [SETTINGS.syncSection, EXPORT.section, SETTINGS.placeholderBookMap, EXPORT.quoteSection] as const;
+export const SETTINGS_SECTIONS = [SETTINGS.syncSection, EXPORT.section, EXPORT.mapSection, EXPORT.quoteSection] as const;
 
 /** The row that opens the Removed books level; its accessible name starts with the row title and may add a count. */
 export const REMOVED_BOOKS_ROW = new RegExp('^' + SETTINGS.removedBooks);

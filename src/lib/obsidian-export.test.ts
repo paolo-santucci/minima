@@ -178,7 +178,8 @@ describe('readNoteFile', () => {
 });
 
 describe('exportOutcomeMessage', () => {
-  const reasons: ExportRefusal[] = ['managed-region-edited', 'foreign-publication', 'invalid-markers', 'invalid-encoding', 'too-large', 'changed-since-selection', 'invalid-selection', 'ambiguous-note'];
+  const reasons: ExportRefusal[] = ['managed-region-edited', 'foreign-publication', 'invalid-markers', 'invalid-encoding', 'too-large', 'changed-since-selection', 'invalid-selection', 'ambiguous-note',
+    'ambiguous-map', 'invalid-map', 'map-changed', 'map-too-large'];
   const copy = { filename: 'n.md', content: '<!-- minima-begin:v1 --> secret text' };
   const outcomes: ExportOutcome[] = [
     { kind: 'saved', filename: 'n.md' }, { kind: 'unchanged', filename: 'n.md' }, { kind: 'cancelled' },
@@ -198,6 +199,12 @@ describe('exportOutcomeMessage', () => {
   });
   it('names the brand in lowercase when it is not allowed to write', () => {
     expect(exportOutcomeMessage({ kind: 'denied', copy: null }).text).toBe('minima is not allowed to access that file.');
+  });
+  it('counts what an updated map changed, leaving out the zeros', () => {
+    const text = (changes: object) => exportOutcomeMessage({ kind: 'map-updated', changes: { added: 0, updated: 0, kept: 0, removed: 0, ...changes } }).text;
+    expect(text({ added: 3, kept: 1 })).toBe('Map updated · 3 added · 1 kept as you edited it');
+    expect(text({ updated: 2, removed: 1 })).toBe('Map updated · 2 updated · 1 removed');
+    expect(text({ kept: 1 })).toBe('Map already up to date · 1 kept as you edited it');
   });
   it('gives distinct text for each refusal reason', () => {
     const texts = reasons.map(reason => exportOutcomeMessage({ kind: 'refused', reason }).text);

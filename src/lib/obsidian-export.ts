@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { downloadNote } from './export';
+import type { MapChanges } from './map-canvas';
 import type { NoteDraft } from './new-note';
 import { mergeNote } from './obsidian-note';
 
@@ -8,13 +9,17 @@ const MAX_NOTE_BYTES = 8 * 1024 * 1024;
 
 export type ExportRefusal =
   | 'managed-region-edited' | 'foreign-publication' | 'invalid-markers'
-  | 'invalid-encoding' | 'too-large' | 'changed-since-selection' | 'invalid-selection' | 'ambiguous-note' | 'file-exists';
+  | 'invalid-encoding' | 'too-large' | 'changed-since-selection' | 'invalid-selection' | 'ambiguous-note' | 'file-exists'
+  | 'ambiguous-map' | 'invalid-map' | 'map-changed' | 'map-too-large';
 
 export interface NoteCopy { readonly filename: string; readonly content: string; }
 
 export type ExportOutcome =
   | { kind: 'saved'; filename: string }
   | { kind: 'quote-saved' }
+  | { kind: 'map-saved' }
+  /** Nothing was written when no card was added, updated or removed. */
+  | { kind: 'map-updated'; changes: MapChanges }
   | { kind: 'unchanged'; filename: string }
   | { kind: 'cancelled' }
   | { kind: 'denied'; copy: NoteCopy | null }
@@ -45,6 +50,10 @@ const refusalMessages: Readonly<Record<ExportRefusal, string>> = {
   'invalid-selection': 'This file cannot be used for the export. Choose a regular Markdown file.',
   'ambiguous-note': 'Two notes claim this book. Keep one and export again.',
   'file-exists': 'A file with this name already exists. Choose another name. The file was not changed.',
+  'ambiguous-map': 'Two maps claim this book. Keep one and export again.',
+  'invalid-map': 'minima can’t update the map of this book. Move it out of the canvas folder and export again to make a new one. The map was not changed.',
+  'map-changed': 'The map changed during the export. Export again. The map was not changed.',
+  'map-too-large': 'This map is larger than 8 MiB. The map was not changed.',
 };
 
 export function nativeErrorCode(error: unknown): string | null {
@@ -149,11 +158,20 @@ export function saveCopy(copy: NoteCopy): ExportOutcome {
   return { kind: 'copy-made', filename: copy.filename };
 }
 
+/** `Map updated · 3 added · 1 kept as you edited it`; counts of zero are left out. */
+function mapUpdatedText({ added, updated, kept, removed }: MapChanges): string {
+  const counts = [[added, 'added'], [updated, 'updated'], [removed, 'removed'], [kept, 'kept as you edited it']] as const;
+  const title = added + updated + removed > 0 ? 'Map updated' : 'Map already up to date';
+  return [title, ...counts.filter(([count]) => count > 0).map(([count, what]) => `${count} ${what}`)].join(' · ');
+}
+
 /** Fixed user-facing text per outcome; it never contains a path, note text or marker. */
 export function exportOutcomeMessage(outcome: ExportOutcome): { text: string; success: boolean } {
   switch (outcome.kind) {
     case 'saved': return { text: 'Note saved.', success: true };
     case 'quote-saved': return { text: 'Quote saved', success: true };
+    case 'map-saved': return { text: 'Map saved', success: true };
+    case 'map-updated': return { text: mapUpdatedText(outcome.changes), success: true };
     case 'unchanged': return { text: 'Note already up to date.', success: true };
     case 'copy-made': return { text: 'A copy of the note was downloaded.', success: true };
     case 'cancelled': return { text: 'Export cancelled. Nothing was written.', success: false };

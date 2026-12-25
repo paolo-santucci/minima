@@ -376,8 +376,6 @@ export interface SettingsStrings {
   /** Fixed alert when a Restore cannot be applied; nothing changed. */
   restoreFailed: string;
   /** Inert sections shown until their increment is built. */
-  placeholderBookMap: string;
-  placeholderNote: string;
 }
 
 export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
@@ -421,8 +419,6 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restore: 'Restore',
     restoreSuccess: 'Book restored. It will appear on all devices after the next synchronization.',
     restoreFailed: 'Couldn’t restore. Nothing was changed.',
-    placeholderBookMap: 'Book map',
-    placeholderNote: 'These settings aren’t available yet.',
   },
   it: {
     settings: 'Impostazioni',
@@ -464,8 +460,6 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restore: 'Ripristina',
     restoreSuccess: 'Libro ripristinato. Comparirà su tutti i dispositivi dopo la prossima sincronizzazione.',
     restoreFailed: 'Impossibile ripristinare. Non è stato modificato nulla.',
-    placeholderBookMap: 'Mappa del libro',
-    placeholderNote: 'Queste impostazioni non sono ancora disponibili.',
   },
 };
 

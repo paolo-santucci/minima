@@ -340,23 +340,14 @@ const checkRemovedRow: Checker = (source) => {
   return problems;
 };
 
-/** Obsidian and Quote export are the application's snippets; Book map, between them, is an inert, catalog-driven heading and note. */
-const checkInertPlaceholders: Checker = (source) => {
+/** Obsidian, Book map and Quote export are the application's snippets, in that order after Synchronization. */
+const checkExportSections: Checker = (source) => {
   const problems: string[] = [];
-  const block = (source.match(/<section\b[\s\S]*?<\/section>/g) ?? []).find(section => section.includes('strings.placeholderBookMap')) ?? '';
-  if (block === '') return [...problems, 'no placeholder block'];
-  if (!/<h3 class="settings-section-label"[^>]*>\{strings\.placeholderBookMap\}/.test(block)) problems.push('the placeholder has no section label');
-  if (!/<p class="settings-note">\{strings\.placeholderNote\}<\/p>/.test(block)) problems.push('the placeholder has no muted note');
-  if (/<(?:button|input|a|select|textarea|details|summary)\b|tabindex|\bon[a-z]+=|role="(?:button|link)"/.test(block)) {
-    problems.push('the placeholder holds an interactive or focusable element');
-  }
-  const at = source.indexOf(block);
-  const obsidian = source.indexOf('{@render obsidian()}');
-  if (obsidian < source.indexOf('{strings.disconnect}</button>') || obsidian > at) problems.push('the Obsidian section is not between Synchronization and Book map');
-  if (source.indexOf('{@render quotes()}') < at) problems.push('the Quote export section does not follow Book map');
-  if (at < source.indexOf('{strings.disconnect}</button>')) problems.push('the placeholders do not follow Synchronization');
-  if (blockDepthAt(source, at) !== blockDepthAt(source, source.indexOf('{strings.syncSection}'))) {
-    problems.push('the placeholders are not sections of the page level beside Synchronization');
+  const places = ['{strings.disconnect}</button>', '{@render obsidian()}', '{@render bookMap()}', '{@render quotes()}'].map(part => source.indexOf(part));
+  if (places.includes(-1)) problems.push('a section is missing');
+  if (places.some((place, index) => index > 0 && place < places[index - 1])) problems.push('the sections are out of order');
+  if (blockDepthAt(source, places[2]) !== blockDepthAt(source, source.indexOf('{strings.syncSection}'))) {
+    problems.push('the sections are not at the page level beside Synchronization');
   }
   if (/lib\/settings['"]/.test(source)) problems.push('the page imports lib/settings');
   if (/settings_(?:load|save|reset)/.test(source)) problems.push('the page calls a settings command');
@@ -399,7 +390,7 @@ const SETTINGS_FIXTURE = [
   '  <button class="settings-row"><span>{strings.removedBooks}</span><span>{strings.removedBookCount(removed.length)}</span><Icon name="forward" /></button>',
   '  <button class="settings-danger">{strings.disconnect}</button>',
   '  {@render obsidian()}',
-  '  <section class="settings-section"><h3 class="settings-section-label">{strings.placeholderBookMap}</h3><p class="settings-note">{strings.placeholderNote}</p></section>',
+  '  {@render bookMap()}',
   '  {@render quotes()}',
   "{:else if level === 'sync-setup'}",
   '{:else if level === \'removed-books\'}',
@@ -419,7 +410,7 @@ describe('settings levels source policy: checkers fail on a seeded violation', (
   it('the clean fixtures pass', () => {
     expect(checkSettingsLevels(SETTINGS_FIXTURE)).toEqual([]);
     expect(checkRemovedRow(SETTINGS_FIXTURE)).toEqual([]);
-    expect(checkInertPlaceholders(SETTINGS_FIXTURE)).toEqual([]);
+    expect(checkExportSections(SETTINGS_FIXTURE)).toEqual([]);
     expect(checkRemovedBooksComponent(REMOVED_FIXTURE)).toEqual([]);
   });
 
@@ -430,12 +421,11 @@ describe('settings levels source policy: checkers fail on a seeded violation', (
     ['a Row behind the snapshot', checkRemovedRow, SETTINGS_FIXTURE.replace('{:else if row}', '{:else if row}<b>{strings.removedBooks}</b>').replace(/<button class="settings-row">[\s\S]*?<\/button>\n/, '')],
     ['a Row after Disconnect', checkRemovedRow, SETTINGS_FIXTURE.replace(/<button class="settings-row">[\s\S]*?<\/button>\n/, '').replace('<button class="settings-danger">{strings.disconnect}</button>', '<button class="settings-danger">{strings.disconnect}</button><b>{strings.removedBooks}</b>')],
     ['a Row without the count', checkRemovedRow, SETTINGS_FIXTURE.replace('strings.removedBookCount(', 'String(')],
-    ['a placeholder button', checkInertPlaceholders, SETTINGS_FIXTURE.replace('<p class="settings-note">', '<button>x</button><p class="settings-note">')],
-    ['a placeholder tabindex', checkInertPlaceholders, SETTINGS_FIXTURE.replace('<section class="settings-section">', '<section class="settings-section" tabindex="0">')],
-    ['Quote export before Book map', checkInertPlaceholders, SETTINGS_FIXTURE.replace('{@render quotes()}', '').replace('{@render obsidian()}', '{@render obsidian()}{@render quotes()}')],
-    ['no Obsidian section', checkInertPlaceholders, SETTINGS_FIXTURE.replace('{@render obsidian()}', '')],
-    ['a settings import', checkInertPlaceholders, "import { x } from './lib/settings';\n" + SETTINGS_FIXTURE],
-    ['a settings command', checkInertPlaceholders, "invoke('settings_load');\n" + SETTINGS_FIXTURE],
+    ['Quote export before Book map', checkExportSections, SETTINGS_FIXTURE.replace('{@render quotes()}', '').replace('{@render obsidian()}', '{@render obsidian()}{@render quotes()}')],
+    ['no Book map section', checkExportSections, SETTINGS_FIXTURE.replace('{@render bookMap()}', '')],
+    ['no Obsidian section', checkExportSections, SETTINGS_FIXTURE.replace('{@render obsidian()}', '')],
+    ['a settings import', checkExportSections, "import { x } from './lib/settings';\n" + SETTINGS_FIXTURE],
+    ['a settings command', checkExportSections, "invoke('settings_load');\n" + SETTINGS_FIXTURE],
     ['Back after the list', checkRemovedBooksComponent, REMOVED_FIXTURE.split('\n').reverse().join('\n')],
     ['a nested dialog', checkRemovedBooksComponent, REMOVED_FIXTURE + '<dialog></dialog>'],
     ['a bare list', checkRemovedBooksComponent, REMOVED_FIXTURE + '<ul></ul>'],
@@ -455,8 +445,8 @@ describe('settings levels source policy: real tree', () => {
     expect(checkRemovedRow(read('src/SettingsPage.svelte'))).toEqual([]);
   });
 
-  it('the page draws Obsidian, an inert Book map and Quote export, and reads no setting', () => {
-    expect(checkInertPlaceholders(read('src/SettingsPage.svelte'))).toEqual([]);
+  it('the page draws Obsidian, Book map and Quote export, and reads no setting', () => {
+    expect(checkExportSections(read('src/SettingsPage.svelte'))).toEqual([]);
   });
 
   it('RemovedBooks is Back, the list, the empty note and the notice, with no dialog and no read', () => {

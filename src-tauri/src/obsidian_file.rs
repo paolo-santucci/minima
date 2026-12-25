@@ -183,10 +183,19 @@ mod desktop {
     }
 
     impl ExportSession {
+        /// Selects a Markdown note, the only kind of file the save dialog offers.
+        pub(crate) fn select(&self, path: PathBuf) -> Result<NoteSelection, NoteFileError> {
+            self.select_kind(path, "md")
+        }
+
         /// Validates the chosen path, snapshots its content and registers a
         /// fresh token; any earlier token becomes `expired`.
-        pub(crate) fn select(&self, path: PathBuf) -> Result<NoteSelection, NoteFileError> {
-            if path.extension().and_then(|x| x.to_str()) != Some("md") {
+        pub(crate) fn select_kind(
+            &self,
+            path: PathBuf,
+            extension: &str,
+        ) -> Result<NoteSelection, NoteFileError> {
+            if path.extension().and_then(|x| x.to_str()) != Some(extension) {
                 return Err(err(NoteFileCode::InvalidSelection));
             }
             let filename = path

@@ -8,6 +8,9 @@ import { UI_LANGUAGE, type UiLanguage } from './strings';
 export interface ExportStrings {
   sheetTitle: string; close: string;
   saveToVault: string;
+  exportMap: string;
+  /** Row detail: the kind of file, then the folder it goes to. */
+  canvasIn(folder: string): string;
   /** Row detail: the destination is chosen in a system dialog. */
   chooseDestination: string;
   exportMarkdown: string;
@@ -25,6 +28,10 @@ export interface ExportStrings {
   coversFolder: string; coversHint: string;
   outsideVault: string;
   noteTitleTemplate: string; noteTemplate: string;
+  mapSection: string;
+  canvasFolder: string; canvasHint: string;
+  mapCoversHint: string;
+  canvasTitleTemplate: string;
   quoteSection: string;
   quotesFolder: string; quotesHint: string;
   quoteTitleTemplate: string; quoteTemplate: string;
@@ -44,6 +51,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
   en: {
     sheetTitle: 'Export', close: 'Close',
     saveToVault: 'Save to vault',
+    exportMap: 'Export map', canvasIn: (folder) => `Canvas · ${folder}`,
     chooseDestination: 'Choose where to save the note',
     exportMarkdown: 'Export Markdown', exportMarkdownTo: 'Export Markdown…',
     downloadNote: 'Download the note',
@@ -61,6 +69,10 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     coversFolder: 'Covers folder', coversHint: 'Leave empty to export no covers.',
     outsideVault: 'Choose a folder inside the vault.',
     noteTitleTemplate: 'Note title template', noteTemplate: 'Note template',
+    mapSection: 'Book map',
+    canvasFolder: 'Canvas folder', canvasHint: 'Leave empty to use the vault folder itself.',
+    mapCoversHint: 'Leave empty for a map without a cover.',
+    canvasTitleTemplate: 'Canvas title template',
     quoteSection: 'Quote export',
     quotesFolder: 'Quotes folder', quotesHint: 'Leave empty to use the notes folder.',
     quoteTitleTemplate: 'Quote title template', quoteTemplate: 'Quote template',
@@ -89,6 +101,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
   it: {
     sheetTitle: 'Esporta', close: 'Chiudi',
     saveToVault: 'Salva nel vault',
+    exportMap: 'Esporta mappa', canvasIn: (folder) => `Canvas · ${folder}`,
     chooseDestination: 'Scegli dove salvare la nota',
     exportMarkdown: 'Esporta Markdown', exportMarkdownTo: 'Esporta Markdown…',
     downloadNote: 'Scarica la nota',
@@ -106,6 +119,10 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     coversFolder: 'Cartella delle copertine', coversHint: 'Lascia vuoto per non esportare le copertine.',
     outsideVault: 'Scegli una cartella dentro il vault.',
     noteTitleTemplate: 'Modello del titolo della nota', noteTemplate: 'Modello della nota',
+    mapSection: 'Mappa del libro',
+    canvasFolder: 'Cartella dei canvas', canvasHint: 'Lascia vuoto per usare la cartella del vault.',
+    mapCoversHint: 'Lascia vuoto per una mappa senza copertina.',
+    canvasTitleTemplate: 'Modello del titolo del canvas',
     quoteSection: 'Esportazione citazioni',
     quotesFolder: 'Cartella delle citazioni', quotesHint: 'Lascia vuoto per usare la cartella delle note.',
     quoteTitleTemplate: 'Modello del titolo della citazione', quoteTemplate: 'Modello della citazione',

@@ -1004,7 +1004,7 @@ test.describe('synchronization lifecycle transitions', () => {
     await confirmDisconnect(page);
 
     // The lifecycle failure stays visible: the refresh never replaces it.
-    await expect(settingsPage(page).getByRole('alert')).toContainText('Disconnected. The saved sign-in couldn’t be removed from secure storage, but minima no longer uses it.');
+    await expect(settingsPage(page).getByRole('alert')).toContainText('Disconnected. The saved sign-in couldn’t be deleted from secure storage, but minima no longer uses it.');
     // The revoked setup is never exposed as an active one.
     const row = settingsPage(page).locator('button.settings-row[data-provider-state]');
     await expect(row).toHaveAttribute('data-provider-state', 'inactive');

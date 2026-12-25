@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
-import { mergeNote, noteFilename } from './obsidian-note';
+import { draftNote, entryDetails } from './new-note';
+import { mergeNote as merge } from './obsidian-note';
+import { DEFAULT_SETTINGS } from './settings';
 import type { BookMetadata, Highlight } from './model';
 const book: BookMetadata = { id:'a'.repeat(64), title:'Book', author:'Author', filename:'book.epub' };
 const h: Highlight = { id:'one', cfi:'epubcfi(/6/2)', section:0, chapter:'Chapter 1', offset:1, text:'Original quote', note:'My note', createdAt:'2026-01-01' };
+const mergeNote = (of: BookMetadata, highlights: Highlight[], existing: string | null) =>
+  merge(draftNote(of, highlights, DEFAULT_SETTINGS, entryDetails(of), new Date(2026, 0, 2)), existing);
 async function created(highlights = [h]) {
   const result = await mergeNote(book, highlights, null);
   if (result.kind === 'conflict') throw new Error(result.reason);
@@ -46,15 +50,6 @@ describe('managed Obsidian note', () => {
   it('preserves CRLF files and different line endings outside the block', async () => {
     const content = (await created()).replace(/\n/g,'\r\n')+'Outside\n';
     expect(await mergeNote(book,[h],content)).toEqual({kind:'unchanged',content});
-  });
-  it('bounds Unicode filenames by UTF-8 bytes', () => {
-    const name = noteFilename({...book,title:'文'.repeat(120)});
-    expect(new TextEncoder().encode(name).length).toBeLessThan(255);
-    expect(name.endsWith('_'+book.id+'.md')).toBe(true);
-  });
-  it('prevents identity collisions for different editions', () => {
-    expect(noteFilename(book)).not.toBe(noteFilename({...book,id:'b'.repeat(64)}));
-    expect(noteFilename(book)).toMatch(/\.md$/);
   });
   it('reports a stable code next to the unchanged conflict reason', async () => {
     const content = await created();

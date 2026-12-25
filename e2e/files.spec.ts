@@ -128,6 +128,10 @@ type NativeOptions = {
   /** true: always; 'first': only the mount-time probe; false: never. */
   capability?: boolean | 'first';
   highlight?: boolean;
+  /** The granted vault; without it none was chosen. */
+  vault?: { name: string; lookup: Record<string, unknown> | { code: string } };
+  /** Stored setting values. */
+  settings?: Record<string, string>;
 };
 
 async function installNativeMock(page: Page, options: NativeOptions) {
@@ -167,6 +171,19 @@ async function installNativeMock(page: Page, options: NativeOptions) {
             case 'read_reading_state_v2': return state;
             case 'write_leased_reading_state': state = args.input.state; return { saved: true };
             case 'read_publication_v2': return Uint8Array.from(atob(fixtureBase64), c => c.charCodeAt(0)).buffer;
+            case 'settings_load':
+              return Object.entries(options.settings ?? {}).map(([key, value]) => ({ key, value: JSON.stringify(value) }));
+            case 'read_vault':
+              return { supported: true, name: options.vault?.name ?? null, reachable: !!options.vault, folderPicker: !!options.vault };
+            case 'read_book_details':
+              return { subtitle: null, authors: null, published: '1813', publisher: null, language: 'en', series: null, seriesIndex: null,
+                isbn10: null, isbn13: null, subjects: ['Fiction'], pages: 320 };
+            case 'find_vault_note': {
+              const lookup = options.vault!.lookup;
+              if ('code' in lookup) throw lookup;
+              return lookup;
+            }
+            case 'create_vault_note': return args.note.stem + '.md';
             case 'choose_obsidian_note': {
               const list = options.selections ?? [null];
               const selection = list[Math.min(chosen, list.length - 1)];
@@ -388,6 +405,50 @@ test.describe('export outcomes', () => {
     await expect(saveToVault(page)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Export Markdown' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Update Markdown copy' })).toHaveCount(0);
+  });
+
+  test('a vault gets the note directly, in its folder and from the templates, with no dialog', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({
+      vault: { name: 'Reading', lookup: { status: 'missing' } },
+      settings: { 'obsidian.notesFolder': 'Books/Notes', 'obsidian.noteTitleTemplate': '{{year}} {{title}}', 'obsidian.noteTemplate': 'Pages: {{pages}}\n{{highlights}}' },
+    }));
+    await openReaderWithControls(page);
+    const row = page.getByRole('button', { name: 'Save to vault Books/Notes', exact: true });
+    await expect(page.getByText('Vault: Reading. Folders and templates are in Settings.')).toBeVisible();
+    await row.click();
+    await expect(exportNotice(page)).toContainText('Note saved.');
+    const [created] = await callsOf(page, 'create_vault_note');
+    expect(created.note).toMatchObject({ bookId: FINGERPRINT, stem: '1813 Minima Fixture' });
+    expect(created.note.content).toContain(`---\nminima_id: "${FINGERPRINT}"\n---\n\nPages: 320\n<!-- minima-begin:v1:`);
+    expect(created.note.content).toContain('> ' + HIGHLIGHT_TEXT);
+    expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
+  });
+
+  test('a vault keeps the dialog as a second choice', async ({ page }) => {
+    await installNativeMock(page, nativeExportOptions({
+      vault: { name: 'Reading', lookup: { status: 'missing' } }, selections: [{ token: 't', content: null, filename: 'n.md' }],
+    }));
+    await openReaderWithControls(page);
+    await page.getByRole('button', { name: 'Export Markdown… Choose where to save the note', exact: true }).click();
+    await expect(exportNotice(page)).toContainText('Note saved.');
+    expect(await callsOf(page, 'choose_obsidian_note')).toEqual([{ filename: 'Minima Fixture - ' + METADATA.author + '.md' }]);
+    expect(await callsOf(page, 'find_vault_note')).toHaveLength(0);
+  });
+
+  test('a vault that is gone, or holds two notes of the book, is reported and nothing is written', async ({ page }) => {
+    for (const [lookup, text] of [
+      [{ code: 'denied', message: SECRET_PATH }, 'minima can’t write to the vault folder. Choose it again in Settings.'],
+      [{ status: 'ambiguous' }, 'Two notes claim this book. Keep one and export again.'],
+    ] as const) {
+      await installNativeMock(page, nativeExportOptions({ vault: { name: 'Reading', lookup } }));
+      await openReaderWithControls(page);
+      await saveToVault(page).click();
+      await expect(exportNotice(page)).toContainText(text);
+      await expect(exportNotice(page)).not.toContainText(SECRET_PATH);
+      for (const command of ['create_vault_note', 'write_obsidian_note', 'choose_obsidian_note']) {
+        expect(await callsOf(page, command)).toHaveLength(0);
+      }
+    }
   });
 
   test('two exports in a row write only with the second selection token', async ({ page }) => {

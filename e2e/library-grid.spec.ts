@@ -199,6 +199,9 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
           return { updated: filled.length, remaining: eligible.length - filled.length, failed: 0 };
         }
         case 'supports_obsidian_file_export': return false;
+        // The Obsidian section of the Settings page reads its values and the vault.
+        case 'settings_load': return [];
+        case 'read_vault': return { supported: false, name: null, reachable: false, folderPicker: false };
         case 'disconnect_sync_provider':
           connected = false;
           return cloudSettings();

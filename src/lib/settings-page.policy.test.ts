@@ -340,11 +340,11 @@ const checkRemovedRow: Checker = (source) => {
   return problems;
 };
 
-/** The export sections are three inert, catalog-driven headings and notes, after Synchronization, in order. */
+/** The Obsidian section is the application's snippet; the other export sections are two inert, catalog-driven headings and notes, after Synchronization, in order. */
 const checkInertPlaceholders: Checker = (source) => {
   const problems: string[] = [];
-  const order = /\$derived\(\[\s*strings\.placeholderObsidian,\s*strings\.placeholderBookMap,\s*strings\.placeholderQuoteExport\s*\]\)/;
-  if (!order.test(source)) problems.push('the three placeholders are not Obsidian, Book map, Quote export in that order');
+  const order = /\$derived\(\[\s*strings\.placeholderBookMap,\s*strings\.placeholderQuoteExport\s*\]\)/;
+  if (!order.test(source)) problems.push('the two placeholders are not Book map, Quote export in that order');
   const block = source.match(/\{#each\s+placeholders[\s\S]*?\{\/each\}/)?.[0] ?? '';
   if (block === '') return [...problems, 'no placeholder block'];
   if (!/<h3 class="settings-section-label"/.test(block)) problems.push('a placeholder has no section label');
@@ -353,6 +353,8 @@ const checkInertPlaceholders: Checker = (source) => {
     problems.push('a placeholder holds an interactive or focusable element');
   }
   const at = source.indexOf(block);
+  const obsidian = source.indexOf('{@render obsidian()}');
+  if (obsidian < source.indexOf('{strings.disconnect}</button>') || obsidian > at) problems.push('the Obsidian section is not between Synchronization and the placeholders');
   if (at < source.indexOf('{strings.disconnect}</button>')) problems.push('the placeholders do not follow Synchronization');
   if (blockDepthAt(source, at) !== blockDepthAt(source, source.indexOf('{strings.syncSection}'))) {
     problems.push('the placeholders are not sections of the page level beside Synchronization');
@@ -388,7 +390,7 @@ const SETTINGS_FIXTURE = [
   "  let level = $state<'page' | 'sync-setup' | 'removed-books'>('page');",
   "  let confirming = $state<'disconnect' | null>(null);",
   '  let restoringId = $state<string | null>(null);',
-  '  const placeholders = $derived([strings.placeholderObsidian, strings.placeholderBookMap, strings.placeholderQuoteExport]);',
+  '  const placeholders = $derived([strings.placeholderBookMap, strings.placeholderQuoteExport]);',
   '  settingsBack({ level, confirming, transition: false, restoring: restoringId !== null });',
   '</script>',
   "{#if level === 'page'}",
@@ -398,6 +400,7 @@ const SETTINGS_FIXTURE = [
   '  {/if}',
   '  <button class="settings-row"><span>{strings.removedBooks}</span><span>{strings.removedBookCount(removed.length)}</span><Icon name="forward" /></button>',
   '  <button class="settings-danger">{strings.disconnect}</button>',
+  '  {@render obsidian()}',
   '  {#each placeholders as name}',
   '    <section class="settings-section"><h3 class="settings-section-label">{name}</h3><p class="settings-note">{strings.placeholderNote}</p></section>',
   '  {/each}',
@@ -432,7 +435,8 @@ describe('settings levels source policy: checkers fail on a seeded violation', (
     ['a Row without the count', checkRemovedRow, SETTINGS_FIXTURE.replace('strings.removedBookCount(', 'String(')],
     ['a placeholder button', checkInertPlaceholders, SETTINGS_FIXTURE.replace('<p class="settings-note">', '<button>x</button><p class="settings-note">')],
     ['a placeholder tabindex', checkInertPlaceholders, SETTINGS_FIXTURE.replace('<section class="settings-section">', '<section class="settings-section" tabindex="0">')],
-    ['placeholders in the wrong order', checkInertPlaceholders, SETTINGS_FIXTURE.replace('strings.placeholderObsidian, strings.placeholderBookMap', 'strings.placeholderBookMap, strings.placeholderObsidian')],
+    ['placeholders in the wrong order', checkInertPlaceholders, SETTINGS_FIXTURE.replace('strings.placeholderBookMap, strings.placeholderQuoteExport', 'strings.placeholderQuoteExport, strings.placeholderBookMap')],
+    ['no Obsidian section', checkInertPlaceholders, SETTINGS_FIXTURE.replace('{@render obsidian()}', '')],
     ['a settings import', checkInertPlaceholders, "import { x } from './lib/settings';\n" + SETTINGS_FIXTURE],
     ['a settings command', checkInertPlaceholders, "invoke('settings_load');\n" + SETTINGS_FIXTURE],
     ['Back after the list', checkRemovedBooksComponent, REMOVED_FIXTURE.split('\n').reverse().join('\n')],

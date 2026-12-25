@@ -41,12 +41,12 @@ pub struct NoteFileError {
 }
 
 impl NoteFileError {
-    const fn new(code: NoteFileCode) -> Self {
+    pub(crate) const fn new(code: NoteFileCode) -> Self {
         Self { code }
     }
 
     /// Maps an I/O error to a category, discarding its OS message and path.
-    fn from_io(error: &std::io::Error) -> Self {
+    pub(crate) fn from_io(error: &std::io::Error) -> Self {
         match error.kind() {
             std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
                 Self::new(NoteFileCode::Denied)
@@ -185,7 +185,7 @@ mod desktop {
     impl ExportSession {
         /// Validates the chosen path, snapshots its content and registers a
         /// fresh token; any earlier token becomes `expired`.
-        pub(super) fn select(&self, path: PathBuf) -> Result<NoteSelection, NoteFileError> {
+        pub(crate) fn select(&self, path: PathBuf) -> Result<NoteSelection, NoteFileError> {
             if path.extension().and_then(|x| x.to_str()) != Some("md") {
                 return Err(err(NoteFileCode::InvalidSelection));
             }
@@ -215,7 +215,7 @@ mod desktop {
         /// Consumes the matching token, then writes. The token is spent whether
         /// the write succeeds or fails; a non-matching token leaves the current
         /// selection untouched.
-        pub(super) fn write_selected(
+        pub(crate) fn write_selected(
             &self,
             token: &str,
             content: &str,

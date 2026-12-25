@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata, Highlight } from './model';
-import { highlightBody, noteHeader, exportFilename } from './export';
+import { highlightBody } from './export';
+import { renderNewNote, type NoteDraft } from './new-note';
 
 export type MergeConflictCode = 'managed-region-edited' | 'foreign-publication' | 'invalid-markers';
 
 /** A conflict carries a stable `code` for callers and a human-readable `reason`. */
-export type MergeResult = { kind: 'created' | 'updated' | 'unchanged'; content: string } |
+type MergedNote = { kind: 'created' | 'updated' | 'unchanged'; content: string };
+export type MergeResult = MergedNote |
   { kind: 'conflict'; code: MergeConflictCode; reason: string };
 
 const marker = /^<!-- minima-(?:begin|end):[^\r\n]* -->\r?$/gm;
@@ -17,26 +19,19 @@ async function checksum(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(lf(text)));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
-export function noteFilename(book: BookMetadata): string {
-  if (!/^[a-f0-9]{64}$/.test(book.id)) throw new Error('Invalid book identity');
-  const encoder = new TextEncoder();
-  const raw = exportFilename(book.title, book.author).slice(0, -3);
-  let title = '';
-  for (const character of raw) {
-    if (encoder.encode(title + character).length > 120) break;
-    title += character;
-  }
-  return (title || 'book') + '_' + book.id + '.md';
-}
-async function managedBlock(book: BookMetadata, highlights: Highlight[]): Promise<string> {
+async function managedBlock(book: BookMetadata, highlights: readonly Highlight[]): Promise<string> {
   if (!/^[a-f0-9]{64}$/.test(book.id)) throw new Error('Invalid book identity');
   const body = lf(highlightBody(highlights));
   return '<!-- minima-begin:v1:' + book.id + ':' + await checksum(body) + ' -->\n' + body + end;
 }
 
-export async function mergeNote(book: BookMetadata, highlights: Highlight[], existing: string | null): Promise<MergeResult> {
+/** Updates the managed block of `existing`, or renders a new note from the draft's template when it is null. */
+export async function mergeNote(draft: NoteDraft, existing: null): Promise<MergedNote>;
+export async function mergeNote(draft: NoteDraft, existing: string | null): Promise<MergeResult>;
+export async function mergeNote(draft: NoteDraft, existing: string | null): Promise<MergeResult> {
+  const { book, highlights } = draft;
   const block = await managedBlock(book, highlights);
-  if (existing === null) return { kind: 'created', content: noteHeader(book) + block + '\n' };
+  if (existing === null) return { kind: 'created', content: renderNewNote(draft, block) };
   const markers = [...existing.matchAll(marker)];
   if (markers.length !== 2) return { kind: 'conflict', code: 'invalid-markers', reason: 'Missing, duplicate or invalid minima markers. Existing note was not changed.' };
   const [start, finish] = markers;

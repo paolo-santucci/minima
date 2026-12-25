@@ -66,7 +66,7 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
   await page.getByRole('button',{name:'Export',exact:true}).click();
   await page.getByRole('button',{name:'Export Markdown'}).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^Minima_Fixture_-_Test_Author_[a-f0-9]{64}\.md$/);
+  expect(download.suggestedFilename()).toBe('Minima Fixture - Test Author.md');
   const downloaded = await download.path();
   if (!downloaded) throw new Error('Missing downloaded Markdown');
   const note = await readFile(downloaded, 'utf8');

@@ -194,7 +194,6 @@ describe('settings string catalog', () => {
       'Book restored. It will appear on all devices after the next synchronization.',
     );
     expect(en.restoreFailed).toBe('Couldn’t restore. Nothing was changed.');
-    expect(en.placeholderObsidian).toBe('Obsidian');
     expect(en.placeholderBookMap).toBe('Book map');
     expect(en.placeholderQuoteExport).toBe('Quote export');
     expect(en.placeholderNote).toBe('These settings aren’t available yet.');
@@ -261,7 +260,6 @@ describe('settings string catalog', () => {
     ['removedBooks', 'Libri rimossi', 'Removed books'],
     ['removedBooksEmpty', 'Nessun libro rimosso.', 'No removed books.'],
     ['restore', 'Ripristina', 'Restore'],
-    ['placeholderObsidian', 'Obsidian (non disponibile)', 'Obsidian'],
     ['placeholderBookMap', 'Mappa del libro', 'Book map'],
     ['placeholderQuoteExport', 'Esportazione citazioni', 'Quote export'],
     ['placeholderNote', 'Queste impostazioni non sono ancora disponibili.', 'These settings aren’t available yet.'],
@@ -388,7 +386,7 @@ describe('string catalog', () => {
     expect(CATALOG.it.readAt('9:30')).not.toBe('');
     for (const key of [
       'back', 'removedBooks', 'removedBooksEmpty', 'restore', 'restoreSuccess', 'restoreFailed',
-      'placeholderObsidian', 'placeholderBookMap', 'placeholderQuoteExport', 'placeholderNote',
+      'placeholderBookMap', 'placeholderQuoteExport', 'placeholderNote',
     ] as const) {
       expect(typeof SETTINGS_CATALOG.en[key], key).toBe('string');
       expect(typeof SETTINGS_CATALOG.it[key], key).toBe('string');

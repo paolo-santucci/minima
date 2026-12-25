@@ -57,6 +57,13 @@ const COMMANDS: &[&str] = &[
     "cancel_remote_download",
     "upload_cover_object",
     "download_cover_object",
+    "read_vault",
+    "choose_vault_folder",
+    "choose_vault_subfolder",
+    "find_vault_note",
+    "create_vault_note",
+    "write_vault_cover",
+    "read_book_details",
 ];
 
 fn main() {

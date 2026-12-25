@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-vault-cover"
+description = "Enables the write_vault_cover command without any pre-configured scope."
+commands.allow = ["write_vault_cover"]
+
+[[permission]]
+identifier = "deny-write-vault-cover"
+description = "Denies the write_vault_cover command without any pre-configured scope."
+commands.deny = ["write_vault_cover"]

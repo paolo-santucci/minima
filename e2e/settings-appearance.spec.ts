@@ -99,6 +99,8 @@ async function installConnectedMock(page: Page, appearance: AppearanceName) {
             case 'release_book_lease': return { released: true };
             // Every Restore is refused, so the failure line can be measured; a restore that works is the settings-page spec's.
             case 'restore_sync_publication': return { kind: 'refused', reason: 'stale-review' };
+            case 'settings_load': return [];
+            case 'read_vault': return { supported: true, name: 'Reading', reachable: true, folderPicker: true };
             default: throw new Error('Unexpected native command: ' + command);
           }
         },
@@ -262,12 +264,12 @@ for (const appearance of APPEARANCES) {
       expect(painted.minHeight).toBeGreaterThanOrEqual(47.5);
     });
 
-    test('should_draw_the_three_inert_sections_as_a_muted_uppercase_label_and_one_muted_note_in_' + appearance, async ({ page }) => {
+    test('should_draw_the_two_inert_sections_as_a_muted_uppercase_label_and_one_muted_note_in_' + appearance, async ({ page }) => {
       await openLibrary(page, appearance);
       await openSettings(page);
       const [muted, rule] = [await tokenColour(settingsPage(page), '--page-ink-muted'), await tokenColour(settingsPage(page), '--page-rule')];
 
-      const sections = await settingsPage(page).locator('section.settings-section').evaluateAll(list => list.slice(1).map(section => {
+      const sections = await settingsPage(page).locator('section.settings-section').evaluateAll(list => list.slice(2).map(section => {
         const label = getComputedStyle(section.querySelector('h3')!);
         const note = getComputedStyle(section.querySelector('.settings-note')!);
         return {
@@ -525,7 +527,7 @@ test.describe('200% root text size, Removed books and the inert sections (NFR-03
       await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
       await openSettings(page);
 
-      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: 1 + PLACEHOLDER_SECTIONS.length, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
+      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: 2 + PLACEHOLDER_SECTIONS.length, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
     });
   }
 });

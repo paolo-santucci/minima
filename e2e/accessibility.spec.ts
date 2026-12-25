@@ -293,7 +293,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     const download = page.waitForEvent('download');
     await tabTo(page, 'Export', e => e.includes('"Export"'));
     await page.keyboard.press('Enter');
-    await tabTo(page, 'Export Markdown', e => e.includes('"Export Markdown"'));
+    await tabTo(page, 'Export Markdown', e => e.includes('"Export Markdown'));
     await page.keyboard.press('Enter');
     expect((await download).suggestedFilename()).toMatch(/\.md$/);
   });

@@ -52,6 +52,13 @@
     "allow-download-remote-object",
     "allow-cancel-remote-download",
     "allow-upload-cover-object",
-    "allow-download-cover-object"
+    "allow-download-cover-object",
+    "allow-read-vault",
+    "allow-choose-vault-folder",
+    "allow-choose-vault-subfolder",
+    "allow-find-vault-note",
+    "allow-create-vault-note",
+    "allow-write-vault-cover",
+    "allow-read-book-details"
   ]
 }

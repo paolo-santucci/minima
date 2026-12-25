@@ -85,6 +85,12 @@ const CANDIDATES_SELECT: &str = concat!(
     needs_check!("?1"),
     " ORDER BY books.id LIMIT ?2"
 );
+const ONE_CANDIDATE_SELECT: &str = concat!(
+    "SELECT 1
+     FROM books JOIN publication_content c ON c.book_id = books.id
+     WHERE books.id = ?1 AND books.removed = 0 AND c.status = 'present' AND ",
+    needs_check!("?2")
+);
 const REMAINING_SELECT: &str = concat!(
     "SELECT COUNT(*)
      FROM books JOIN publication_content c ON c.book_id = books.id
@@ -188,6 +194,34 @@ impl CatalogBackfill {
         }
         report.remaining = self.remaining()?;
         Ok(report)
+    }
+
+    /// Check one stored book now if it still needs a look, leased or not: an
+    /// export asks while the reader holds the lease, and see [`Self::run`] for why
+    /// the columns written here cannot harm its owner. A no-op for a book that was
+    /// already checked or whose bytes are not stored.
+    pub(crate) fn check_one(&self, id: &str) -> Result<(), SyncError> {
+        let pending = self
+            .0
+            .query_row(
+                ONE_CANDIDATE_SELECT,
+                params![id, PARSER_VERSION],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|_| storage_error())?;
+        if pending.is_none() {
+            return Ok(());
+        }
+        let Some(bytes) = self.read_bytes(id)? else {
+            return Ok(());
+        };
+        self.record(id, extract(&bytes).as_ref()).map(|_| ())
+    }
+
+    /// The connection, for reads of the columns this store fills.
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.0
     }
 
     fn candidates(&self) -> Result<Vec<String>, SyncError> {
@@ -871,5 +905,39 @@ mod tests {
         assert_eq!(f.run(None), report(1, 0, 0));
 
         assert_eq!(columns(&f, &id).0.as_deref(), Some("&t;"));
+    }
+
+    #[test]
+    fn check_one_fills_a_leased_book_and_leaves_the_others() {
+        let mut fixture = fixture();
+        let open = fixture.import(&epub_of(&package("Open")));
+        let other = fixture.import(&epub_of(&package("Other")));
+        let broken = fixture.import(&unreadable_epub("x"));
+        fixture.backfill.check_one(&open).unwrap();
+        fixture.backfill.check_one(&broken).unwrap();
+        fixture.backfill.check_one("unknown").unwrap();
+        assert_eq!(fixture.marker(&open).as_deref(), Some("parsed"));
+        assert_eq!(fixture.marker(&other), None);
+        assert_eq!(fixture.marker(&broken).as_deref(), Some("failed"));
+    }
+
+    #[test]
+    fn the_details_of_a_book_never_looked_at_are_complete() {
+        let mut fixture = fixture();
+        let id = fixture.import(&epub_of(&package("Open")));
+        let details = crate::book_details::details(&fixture.backfill, &id).unwrap();
+        assert_eq!(
+            serde_json::to_value(details).unwrap(),
+            serde_json::json!({
+                "title": "Stored title", "author": "Stored author", "subtitle": null,
+                "authors": [{ "name": "Italo Calvino", "sort": "Calvino, Italo" }],
+                "published": "2001-05", "publisher": "Einaudi", "language": "it",
+                "series": "Cosmicomics", "seriesIndex": 3.0,
+                "isbn10": "0306406152", "isbn13": "9780306406157",
+                "subjects": ["Fiction", "Essays"], "pages": 3
+            })
+        );
+        let error = crate::book_details::details(&fixture.backfill, "unknown").unwrap_err();
+        assert_eq!(error.code, SyncErrorCode::InvalidRequest);
     }
 }

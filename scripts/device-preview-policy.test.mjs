@@ -128,8 +128,8 @@ test('the default flow uses the application id and its own accessible names', ()
   assert.match(app, /<h1>minima<\/h1>/);
   assert.match(app, /aria-label="Import EPUB"/);
   assert.match(read('src/lib/strings.ts'), /settings: 'Settings'/);
-  assert.match(flow, /visible: 'minima'/);
-  assert.match(flow, /assertVisible: 'Import EPUB'/);
+  assert.match(flow, /assertVisible: 'minima'/);
+  assert.match(flow, /extendedWaitUntil:\n +visible: 'Import EPUB'/);
   assert.match(flow, /tapOn: 'Settings'/);
   assert.doesNotMatch(flow, /\b(?:id|point|index):/, 'no coordinates, indexes or test-only ids');
 });

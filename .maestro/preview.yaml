@@ -19,10 +19,12 @@ appId: ${APP_ID}
       visible: '.*responding'
     commands:
       - tapOn: 'Wait'
+# Wait for a control of the page: the window's own title is also "minima" and
+# is there while the page is still blank.
 - extendedWaitUntil:
-    visible: 'minima'
+    visible: 'Import EPUB'
     timeout: 90000
-- assertVisible: 'Import EPUB'
+- assertVisible: 'minima'
 - takeScreenshot: 01-library-empty
 - tapOn: 'Settings'
 - waitForAnimationToEnd

@@ -13,6 +13,7 @@
 
 use crate::obsidian_file::{NoteFileCode, NoteFileError};
 use crate::settings_store::is_safe_relative_path;
+use crate::vault::VaultFileKind;
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -26,7 +27,7 @@ const MAX_SCANNED_ENTRIES: usize = 100_000;
 /// Names tried as `name`, `name (2)`, `name (3)`…
 const MAX_NAME_ATTEMPTS: u32 = 1_000;
 const MAX_STEM_BYTES: usize = 120;
-const MAX_NEW_NOTE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_NEW_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
 
 fn invalid() -> NoteFileError {
@@ -103,9 +104,14 @@ pub(crate) fn relative_to(root: &Path, path: &Path) -> Option<String> {
     segments.map(|segments| segments.join("/"))
 }
 
-/// The remembered note, if it is still a regular file inside the vault that
+/// The remembered note or canvas, if it is still a regular file inside the vault that
 /// claims `book_id`. Anything else means "look for it", never an error.
-pub(crate) fn remembered_note(root: &Path, relative: &str, book_id: &str) -> Option<PathBuf> {
+pub(crate) fn remembered_file(
+    root: &Path,
+    relative: &str,
+    kind: VaultFileKind,
+    book_id: &str,
+) -> Option<PathBuf> {
     let relative = Path::new(relative);
     if !relative
         .components()
@@ -116,17 +122,17 @@ pub(crate) fn remembered_note(root: &Path, relative: &str, book_id: &str) -> Opt
     let path = root.join(relative);
     let is_file = fs::symlink_metadata(&path).ok()?.file_type().is_file();
     let canonical = fs::canonicalize(&path).ok()?;
-    (is_file && canonical.starts_with(root) && file_claims_book(&canonical, book_id))
+    (is_file && canonical.starts_with(root) && file_claims_book(&canonical, kind, book_id))
         .then_some(canonical)
 }
 
-/// Search `folder` and its subfolders for the notes that claim `book_id`.
+/// Search `folder` and its subfolders for the notes, or the canvases, that claim `book_id`.
 ///
 /// Links are not followed and names starting with a dot are skipped: they hold
 /// Obsidian's configuration and its trash, where a deleted note must not count.
 /// Unreadable entries are skipped. The search stops at the second match and at
 /// the bounds above; past them a note counts as not found.
-pub(crate) fn find_notes(folder: &Path, book_id: &str) -> Found {
+pub(crate) fn find_files(folder: &Path, wanted: VaultFileKind, book_id: &str) -> Found {
     let mut pending = VecDeque::from([folder.to_path_buf()]);
     let mut found = None;
     let (mut notes, mut entries) = (0, 0);
@@ -148,9 +154,13 @@ pub(crate) fn find_notes(folder: &Path, book_id: &str) -> Found {
             }
             if kind.is_dir() {
                 pending.push_back(path);
-            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "md") {
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext == wanted.extension())
+            {
                 notes += 1;
-                if !file_claims_book(&path, book_id) {
+                if !file_claims_book(&path, wanted, book_id) {
                     continue;
                 }
                 if found.is_some() {
@@ -163,11 +173,23 @@ pub(crate) fn find_notes(folder: &Path, book_id: &str) -> Found {
     found.map_or(Found::None, Found::One)
 }
 
-fn file_claims_book(path: &Path, book_id: &str) -> bool {
-    let mut head = Vec::new();
+/// A note names its book in its frontmatter. A canvas names it in the id of its
+/// centre card, which may be anywhere in the file, so all of it is read.
+fn file_claims_book(path: &Path, kind: VaultFileKind, book_id: &str) -> bool {
+    let limit = match kind {
+        VaultFileKind::Note => MAX_HEAD_BYTES,
+        VaultFileKind::Canvas => MAX_NEW_FILE_BYTES as u64,
+    };
+    let mut read = Vec::new();
     fs::File::open(path)
-        .and_then(|file| file.take(MAX_HEAD_BYTES).read_to_end(&mut head))
-        .is_ok_and(|_| claims_book(&String::from_utf8_lossy(&head), book_id))
+        .and_then(|file| file.take(limit).read_to_end(&mut read))
+        .is_ok_and(|_| {
+            let text = String::from_utf8_lossy(&read);
+            match kind {
+                VaultFileKind::Note => claims_book(&text, book_id),
+                VaultFileKind::Canvas => text.contains(&format!("\"minima:book:{book_id}:")),
+            }
+        })
 }
 
 /// Whether the YAML frontmatter at the start of a note holds
@@ -205,7 +227,7 @@ fn is_safe_stem(stem: &str) -> bool {
 
 /// Create a new file and write `bytes`; `AlreadyExists` leaves the existing file
 /// alone. A failed write removes the file this call created.
-fn create_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     if written.is_err() {
@@ -215,27 +237,29 @@ fn create_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-/// Create a note named `<stem>.md`, or `<stem> (2).md` and so on when the name
+/// Create a file named `<stem>.<extension>`, or `<stem> (2).<extension>` and so on when the name
 /// is taken (OBS-001). Never replaces a file.
-pub(crate) fn create_note(
+pub(crate) fn create_file(
     folder: &Path,
     stem: &str,
+    kind: VaultFileKind,
     content: &str,
 ) -> Result<PathBuf, NoteFileError> {
     if !is_safe_stem(stem) {
         return Err(invalid());
     }
-    if content.len() > MAX_NEW_NOTE_BYTES {
+    if content.len() > MAX_NEW_FILE_BYTES {
         return Err(NoteFileError::new(NoteFileCode::TooLarge));
     }
+    let extension = kind.extension();
     for attempt in 1..=MAX_NAME_ATTEMPTS {
         let name = if attempt == 1 {
-            format!("{stem}.md")
+            format!("{stem}.{extension}")
         } else {
-            format!("{stem} ({attempt}).md")
+            format!("{stem} ({attempt}).{extension}")
         };
         let path = folder.join(name);
-        match create_file(&path, content.as_bytes()) {
+        match write_new(&path, content.as_bytes()) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(NoteFileError::from_io(&e)),
@@ -273,7 +297,7 @@ pub(crate) fn write_cover(
         .filter(|_| is_safe_stem(stem))
         .ok_or_else(invalid)?;
     let path = folder.join(format!("{stem}.{extension}"));
-    match create_file(&path, bytes) {
+    match write_new(&path, bytes) {
         Ok(()) => Ok(path),
         Err(e) if e.kind() == ErrorKind::AlreadyExists && path.is_file() => Ok(path),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(invalid()),
@@ -368,11 +392,14 @@ mod tests {
         let (_dir, root) = vault();
         put(&root, "other.md", &note(OTHER));
         put(&root, "list.txt", &note(ID));
-        assert_eq!(find_notes(&root, ID), Found::None);
+        assert_eq!(find_files(&root, VaultFileKind::Note, ID), Found::None);
         let moved = put(&root, "Read/2026/mine.md", &note(ID));
-        assert_eq!(find_notes(&root, ID), Found::One(moved));
+        assert_eq!(
+            find_files(&root, VaultFileKind::Note, ID),
+            Found::One(moved)
+        );
         put(&root, "copy.md", &note(ID));
-        assert_eq!(find_notes(&root, ID), Found::Several);
+        assert_eq!(find_files(&root, VaultFileKind::Note, ID), Found::Several);
     }
 
     #[test]
@@ -383,7 +410,7 @@ mod tests {
         let target = put(outside.path(), "elsewhere.md", &note(ID));
         symlink(&target, root.join("link.md")).unwrap();
         symlink(outside.path(), root.join("linked")).unwrap();
-        assert_eq!(find_notes(&root, ID), Found::None);
+        assert_eq!(find_files(&root, VaultFileKind::Note, ID), Found::None);
     }
 
     #[test]
@@ -395,30 +422,48 @@ mod tests {
             "long.md",
             &format!("---\n{filler}minima_id: {ID}\n---\n"),
         );
-        assert_eq!(find_notes(&root, ID), Found::None);
+        assert_eq!(find_files(&root, VaultFileKind::Note, ID), Found::None);
     }
 
     #[test]
     fn a_remembered_note_must_still_be_the_books_note_inside_the_vault() {
         let (_dir, root) = vault();
         let path = put(&root, "Notes/a.md", &note(ID));
-        assert_eq!(remembered_note(&root, "Notes/a.md", ID), Some(path));
-        assert_eq!(remembered_note(&root, "Notes/a.md", OTHER), None);
-        assert_eq!(remembered_note(&root, "Notes/gone.md", ID), None);
+        assert_eq!(
+            remembered_file(&root, "Notes/a.md", VaultFileKind::Note, ID),
+            Some(path)
+        );
+        assert_eq!(
+            remembered_file(&root, "Notes/a.md", VaultFileKind::Note, OTHER),
+            None
+        );
+        assert_eq!(
+            remembered_file(&root, "Notes/gone.md", VaultFileKind::Note, ID),
+            None
+        );
         let outside = tempfile::tempdir().unwrap();
         let target = put(outside.path(), "b.md", &note(ID));
         symlink(&target, root.join("b.md")).unwrap();
-        assert_eq!(remembered_note(&root, "b.md", ID), None);
-        assert_eq!(remembered_note(&root, "../b.md", ID), None);
-        assert_eq!(remembered_note(&root, target.to_str().unwrap(), ID), None);
+        assert_eq!(
+            remembered_file(&root, "b.md", VaultFileKind::Note, ID),
+            None
+        );
+        assert_eq!(
+            remembered_file(&root, "../b.md", VaultFileKind::Note, ID),
+            None
+        );
+        assert_eq!(
+            remembered_file(&root, target.to_str().unwrap(), VaultFileKind::Note, ID),
+            None
+        );
     }
 
     #[test]
     fn a_taken_name_gets_a_number_and_the_file_is_untouched() {
         let (_dir, root) = vault();
-        let first = create_note(&root, "Emma - Jane Austen", "one").unwrap();
-        let second = create_note(&root, "Emma - Jane Austen", "two").unwrap();
-        let third = create_note(&root, "Emma - Jane Austen", "three").unwrap();
+        let first = create_file(&root, "Emma - Jane Austen", VaultFileKind::Note, "one").unwrap();
+        let second = create_file(&root, "Emma - Jane Austen", VaultFileKind::Note, "two").unwrap();
+        let third = create_file(&root, "Emma - Jane Austen", VaultFileKind::Note, "three").unwrap();
         assert_eq!(first, root.join("Emma - Jane Austen.md"));
         assert_eq!(second, root.join("Emma - Jane Austen (2).md"));
         assert_eq!(third, root.join("Emma - Jane Austen (3).md"));
@@ -430,11 +475,19 @@ mod tests {
         let (_dir, root) = vault();
         let long = "a".repeat(MAX_STEM_BYTES + 1);
         for stem in ["", ".hidden", "a/b", "..", "a:b", "end.", long.as_str()] {
-            assert_eq!(create_note(&root, stem, "x"), Err(invalid()));
+            assert_eq!(
+                create_file(&root, stem, VaultFileKind::Note, "x"),
+                Err(invalid())
+            );
             assert_eq!(write_cover(&root, stem, JPEG), Err(invalid()));
         }
         assert_eq!(
-            create_note(&root, "big", &"a".repeat(MAX_NEW_NOTE_BYTES + 1)),
+            create_file(
+                &root,
+                "big",
+                VaultFileKind::Note,
+                &"a".repeat(MAX_NEW_FILE_BYTES + 1)
+            ),
             Err(NoteFileError::new(NoteFileCode::TooLarge))
         );
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);

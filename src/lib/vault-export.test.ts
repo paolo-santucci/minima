@@ -37,10 +37,10 @@ describe('exportToVault', () => {
   it('creates a note that points to its cover', async () => {
     route({ find_vault_note: missing, write_vault_cover: () => 'Covers/Book - Author.jpg', create_vault_note: () => 'Book - Author (2).md' });
     expect(await exportToVault(draft(), cover)).toEqual({ kind: 'saved', filename: 'Book - Author (2).md' });
-    expect(argsOf('find_vault_note')).toEqual({ bookId: book.id });
-    expect(argsOf('write_vault_cover')).toEqual({ cover: { stem: 'Book - Author', encoded: 'AQID' } });
+    expect(argsOf('find_vault_note')).toEqual({ kind: 'note', bookId: book.id });
+    expect(argsOf('write_vault_cover')).toEqual({ cover: { kind: 'note', stem: 'Book - Author', encoded: 'AQID' } });
     const { note } = argsOf('create_vault_note');
-    expect(note).toMatchObject({ bookId: book.id, stem: 'Book - Author' });
+    expect(note).toMatchObject({ kind: 'note', bookId: book.id, stem: 'Book - Author' });
     expect(note.content).toContain('cover: "Covers/Book - Author.jpg"');
     expect(note.content).toContain('> Quote');
   });

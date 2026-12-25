@@ -18,13 +18,12 @@
    * dialogs. It opens when mounted; its owner removes it in `onclose` and then restores the
    * focus to the gear. It owns Disconnect (behind a Dialog, §6.7) and the in-flight Restore of
    * a removed book (which holds Back); the snapshot, the lifecycle hooks, the transition flag
-   * and the Restore itself belong to the application. The Obsidian and Quote export sections
-   * are the application's snippets, which own their settings; the Book map section between them
-   * is inert: a heading and one note, no control, no stored setting, no read.
+   * and the Restore itself belong to the application. The Obsidian, Book map and Quote export
+   * sections are the application's snippets, which own their settings.
    */
   let {
     strings, preview, ready, unreadable = false, snapshot, lastSuccess, counts, now, transition,
-    foregroundReason, onbeforechange, onchanged, onclose, notices, obsidian, quotes, removed, onrestore,
+    foregroundReason, onbeforechange, onchanged, onclose, notices, obsidian, bookMap, quotes, removed, onrestore,
   }: {
     strings: SettingsStrings;
     /** Browser preview: the section shows the preview sentence only; no row, no Disconnect, no setup, no call. */
@@ -50,6 +49,8 @@
     notices: Snippet;
     /** The Obsidian section, after Synchronization. */
     obsidian: Snippet;
+    /** The Book map section, after Obsidian. */
+    bookMap: Snippet;
     /** The Quote export section, the last one. */
     quotes: Snippet;
     /** The removed books, built by the application from the catalog and journal it already loaded. */
@@ -279,10 +280,7 @@
         {/if}
       </section>
       {@render obsidian()}
-      <section class="settings-section" aria-labelledby="{titleId}-map">
-        <h3 class="settings-section-label" id="{titleId}-map">{strings.placeholderBookMap}</h3>
-        <p class="settings-note">{strings.placeholderNote}</p>
-      </section>
+      {@render bookMap()}
       {@render quotes()}
     {:else if level === 'sync-setup'}
       <header class="settings-title">

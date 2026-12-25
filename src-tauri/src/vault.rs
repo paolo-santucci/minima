@@ -38,9 +38,19 @@ pub(crate) enum NoteLookup {
     Found(NoteSelection),
 }
 
+/// The two files a book has in the vault (OBS-012, OBS-015). Each has its own
+/// folder, covers folder and remembered place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum VaultFileKind {
+    Note,
+    Canvas,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NewVaultNote {
+    kind: VaultFileKind,
     book_id: String,
     stem: String,
     content: String,
@@ -55,9 +65,21 @@ pub(crate) struct NewVaultQuote {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct VaultCover {
+    /// The file that will show the cover.
+    kind: VaultFileKind,
     stem: String,
     /// The image, base64.
     encoded: String,
+}
+
+#[cfg(desktop)]
+impl VaultFileKind {
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Note => "md",
+            Self::Canvas => "canvas",
+        }
+    }
 }
 
 #[cfg(desktop)]
@@ -78,11 +100,37 @@ mod desktop {
 
     const NOTES_FOLDER: &str = "obsidian.notesFolder";
     const COVERS_FOLDER: &str = "obsidian.coversFolder";
+    const CANVAS_FOLDER: &str = "map.canvasFolder";
+    const CANVAS_COVERS_FOLDER: &str = "map.coversFolder";
     const QUOTES_FOLDER: &str = "quote.folder";
     const MAX_COVER_ENCODED: usize = MAX_COVER_BYTES.div_ceil(3) * 4;
 
     fn io() -> NoteFileError {
         NoteFileError::new(NoteFileCode::Io)
+    }
+
+    impl VaultFileKind {
+        /// Its `kind` in `note_destinations`.
+        fn stored(self) -> &'static str {
+            match self {
+                Self::Note => "note",
+                Self::Canvas => "canvas",
+            }
+        }
+
+        fn folder_key(self) -> &'static str {
+            match self {
+                Self::Note => NOTES_FOLDER,
+                Self::Canvas => CANVAS_FOLDER,
+            }
+        }
+
+        fn covers_key(self) -> &'static str {
+            match self {
+                Self::Note => COVERS_FOLDER,
+                Self::Canvas => CANVAS_COVERS_FOLDER,
+            }
+        }
     }
 
     /// The grant and the remembered note of each book. Device-local: no table
@@ -151,11 +199,15 @@ mod desktop {
             })
         }
 
-        fn remembered(&self, book_id: &str) -> Result<Option<String>, NoteFileError> {
+        fn remembered(
+            &self,
+            kind: VaultFileKind,
+            book_id: &str,
+        ) -> Result<Option<String>, NoteFileError> {
             self.0
                 .query_row(
-                    "SELECT path FROM note_destinations WHERE book_id = ?1 AND kind = 'note'",
-                    [book_id],
+                    "SELECT path FROM note_destinations WHERE book_id = ?1 AND kind = ?2",
+                    [book_id, kind.stored()],
                     |row| row.get(0),
                 )
                 .optional()
@@ -163,15 +215,21 @@ mod desktop {
         }
 
         /// A path that is not UTF-8 is not remembered; the next export searches again.
-        fn remember(&self, book_id: &str, root: &Path, note: &Path) -> Result<(), NoteFileError> {
+        fn remember(
+            &self,
+            kind: VaultFileKind,
+            book_id: &str,
+            root: &Path,
+            note: &Path,
+        ) -> Result<(), NoteFileError> {
             let Some(relative) = vault_files::relative_to(root, note) else {
                 return Ok(());
             };
             self.0
                 .execute(
-                    "INSERT INTO note_destinations (book_id, kind, path) VALUES (?1, 'note', ?2)
+                    "INSERT INTO note_destinations (book_id, kind, path) VALUES (?1, ?2, ?3)
                      ON CONFLICT(book_id, kind) DO UPDATE SET path = excluded.path",
-                    params![book_id, relative],
+                    params![book_id, kind.stored(), relative],
                 )
                 .map(|_| ())
                 .map_err(|_| io())
@@ -189,43 +247,48 @@ mod desktop {
             })
         }
 
-        /// OBS-015: the remembered note first, then a bounded search of the notes
+        /// OBS-015: the remembered note or canvas first, then a bounded search of its
         /// folder. A match is registered in `session` for one guarded write.
         pub(super) fn find(
             &self,
             session: &ExportSession,
+            kind: VaultFileKind,
             book_id: &str,
         ) -> Result<NoteLookup, NoteFileError> {
             require_book_id(book_id)?;
             let root = self.root()?;
             if let Some(note) = self
-                .remembered(book_id)?
-                .and_then(|relative| vault_files::remembered_note(&root, &relative, book_id))
+                .remembered(kind, book_id)?
+                .and_then(|relative| vault_files::remembered_file(&root, &relative, kind, book_id))
             {
-                return session.select(note).map(NoteLookup::Found);
+                return session
+                    .select_kind(note, kind.extension())
+                    .map(NoteLookup::Found);
             }
-            let notes = self.folder(NOTES_FOLDER)?;
-            let Some(folder) = vault_files::resolve_folder(&root, &notes, false)? else {
+            let relative = self.folder(kind.folder_key())?;
+            let Some(folder) = vault_files::resolve_folder(&root, &relative, false)? else {
                 return Ok(NoteLookup::Missing);
             };
-            match vault_files::find_notes(&folder, book_id) {
+            match vault_files::find_files(&folder, kind, book_id) {
                 Found::None => Ok(NoteLookup::Missing),
                 Found::Several => Ok(NoteLookup::Ambiguous),
                 Found::One(note) => {
-                    self.remember(book_id, &root, &note)?;
-                    session.select(note).map(NoteLookup::Found)
+                    self.remember(kind, book_id, &root, &note)?;
+                    session
+                        .select_kind(note, kind.extension())
+                        .map(NoteLookup::Found)
                 }
             }
         }
 
-        /// Create the note of a book and remember it. Returns its file name.
+        /// Create the note or canvas of a book and remember it. Returns its file name.
         pub(super) fn create(&self, note: &NewVaultNote) -> Result<String, NoteFileError> {
             require_book_id(&note.book_id)?;
             let root = self.root()?;
-            let notes = self.folder(NOTES_FOLDER)?;
-            let folder = vault_files::resolve_folder(&root, &notes, true)?.ok_or_else(io)?;
-            let path = vault_files::create_note(&folder, &note.stem, &note.content)?;
-            self.remember(&note.book_id, &root, &path)?;
+            let relative = self.folder(note.kind.folder_key())?;
+            let folder = vault_files::resolve_folder(&root, &relative, true)?.ok_or_else(io)?;
+            let path = vault_files::create_file(&folder, &note.stem, note.kind, &note.content)?;
+            self.remember(note.kind, &note.book_id, &root, &path)?;
             Ok(display_name(&path))
         }
 
@@ -238,7 +301,12 @@ mod desktop {
                 quotes = self.folder(NOTES_FOLDER)?; // empty means "same as the notes" (UX-017)
             }
             let folder = vault_files::resolve_folder(&root, &quotes, true)?.ok_or_else(io)?;
-            let path = vault_files::create_note(&folder, &quote.stem, &quote.content)?;
+            let path = vault_files::create_file(
+                &folder,
+                &quote.stem,
+                VaultFileKind::Note,
+                &quote.content,
+            )?;
             Ok(display_name(&path))
         }
 
@@ -247,7 +315,7 @@ mod desktop {
             if cover.encoded.len() > MAX_COVER_ENCODED {
                 return Err(NoteFileError::new(NoteFileCode::TooLarge));
             }
-            let covers = self.folder(COVERS_FOLDER)?;
+            let covers = self.folder(cover.kind.covers_key())?;
             let bytes = STANDARD
                 .decode(&cover.encoded)
                 .ok()
@@ -355,6 +423,7 @@ mod desktop {
 
         fn new_note(content: &str) -> NewVaultNote {
             NewVaultNote {
+                kind: VaultFileKind::Note,
                 book_id: ID.into(),
                 stem: "Emma".into(),
                 content: content.into(),
@@ -394,6 +463,7 @@ mod desktop {
         fn without_a_reachable_vault_every_export_is_denied() {
             let session = ExportSession::default();
             let cover = VaultCover {
+                kind: VaultFileKind::Note,
                 stem: "c".into(),
                 encoded: STANDARD.encode([0xFF, 0xD8, 0xFF]),
             };
@@ -403,7 +473,7 @@ mod desktop {
             set(&gone, COVERS_FOLDER, "Covers");
             dir.close().unwrap();
             for store in [none, gone] {
-                denied(store.find(&session, ID));
+                denied(store.find(&session, VaultFileKind::Note, ID));
                 denied(store.create(&new_note("x")));
                 denied(store.write_cover(&cover));
             }
@@ -414,14 +484,18 @@ mod desktop {
             let (dir, store) = granted();
             set(&store, NOTES_FOLDER, "Books/Notes");
             let session = ExportSession::default();
-            assert!(matches!(store.find(&session, ID), Ok(NoteLookup::Missing)));
+            assert!(matches!(
+                store.find(&session, VaultFileKind::Note, ID),
+                Ok(NoteLookup::Missing)
+            ));
             assert!(
                 !dir.path().join("Books").exists(),
                 "a search creates nothing"
             );
 
             assert_eq!(store.create(&new_note(&body("one"))).unwrap(), "Emma.md");
-            let Ok(NoteLookup::Found(selection)) = store.find(&session, ID) else {
+            let Ok(NoteLookup::Found(selection)) = store.find(&session, VaultFileKind::Note, ID)
+            else {
                 panic!("the created note was not found");
             };
             let wire = serde_json::to_value(NoteLookup::Found(selection)).unwrap();
@@ -443,8 +517,17 @@ mod desktop {
             store.create(&new_note(&body("x"))).unwrap();
             fs::create_dir(dir.path().join("Read")).unwrap();
             fs::rename(dir.path().join("Emma.md"), dir.path().join("Read/E.md")).unwrap();
-            assert!(matches!(store.find(&session, ID), Ok(NoteLookup::Found(_))));
-            assert_eq!(store.remembered(ID).unwrap().as_deref(), Some("Read/E.md"));
+            assert!(matches!(
+                store.find(&session, VaultFileKind::Note, ID),
+                Ok(NoteLookup::Found(_))
+            ));
+            assert_eq!(
+                store
+                    .remembered(VaultFileKind::Note, ID)
+                    .unwrap()
+                    .as_deref(),
+                Some("Read/E.md")
+            );
         }
 
         #[test]
@@ -453,9 +536,56 @@ mod desktop {
             fs::write(dir.path().join("a.md"), body("a")).unwrap();
             fs::write(dir.path().join("b.md"), body("b")).unwrap();
             assert!(matches!(
-                store.find(&ExportSession::default(), ID),
+                store.find(&ExportSession::default(), VaultFileKind::Note, ID),
                 Ok(NoteLookup::Ambiguous)
             ));
+        }
+
+        #[test]
+        fn a_canvas_has_its_own_folder_covers_and_place() {
+            let (dir, store) = granted();
+            let session = ExportSession::default();
+            set(&store, NOTES_FOLDER, "Notes");
+            set(&store, CANVAS_FOLDER, "Maps");
+            set(&store, CANVAS_COVERS_FOLDER, "Maps/Covers");
+            store.create(&new_note(&body("x"))).unwrap();
+            assert!(matches!(
+                store.find(&session, VaultFileKind::Canvas, ID),
+                Ok(NoteLookup::Missing)
+            ));
+
+            let content = format!(r#"{{"nodes":[{{"id":"minima:book:{ID}:0123456789abcdef"}}]}}"#);
+            let canvas = NewVaultNote {
+                kind: VaultFileKind::Canvas,
+                stem: "Emma - Map".into(),
+                ..new_note(&content)
+            };
+            assert_eq!(store.create(&canvas).unwrap(), "Emma - Map.canvas");
+            let moved = dir.path().join("Maps/Emma.canvas");
+            fs::rename(dir.path().join("Maps/Emma - Map.canvas"), &moved).unwrap();
+            let Ok(NoteLookup::Found(selection)) = store.find(&session, VaultFileKind::Canvas, ID)
+            else {
+                panic!("the renamed canvas was not found");
+            };
+            let wire = serde_json::to_value(NoteLookup::Found(selection)).unwrap();
+            session
+                .write_selected(wire["token"].as_str().unwrap(), "{}")
+                .unwrap();
+            assert_eq!(fs::read_to_string(&moved).unwrap(), "{}");
+
+            let cover = VaultCover {
+                kind: VaultFileKind::Canvas,
+                stem: "Emma".into(),
+                encoded: STANDARD.encode([0xFF, 0xD8, 0xFF]),
+            };
+            assert_eq!(store.write_cover(&cover).unwrap(), "Maps/Covers/Emma.jpg");
+            assert_eq!(
+                store
+                    .remembered(VaultFileKind::Note, ID)
+                    .unwrap()
+                    .as_deref(),
+                Some("Notes/Emma.md")
+            );
         }
 
         #[test]
@@ -487,7 +617,7 @@ mod desktop {
                 .create_quote(&NewVaultQuote { stem, content })
                 .unwrap();
             assert!(matches!(
-                store.find(&ExportSession::default(), ID),
+                store.find(&ExportSession::default(), VaultFileKind::Note, ID),
                 Ok(NoteLookup::Missing)
             ));
         }
@@ -505,6 +635,7 @@ mod desktop {
         fn a_cover_lands_in_its_folder_and_an_empty_setting_exports_none() {
             let (dir, store) = granted();
             let cover = VaultCover {
+                kind: VaultFileKind::Note,
                 stem: "Emma".into(),
                 encoded: STANDARD.encode([0xFF, 0xD8, 0xFF]),
             };
@@ -535,7 +666,9 @@ mod desktop {
         fn a_malformed_book_id_is_refused() {
             let (_dir, store) = granted();
             for id in ["", "a", &"A".repeat(64), &"/".repeat(64)] {
-                assert!(store.find(&ExportSession::default(), id).is_err());
+                assert!(store
+                    .find(&ExportSession::default(), VaultFileKind::Note, id)
+                    .is_err());
             }
         }
 
@@ -611,10 +744,11 @@ pub(crate) async fn choose_vault_subfolder(
     }
 }
 
-/// Find the note of a book (OBS-015).
+/// Find the note or canvas of a book (OBS-015).
 #[tauri::command]
 pub(crate) async fn find_vault_note(
     app: AppHandle,
+    kind: VaultFileKind,
     book_id: String,
 ) -> Result<NoteLookup, NoteFileError> {
     #[cfg(desktop)]
@@ -623,6 +757,7 @@ pub(crate) async fn find_vault_note(
         desktop::with_store(app, move |app, store| {
             store.find(
                 app.state::<crate::obsidian_file::ExportSession>().inner(),
+                kind,
                 &book_id,
             )
         })
@@ -630,12 +765,12 @@ pub(crate) async fn find_vault_note(
     }
     #[cfg(not(desktop))]
     {
-        let _ = (app, book_id);
+        let _ = (app, kind, book_id);
         Err(NoteFileError::new(NoteFileCode::Unavailable))
     }
 }
 
-/// Create the note of a book in the notes folder; returns the file name used.
+/// Create the note or canvas of a book in its folder; returns the file name used.
 #[tauri::command]
 pub(crate) async fn create_vault_note(
     app: AppHandle,
@@ -669,7 +804,7 @@ pub(crate) async fn create_vault_quote(
     }
 }
 
-/// Write a book's cover in the covers folder; returns its vault-relative path.
+/// Write a book's cover in the covers folder of its note or canvas; returns its vault-relative path.
 #[tauri::command]
 pub(crate) async fn write_vault_cover(
     app: AppHandle,

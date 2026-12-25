@@ -11,8 +11,8 @@ describe('export strings', () => {
   });
 
   it.each(['en', 'it'] as const)('has no empty entry and a lowercase brand in %s', (language) => {
-    const { placeholder, vaultFooter, chooseFor, ...plain } = EXPORT_CATALOG[language];
-    for (const text of [...Object.values(plain), ...Object.values(placeholder), vaultFooter('Reading'), chooseFor('Field')]) {
+    const { placeholder, vaultFooter, chooseFor, canvasIn, ...plain } = EXPORT_CATALOG[language];
+    for (const text of [...Object.values(plain), ...Object.values(placeholder), vaultFooter('Reading'), chooseFor('Field'), canvasIn('Maps')]) {
       expect(text).not.toBe('');
       expect(text).not.toMatch(/Minima/);
     }

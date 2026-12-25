@@ -6,13 +6,13 @@
   import type { ExportStrings } from './lib/export-strings';
   import type { VaultState } from './lib/vault';
 
-  export type ExportAction = 'vault' | 'dialog' | 'download' | 'update-copy';
+  export type ExportAction = 'vault' | 'map' | 'dialog' | 'download' | 'update-copy';
 
   /**
    * The export sheet over the book map or the library (bible §6.3.1). It lists only the destinations this
    * platform supports and reports the one chosen; the application exports.
    */
-  let { strings, native, vault, notesFolder, busy, onaction, onclose, notices }: {
+  let { strings, native, vault, notesFolder, canvasFolder, busy, onaction, onclose, notices }: {
     strings: ExportStrings;
     /** A note can be written to a file the reader chooses. */
     native: boolean;
@@ -20,6 +20,8 @@
     vault: VaultState | null;
     /** Vault-relative folder new notes go to; empty is the vault itself. */
     notesFolder: string;
+    /** The same for new maps. */
+    canvasFolder: string;
     busy: boolean;
     onaction: (action: ExportAction) => void;
     onclose: () => void;
@@ -32,6 +34,7 @@
     if (!vault) return [];
     if (vault.name !== null) return [
       { action: 'vault', icon: 'obsidian', label: strings.saveToVault, detail: notesFolder || vault.name },
+      { action: 'map', icon: 'obsidian', label: strings.exportMap, detail: strings.canvasIn(canvasFolder || vault.name) },
       { action: 'dialog', icon: 'export', label: strings.exportMarkdownTo, detail: strings.chooseDestination },
     ];
     // The copy actions deliver by browser download, which the native WebView ignores.

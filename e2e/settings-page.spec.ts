@@ -1882,37 +1882,26 @@ test.describe('Back, Escape and Android Back from the Removed books level', () =
 });
 
 test.describe('the export sections', () => {
-  test('are Obsidian, Book map with one muted note, and Quote export', async ({ page }) => {
+  test('are Obsidian, Book map and Quote export', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
-    await expect(settingsPage(page).getByText(SETTINGS.placeholderNote, { exact: true })).toHaveCount(1);
   });
 
-  test('hold no button, link, field or focus stop in Book map', async ({ page }) => {
+  test('add only their resets to the buttons: Back, the provider row, Removed books, Disconnect and the three template resets only', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
-    const interactive = await settingsPage(page).locator('section.settings-section').evaluateAll(sections => sections.slice(2, 3).map(section =>
-      section.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex], [contenteditable], [role=button], [role=link], [role=textbox], [role=switch], [role=checkbox]').length));
-
-    expect(interactive).toEqual([0]);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(7);
   });
 
-  test('add only their resets to the buttons: Back, the provider row, Removed books, Disconnect and the two template resets only', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
-
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(6);
-  });
-
-  test('are drawn with no provider, in the same order, with only Back, the provider row, Removed books and the two template resets to focus', async ({ page }) => {
+  test('are drawn with no provider, in the same order, with only Back, the provider row, Removed books and the three template resets to focus', async ({ page }) => {
     await start(page, { snapshot: NONE });
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(5);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(6);
   });
 
   test('are drawn before the settings read has finished', async ({ page }) => {
@@ -1931,7 +1920,7 @@ test.describe('the export sections', () => {
     await openSettings(page);
     await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.quoteSection })).toBeVisible();
 
-    await expect(settingsPage(page).getByRole('textbox')).toHaveCount(4);
+    await expect(settingsPage(page).getByRole('textbox')).toHaveCount(5);
     expect((await names(page)).slice(before).sort()).toEqual(['read_vault', 'settings_load']);
   });
 

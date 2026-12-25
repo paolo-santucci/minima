@@ -38,6 +38,21 @@ export async function wordsToChapterEnd(
   return total;
 }
 
+/** The section each contents href points to; an href that leads nowhere is left out. */
+export function tocSections(book: ChapterPublication): Map<string, number> {
+  const sections = new Map<string, number>();
+  const visit = (items: TocItem[]) => {
+    for (const { href, subitems } of items) {
+      let target;
+      try { target = href ? book.resolveHref?.(href) : null; } catch { target = null; } // a malformed href
+      if (target) sections.set(href, target.index);
+      visit(subitems ?? []);
+    }
+  };
+  visit(book.toc ?? []);
+  return sections;
+}
+
 export class ChapterIndex {
   private boundaries?: Promise<ChapterBoundary[]>;
   private counts = new Map<number, number>();

@@ -62,7 +62,8 @@ Authoritative detail is in `STATUS.yaml`, `DEVELOPMENT.md` and the code; verify 
 - **Library UI slice 2**: progress bar and finished mark on covers, `Mark as finished` / `Mark as unfinished` (also on turning past the last page) and `Clear highlights and notes` with confirmation, in the interim book menu. Its `ui-designer` audit (Chromium, mocked native layer) and quality gates were run.
 - **Obsidian export, part 1** (2026-12-25, desktop only): vault folder, notes from templates found by `minima_id`, covers, the Obsidian section of Settings and the export sheet (57 commands). See `docs/obsidian.md`.
 - **Obsidian export, part 2** (2026-12-25, desktop only): `Export quote` in the selection bar, the `E` key and the Quote export section of Settings (58 commands).
-- **Not built yet:** the book-map canvas, mobile vault export and share sheet, and the Italian UI.
+- **Obsidian export, part 3** (2026-12-25, desktop only): `Export map` writes the book map as a JSON Canvas mind map and updates it in place; the Book map section of Settings.
+- **Not built yet:** mobile vault export and share sheet, and the Italian UI.
 - **UI conformance part 1** (canon at `docs/canon/`, tokens, labels, focus) is merged; of the Part 2 screens only the slice 1 ones are built.
 - **Not verified:** no installed Android, iOS or Flatpak smoke, no device (Playwright WebKit is not a device WebView), no live Dropbox or WebDAV run. Never describe them as verified.
 - **Open owner decisions:** the v1-only client divergence; lowercase `productName`. The forced full listing and the date-and-size fallback for a weak or missing WebDAV ETag are closed as not applicable (OD-5): they concerned listed files, and the journal still requires a strong ETag.

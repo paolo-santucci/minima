@@ -162,7 +162,7 @@ Owner request: fix every difference between the app and `docs/references/mockups
 - `Export…` in the library book actions opens the same export sheet. The highlights are read under a book lease that is released before anything is written.
 - The page never moves for the controls (bible §6.1), so the top bar was made slimmer instead of pushing the text down.
 
-Not built: the book-map canvas and its Settings section (`Export quote` followed, below). Checked in the browser preview and with a mocked native layer only, not on a device.
+Not built: the book-map canvas and its Settings section (they followed, with `Export quote`, below). Checked in the browser preview and with a mocked native layer only, not on a device.
 
 ## Increment: single-quote export (2026-12-25)
 
@@ -176,7 +176,22 @@ Decisions worth keeping:
 - The action is left out on the mobile shells until there is a share sheet. The browser preview downloads the note.
 - The export sections of Settings share one `ExportSettings` (`export-settings.svelte.ts`), so choosing the vault enables the folders of all of them. The book-map section will use it too.
 
-Not built: book-map canvas, the mobile vault and share sheet. Rubric v1 unchanged.
+Not built: book-map canvas (it followed, below), the mobile vault and share sheet. Rubric v1 unchanged.
+
+## Increment: book map as a canvas (2026-12-25)
+
+OBS-012 and OBS-013 on desktop: `Export map` in the export sheet, from the book map or the library, and the Book map section of Settings. No new command: `find_vault_note`, `create_vault_note` and `write_vault_cover` take a `kind`, `note` or `canvas`, as `note_destinations` already does.
+
+Decisions worth keeping:
+
+- Layout: a card has a fixed direction (the middle of its sector) and takes the first free place along it, outwards. One rule serves the first export and an update, where new cards go around whatever the reader put there. A branch opens at most 120°, so a chapter's highlights stay on its side. In a chapter with dozens of highlights the lines pass behind the nearer cards.
+- Edges are `minima:edge:<kind>:<key>` of the child, without a hash because they hold no text. Only a new card gets one, so an edge the reader deleted stays deleted.
+- A canvas that holds the maps of two books is refused: ids of chapters and highlights do not name their book, so the other map would look removed.
+- A second contents entry with the same href gets a numbered key. Chapters with the same title are told apart by section.
+- The map is offered with a vault only: a canvas chosen in a dialog could not reach its cover.
+- The last line of a highlight card is the word `minima`, as OBS-012 says; the mockup does not show it.
+
+The layout was looked at in a drawing of the JSON, not in Obsidian. Not built: the mobile vault and share sheet. Rubric v1 unchanged.
 
 ## Work remaining
 

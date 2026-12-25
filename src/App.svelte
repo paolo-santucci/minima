@@ -10,6 +10,7 @@
   import { conflictedHighlights } from './lib/sync/annotation-review';
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
   import SettingsPage from './SettingsPage.svelte';
+  import MapSettings from './MapSettings.svelte';
   import ObsidianSettings from './ObsidianSettings.svelte';
   import QuoteSettings from './QuoteSettings.svelte';
   import { ExportSettings } from './lib/export-settings.svelte';
@@ -20,6 +21,7 @@
   import { exportQuote } from './lib/quote-export';
   import { renderQuoteNote } from './lib/quote-note';
   import { exportToVault, type CoverSource } from './lib/vault-export';
+  import { draftMap, exportMap } from './lib/map-export';
   import {
     buildRemovedBooks,
     journalRemovedBooks,
@@ -141,7 +143,7 @@
   import { ReadingPace } from './lib/reading-pace';
   import { chapterOpenings } from './lib/chapter-openings';
   import { noteKey } from './lib/input-modality';
-  import { ChapterIndex } from './lib/chapter-index';
+  import { ChapterIndex, tocSections } from './lib/chapter-index';
   import {
     DEFAULT_APPEARANCE, chooseAppearance, cssVariables, loadAppearance, resolveAppearance, saveAppearance, setFollowSystem,
     type AppearanceName, type AppearancePreference,
@@ -243,8 +245,13 @@
   /** The vault as the open export sheet knows it; null while it is read. */
   let vault = $state<VaultState | null>(null);
   let notesFolder = $state('');
+  let canvasFolder = $state('');
   /** The open book's declared cover. */
   let openCover: CoverSource = async () => null;
+  /** The section each contents entry of the open book points to. */
+  let openSections: ReadonlyMap<string, number> = new Map();
+  /** What an export takes from the publication beside its catalog row. */
+  interface ExportSource { highlights: Highlight[]; toc: TocItem[]; sections: ReadonlyMap<string, number>; cover: CoverSource }
   const PANEL_TITLES = { toc: 'Contents', highlights: 'Highlights', appearance: 'Appearance', sync: 'Synchronization' } as const;
   let toc = $state<TocItem[]>([]);
   let selection = $state<Selection|null>(null);
@@ -1006,6 +1013,7 @@
     try {
       const [granted, stored] = await Promise.all([readVault(), settings.load()]);
       notesFolder = stored['obsidian.notesFolder'];
+      canvasFolder = stored['map.canvasFolder'];
       vault = granted;
     } catch { vault = NO_VAULT; }
   }
@@ -1105,6 +1113,7 @@
       void covers.remember(book.id, () => publication.getCover?.() ?? null).then(made => { if (made && !destroyed) void loadCover(book.id); });
       openCover = async () => await publication.getCover?.() ?? null;
       toc = publication.toc ?? [];
+      openSections = tocSections(publication);
       openings = new Map();
       readOpenings = () => chapterOpenings(publication).then(found => { if (!destroyed && readerSession === session) openings = found; });
       const chapterIndex = new ChapterIndex(publication);
@@ -1787,45 +1796,45 @@
     try { saveTypography($state.snapshot(typography)); engine?.setAppearance(appearance, $state.snapshot(typography), moreContrast); } catch (e) { fail(e); }
   }
   function chooseExport(action: ExportAction) {
-    if (action === 'update-copy') noteInput?.click(); else void exportNote(action);
+    if (action === 'update-copy') noteInput?.click(); else void exportBookTo(action);
   }
   /**
-   * The highlights of a library book and, when asked, its cover. The lease is released before anything
-   * is written, because a system dialog may stay open for long. Null when the book is in use.
+   * What an export needs from a library book: the highlights and, when asked, the contents and the cover,
+   * which the EPUB holds. The lease is released before anything is written, because a system dialog may stay
+   * open for long. Null when the book is in use.
    */
-  async function readExportSource(bookId: string, withCover: boolean): Promise<{ highlights: Highlight[]; cover: Blob | null } | null> {
+  async function readExportSource(bookId: string, needs: { contents: boolean; cover: boolean }): Promise<ExportSource | null> {
     const session = await openReaderSession(bookId);
     if (!session) return null;
     try {
       const { highlights } = await session.readState();
-      if (!withCover) return { highlights, cover: null };
+      if (!needs.contents && !needs.cover) return { highlights, toc: [], sections: new Map(), cover: async () => null };
       const publication = await openPublication(new File([await session.readBook()], bookId + '.epub', { type: 'application/epub+zip' }));
-      // A cover that cannot be read is left out: the note matters more.
-      try { return { highlights, cover: await publication.getCover?.() ?? null }; }
-      catch { return { highlights, cover: null }; }
-      finally { publication.destroy?.(); }
+      try {
+        // A cover that cannot be read is left out: the export matters more.
+        const cover = needs.cover ? await (async () => publication.getCover?.())().catch(() => null) ?? null : null;
+        return { highlights, toc: publication.toc ?? [], sections: tocSections(publication), cover: async () => cover };
+      } finally { publication.destroy?.(); }
     } finally { await session.close(); }
   }
   /** Exports the open book, or the library book the sheet was opened for. `file` is the note a browser copy is merged into. */
-  async function exportNote(destination: 'vault' | 'dialog' | 'download', file?: File) {
+  async function exportBookTo(destination: 'vault' | 'map' | 'dialog' | 'download', file?: File) {
     const book = exportBook ? metadataOf(exportBook) : current ? $state.snapshot(current) : null;
     if (!book || exportBusy) return;
     if (!exportBook) commitPending(); // the export holds what the reader sees
     exportBusy = true; exportOutcome = null; error = '';
-    let highlights = reading ? $state.snapshot(reading).highlights : [];
-    let cover = openCover;
+    const open: ExportSource = { highlights: reading ? $state.snapshot(reading).highlights : [], toc: $state.snapshot(toc), sections: openSections, cover: openCover };
     try {
       const stored = await settings.load();
-      const withCover = destination === 'vault' && stored['obsidian.coversFolder'] !== '';
-      if (exportBook) {
-        const source = await readExportSource(book.id, withCover);
-        if (!source) { error = strings.actionBusy(book.title); return; }
-        highlights = source.highlights;
-        cover = async () => source.cover;
-      }
+      const toMap = destination === 'map';
+      const withCover = (toMap || destination === 'vault') && stored[toMap ? 'map.coversFolder' : 'obsidian.coversFolder'] !== '';
+      const source = exportBook ? await readExportSource(book.id, { contents: toMap, cover: withCover }) : open;
+      if (!source) { error = strings.actionBusy(book.title); return; }
+      const cover = withCover ? source.cover : null;
       const details = await readBookDetails(books.find(({ id }) => id === book.id) ?? book);
-      const draft = draftNote(book, highlights, stored, details, new Date());
-      if (destination === 'vault') exportOutcome = await exportToVault(draft, withCover ? cover : null);
+      const draft = draftNote(book, source.highlights, stored, details, new Date());
+      if (toMap) exportOutcome = await exportMap(draftMap(draft, source, stored), cover);
+      else if (destination === 'vault') exportOutcome = await exportToVault(draft, cover);
       else if (destination === 'dialog') exportOutcome = await exportToFile(draft);
       else {
         // A refused read (size, encoding) is already an outcome; otherwise merge into the copy.
@@ -1862,7 +1871,7 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (file) void exportNote('download', file);
+    if (file) void exportBookTo('download', file);
   }
   function downloadCopy() {
     if (exportCopy) exportOutcome = saveCopy(exportCopy);
@@ -2305,6 +2314,9 @@
 {#snippet obsidianSettings()}
   <ObsidianSettings form={exportSettings} strings={exportStrings} />
 {/snippet}
+{#snippet mapSettings()}
+  <MapSettings form={exportSettings} strings={exportStrings} />
+{/snippet}
 {#snippet quoteSettings()}
   <QuoteSettings form={exportSettings} strings={exportStrings} />
 {/snippet}
@@ -2349,7 +2361,7 @@
           lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
           foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
           removed={removedRows} onrestore={restoreRemoved}
-          onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} quotes={quoteSettings} />
+          onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} bookMap={mapSettings} quotes={quoteSettings} />
       {/if}
       <!-- The sync details (bible §6.6): status only, no setup and no second sync action. It is never unmounted, so the
            Synchronized books list keeps its state while the panel is closed; `hidden` hides it. -->
@@ -2504,7 +2516,7 @@
   {/if}
   <!-- Over the book map from its header, or over the library from the book actions (bible §6.3.1). -->
   {#if exportOpen}
-    <ExportSheet strings={exportStrings} native={nativeExport} {vault} {notesFolder} busy={exportBusy}
+    <ExportSheet strings={exportStrings} native={nativeExport} {vault} {notesFolder} {canvasFolder} busy={exportBusy}
       onaction={chooseExport} onclose={closeExport} notices={sheetNotices} />
     <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
   {:else}

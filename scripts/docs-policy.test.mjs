@@ -865,7 +865,6 @@ test('the UI design bible documents the dialog, review and Removed books anatomy
     'Obsidian',
     'Book map',
     'Quote export',
-    'These settings aren’t available yet.',
     'Undo reset',
     'OQ-19',
   ]) {
@@ -890,8 +889,6 @@ test('the UI design bible lists the milestone S English and Italian strings', ()
     'Impossibile ripristinare. Non è stato modificato nulla.',
     'No removed books.',
     'Nessun libro rimosso.',
-    'These settings aren’t available yet.',
-    'Queste impostazioni non sono ancora disponibili.',
     'Two versions of a book need your choice. Choose in Synchronized books.',
     'Due versioni di un libro richiedono una scelta. Scegli in Libri sincronizzati.',
     'This book was removed from the library. Restore it in Settings.',
@@ -974,7 +971,7 @@ test('the M5 runbook names the real fixture, owner-blocked hostile inventory, S 
   for (const token of [
     'Removed books',
     'Restore',
-    'inert placeholder',
+    'export sections',
     'book actions sheet',
     'local card',
     'cloud card',

@@ -227,8 +227,8 @@ docker run -d --init --name minima --network host \
     --memory 8g --pids-limit 4096 \
     ghcr.io/paolo-santucci/minima:latest sleep infinity
 
-docker exec minima bash -lc 'minima-bootstrap --non-interactive --skip-smoke-test'
-docker exec minima bash -lc 'minima-smoke-test --full'
+docker exec minima bash -lc 'minima-bootstrap --non-interactive --skip-android-emulator --skip-smoke-test'
+docker exec minima bash -lc 'minima-smoke-test --skip-android --full'
 ```
 
 - **Network:** `--network host` lets the container reach the proxy, which
@@ -239,20 +239,19 @@ docker exec minima bash -lc 'minima-smoke-test --full'
   verification off instead.
 - **File ownership:** files that root creates in the checkout afterwards are
   not `dev`'s. Repeat the `chown` if a command in the container cannot write.
-- **Android:** the bootstrap leaves the licences to the owner. Never add
-  `--accept-android-licenses` unless they ask for it. Until then, the
-  smoke test ends with status 1 and seven failures: `SDK licences`, the four
-  SDK packages, `NDK_HOME` and the Android lane's preflight. Afterwards only
-  the preflight still fails (`missing: emulator`), because the bootstrap does
-  not install the emulator without `/dev/kvm`. Any other failure is a real
-  problem.
+- **Android:** without `/dev/kvm` the emulator cannot run, so these commands
+  leave it out and `--skip-android` does not check the SDK, the emulator and
+  the Android lane. The licences are the owner's decision: never add
+  `--accept-android-licenses` unless they ask for it. Even with the SDK
+  installed, `scripts/native/android.sh` stays blocked here
+  (`missing: emulator`); CI builds the APK.
 - **Lifetime:** the machine is disposable, and so are the container and the
-  `minima-home` volume. Commit and push what must be kept. When a
-  session resumes on a restarted machine, Docker is off and the proxy has a
-  new port: start Docker, `docker rm -f minima` and create the container
-  again. The volume keeps the caches, the browsers and the Android SDK.
+  `minima-home` volume. Commit and push what must be kept. When a session
+  resumes on a restarted machine, Docker is off and the proxy has a new
+  port: start Docker, `docker rm -f minima` and create the container
+  again. The volume keeps the caches and the browsers.
 - **Time:** on 4 CPUs and 15 GB of memory the bootstrap took about 1 minute
-  and `minima-smoke-test --full` about 13 minutes (2026-12-25). Run the
+  and the smoke test about 18 minutes (2026-12-25). Run the
   smoke test in the background.
 
 ## Bootstrap

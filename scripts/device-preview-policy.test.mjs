@@ -68,7 +68,7 @@ test('the preview holds a read-only token and no secret, on hosted runners only'
   assert.doesNotMatch(workflow, /secrets\.|self-hosted|environment:|id-token|packages: write/);
   assert.deepEqual(
     [...workflow.matchAll(/^ {4}runs-on: (.+)$/gm)].map((match) => match[1]),
-    ['ubuntu-24.04', 'macos-26'],
+    ['ubuntu-24.04', 'macos-15'],
   );
   for (const checkout of workflow.match(/uses: actions\/checkout@v4\n(?: {8}.*\n)*/g) ?? []) {
     assert.match(checkout, /persist-credentials: false/);
@@ -117,7 +117,11 @@ test('Foliate and Maestro are pinned and verified before use', () => {
 
 test('both jobs build through the committed lane adapters', () => {
   const workflow = workflowCode();
-  assert.match(workflow, /for stage in generate build install launch; do\n +mkdir -p "\$out\/lane\/\$stage"\n +bash scripts\/native\/android\.sh "\$stage" "\$out\/lane\/\$stage"/);
+  assert.match(workflow, /lane\(\) \{\n +mkdir -p "\$out\/lane\/\$1"\n +bash scripts\/native\/android\.sh "\$1" "\$out\/lane\/\$1"\n +\}/);
+  assert.deepEqual(
+    [...workflow.matchAll(/^ +lane (\w+)$/gm)].map((match) => match[1]),
+    ['generate', 'build', 'install', 'launch'],
+  );
   assert.match(workflow, /for stage in generate build install launch; do\n +mkdir -p "\$out\/lane\/\$stage"\n +bash scripts\/native\/ios\.sh "\$stage" "\$out\/lane\/\$stage"/);
   assert.doesNotMatch(workflow, /xcodebuild (?!-version)|gradlew|tauri -- (?:android|ios)/);
 });

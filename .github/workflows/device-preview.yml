@@ -10,7 +10,7 @@ name: Device preview
 #
 #   Android   ubuntu-24.04 with KVM, inside the published development image
 #             (ghcr.io/paolo-santucci/minima), on its headless emulator
-#   iOS       macos-26 (Apple Silicon), on a throwaway simulator
+#   iOS       macos-15 (Apple Silicon), on a throwaway simulator
 #
 # Both jobs call the committed lane adapters (scripts/native/android.sh and
 # scripts/native/ios.sh) for generate, build, install and launch, then run the
@@ -202,6 +202,14 @@ jobs:
             set -euo pipefail
             export MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
             out=/workspace/$OUT_REL/android
+            lane() {
+              mkdir -p "$out/lane/$1"
+              bash scripts/native/android.sh "$1" "$out/lane/$1"
+            }
+            # Build before the emulator exists: on a four-core runner the two
+            # starve each other, and a starved emulator stops answering adb.
+            lane generate
+            lane build
             serial=$(android-headless start)
             trap "android-headless stop" EXIT
             export MINIMA_ANDROID_SERIAL=$serial
@@ -214,9 +222,19 @@ jobs:
             for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
               "$adb" -s "$serial" shell settings put global "$scale" 0
             done
-            for stage in generate build install launch; do
-              mkdir -p "$out/lane/$stage"
-              bash scripts/native/android.sh "$stage" "$out/lane/$stage"
+            lane install
+            lane launch
+            # Let the first launch settle: the flow starts only after adb has
+            # answered ten times in a row, two seconds apart.
+            steady=0
+            for _ in $(seq 60); do
+              if [ "$("$adb" -s "$serial" get-state 2>/dev/null)" = device ]; then
+                steady=$((steady + 1))
+              else
+                steady=0
+              fi
+              [ "$steady" -ge 10 ] && break
+              sleep 2
             done
             export PATH=/opt/maestro/bin:$PATH
             status=0
@@ -295,7 +313,7 @@ jobs:
   ios:
     name: iOS simulator
     if: github.event_name == 'pull_request' || inputs.target == 'both' || inputs.target == 'ios'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - name: Validate the flow input

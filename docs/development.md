@@ -125,6 +125,27 @@ the dedicated, owner-prepared self-hosted runners (`inspect` runs preflight,
 `automate` runs the full chain); it never writes an operator observation and
 never edits the register.
 
+The `Device preview` workflow
+([.github/workflows/device-preview.yml](../.github/workflows/device-preview.yml))
+is a separate tool for looking at a build without a prepared host, for example
+from a coding agent's cloud session. On GitHub-hosted runners it calls the same
+adapters (generate, build, install, launch) for the Android emulator, inside
+the development image, and for an iOS simulator on macOS, then runs one
+[Maestro](https://maestro.dev) flow from `.maestro/` and keeps the screenshots,
+the view hierarchy, the Maestro report and the lane logs as an artifact. It
+also prints the screenshots to the job log as base64, for a session whose
+network cannot reach the artifact store:
+
+```sh
+gh workflow run device-preview.yml --ref <branch> -f target=both -f flow=.maestro/preview.yaml
+```
+
+Dispatch needs the workflow on `main`; pull requests that change the workflow
+or a flow run it too. A preview is not evidence: a green run says only that the
+flow's own steps held on a hosted emulator or simulator. It is **not**
+the smoke of [docs/native-smoke.md](native-smoke.md), it records no operator
+observation and it never edits the register.
+
 This host cannot run any of them: it has no JDK, Android SDK, `adb` or
 emulator, no Xcode, no Flatpak or Flatpak Builder and no Docker or Podman. The
 three lanes are therefore **blocked**, no installed smoke has passed, `MC-03`

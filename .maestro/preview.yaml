@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview: the default flow of .github/workflows/device-preview.yml.
+# It looks at the empty library and at Settings on a fresh install and saves a
+# screenshot of each. It imports nothing and changes no setting, so it is not
+# the installed smoke of docs/native-smoke.md and proves none of its steps.
+#
+# Selectors are the accessible names the application already exposes (the
+# heading and the aria-labels of src/App.svelte); the flow adds no test hook.
+appId: io.github.paolosantucci.minima
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'minima'
+    timeout: 90000
+- assertVisible: 'Import EPUB'
+- takeScreenshot: 01-library-empty
+- tapOn: 'Settings'
+- waitForAnimationToEnd
+- takeScreenshot: 02-settings

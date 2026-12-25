@@ -20,47 +20,6 @@ appId: ${APP_ID}
     visible: 'Import EPUB'
     timeout: 90000
 
-# The book
-- tapOn: 'Import EPUB'
-- waitForAnimationToEnd
-- takeScreenshot: 01-import-picker
-- runFlow:
-    when:
-      platform: Android
-    commands:
-      - runFlow:
-          when:
-            notVisible: 'minima-smoke.epub'
-          commands:
-            - tapOn: 'Show roots'
-            - tapOn: 'Downloads'
-      - tapOn: 'minima-smoke.epub'
-- runFlow:
-    when:
-      platform: iOS
-    commands:
-      - runFlow:
-          when:
-            visible: 'Choose File.*'
-          commands:
-            - tapOn: 'Choose File.*'
-      - waitForAnimationToEnd
-      - takeScreenshot: 01-import-picker-files
-      - runFlow:
-          when:
-            notVisible: 'minima-smoke.*'
-          commands:
-            - tapOn: 'Browse'
-            - tapOn:
-                text: 'On My iPhone'
-                optional: true
-      - tapOn: 'minima-smoke.*'
-      - tapOn:
-          text: 'Open'
-          optional: true
-- waitForAnimationToEnd
-- takeScreenshot: 02-library
-
 # The vault
 - tapOn: 'Settings'
 - scrollUntilVisible:
@@ -98,7 +57,15 @@ appId: ${APP_ID}
             - tapOn:
                 text: 'On My iPhone'
                 optional: true
+      - waitForAnimationToEnd
       - tapOn: 'Reading.*'
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            visible: 'minima-smoke.*'
+          commands:
+            - tapOn:
+                point: '50%,28%'
       - waitForAnimationToEnd
       - takeScreenshot: 05-vault-folder
       - tapOn: 'Open'
@@ -109,6 +76,53 @@ appId: ${APP_ID}
     direction: DOWN
 - takeScreenshot: 07-settings-quotes
 - tapOn: 'Back.*'
+
+# The book
+- tapOn: 'Import EPUB'
+- waitForAnimationToEnd
+- takeScreenshot: 01-import-picker
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'minima-smoke.epub'
+          commands:
+            - tapOn: 'Show roots'
+            - tapOn: 'Downloads'
+      - tapOn: 'minima-smoke.epub'
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow:
+          when:
+            visible: 'Choose File.*'
+          commands:
+            - tapOn: 'Choose File.*'
+      - waitForAnimationToEnd
+      - takeScreenshot: 01-import-picker-files
+      - runFlow:
+          when:
+            notVisible: 'minima-smoke.*'
+          commands:
+            - tapOn: 'Browse'
+            - tapOn:
+                text: 'On My iPhone'
+                optional: true
+      - waitForAnimationToEnd
+      - tapOn: 'minima-smoke.*'
+      - waitForAnimationToEnd
+      # The first tap on a file can be lost while Files draws it: tap its icon.
+      - runFlow:
+          when:
+            visible: 'On My iPhone'
+          commands:
+            - tapOn:
+                point: '17%,27%'
+- waitForAnimationToEnd
+- takeScreenshot: 02-library
 
 # The export, from the actions of the book
 - longPressOn: '.*[Ss]moke.*'

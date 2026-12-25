@@ -18,13 +18,15 @@ lane() {
 # Download and an empty vault folder, Documents/Reading.
 provide_files() {
     local attempt
-    # Shared storage is mounted a little after the emulator says it has booted.
+    # Shared storage is mounted a little after the emulator says it has booted,
+    # and until it settles a folder can be made where a file is still refused.
     for attempt in {1..30}; do
-        adb -s "$ANDROID_SERIAL" shell mkdir -p /sdcard/Download /sdcard/Documents/Reading && break
-        (( attempt < 30 )) || return 1
+        adb -s "$ANDROID_SERIAL" shell mkdir -p /sdcard/Download /sdcard/Documents/Reading \
+            && adb -s "$ANDROID_SERIAL" push tests/fixtures/native-smoke/minima-smoke.epub /sdcard/Download/ \
+            && return 0
         sleep 2
     done
-    adb -s "$ANDROID_SERIAL" push tests/fixtures/native-smoke/minima-smoke.epub /sdcard/Download/
+    return 1
 }
 
 case "${1:-}" in
@@ -34,8 +36,8 @@ case "${1:-}" in
         ;;
     install)
         export MINIMA_ANDROID_SERIAL="$ANDROID_SERIAL"
-        provide_files
         lane install
+        provide_files
         lane launch
         ;;
     *) echo "usage: $0 build|install" >&2; exit 2 ;;

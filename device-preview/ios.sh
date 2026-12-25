@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # device-preview/ios.sh — called by the Device preview workflow with
-# `build`, then (simulator booted, DEVICE_PREVIEW_UDID set) with `install`. It
-# only runs the committed lane adapter, one output directory per stage.
+# `build`, then with `install`; the simulator is booted for both, because every
+# stage of the lane adapter requires its UDID. One output directory per stage.
 set -euo pipefail
 
 MINIMA_NATIVE_COMMIT=$(git rev-parse HEAD)
 export MINIMA_NATIVE_COMMIT
+export MINIMA_IOS_UDID="$DEVICE_PREVIEW_UDID"
 
 lane() {
     mkdir -p "$DEVICE_PREVIEW_OUT/lane/$1"
@@ -20,7 +21,6 @@ case "${1:-}" in
         lane build
         ;;
     install)
-        export MINIMA_IOS_UDID="$DEVICE_PREVIEW_UDID"
         lane install
         lane launch
         ;;

@@ -17,6 +17,7 @@ initialised in the project yet, so the image has no mobile toolchain.
 - [Use it with airtight-box](#use-it-with-airtight-box) (recommended for agents)
 - [Use it with Podman](#use-it-with-podman)
 - [Use it with Docker](#use-it-with-docker)
+- [Cloud](#cloud) (Claude Code cloud sessions)
 - [Bootstrap](#bootstrap)
 - [Smoke tests](#smoke-tests)
 - [Locked dependencies and the Foliate source](#locked-dependencies-and-the-foliate-source)
@@ -179,6 +180,77 @@ The development user is uid 1000: the checkout must be writable by uid 1000
 (or pass `--user "$(id -u):$(id -g)"`), and the archive must be world-readable
 (`chmod 0444`). Docker on an SELinux host needs `:ro,Z` on the archive file,
 the same as Podman.
+
+## Cloud
+
+A Claude Code cloud session runs as root in a disposable virtual machine with
+Docker and no `/dev/kvm`. Its HTTPS traffic goes through a proxy on the
+machine's loopback, signed by a session certificate. The container needs both.
+
+The cloud environment must allow the package managers, plus these hosts:
+
+| Host | Needed for |
+| --- | --- |
+| `pkg-containers.githubusercontent.com` | The image layers from GHCR |
+| `cdn.playwright.dev` | The Playwright browsers |
+| `dl.google.com` | The Android command-line tools and, after the licences, the SDK |
+
+Start Docker if it is off, and pull the image if it is missing:
+
+```bash
+docker info >/dev/null 2>&1 || (dockerd >/tmp/dockerd.log 2>&1 &)
+for _ in $(seq 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+image=ghcr.io/paolo-santucci/minima:latest
+docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+```
+
+The environment's setup script can run the same lines, so that new sessions
+find the image ready. Download and verify the archive as in [Locked
+dependencies and the Foliate source](#locked-dependencies-and-the-foliate-source),
+then, from the checkout:
+
+```bash
+chown -R 1000:1000 "$PWD"                          # dev, the image's user
+git config --global --add safe.directory "$PWD"    # root's git, outside the container
+
+ca=/opt/minima/ca-bundle.crt
+docker run -d --init --name minima --network host \
+    -v "$PWD":/workspace -w /workspace \
+    -v minima-home:/home/dev \
+    -v "$HOME/.cache/minima/foliate.tar.gz:/opt/minima/foliate.tar.gz:ro" \
+    -e MINIMA_FOLIATE_SOURCE=/opt/minima/foliate.tar.gz \
+    -v "$SSL_CERT_FILE:$ca:ro" \
+    -e HTTPS_PROXY -e https_proxy -e NO_PROXY -e no_proxy \
+    -e SSL_CERT_FILE="$ca" -e NODE_EXTRA_CA_CERTS="$ca" \
+    -e CURL_CA_BUNDLE="$ca" -e CARGO_HTTP_CAINFO="$ca" \
+    -e GIT_SSL_CAINFO="$ca" -e REQUESTS_CA_BUNDLE="$ca" \
+    --memory 8g --pids-limit 4096 \
+    ghcr.io/paolo-santucci/minima:latest sleep infinity
+
+docker exec minima bash -lc 'minima-bootstrap --non-interactive --skip-smoke-test'
+docker exec minima bash -lc 'minima-smoke-test --full'
+```
+
+- **Network:** `--network host` lets the container reach the proxy, which
+  listens on the machine's `127.0.0.1`. It also makes `-p` unnecessary: Vite
+  and `vite preview` answer on the machine's own ports.
+- **Certificate:** the session's CA bundle is mounted read-only, and the
+  variables point npm, Cargo, curl, git and Python at it. Never turn TLS
+  verification off instead.
+- **File ownership:** files that root creates in the checkout afterwards are
+  not `dev`'s. Repeat the `chown` if a command in the container cannot write.
+- **Android:** the bootstrap leaves the licences to the owner. Never add
+  `--accept-android-licenses` on their behalf. Until they are accepted, the
+  smoke test ends with status 1 and seven failures: `SDK licences`, the four
+  SDK packages, `NDK_HOME` and the Android lane's preflight. Any other
+  failure is a real problem. Without `/dev/kvm` the emulator cannot run.
+- **Lifetime:** the machine is disposable, and so are the container and the
+  `minima-home` volume. Commit and push what must be kept. If the proxy
+  address changes, remove the container and create it again; the volume keeps
+  the caches and browsers.
+- **Time:** on 4 CPUs and 15 GB of memory the bootstrap took about 1 minute
+  and `minima-smoke-test --full` about 13 minutes (2026-12-25). Run the
+  smoke test in the background.
 
 ## Bootstrap
 

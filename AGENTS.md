@@ -50,6 +50,10 @@ The development environment is the image `ghcr.io/paolo-santucci/minima`
 - Never store tokens, keys or personal data in the repository, the image or
   logs.
 
+In a Claude Code cloud session the container is not running yet: create it as
+in `CONTAINER.md`, section "Cloud", and run the project's commands in it with
+`docker exec minima bash -lc '…'`.
+
 When you change the container:
 
 - Follow `container/common/RULES.md`: names, layout, required packages,

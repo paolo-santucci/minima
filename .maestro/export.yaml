@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview: the export on a phone (spec OBS-008, OBS-009, OBS-012). It
+# imports the smoke EPUB, chooses Documents/Reading (Android) or On My iPhone,
+# Reading (iOS) as the vault, writes the note and the map there twice, and opens
+# the share sheet. The files come from device-preview/<platform>.sh.
+#
+# The system pickers are not ours: their steps are best guesses for the images
+# of the workflow. The job's log holds eight screenshots, so only the export has them;
+# a step that fails adds its own.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+
+# The vault
+- tapOn: 'Settings'
+- scrollUntilVisible:
+    element: 'Choose: Vault folder'
+    direction: DOWN
+- tapOn: 'Choose: Vault folder'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'Documents'
+          commands:
+            - tapOn: 'Show roots'
+            - tapOn: '.*(sdk|Android|phone).*'
+      - tapOn: 'Documents'
+      - tapOn: 'Reading'
+      - tapOn: '(?i)use this folder'
+      - tapOn: '(?i)allow'
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'Reading.*'
+          commands:
+            - tapOn: 'Browse'
+            - tapOn:
+                text: 'On My iPhone'
+                optional: true
+      - waitForAnimationToEnd
+      - tapOn: 'Reading.*'
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            visible: 'minima-smoke.*'
+          commands:
+            - tapOn:
+                point: '50%,28%'
+      - waitForAnimationToEnd
+      - tapOn: 'Open'
+- waitForAnimationToEnd
+# A folder field completes from the folders of the vault.
+- tapOn: 'Notes folder'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - takeScreenshot: 06-settings-completion
+      - tapOn: 'Books'
+      - takeScreenshot: 06-settings-picked
+      - hideKeyboard
+# Maestro does not find the options of the list on iOS: tap the first by its place.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - takeScreenshot: 06-settings-completion
+      - tapOn:
+          point: '18%,34%'
+      - tapOn: 'Done'
+- takeScreenshot: 06-settings-completed
+- scrollUntilVisible:
+    element: '.*a quote opens the share sheet.*'
+    direction: DOWN
+- scrollUntilVisible:
+    element: 'Back'
+    direction: UP
+    timeout: 40000
+# The top of the page can still be under the status bar.
+- swipe:
+    direction: DOWN
+- tapOn: 'Back'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 20000
+
+# The book
+- tapOn: 'Import EPUB'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'minima-smoke.epub'
+          commands:
+            - tapOn: 'Show roots'
+            - tapOn: 'Downloads'
+      - tapOn: 'minima-smoke.epub'
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow:
+          when:
+            visible: 'Choose File.*'
+          commands:
+            - tapOn: 'Choose File.*'
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            notVisible: 'minima-smoke.*'
+          commands:
+            - tapOn: 'Browse'
+            - tapOn:
+                text: 'On My iPhone'
+                optional: true
+      - waitForAnimationToEnd
+      - tapOn: 'minima-smoke.*'
+      - waitForAnimationToEnd
+      # The first tap on a file can be lost while Files draws it: tap its icon.
+      - runFlow:
+          when:
+            visible: 'On My iPhone'
+          commands:
+            - tapOn:
+                point: '17%,27%'
+# An imported book opens by itself. Starting the app again leads to the library, and
+# shows that the access to the folder outlives the app. Only once: the emulator's adb
+# often drops when a debuggable app is stopped.
+- extendedWaitUntil:
+    visible: 'Chapter One'
+    timeout: 60000
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: '.*Native Smoke.*'
+    timeout: 60000
+- waitForAnimationToEnd
+
+# The export, from the actions of the book
+- longPressOn:
+    text: '.*Native Smoke.*'
+    below: 'Library.*'
+- waitForAnimationToEnd
+- takeScreenshot: 08-book-actions
+- tapOn: 'Export…'
+- waitForAnimationToEnd
+- takeScreenshot: 09-export-sheet
+# A second attempt on the same device finds the note and the map of the first.
+- tapOn: 'Save to vault.*'
+- extendedWaitUntil:
+    visible: 'Note (saved|updated|already up to date).*'
+    timeout: 20000
+- takeScreenshot: 10-note-saved
+- tapOn: 'Save to vault.*'
+- extendedWaitUntil:
+    visible: 'Note already up to date.*'
+    timeout: 20000
+- tapOn: 'Export map.*'
+- extendedWaitUntil:
+    visible: 'Map (saved|updated|already up to date).*'
+    timeout: 20000
+- takeScreenshot: 11-map-saved
+- tapOn: 'Export map.*'
+- extendedWaitUntil:
+    visible: 'Map already up to date.*'
+    timeout: 20000
+- tapOn: 'Share note….*'
+# Words of the system's sheet, on Android and on iOS.
+- extendedWaitUntil:
+    visible: 'Sharing.*|Quick Share|Copy|Save to Files'
+    timeout: 30000
+- takeScreenshot: 12-share-sheet

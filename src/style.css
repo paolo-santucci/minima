@@ -56,6 +56,8 @@ h1 { font: 2.4rem var(--page-serif); margin: 0; }
 h2, h3 { overflow-wrap: anywhere; }
 .empty { color: var(--page-ink-muted); margin-top: 3rem; }
 .book { display: flex; flex-direction: column; text-align: left; width: 100%; border: 0; padding: 0; gap: .3rem; background: transparent; }
+/* As on a card of the book map: on iOS the system's selection menu would cover the actions. */
+.book, .continue { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* A file name used as a title has no space to break at, so it may break anywhere (bible §6.6). */
 .book strong { overflow-wrap: anywhere; font: 600 .8125rem/1.25 var(--page-serif); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .book span:not(.cover):not(.cover *) { font-size: .75rem; color: var(--page-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -174,6 +176,9 @@ main[data-appearance="eink"] .panel.appearance-panel { border: var(--page-edge);
 .appearance-panel .direction label { padding: 0 1rem; border: 1px solid var(--page-ink-muted); }
 .appearance-panel .direction input { border-color: transparent; }
 .appearance-panel .check { display: flex; align-items: center; gap: .75rem; min-height: var(--minima-touch-target); }
+/* A choice that is not offered keeps its place; its shape and the reason beside it say so, not a grey (bible §5, §8.2). */
+.appearance-panel .direction label:has(:disabled) { border-style: dashed; color: var(--page-ink-muted); background: transparent; }
+.appearance-panel .reason { align-self: center; font-size: .875rem; color: var(--page-ink-muted); }
 .appearance-panel .size { display: flex; align-items: center; gap: .25rem; }
 .appearance-panel .size input { flex: 1; min-width: 0; }
 /* At a limit the button stays focusable; E-ink hides it and keeps its space (bible §8.2). */
@@ -307,8 +312,17 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-field input:disabled { color: var(--page-ink-muted); }
 .settings-field [aria-invalid="true"] { border-color: var(--page-danger); }
 .settings-control { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
-.settings-control input { flex: 1 1 12rem; width: auto; min-width: 0; }
+.settings-control > input, .folder-input { flex: 1 1 12rem; width: auto; min-width: 0; }
+/* The folders that complete a path float over the fields below, as the §6.6 cards do. */
+.folder-input { position: relative; scroll-margin-top: calc(env(safe-area-inset-top) + 3rem); }
+.folder-input ul { position: absolute; z-index: 1; inset: calc(100% + .25rem) 0 auto; max-height: calc(4.5 * var(--minima-touch-target)); overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; background: var(--page-card); border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); }
+.folder-input li { min-height: var(--minima-touch-target); padding: .5rem .75rem; align-content: center; overflow-wrap: anywhere; cursor: pointer; }
+.folder-input li[aria-selected="true"], .folder-input li:active { background: var(--page-rule); }
+main[data-appearance="eink"] .folder-input ul { border: var(--page-edge); }
+main[data-appearance="eink"] .folder-input li[aria-selected="true"], main[data-appearance="eink"] .folder-input li:active { background: var(--page-ink); color: var(--page-sheet); }
 .settings-template { font: .875rem/1.5 ui-monospace, monospace; resize: vertical; }
+/* iOS zooms the page into a field whose text is under 16 px, and leaves it zoomed. */
+@supports (-webkit-touch-callout: none) { .settings-template { font-size: max(16px, .875rem); } }
 .settings-help summary { min-height: var(--minima-touch-target); align-content: center; cursor: pointer; }
 .settings-help dl { margin: 0; font-size: .875rem; }
 .settings-help dl > div { padding-block: .25rem; }

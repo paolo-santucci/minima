@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-share-note"
+description = "Enables the share_note command without any pre-configured scope."
+commands.allow = ["share_note"]
+
+[[permission]]
+identifier = "deny-share-note"
+description = "Denies the share_note command without any pre-configured scope."
+commands.deny = ["share_note"]

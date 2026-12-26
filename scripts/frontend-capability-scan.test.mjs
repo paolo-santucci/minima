@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 //
-// M5 guard (NFR-03, FR-02): the desktop-only Obsidian file commands may be invoked from the
-// frontend only inside obsidian-export.ts, and only in a function that first awaits the
-// capability probe. A static source scan; it proves the call sites are gated, not that the
+// M5 guard (NFR-03, FR-02): the Obsidian file commands may be invoked from the frontend only
+// inside obsidian-export.ts, and the desktop-only save dialog only in a function that first
+// asks how this platform delivers a note. The guarded write works on every platform since the
+// vault does (OBS-009): what gates it is the one-use token of the native side. A static source scan; it proves the call sites are gated, not that the
 // native side behaves. App.svelte is part of the scanned set, so a later direct invoke fails.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -12,8 +13,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const GATED_FILE = 'src/lib/obsidian-export.ts';
-const COMMANDS = ['choose_obsidian_note', 'write_obsidian_note'];
-const PROBE = 'nativeExportAvailable()';
+const COMMANDS = ['choose_obsidian_note', 'write_obsidian_note', 'share_note'];
+const DESKTOP_ONLY = ['choose_obsidian_note'];
+const PROBE = "noteDelivery() !== 'dialog'";
 const FUNCTION_START = /^(?:export\s+)?(?:async\s+)?function\s/gm;
 
 function sourceFiles(directory) {
@@ -37,7 +39,7 @@ function enclosingFunctionStart(source, index) {
 
 /**
  * Returns one message per command reference that is not gated. Outside GATED_FILE every
- * reference is a violation; inside it the enclosing function must call the probe earlier.
+ * reference is a violation; inside it the function around a desktop-only command must probe earlier.
  */
 function findViolations(files) {
   const violations = [];
@@ -49,7 +51,7 @@ function findViolations(files) {
           continue;
         }
         const start = enclosingFunctionStart(source, match.index);
-        if (!source.slice(start, match.index).includes(PROBE)) {
+        if (DESKTOP_ONLY.includes(command) && !source.slice(start, match.index).includes(PROBE)) {
           violations.push(`${file}: ${command} invoked without a preceding ${PROBE}`);
         }
       }
@@ -64,23 +66,25 @@ const realFiles = () => sourceFiles('src').map(file => ({
 }));
 
 test('detects an unconditional invoke inside the gated file', () => {
-  const source = "export async function exportNow() {\n  await invoke('write_obsidian_note', { token });\n}\n";
+  const source = "export async function exportNow() {\n  await invoke('choose_obsidian_note', { filename });\n}\n";
   assert.equal(findViolations([{ path: GATED_FILE, source }]).length, 1);
 });
 
 test('accepts an invoke that follows the capability probe', () => {
-  const source = "export async function exportNow() {\n  if (!await nativeExportAvailable()) return;\n  await invoke('choose_obsidian_note');\n}\n";
+  const source = "export async function exportNow() {\n  if (await noteDelivery() !== 'dialog') return;\n  await invoke('choose_obsidian_note');\n}\n";
   assert.deepEqual(findViolations([{ path: GATED_FILE, source }]), []);
 });
 
 test('detects a probe that only guards a different function', () => {
-  const source = "export async function probe() { return nativeExportAvailable(); }\nexport async function exportNow() {\n  await invoke('write_obsidian_note');\n}\n";
+  const source = "export async function probe() { return await noteDelivery() !== 'dialog'; }\nexport async function exportNow() {\n  await invoke('choose_obsidian_note');\n}\n";
   assert.equal(findViolations([{ path: GATED_FILE, source }]).length, 1);
 });
 
 test('detects an invoke from another module such as App.svelte', () => {
-  const source = "<script lang=\"ts\">\n  await invoke('choose_obsidian_note');\n</script>\n";
-  assert.equal(findViolations([{ path: 'src/App.svelte', source }]).length, 1);
+  for (const command of COMMANDS) {
+    const source = `<script lang="ts">\n  await invoke('${command}');\n</script>\n`;
+    assert.equal(findViolations([{ path: 'src/App.svelte', source }]).length, 1, command);
+  }
 });
 
 test('finds no ungated invoke in the real src tree', () => {

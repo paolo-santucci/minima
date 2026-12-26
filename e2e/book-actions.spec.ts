@@ -252,6 +252,15 @@ test.describe('the book-actions sheet', () => {
     await expect(sheet(page)).toHaveAccessibleDescription('Test Author · On this device · 2 highlights');
   });
 
+  test('a long press selects no text, whose system menu would cover the sheet', async ({ page }) => {
+    await installNative(page);
+    const select = await card(page, 'Alpha').evaluate(element => {
+      const style = getComputedStyle(element);
+      return style.userSelect || style.webkitUserSelect;
+    });
+    expect(select).toBe('none');
+  });
+
   test('the Book actions button opens it from the keyboard, takes the focus on Close and names the book it opens', async ({ page }) => {
     await installNative(page);
     const toggle = page.getByRole('button', { name: BOOK_ACTIONS.sheet, exact: true }).first();

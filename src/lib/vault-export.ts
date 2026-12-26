@@ -26,7 +26,8 @@ export async function exportToVault(draft: NoteDraft, cover: CoverSource | null)
     if (merged.kind === 'conflict') return { kind: 'refused', reason: merged.code };
     await exportCover('note', draft.stem, cover);
     if (merged.kind === 'unchanged') return { kind: 'unchanged', filename: found.filename };
-    return await writeSelected(found, merged.content);
+    const written = await writeSelected(found, merged.content);
+    return written.kind === 'denied' ? { kind: 'vault-denied' } : written;
   } catch (error) {
     return nativeErrorCode(error) === 'denied' ? { kind: 'vault-denied' } : outcomeFromNativeError(error, null);
   }

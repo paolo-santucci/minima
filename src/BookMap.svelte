@@ -74,6 +74,11 @@
   const first = $derived(paged ? starts[page] ?? 0 : 0);
   const end = $derived(paged ? starts[page + 1] ?? rows.length : rows.length);
 
+  /** Turns the E-ink list by a page, for the volume keys (bible §8.2); past either end nothing moves. */
+  export function turnPage(direction: 1 | -1): void {
+    if (paged) page = Math.min(starts.length - 1, Math.max(0, page + direction));
+  }
+
   async function measure() {
     measuring = true;
     await tick();

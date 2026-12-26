@@ -8,7 +8,7 @@ const downloadNote = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args), isTauri: () => isTauri() }));
 vi.mock('./export', async importOriginal => ({ ...(await importOriginal<typeof import('./export')>()), downloadNote: (...args: unknown[]) => downloadNote(...args) }));
 
-const { exportOutcomeMessage, exportSnapshot, exportToFile, readNoteFile, saveCopy } = await import('./obsidian-export');
+const { exportOutcomeMessage, exportSnapshot, exportToFile, noteDelivery, readNoteFile, saveCopy, shareBookNote } = await import('./obsidian-export');
 const { mergeNote } = await import('./obsidian-note');
 const { draftNote, entryDetails } = await import('./new-note');
 const { DEFAULT_SETTINGS } = await import('./settings');
@@ -132,6 +132,32 @@ describe('exportToFile', () => {
     route({ ...available, choose_obsidian_note: () => ({ token: 't', content, filename: 'x.md' }) });
     expect(await exportToFile(draft([h]))).toEqual({ kind: 'refused', reason: 'managed-region-edited' });
     expect(calls('write_obsidian_note')).toHaveLength(0);
+  });
+});
+
+describe('noteDelivery', () => {
+  it('is a dialog on desktop, the share sheet on mobile and a download in a browser', async () => {
+    route({ supports_obsidian_file_export: () => true });
+    expect(await noteDelivery()).toBe('dialog');
+    route({ supports_obsidian_file_export: () => false });
+    expect(await noteDelivery()).toBe('share');
+    isTauri.mockReturnValue(false);
+    expect(await noteDelivery()).toBe('download');
+  });
+});
+
+describe('shareBookNote', () => {
+  it('shares the whole note under its name and says nothing', async () => {
+    route({ share_note: () => null });
+    expect(await shareBookNote(draft([h]))).toBeNull();
+    expect(calls('share_note')).toEqual([['share_note', { note: { stem: 'Book - Author', content: await existingNote() } }]]);
+  });
+
+  it('reports a sheet that cannot open, without the details of an unexpected failure', async () => {
+    route({ share_note: () => { throw { code: 'unavailable' }; } });
+    expect(await shareBookNote(draft([h]))).toEqual({ kind: 'unavailable', copy: null });
+    route({ share_note: () => { throw { code: 'io', message: '/home/secret' }; } });
+    await expect(shareBookNote(draft([h]))).rejects.not.toThrow(/secret/);
   });
 });
 

@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { pageInk, type AppearanceName } from './appearance';
+/** How the book moves (bible §4.4): one page at a time, or a continuous scroll through each chapter. */
+export type PageLayout = 'pages' | 'scroll';
 /** Reading type (bible §4.3). `original` keeps the publisher's font; `left` is ragged right. */
 export interface Typography {
   font: 'serif' | 'sans' | 'original';
@@ -7,8 +9,15 @@ export interface Typography {
   lineHeight: number;
   margin: number;
   align: 'justify' | 'left';
+  layout: PageLayout;
 }
-export const DEFAULT_TYPOGRAPHY: Typography = { font: 'serif', size: 100, lineHeight: 1.65, margin: 24, align: 'justify' };
+export const DEFAULT_TYPOGRAPHY: Typography = { font: 'serif', size: 100, lineHeight: 1.65, margin: 24, align: 'justify', layout: 'pages' };
+/**
+ * The layout the page really gets: E-ink has pages only (bible §8.2). The choice itself is kept, so it
+ * applies again when the reader goes back to Paper or Night.
+ */
+export const pageLayout = (appearance: AppearanceName, typography: Typography): PageLayout =>
+  appearance === 'eink' ? 'pages' : typography.layout;
 /** The families the bundled faces are registered under (see reading-fonts.ts), with system fallbacks. */
 const FAMILIES = {
   serif: "'minima Literata', Georgia, serif",
@@ -25,6 +34,7 @@ export function normalizeTypography(value: unknown): Typography {
     lineHeight: within(v.lineHeight, 1.2, 2.2, DEFAULT_TYPOGRAPHY.lineHeight),
     margin: within(v.margin, 12, 48, DEFAULT_TYPOGRAPHY.margin),
     align: v.align === 'left' ? 'left' : 'justify',
+    layout: v.layout === 'scroll' ? 'scroll' : 'pages',
   };
 }
 /**
@@ -39,7 +49,9 @@ export function readerCSS(appearance: AppearanceName, typography: Typography, fo
   const align = t.align === 'justify'
     ? 'text-align: justify; hyphens: auto; -webkit-hyphens: auto;'
     : 'text-align: start; hyphens: manual; -webkit-hyphens: manual;';
-  return fontFaces + 'html { font-size: ' + t.size + '% !important; } body { ' + family + 'line-height: ' + t.lineHeight + ' !important; color: ' +
+  // The paginator leaves no space above and below a scrolled chapter; its text would touch the screen's edge.
+  const ends = pageLayout(appearance, t) === 'scroll' ? 'padding-block: ' + t.margin + 'px !important; ' : '';
+  return fontFaces + 'html { font-size: ' + t.size + '% !important; } body { ' + family + ends + 'line-height: ' + t.lineHeight + ' !important; color: ' +
     pageInk(appearance, moreContrast) + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; ' + align + ' }';
 }
 const KEY = 'minima.typography.v1';

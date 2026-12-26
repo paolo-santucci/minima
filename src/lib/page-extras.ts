@@ -4,6 +4,7 @@
  * (bible §6.5, items 7 and 8). All extras are off by default, so the clean
  * page stays the default (P1). Device-local, like typography (UX-015).
  */
+import type { AppearanceName } from './appearance';
 import { normalizeTapPreset, type TapPreset } from './tap-zones';
 
 export interface PageExtras {
@@ -12,9 +13,15 @@ export interface PageExtras {
   clock: boolean;
   battery: boolean;
   tapZones: TapPreset;
+  /** Android volume keys turn pages; null until the reader chooses, which follows the appearance. */
+  volumeKeys: boolean | null;
 }
 
-export const DEFAULT_PAGE_EXTRAS: PageExtras = { runningHead: false, clock: false, battery: false, tapZones: 'edges' };
+export const DEFAULT_PAGE_EXTRAS: PageExtras = { runningHead: false, clock: false, battery: false, tapZones: 'edges', volumeKeys: null };
+
+/** On in E-ink and off otherwise, until the reader chooses (owner decision 7). */
+export const volumeKeysTurnPages = (extras: PageExtras, appearance: AppearanceName): boolean =>
+  extras.volumeKeys ?? appearance === 'eink';
 
 export function normalizePageExtras(value: unknown): PageExtras {
   const v = value && typeof value === 'object' ? value as Partial<Record<keyof PageExtras, unknown>> : {};
@@ -23,6 +30,7 @@ export function normalizePageExtras(value: unknown): PageExtras {
     clock: v.clock === true,
     battery: v.battery === true,
     tapZones: normalizeTapPreset(v.tapZones),
+    volumeKeys: typeof v.volumeKeys === 'boolean' ? v.volumeKeys : null,
   };
 }
 

@@ -18,6 +18,11 @@ describe('keyAction (bible §9.3)', () => {
     expect(keyAction(press('ArrowLeft'), true)).toBe('left');
     expect(keyAction(press('ArrowRight'), false)).toBe('right');
   });
+  it('moves the text with up and down only in the Scroll layout', () => {
+    expect(keyAction(press('ArrowDown'), false, true)).toBe('down');
+    expect(keyAction(press('ArrowUp'), true, true)).toBe('up');
+    expect(keyAction(press('ArrowDown'), false)).toBeNull();
+  });
   it('shows or hides the controls with Enter', () => {
     expect(keyAction(press('Enter'), false)).toBe('controls');
   });

@@ -521,12 +521,12 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
 
     const undersized = all.filter(m => m.width < token || m.height < token);
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
-    // The three typography ranges, the three fonts, the two alignments, the three appearance choices, Follow system,
+    // The three typography ranges, the three fonts, the two alignments, the two layouts, the three appearance choices, Follow system,
     // the three page extras, the two status line modes and the two tap zone presets
     // (both measured by their label) and the highlight card must actually have been measured.
     // Show battery is offered only where the WebView reports a level (Chromium does, WebKit doesn't).
     const battery = await page.evaluate(() => 'getBattery' in navigator) ? 1 : 0;
-    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(18 + battery);
+    expect(all.filter(m => m.element.startsWith('reader Appearance: input'))).toHaveLength(20 + battery);
     // The card on the map is one target; its note is written in the note sheet.
     expect(all.filter(m => m.element === 'reader Highlights: button "Reading is the quiet beginning."')).toHaveLength(1);
     expect(all.filter(m => m.element.startsWith('reader Highlights: textarea'))).toEqual([]);

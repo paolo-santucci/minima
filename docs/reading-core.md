@@ -2,7 +2,7 @@
 
 ## Adaptive reading pace
 
-The per-book estimate begins at 225 wpm or a saved valid speed. A deliberate forward turn within the same spine section can contribute a sample: 30–1200 words, 8–180 seconds, 60–800 wpm. The estimate uses an exponential moving average with weight 0.2. Reverse turns, jumps, section changes and invalid samples do not teach the estimate; menus, selection, blur, visibility changes and appearance changes reset the current sample. Swipe learning is deferred. This is a conservative heuristic, not precise measurement of attention.
+The per-book estimate begins at 225 wpm or a saved valid speed. A deliberate forward turn within the same spine section can contribute a sample: 30–1200 words, 8–180 seconds, 60–800 wpm. The estimate uses an exponential moving average with weight 0.2. Reverse turns, jumps, section changes and invalid samples do not teach the estimate; menus, selection, blur, visibility changes and appearance changes reset the current sample. Swipe learning is deferred, and so is learning from free scrolling in the Scroll layout, where only a turn by key or tap can teach. This is a conservative heuristic, not precise measurement of attention.
 
 Remaining time now uses primary TOC entries as chapter boundaries, including fragment targets within XHTML and chapters spanning multiple linear spine sections. It falls back to the current section if an index is missing, invalid or cannot be parsed. Nested entries are used only for parent groups without links. Word counting separates block elements and ignores script/style; language-specific segmentation remains open. Detached documents are parsed on demand and section counts cached. Stale asynchronous estimates are ignored.
 

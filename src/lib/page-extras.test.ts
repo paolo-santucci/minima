@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_PAGE_EXTRAS, batteryText, clockText, loadPageExtras, normalizePageExtras, savePageExtras } from './page-extras';
+import { DEFAULT_PAGE_EXTRAS, batteryText, clockText, loadPageExtras, normalizePageExtras, savePageExtras, volumeKeysTurnPages } from './page-extras';
 
 /** The node test environment has no Web Storage; a Map stands in for the device store. */
 beforeEach(() => {
@@ -11,12 +11,19 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('page extras', () => {
   it('are all off by default, with Edges tap zones', () => {
-    expect(DEFAULT_PAGE_EXTRAS).toEqual({ runningHead: false, clock: false, battery: false, tapZones: 'edges' });
+    expect(DEFAULT_PAGE_EXTRAS).toEqual({ runningHead: false, clock: false, battery: false, tapZones: 'edges', volumeKeys: null });
     expect(normalizePageExtras(null)).toEqual(DEFAULT_PAGE_EXTRAS);
   });
   it('accept only true as on and only known presets', () => {
     expect(normalizePageExtras({ runningHead: 'yes', clock: true, battery: 1, tapZones: 'forward' }))
-      .toEqual({ runningHead: false, clock: true, battery: false, tapZones: 'forward' });
+      .toEqual({ runningHead: false, clock: true, battery: false, tapZones: 'forward', volumeKeys: null });
+  });
+  it('let the volume keys turn pages by default in E-ink only, and keep an explicit choice everywhere', () => {
+    expect(volumeKeysTurnPages(DEFAULT_PAGE_EXTRAS, 'eink')).toBe(true);
+    expect(volumeKeysTurnPages(DEFAULT_PAGE_EXTRAS, 'paper')).toBe(false);
+    expect(volumeKeysTurnPages(normalizePageExtras({ volumeKeys: true }), 'night')).toBe(true);
+    expect(volumeKeysTurnPages(normalizePageExtras({ volumeKeys: false }), 'eink')).toBe(false);
+    expect(normalizePageExtras({ volumeKeys: 'yes' }).volumeKeys).toBeNull();
   });
   it('round-trip through device storage and survive a broken value', () => {
     savePageExtras({ ...DEFAULT_PAGE_EXTRAS, clock: true });

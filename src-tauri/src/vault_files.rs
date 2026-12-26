@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! File operations inside the Obsidian vault folder the user granted
-//! (OBS-007, OBS-009, OBS-011, OBS-015). Desktop only.
+//! (OBS-007, OBS-009, OBS-011, OBS-015), on the platforms that reach it through
+//! paths: desktop and iOS.
 //!
 //! Every function takes the granted root and paths relative to it, and resolves
 //! symbolic links before it reads or writes, so nothing outside the vault is
@@ -11,35 +12,105 @@
 //! atomic no-replace rename may be missing. Updates of an existing note go through
 //! `ExportSession`, the guarded write of the save dialog.
 
-use crate::obsidian_file::{NoteFileCode, NoteFileError};
+use crate::obsidian_file::{NoteFileCode, NoteFileError, PathNote};
 use crate::settings_store::is_safe_relative_path;
-use crate::vault::VaultFileKind;
+use crate::vault_port::{
+    cover_extension, is_safe_stem, listed_folders, numbered_names, CreatedFile, Found, OpenVault,
+    VaultFile, VaultFileKind, MAX_COVER_BYTES, MAX_NEW_FILE_BYTES, MAX_SCANNED_ENTRIES,
+    MAX_SCANNED_NOTES,
+};
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-/// Bounds of the search for a book's note (OBS-015).
-const MAX_SCANNED_NOTES: usize = 5_000;
-const MAX_HEAD_BYTES: u64 = 16 * 1024;
-/// Directory entries of any kind, so a vault full of attachments stays bounded too.
-const MAX_SCANNED_ENTRIES: usize = 100_000;
-/// Names tried as `name`, `name (2)`, `name (3)`…
-const MAX_NAME_ATTEMPTS: u32 = 1_000;
-const MAX_STEM_BYTES: usize = 120;
-const MAX_NEW_FILE_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
-
 fn invalid() -> NoteFileError {
     NoteFileError::new(NoteFileCode::InvalidSelection)
 }
 
-/// The notes of one book found in a folder.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Found {
-    None,
-    One(PathBuf),
-    Several,
+/// The vault as an open folder. Everything it does stays under the canonical root.
+pub(crate) struct FolderVault {
+    root: PathBuf,
+}
+
+impl FolderVault {
+    /// See [open_root].
+    pub(crate) fn open(root: &Path) -> Result<Self, NoteFileError> {
+        open_root(root).map(|root| Self { root })
+    }
+
+    /// A folder as a path inside the vault; `invalid-selection` elsewhere.
+    pub(crate) fn relative(&self, folder: &Path) -> Result<String, NoteFileError> {
+        relative_to(&self.root, &open_root(folder)?).ok_or_else(invalid)
+    }
+
+    fn file(&self, path: PathBuf) -> VaultFile {
+        VaultFile {
+            place: relative_to(&self.root, &path),
+            name: file_name(&path),
+            target: Box::new(PathNote::new(path)),
+        }
+    }
+
+    /// A folder for a write, created when it is missing.
+    fn folder(&self, relative: &str) -> Result<PathBuf, NoteFileError> {
+        resolve_folder(&self.root, relative, true)?.ok_or(NoteFileError::new(NoteFileCode::Io))
+    }
+}
+
+impl OpenVault for FolderVault {
+    /// A place is the path of the file relative to the vault.
+    fn remembered(&self, place: &str, kind: VaultFileKind, book_id: &str) -> Option<VaultFile> {
+        remembered_file(&self.root, place, kind, book_id).map(|path| self.file(path))
+    }
+
+    fn find(
+        &self,
+        folder: &str,
+        kind: VaultFileKind,
+        book_id: &str,
+    ) -> Result<Found, NoteFileError> {
+        let Some(folder) = resolve_folder(&self.root, folder, false)? else {
+            return Ok(Found::None);
+        };
+        Ok(match find_files(&folder, kind, book_id) {
+            Found::None => Found::None,
+            Found::One(path) => Found::One(self.file(path)),
+            Found::Several => Found::Several,
+        })
+    }
+
+    fn folders(&self, folder: &str) -> Result<Vec<String>, NoteFileError> {
+        resolve_folder(&self.root, folder, false)?
+            .map_or(Ok(Vec::new()), |folder| subfolders(&self.root, &folder))
+    }
+
+    fn create(
+        &self,
+        folder: &str,
+        stem: &str,
+        kind: VaultFileKind,
+        content: &str,
+    ) -> Result<CreatedFile, NoteFileError> {
+        let path = create_file(&self.folder(folder)?, stem, kind, content)?;
+        Ok(CreatedFile {
+            place: relative_to(&self.root, &path),
+            name: file_name(&path),
+        })
+    }
+
+    fn write_cover(&self, folder: &str, stem: &str, bytes: &[u8]) -> Result<String, NoteFileError> {
+        let path = write_cover(&self.folder(folder)?, stem, bytes)?;
+        relative_to(&self.root, &path).ok_or(NoteFileError::new(NoteFileCode::Io))
+    }
+}
+
+/// The last segment of a path, for display.
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The canonical vault root.
@@ -48,7 +119,7 @@ pub(crate) enum Found {
 ///
 /// `denied` when the granted folder no longer exists or cannot be entered: the
 /// user has to choose it again, and nothing is created in its place.
-pub(crate) fn open_root(root: &Path) -> Result<PathBuf, NoteFileError> {
+fn open_root(root: &Path) -> Result<PathBuf, NoteFileError> {
     let canonical = fs::canonicalize(root).map_err(|_| NoteFileError::new(NoteFileCode::Denied))?;
     if canonical.is_dir() {
         Ok(canonical)
@@ -61,7 +132,7 @@ pub(crate) fn open_root(root: &Path) -> Result<PathBuf, NoteFileError> {
 /// time so that a link leading out of the vault is refused before anything is
 /// created behind it. A missing folder is created when `create` is set and is
 /// `None` otherwise.
-pub(crate) fn resolve_folder(
+fn resolve_folder(
     root: &Path,
     relative: &str,
     create: bool,
@@ -91,7 +162,7 @@ pub(crate) fn resolve_folder(
 
 /// `path` relative to the canonical `root`, with `/` separators, or `None` when
 /// it lies elsewhere or is not UTF-8.
-pub(crate) fn relative_to(root: &Path, path: &Path) -> Option<String> {
+fn relative_to(root: &Path, path: &Path) -> Option<String> {
     let segments: Option<Vec<&str>> = path
         .strip_prefix(root)
         .ok()?
@@ -104,9 +175,29 @@ pub(crate) fn relative_to(root: &Path, path: &Path) -> Option<String> {
     segments.map(|segments| segments.join("/"))
 }
 
+/// The folders directly inside `folder`. A link counts when it leads to a folder of the
+/// vault, as [resolve_folder] would follow it.
+fn subfolders(root: &Path, folder: &Path) -> Result<Vec<String>, NoteFileError> {
+    let entries = fs::read_dir(folder).map_err(|e| NoteFileError::from_io(&e))?;
+    let is_folder = |entry: &fs::DirEntry| {
+        entry.file_type().is_ok_and(|kind| {
+            kind.is_dir()
+                || kind.is_symlink()
+                    && fs::canonicalize(entry.path())
+                        .is_ok_and(|target| target.starts_with(root) && target.is_dir())
+        })
+    };
+    let names = entries
+        .flatten()
+        .take(MAX_SCANNED_ENTRIES)
+        .filter(is_folder)
+        .filter_map(|entry| entry.file_name().into_string().ok());
+    Ok(listed_folders(names))
+}
+
 /// The remembered note or canvas, if it is still a regular file inside the vault that
 /// claims `book_id`. Anything else means "look for it", never an error.
-pub(crate) fn remembered_file(
+fn remembered_file(
     root: &Path,
     relative: &str,
     kind: VaultFileKind,
@@ -132,7 +223,7 @@ pub(crate) fn remembered_file(
 /// Obsidian's configuration and its trash, where a deleted note must not count.
 /// Unreadable entries are skipped. The search stops at the second match and at
 /// the bounds above; past them a note counts as not found.
-pub(crate) fn find_files(folder: &Path, wanted: VaultFileKind, book_id: &str) -> Found {
+fn find_files(folder: &Path, wanted: VaultFileKind, book_id: &str) -> Found<PathBuf> {
     let mut pending = VecDeque::from([folder.to_path_buf()]);
     let mut found = None;
     let (mut notes, mut entries) = (0, 0);
@@ -173,56 +264,14 @@ pub(crate) fn find_files(folder: &Path, wanted: VaultFileKind, book_id: &str) ->
     found.map_or(Found::None, Found::One)
 }
 
-/// A note names its book in its frontmatter. A canvas names it in the id of its
-/// centre card, which may be anywhere in the file, so all of it is read.
 fn file_claims_book(path: &Path, kind: VaultFileKind, book_id: &str) -> bool {
-    let limit = match kind {
-        VaultFileKind::Note => MAX_HEAD_BYTES,
-        VaultFileKind::Canvas => MAX_NEW_FILE_BYTES as u64,
-    };
-    let mut read = Vec::new();
+    let mut start = Vec::new();
     fs::File::open(path)
-        .and_then(|file| file.take(limit).read_to_end(&mut read))
-        .is_ok_and(|_| {
-            let text = String::from_utf8_lossy(&read);
-            match kind {
-                VaultFileKind::Note => claims_book(&text, book_id),
-                VaultFileKind::Canvas => text.contains(&format!("\"minima:book:{book_id}:")),
-            }
+        .and_then(|file| {
+            file.take(kind.search_bytes() as u64)
+                .read_to_end(&mut start)
         })
-}
-
-/// Whether the YAML frontmatter at the start of a note holds
-/// `minima_id: <book_id>`, quoted or not (Obsidian may rewrite the quotes).
-///
-/// A single-quote note carries the same `minima_id` and also a
-/// `minima_highlight`: it is about the book but is not the book's note.
-fn claims_book(head: &str, book_id: &str) -> bool {
-    let mut lines = head.trim_start_matches('\u{feff}').lines();
-    if lines.next().map(str::trim_end) != Some("---") {
-        return false;
-    }
-    let mut claimed = false;
-    for line in lines.take_while(|line| line.trim_end() != "---") {
-        match line.split_once(':') {
-            Some(("minima_highlight", _)) => return false,
-            Some(("minima_id", value)) => {
-                claimed = value.trim().trim_matches(['"', '\'']) == book_id;
-            }
-            _ => {}
-        }
-    }
-    claimed
-}
-
-/// One file name without its extension, already sanitized by the caller. It is
-/// checked again because it crosses the IPC boundary.
-fn is_safe_stem(stem: &str) -> bool {
-    !stem.is_empty()
-        && stem.len() <= MAX_STEM_BYTES
-        && !stem.starts_with('.')
-        && !stem.contains('/')
-        && is_safe_relative_path(stem)
+        .is_ok_and(|_| kind.names_book(&start, book_id))
 }
 
 /// Create a new file and write `bytes`; `AlreadyExists` leaves the existing file
@@ -239,7 +288,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Create a file named `<stem>.<extension>`, or `<stem> (2).<extension>` and so on when the name
 /// is taken (OBS-001). Never replaces a file.
-pub(crate) fn create_file(
+fn create_file(
     folder: &Path,
     stem: &str,
     kind: VaultFileKind,
@@ -251,13 +300,7 @@ pub(crate) fn create_file(
     if content.len() > MAX_NEW_FILE_BYTES {
         return Err(NoteFileError::new(NoteFileCode::TooLarge));
     }
-    let extension = kind.extension();
-    for attempt in 1..=MAX_NAME_ATTEMPTS {
-        let name = if attempt == 1 {
-            format!("{stem}.{extension}")
-        } else {
-            format!("{stem} ({attempt}).{extension}")
-        };
+    for name in numbered_names(stem, kind) {
         let path = folder.join(name);
         match write_new(&path, content.as_bytes()) {
             Ok(()) => return Ok(path),
@@ -268,28 +311,9 @@ pub(crate) fn create_file(
     Err(NoteFileError::new(NoteFileCode::Changed))
 }
 
-/// The extension of an image, from its first bytes (OBS-011).
-fn cover_extension(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("jpg")
-    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-        Some("png")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("gif")
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        Some("webp")
-    } else {
-        None
-    }
-}
-
 /// Write a cover as `<stem>.<ext>` and return its path. A file that already has
 /// that name is kept, whatever it holds: the user may have replaced it.
-pub(crate) fn write_cover(
-    folder: &Path,
-    stem: &str,
-    bytes: &[u8],
-) -> Result<PathBuf, NoteFileError> {
+fn write_cover(folder: &Path, stem: &str, bytes: &[u8]) -> Result<PathBuf, NoteFileError> {
     if bytes.len() > MAX_COVER_BYTES {
         return Err(NoteFileError::new(NoteFileCode::TooLarge));
     }
@@ -308,6 +332,7 @@ pub(crate) fn write_cover(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault_port::MAX_STEM_BYTES;
     use std::os::unix::fs::symlink;
 
     const ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -329,6 +354,24 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, content).unwrap();
         path
+    }
+
+    #[test]
+    fn lists_the_folders_of_one_level_and_links_that_stay_inside() {
+        let (_dir, root) = vault();
+        let outside = tempfile::tempdir().unwrap();
+        put(&root, "Books/Notes/a.md", "");
+        put(&root, "Books/Covers/a.jpg", "");
+        put(&root, "Books/b.md", "");
+        put(&root, ".obsidian/app.json", "");
+        symlink(root.join("Books"), root.join("Linked")).unwrap();
+        symlink(outside.path(), root.join("Outside")).unwrap();
+        let vault = FolderVault { root };
+        assert_eq!(vault.folders("").unwrap(), ["Books", "Linked"]);
+        assert_eq!(vault.folders("Books").unwrap(), ["Covers", "Notes"]);
+        assert!(vault.folders("Missing").unwrap().is_empty());
+        assert_eq!(vault.folders("../x").unwrap_err(), invalid());
+        assert_eq!(vault.folders("Outside").unwrap_err(), invalid());
     }
 
     #[test]
@@ -362,29 +405,6 @@ mod tests {
         assert!(!outside.path().join("new").exists());
         put(&root, "file", "x");
         assert_eq!(resolve_folder(&root, "file", true), Err(invalid()));
-    }
-
-    #[test]
-    fn frontmatter_identity_is_read_quoted_or_bare_and_only_from_the_frontmatter() {
-        for value in [ID.to_owned(), format!("\"{ID}\""), format!("'{ID}'")] {
-            assert!(claims_book(&format!("---\nminima_id: {value}\n---\n"), ID));
-        }
-        assert!(claims_book(
-            &format!("\u{feff}---\r\nminima_id: {ID}\r\n---\r\n"),
-            ID
-        ));
-        assert!(!claims_book(&note(OTHER), ID));
-        assert!(!claims_book(&format!("minima_id: {ID}"), ID));
-        assert!(!claims_book(
-            &format!("---\na: b\n---\nminima_id: {ID}"),
-            ID
-        ));
-    }
-
-    #[test]
-    fn a_quote_note_is_not_the_note_of_its_book() {
-        let quote = format!("---\nminima_id: \"{ID}\"\nminima_highlight: \"h\"\n---\n");
-        assert!(!claims_book(&quote, ID));
     }
 
     #[test]

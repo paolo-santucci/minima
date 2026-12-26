@@ -63,7 +63,8 @@ Authoritative detail is in `STATUS.yaml`, `DEVELOPMENT.md` and the code; verify 
 - **Obsidian export, part 1** (2026-12-25, desktop only): vault folder, notes from templates found by `minima_id`, covers, the Obsidian section of Settings and the export sheet (57 commands). See `docs/obsidian.md`.
 - **Obsidian export, part 2** (2026-12-25, desktop only): `Export quote` in the selection bar, the `E` key and the Quote export section of Settings (58 commands).
 - **Obsidian export, part 3** (2026-12-25, desktop only): `Export map` writes the book map as a JSON Canvas mind map and updates it in place; the Book map section of Settings.
-- **Not built yet:** mobile vault export and share sheet, and the Italian UI.
+- **Obsidian export on mobile** (2026-12-25): the vault through Android documents and an iOS bookmark, and the share sheet for notes and quotes; folder fields complete from the vault (60 commands). Reviewed Kotlin sources live in `src-tauri/mobile/kotlin/` and `scripts/native/android.sh generate` copies them.
+- **Not built yet:** the Italian UI.
 - **UI conformance part 1** (canon at `docs/canon/`, tokens, labels, focus) is merged; of the Part 2 screens only the slice 1 ones are built.
 - **Not verified:** no installed Android, iOS or Flatpak smoke, no device (Playwright WebKit is not a device WebView), no live Dropbox or WebDAV run. Never describe them as verified.
 - **Open owner decisions:** the v1-only client divergence; lowercase `productName`. The forced full listing and the date-and-size fallback for a weak or missing WebDAV ETag are closed as not applicable (OD-5): they concerned listed files, and the journal still requires a strong ETag.

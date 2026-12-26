@@ -4,18 +4,19 @@
   import Icon, { type IconName } from './Icon.svelte';
   import Sheet from './Sheet.svelte';
   import type { ExportStrings } from './lib/export-strings';
+  import type { NoteDelivery } from './lib/obsidian-export';
   import type { VaultState } from './lib/vault';
 
-  export type ExportAction = 'vault' | 'map' | 'dialog' | 'download' | 'update-copy';
+  export type ExportAction = 'vault' | 'map' | 'dialog' | 'share' | 'download' | 'update-copy';
 
   /**
    * The export sheet over the book map or the library (bible §6.3.1). It lists only the destinations this
    * platform supports and reports the one chosen; the application exports.
    */
-  let { strings, native, vault, notesFolder, canvasFolder, busy, onaction, onclose, notices }: {
+  let { strings, delivery, vault, notesFolder, canvasFolder, busy, onaction, onclose, notices }: {
     strings: ExportStrings;
-    /** A note can be written to a file the reader chooses. */
-    native: boolean;
+    /** Where a note goes outside the vault. Null while it is read, like `vault`. */
+    delivery: NoteDelivery | null;
     /** Null while the grant is read: no row is drawn, so none changes its meaning under the pointer. */
     vault: VaultState | null;
     /** Vault-relative folder new notes go to; empty is the vault itself. */
@@ -31,14 +32,16 @@
 
   interface Row { action: ExportAction; icon: IconName; label: string; detail: string }
   const rows = $derived.by((): Row[] => {
-    if (!vault) return [];
+    if (!vault || !delivery) return [];
+    const share: Row = { action: 'share', icon: 'export', label: strings.shareNote, detail: strings.shareNoteDetail };
     if (vault.name !== null) return [
       { action: 'vault', icon: 'obsidian', label: strings.saveToVault, detail: notesFolder || vault.name },
       { action: 'map', icon: 'obsidian', label: strings.exportMap, detail: strings.canvasIn(canvasFolder || vault.name) },
-      { action: 'dialog', icon: 'export', label: strings.exportMarkdownTo, detail: strings.chooseDestination },
+      delivery === 'share' ? share : { action: 'dialog', icon: 'export', label: strings.exportMarkdownTo, detail: strings.chooseDestination },
     ];
+    if (delivery === 'share') return [share];
     // The copy actions deliver by browser download, which the native WebView ignores.
-    if (native) return [{ action: 'dialog', icon: 'obsidian', label: strings.saveToVault, detail: strings.chooseDestination }];
+    if (delivery === 'dialog') return [{ action: 'dialog', icon: 'obsidian', label: strings.saveToVault, detail: strings.chooseDestination }];
     return [
       { action: 'download', icon: 'export', label: strings.exportMarkdown, detail: strings.downloadNote },
       { action: 'update-copy', icon: 'export', label: strings.updateMarkdown, detail: strings.updateMarkdownDetail },

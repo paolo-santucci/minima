@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-vault-folders"
+description = "Enables the list_vault_folders command without any pre-configured scope."
+commands.allow = ["list_vault_folders"]
+
+[[permission]]
+identifier = "deny-list-vault-folders"
+description = "Denies the list_vault_folders command without any pre-configured scope."
+commands.deny = ["list_vault_folders"]

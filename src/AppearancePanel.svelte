@@ -6,11 +6,12 @@
   import { cubicOut } from 'svelte/easing';
   import Icon from './Icon.svelte';
   import { APPEARANCES, type AppearanceName, type AppearancePreference } from './lib/appearance';
-  import type { PageExtras } from './lib/page-extras';
+  import { volumeKeysTurnPages, type PageExtras } from './lib/page-extras';
+  import { readingStrings } from './lib/reading-strings';
   import type { StatusMode } from './lib/status-line';
-  import type { Typography } from './lib/typography';
+  import { pageLayout, type Typography } from './lib/typography';
 
-  let { appearance, preference, typography, extras, statusMode, batterySupported, fadeOut = 0,
+  let { appearance, preference, typography, extras, statusMode, batterySupported, volumeKeysSupported, fadeOut = 0,
     onappearance, onfollow, ontypography, onextras, onstatus, onreset, onclose }: {
     appearance: AppearanceName;
     preference: AppearancePreference;
@@ -18,6 +19,8 @@
     extras: PageExtras;
     statusMode: StatusMode;
     batterySupported: boolean;
+    /** Whether the shell can hand over the volume keys: Android only (bible §6.5, item 9). */
+    volumeKeysSupported: boolean;
     /** `motion.controls` fade-out in ms (bible §7); 0 in E-ink and under reduced motion. */
     fadeOut?: number;
     onappearance: (name: AppearanceName) => void;
@@ -32,11 +35,13 @@
   const APPEARANCE_LABELS: Record<AppearanceName, string> = { paper: 'Paper', night: 'Night', eink: 'E-ink' };
   const FONTS = [['serif', 'Serif'], ['sans', 'Sans'], ['original', 'Original']] as const;
   const SIZE = { min: 80, max: 180, step: 5 };
+  /** What the page has now; in E-ink a kept choice of Scroll waits (bible §8.2). */
+  const layout = $derived(pageLayout(appearance, typography));
   const size = (value: number) => ontypography({ size: Math.min(SIZE.max, Math.max(SIZE.min, value)) });
 </script>
 
-{#snippet choice(name: string, label: string, checked: boolean, pick: () => void)}
-  <label><input type="radio" {name} {checked} onchange={pick} />{label}</label>
+{#snippet choice(name: string, label: string, checked: boolean, pick: () => void, unavailable?: string)}
+  <label><input type="radio" {name} {checked} disabled={unavailable !== undefined} aria-describedby={unavailable} onchange={pick} />{label}</label>
 {/snippet}
 
 <aside class="panel appearance-panel" aria-label="Appearance" out:fade|global={{ duration: fadeOut, easing: cubicOut }}>
@@ -76,6 +81,14 @@
     <label class="range">Line spacing ({typography.lineHeight.toFixed(2)}) <input type="range" min="1.2" max="2.2" step="0.05" value={typography.lineHeight} onchange={e => ontypography({ lineHeight: e.currentTarget.valueAsNumber })} /></label>
     <label class="range">Margins ({typography.margin}px) <input type="range" min="12" max="48" step="4" value={typography.margin} onchange={e => ontypography({ margin: e.currentTarget.valueAsNumber })} /></label>
     <fieldset>
+      <legend>{readingStrings.layout}</legend>
+      <div class="direction">
+        {@render choice('layout', readingStrings.pages, layout === 'pages', () => ontypography({ layout: 'pages' }))}
+        {@render choice('layout', readingStrings.scroll, layout === 'scroll', () => ontypography({ layout: 'scroll' }), appearance === 'eink' ? 'scroll-unavailable' : undefined)}
+        {#if appearance === 'eink'}<span class="reason" id="scroll-unavailable">{readingStrings.scrollUnavailable}</span>{/if}
+      </div>
+    </fieldset>
+    <fieldset>
       <legend>Page extras</legend>
       <label class="check"><input type="checkbox" checked={extras.runningHead} onchange={e => onextras({ runningHead: e.currentTarget.checked })} />Show chapter title</label>
       <label class="check"><input type="checkbox" checked={extras.clock} onchange={e => onextras({ clock: e.currentTarget.checked })} />Show clock</label>
@@ -95,6 +108,7 @@
         {@render choice('tap-zones', 'Forward anywhere', extras.tapZones === 'forward', () => onextras({ tapZones: 'forward' }))}
       </div>
     </fieldset>
+    {#if volumeKeysSupported}<label class="check"><input type="checkbox" checked={volumeKeysTurnPages(extras, appearance)} onchange={e => onextras({ volumeKeys: e.currentTarget.checked })} />{readingStrings.volumeKeys}</label>{/if}
     <button class="text-button" onclick={onreset}>Reset appearance</button>
   </details>
 </aside>

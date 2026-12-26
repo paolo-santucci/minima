@@ -51,6 +51,24 @@ describe('bounded sync cycle', () => {
     expect(remote.compareAndSwap).toHaveBeenCalledWith(null,encodeJournal(book));
   });
 
+  it('describes the captured books before reading remote',async () => {
+    const {local,remote,publications} = setup();
+    const steps: string[] = [];
+    local.capture.mockImplementation(async () => { steps.push('capture'); return {captured:0,pending:false}; });
+    remote.read.mockImplementation(async () => { steps.push('read'); return null; });
+    const describe = async () => { steps.push('describe'); };
+    await new SyncCoordinator({...local,describe},remote,publications).run();
+    expect(steps).toEqual(['capture','describe','read']);
+  });
+
+  it('describes nothing while local work awaits capture',async () => {
+    const {local,remote,publications} = setup();
+    local.capture.mockResolvedValue({captured:1,pending:true});
+    const describe = vi.fn(async () => {});
+    await new SyncCoordinator({...local,describe},remote,publications).run();
+    expect(describe).not.toHaveBeenCalled();
+  });
+
   it('keeps publication failure retryable without writing the journal',async () => {
     const {local,remote,publications,coordinator} = setup();
     publications.beforePublish.mockRejectedValueOnce(new Error('missing bytes'));

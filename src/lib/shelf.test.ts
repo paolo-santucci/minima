@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
+import { arrangeLibrary, DEFAULT_LIBRARY_VIEW } from './library-view';
 import { buildShelf, type ShelfEntry } from './shelf';
 import type { LibraryEntry } from './model';
-import type { BookValue } from './sync/journal';
+import { describedBook, withBookDefaults, type BookValue } from './sync/journal';
 
 const id = 'a'.repeat(64);
 const other = 'b'.repeat(64);
@@ -78,5 +79,41 @@ describe('buildShelf merge', () => {
 
   it('orders journal cards by book id so that the result is deterministic', () => {
     expect(shelf({ live: [[other, value()], [id, value()]] }).map(entry => entry.key)).toEqual([id, other]);
+  });
+});
+
+describe('the same library on two devices', () => {
+  const held = ([
+    ['Ilium', 'Dan', 'Simmons', 'Ilium', 1], ['Olympos', 'Dan', 'Simmons', 'Ilium', 2],
+    ['This Is How You Lose the Time War', 'Amal', 'El-Mohtar', null, null], ['Supergods', 'Grant', 'Morrison', null, null],
+    ['On Photography', 'Susan', 'Sontag', null, null], ['Regarding the Pain of Others', 'Susan', 'Sontag', null, null],
+  ] as const).map(([title, first, last, series, seriesIndex], index) => local({
+    id: String(index).repeat(64), title, author: `${first} ${last}`, filename: `${index}.epub`, titleSort: title,
+    authors: [{ name: `${first} ${last}`, sort: `${last}, ${first}` }], series, seriesIndex,
+  }));
+  /** What the journal carries once the device that holds the books has synchronized. */
+  const described = held.map((entry): [string, BookValue] => {
+    const { id: bookId, title, author, filename, titleSort, authors, published, series, seriesIndex, language } = entry;
+    return [bookId, describedBook({ title, author, filename }, {
+      ...withBookDefaults({ title, author, filename }), titleSort, authors, published, series, seriesIndex, language,
+    })];
+  });
+  const arranged = (given: Given) => arrangeLibrary(shelf(given).map(({ book }) => book), DEFAULT_LIBRARY_VIEW, 'it')
+    .map(({ label, cards }) => [label, cards.map(card => (card.kind === 'series' ? card.books.map(({ title }) => title) : card.book.title))]);
+  const everythingHeld = arranged({ local: held });
+
+  it('puts the authors in order of surname where every book is held', () => {
+    expect(everythingHeld).toEqual([
+      ['Amal El-Mohtar', ['This Is How You Lose the Time War']], ['Grant Morrison', ['Supergods']],
+      ['Dan Simmons', [['Ilium', 'Olympos']]], ['Susan Sontag', ['On Photography', 'Regarding the Pain of Others']],
+    ]);
+  });
+
+  it.each([
+    ['every book is in the cloud', []],
+    ['both books of the series are in the cloud', [2, 3, 4]],
+    ['one book of the series and one of an author are in the cloud', [0, 2, 4]],
+  ])('arranges them the same where %s', (_case, here) => {
+    expect(arranged({ local: here.map(index => held[index]), live: described })).toEqual(everythingHeld);
   });
 });

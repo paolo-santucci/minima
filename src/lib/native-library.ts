@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { toBase64 } from './base64';
 import type { BookMetadata, BookRecord, CatalogAuthor, LibraryEntry } from './model';
 import { metadataOf, type LibraryStore } from './library-repository';
+import type { BookDescription } from './sync/journal';
 import { nativeMaterializationIpc } from './sync/native-repository';
 import { MAX_PUBLICATION_BYTES } from './sync/publications';
 import { syncFailure, syncRejection } from './sync/provider-session';
@@ -155,6 +156,19 @@ async function importLocalBook(book: BookRecord): Promise<'imported' | 'duplicat
     return value.status;
   }
   throw syncFailure('storage-error');
+}
+
+/** What the EPUB of a stored book declares, reading it first if the backfill has not. The journal
+ * checks every field on its own before it takes one. */
+export async function readBookDescription(bookId: string): Promise<BookDescription> {
+  let value: unknown;
+  try {
+    value = await invoke<unknown>('read_book_details', { bookId });
+  } catch (error) {
+    throw syncRejection(error, 'storage-error');
+  }
+  if (!isRecord(value)) throw syncFailure('storage-error');
+  return value as unknown as BookDescription;
 }
 
 async function backfillMetadata(limit?: number): Promise<BackfillReport> {

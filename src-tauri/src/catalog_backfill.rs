@@ -929,7 +929,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(details).unwrap(),
             serde_json::json!({
-                "title": "Stored title", "author": "Stored author", "subtitle": null,
+                "title": "Stored title", "author": "Stored author", "titleSort": "Open", "subtitle": null,
                 "authors": [{ "name": "Italo Calvino", "sort": "Calvino, Italo" }],
                 "published": "2001-05", "publisher": "Einaudi", "language": "it",
                 "series": "Cosmicomics", "seriesIndex": 3.0,

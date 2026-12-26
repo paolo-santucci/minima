@@ -485,6 +485,43 @@ test.describe('under the system bars of Android', () => {
   });
 });
 
+test.describe('under the status bar of Android', () => {
+  test.use({ viewport: { width: 390, height: 500 } });
+
+  /** What is painted under the bar, before and after red content is scrolled beneath it. */
+  const underBar = async (page: Page, selector: string) => {
+    const strip = () => page.screenshot({ clip: { x: 0, y: 0, width: 390, height: 40 } });
+    const before = await strip();
+    const scrolled = await page.locator(selector).evaluate(surface => {
+      const filler = document.createElement('div');
+      filler.style.cssText = 'height: 2000px; flex: none; background: red';
+      surface.append(filler);
+      surface.scrollTop = 1000;
+      return surface.scrollTop;
+    });
+    expect(scrolled).toBe(1000);
+    const after = await strip();
+    await page.locator(selector).evaluate(surface => { surface.scrollTop = 0; surface.lastElementChild!.remove(); });
+    return after.equals(before);
+  };
+
+  test('the scrolled library, settings and book map stay off the clock', async ({ page }) => {
+    await page.addInitScript(() => {
+      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 40, right: 0, bottom: 0, left: 0 } }));
+      Object.assign(window, { MinimaInsets: { request } });
+    });
+    await openFixture(page);
+    await revealControls(page);
+    await page.locator('[data-tab="toc"]').click();
+    expect(await underBar(page, 'aside.book-map')).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    expect(await underBar(page, '.library')).toBe(true);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    expect(await underBar(page, '.settings-page')).toBe(true);
+  });
+});
+
 test.describe('200% text (WCAG 1.4.4, bible §11)', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

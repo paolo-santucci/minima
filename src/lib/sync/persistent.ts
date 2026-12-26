@@ -15,7 +15,7 @@ import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { finishedOf, storedFraction } from '../reading-marks';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, mergeJournals, normalizeChange, withBookDefaults, type Change, type Journal, type Operation } from './journal';
+import { appendChange, decodeJournal, describedBook, emptyJournal, encodeJournal, entityKey, heads, isDescribed, mergeJournals, normalizeChange, withBookDefaults, type BookDescription, type Change, type Journal, type Operation } from './journal';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -69,6 +69,11 @@ export type HighlightClearRequest = Pick<HighlightClearPlan, 'bookId' | 'revisio
 export type HighlightClearReply =
   | { outcome: 'applied'; revision: number }
   | { outcome: 'deferred'; reason: 'stale-revision' | 'local-divergence' | 'contention' };
+/** What this device can say about the books it holds. */
+export interface BookDescriptions {
+  held(): Promise<ReadonlySet<string>>;
+  read(bookId: string): Promise<BookDescription>;
+}
 export interface SyncStorage {
   read(includePending: boolean): Promise<StorageSnapshot>;
   commit(revision: number, document: string, acknowledge?: number): Promise<boolean>;
@@ -531,5 +536,36 @@ export class PersistentJournalRepository implements JournalRepository {
       control?.checkpoint();
     }
     return {captured,pending:Boolean((await this.storage.read(true)).pending)};
+  }
+
+  /** Tell the other devices what this one read from the EPUBs it holds: sort names, date and
+   * series, by which they arrange a book they have not downloaded. The outbox stages only title,
+   * author and file name. A book already described is left alone, so two devices never overwrite
+   * each other. Returns how many books were described; a pending capture or a revision conflict
+   * writes nothing and the next cycle starts over. */
+  async describeBooks(source: BookDescriptions, control?: CycleControl): Promise<number> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return 0;
+    const doc = decode(snapshot.document,this.createId);
+    const plain = [...heads(doc.journal).values()].flatMap(versions => versions.length === 1 ? versions : [])
+      .flatMap(head => head.kind === 'book' && head.value && !isDescribed(head.value) ? [{...head,value:head.value}] : []);
+    if (!plain.length) return 0;
+    const held = await source.held();
+    const observed = {...doc.observed};
+    const operations: Operation[] = [];
+    for (const head of plain.filter(({bookId}) => held.has(bookId))) {
+      control?.checkpoint();
+      const value = describedBook(head.value,await source.read(head.bookId));
+      if (!isDescribed(value)) continue;
+      const id = this.createId();
+      operations.push({kind:'book',bookId:head.bookId,value,id,parents:[head.id]});
+      const key = entityKey(head);
+      // A version this device has not applied yet stays unobserved.
+      if (observed[key] === head.id) observed[key] = id;
+    }
+    if (!operations.length) return 0;
+    control?.checkpoint();
+    const journal = mergeJournals(doc.journal,{version:2,operations});
+    return await this.storage.commit(snapshot.revision,encode({...doc,journal,observed})) ? operations.length : 0;
   }
 }

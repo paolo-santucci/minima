@@ -62,6 +62,11 @@ jobs:
 
   android:
     if: ${{ !contains(github.event.head_commit.message, '[ios only]') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The page learns the size of the system bars only from a recent WebView: two images, to keep the better one.
+        api: ['36.1', '37.0']
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -102,11 +107,12 @@ jobs:
           CAPTURE_CMD: bash store-assets/capture/capture.sh
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
         with:
-          api-level: '36.1' # its WebView reports the system bars to the page
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_7_pro
           ram-size: 4096M
+          disk-size: 8192M
           cores: 4
           script: bash store-assets/capture/wait_android.sh && bash store-assets/capture/capture_android.sh
       - name: Print the captures
@@ -114,4 +120,4 @@ jobs:
         run: bash store-assets/capture/print_raw.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: raw-android, path: store-assets/raw, if-no-files-found: warn, retention-days: 7 }
+        with: { name: 'raw-android-${{ matrix.api }}', path: store-assets/raw, if-no-files-found: warn, retention-days: 7 }

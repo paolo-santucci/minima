@@ -24,6 +24,30 @@ const CAPTURE_BATCHES = 8;
 /** Snapshots coalesced per batch, matching the existing durable capture bound. */
 const CAPTURE_BATCH_SIZE = 128;
 
+/**
+ * Moves the staged local edits into the local journal, one bounded batch at a time, and says
+ * whether work remains. Local only: no provider request. An acknowledged batch stays durable
+ * and an uncaptured snapshot stays staged, so a stop or a failure loses nothing.
+ */
+export async function drainCapture(
+  local: Pick<CaptureRepository, 'capture'>, control?: CaptureControl,
+): Promise<CaptureProgress> {
+  let captured = 0;
+  for (let batches = 1; ; batches++) {
+    control?.checkpoint();
+    // Preserve the legacy one-argument call so uncontroled callers keep their
+    // exact invocation shape; the control reaches durable capture only when set.
+    const batch = control
+      ? await local.capture(CAPTURE_BATCH_SIZE, control)
+      : await local.capture(CAPTURE_BATCH_SIZE);
+    control?.checkpoint();
+    captured += batch.captured;
+    const progress = {batches,captured,pending:batch.pending};
+    control?.onCapture(progress);
+    if (!batch.pending || batches === CAPTURE_BATCHES) return progress;
+  }
+}
+
 /** One bounded capture drain and reconcile cycle. No scheduling or credential
  *  acquisition. Provider I/O starts only once capture reports no pending work. */
 export class SyncCoordinator {
@@ -38,31 +62,18 @@ export class SyncCoordinator {
     if (this.running) throw new Error('Sync cycle already running');
     this.running = true;
     try {
-      let captured = 0;
-      for (let batches = 1; batches <= CAPTURE_BATCHES; batches++) {
-        control?.checkpoint();
-        // Preserve the legacy one-argument call so uncontroled callers keep their
-        // exact invocation shape; the control reaches durable capture only when set.
-        const batch = control
-          ? await this.local.capture(CAPTURE_BATCH_SIZE, control)
-          : await this.local.capture(CAPTURE_BATCH_SIZE);
-        control?.checkpoint();
-        captured += batch.captured;
-        control?.onCapture({batches,captured,pending:batch.pending});
-        if (!batch.pending) {
-          await this.local.describe?.(control);
-          control?.checkpoint();
-          const result = await this.engine.synchronize(control);
-          return control
-            ? {status:'reconciled',captured,result,progress:{batches,captured,pending:false}}
-            : {status:'reconciled',captured,result};
-        }
-      }
+      const progress = await drainCapture(this.local, control);
+      const {captured} = progress;
       // Budget exhausted with work still staged: defer without any provider call.
-      // Acknowledged batches stay durable; uncaptured snapshots are retained.
+      if (progress.pending) {
+        return control ? {status:'deferred',captured,progress} : {status:'deferred',captured};
+      }
+      await this.local.describe?.(control);
+      control?.checkpoint();
+      const result = await this.engine.synchronize(control);
       return control
-        ? {status:'deferred',captured,progress:{batches:CAPTURE_BATCHES,captured,pending:true}}
-        : {status:'deferred',captured};
+        ? {status:'reconciled',captured,result,progress}
+        : {status:'reconciled',captured,result};
     } finally {
       this.running = false;
     }

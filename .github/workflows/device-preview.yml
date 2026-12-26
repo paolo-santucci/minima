@@ -112,7 +112,7 @@ jobs:
           chmod 0444 "$archive"
 
       - name: Preview on the headless emulator
-        uses: paolo-santucci/common-device-preview/android@11e4974155a4f5e16e47bd1f3248abe106853355
+        uses: paolo-santucci/common-device-preview/android@32cffd1c4b37ff35e59e1cec3e2b8765bedceaab
         with:
           project: minima
           app-id: io.github.paolosantucci.minima
@@ -166,7 +166,7 @@ jobs:
           pod --version
 
       - name: Preview on a throwaway simulator
-        uses: paolo-santucci/common-device-preview/ios@11e4974155a4f5e16e47bd1f3248abe106853355
+        uses: paolo-santucci/common-device-preview/ios@32cffd1c4b37ff35e59e1cec3e2b8765bedceaab
         with:
           app-id: io.github.paolosantucci.minima
           flow: ${{ inputs.flow || '.maestro/preview.yaml' }}

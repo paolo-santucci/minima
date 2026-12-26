@@ -16,6 +16,9 @@ lane() {
 
 case "${1:-}" in
     build)
+        # The emulator drops adb while Maestro starts the app and its own server:
+        # give the guest more memory than the image's default. It starts after this.
+        sed -i -e '/^hw\.ramSize *=/d' -e '$ahw.ramSize=4096' "$HOME"/.android/avd/*.avd/config.ini
         lane generate
         lane build
         ;;

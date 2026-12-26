@@ -534,6 +534,23 @@ test.describe('synchronization sanitized rejection', () => {
 });
 
 test.describe('synchronization connect and cancel', () => {
+  test('a phone keyboard leaves the app key, the folder and the user name as typed', async ({ page }) => {
+    await installNativeSyncMock(page);
+    await page.goto('/');
+    await openSyncSetup(page);
+
+    const verbatim = async (label: string) => {
+      const field = panel(page).getByLabel(label, { exact: true });
+      await expect(field).toHaveAttribute('autocapitalize', 'none');
+      await expect(field).toHaveAttribute('autocorrect', 'off');
+      await expect(field).toHaveAttribute('spellcheck', 'false');
+    };
+    await verbatim('Dropbox app key');
+    await panel(page).getByLabel('Provider', { exact: true }).selectOption('webdav');
+    await verbatim('WebDAV folder');
+    await verbatim('WebDAV user name');
+  });
+
   test('the pending connect is announced through the panel status and the cancel settles it', async ({ page }) => {
     await installNativeSyncMock(page, { deferConnect: true });
     await page.goto('/');

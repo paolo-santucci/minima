@@ -70,8 +70,9 @@ use sync_http::{
 };
 use sync_provider::{
     cancel_sync_connect, connect_sync_provider, disconnect_sync_provider, platform_seams,
-    read_sync_settings, reauthorize_sync_provider, AuthorizationFlow, ProbeFactory,
-    ProviderLifecycle, SetupSeams, SyncProviderStore, SyncSettingsState,
+    read_sync_settings, reauthorize_sync_provider, AuthorizationFlow, PlatformCallback,
+    ProbeFactory, ProviderLifecycle, SetupSeams, SyncProviderStore, SyncSettingsState,
+    SystemBrowser,
 };
 use sync_secret::SecretStore;
 use sync_store::{
@@ -232,11 +233,9 @@ where
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(desktop)]
-    let builder = builder
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init());
+    let builder = builder.plugin(tauri_plugin_dialog::init());
     builder
         .manage(ExportSession::default())
         .setup(|app| {
@@ -247,8 +246,16 @@ pub fn run() {
             let db = dir.join("minima.sqlite3");
             // The token client is built here but sends nothing; a missing
             // credential backend still starts the application.
-            let seams =
-                platform_seams().map_err(|_| "the token exchange client could not be built")?;
+            #[cfg(desktop)]
+            let browser = SystemBrowser;
+            #[cfg(mobile)]
+            let browser = SystemBrowser(app.handle().clone());
+            let callback = Arc::new(PlatformCallback::default());
+            // The event loop below hands opened links to the pending flow.
+            #[cfg(mobile)]
+            app.manage(Arc::clone(&callback));
+            let seams = platform_seams(browser, callback)
+                .map_err(|_| "the token exchange client could not be built")?;
             let state = native_state(&db, Arc::new(SecretStore::platform()), seams)?;
             manage_state(app, &db, state)?;
             Ok(())
@@ -325,8 +332,21 @@ pub fn run() {
                 release_webview_leases(window, window.label());
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error running Minima");
+        .build(tauri::generate_context!())
+        .expect("error building Minima")
+        .run(|_app, _event| {
+            // The provider callback on Android and iOS. Setup may not have
+            // finished when the application is started by a link; no
+            // authorization can be waiting then, so the link is dropped.
+            #[cfg(mobile)]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                if let Some(callback) = _app.try_state::<Arc<PlatformCallback>>() {
+                    for url in &urls {
+                        callback.deliver(url.as_str());
+                    }
+                }
+            }
+        });
 }
 
 #[cfg(test)]
@@ -448,7 +468,7 @@ mod tests {
         let state = native_state(
             Path::new(":memory:"),
             unavailable_secrets(),
-            platform_seams().expect("production seams build"),
+            platform_seams(SystemBrowser, Arc::default()).expect("production seams build"),
         )
         .expect("state");
         let request = journal_get();
@@ -706,7 +726,7 @@ mod tests {
         let state = native_state(
             &db,
             Arc::clone(&secrets),
-            platform_seams().expect("production seams build"),
+            platform_seams(SystemBrowser, Arc::default()).expect("production seams build"),
         )
         .expect("startup survives");
 

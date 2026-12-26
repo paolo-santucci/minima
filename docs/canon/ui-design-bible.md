@@ -407,6 +407,8 @@ A WebView cannot choose the panel's waveform. minima does what helps any wavefor
 
 A horizontal swipe turns the page in the reading direction. Swipes that start within the system gesture inset (24 CSS px from either side edge of the window) are left to the OS ([mobile platforms](../references/mobile-platforms.md)): that gesture's touch events never reach the page, so it neither drags nor turns it and cannot mark the end of the book.
 
+A drag of 50 CSS px or more turns the page when the finger lifts, however slowly it ends and even if it wobbles back a little; bringing the finger back 20 px or more leaves the decision to where the page stands. A shorter flick turns by its speed. A turn is final: nothing slides the old page back in.
+
 **Scroll layout.** The finger, the wheel and the scrollbar move the text freely, and there is no swipe. A tap in a turn zone, a page key or a volume key scrolls one screen and keeps the last two lines in view. Each chapter scrolls on its own. At its end, scrolling on (a new gesture of 50 CSS px or more, started when the end was already on screen) opens the next chapter at its start; at its start, scrolling back opens the previous one at its end. The scroll that arrives at the end never leaves the chapter. Reaching the end of the book by scrolling does not mark it as finished; a forward tap or page key there does.
 
 ### 9.3 Keys

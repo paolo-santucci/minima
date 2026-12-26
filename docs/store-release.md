@@ -1,0 +1,82 @@
+# Store release
+
+The `Store release` workflow
+([.github/workflows/store-release.yml](../.github/workflows/store-release.yml))
+builds, signs and uploads minima to TestFlight and to the internal testing
+track of Google Play. It never submits the app for public release.
+
+The application id is `io.github.paolosantucci.minima` in both stores (owner
+decision, 2026-12-25). It cannot change after the first upload.
+
+## What only the owner can do
+
+- Open the two developer accounts and accept their agreements.
+- Create the app record. Apple's API
+  [does not create apps](https://developer.apple.com/documentation/appstoreconnectapi/apps.md),
+  and Google's
+  [only changes apps that already have a package](https://developers.google.com/android-publisher/edits/workflow).
+- Upload the first Play bundle by hand, for the same reason. The workflow
+  builds and signs it.
+- Answer the encryption question App Store Connect asks about a build. The
+  answer is a legal declaration, so the package does not carry one. minima uses
+  HTTPS through `rustls`, which is not part of iOS, and the Keychain.
+
+## Keys
+
+The keys are secrets of the GitHub environment `stores`, usable from `main`
+only. [scripts/store-keys.sh](../scripts/store-keys.sh) sets them from your own
+computer (it needs `gh`, `openssl` and a JDK):
+
+```sh
+scripts/store-keys.sh environment
+scripts/store-keys.sh apple ~/Downloads/AuthKey_XXXXXXXXXX.p8 <issuer-id> <team-id>
+scripts/store-keys.sh android
+scripts/store-keys.sh play ~/Downloads/<service-account>.json
+```
+
+| Secret | Where it comes from |
+| --- | --- |
+| `APP_STORE_CONNECT_KEY` | App Store Connect, Users and Access, Integrations: a team key with the **Admin** role, which cloud signing needs. The `.p8` file downloads only once |
+| `APP_STORE_CONNECT_KEY_ID` | The key's id, also in the file name |
+| `APP_STORE_CONNECT_ISSUER_ID` | Above the list of keys on the same page |
+| `APPLE_TEAM_ID` | developer.apple.com, Membership details |
+| `ANDROID_UPLOAD_KEYSTORE` | Created by the script; Google keeps the app signing key (Play App Signing) |
+| `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | Created by the script |
+| `PLAY_SERVICE_ACCOUNT` | JSON key of a Google Cloud service account, in a project with the Google Play Android Developer API enabled, invited in Play Console, Users and permissions, with the right to release to testing tracks |
+| `MINIMA_DROPBOX_APP_KEY` | Already a repository secret, shared with the Flatpak build |
+
+No Mac, certificate or provisioning profile is needed: with the API key, Xcode
+on the runner uses a distribution certificate that Apple keeps.
+
+## First run
+
+1. **iOS.** Register the application id and create the app record, set the Apple
+   keys, then run the workflow with target `ios`.
+2. **Android.** Set the upload key, then run the workflow with target `android`
+   and `upload` cleared. Download the bundle from the run's artifacts and upload
+   it by hand to Internal testing in the Play Console.
+3. Set the Play service account. Until the Play Console lets the app leave its
+   draft state, choose `play_status` = `draft` and confirm each release there.
+
+Afterwards, one run uploads both:
+
+```sh
+gh workflow run store-release.yml -f target=both
+```
+
+## Rules
+
+- Only a manual dispatch from `main` signs or uploads. Pull requests that change
+  the lane build unsigned packages without the store keys.
+- A failed publishing run is never rerun automatically
+  ([development.md](development.md#runs-without-a-runner)).
+- The build number is the workflow's run number. Renaming the workflow file
+  restarts it, and the stores refuse a number they have seen. The visible
+  version is `version` in `src-tauri/tauri.conf.json`.
+- `src-tauri/mobile/PrivacyInfo.xcprivacy` is Apple's privacy manifest: update
+  it when minima starts to collect data or to use another API from Apple's list.
+  The build log lists the listed calls the binary contains. `statfs` is there
+  and is not declared, because none of Apple's reasons describes a use we have
+  confirmed; if Apple reports it after an upload, trace the caller first.
+- An uploaded build is not installed smoke: [native-smoke.md](native-smoke.md)
+  still needs an operator.

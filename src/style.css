@@ -176,6 +176,9 @@ main[data-appearance="eink"] .panel.appearance-panel { border: var(--page-edge);
 .appearance-panel .direction label { padding: 0 1rem; border: 1px solid var(--page-ink-muted); }
 .appearance-panel .direction input { border-color: transparent; }
 .appearance-panel .check { display: flex; align-items: center; gap: .75rem; min-height: var(--minima-touch-target); }
+/* A choice that is not offered keeps its place; its shape and the reason beside it say so, not a grey (bible §5, §8.2). */
+.appearance-panel .direction label:has(:disabled) { border-style: dashed; color: var(--page-ink-muted); background: transparent; }
+.appearance-panel .reason { align-self: center; font-size: .875rem; color: var(--page-ink-muted); }
 .appearance-panel .size { display: flex; align-items: center; gap: .25rem; }
 .appearance-panel .size input { flex: 1; min-width: 0; }
 /* At a limit the button stays focusable; E-ink hides it and keeps its space (bible §8.2). */

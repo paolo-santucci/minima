@@ -13,7 +13,8 @@ import { api } from './github-api.mjs';
 
 /**
  * The workflows on hosted macOS runners, the ones short of capacity. None may
- * publish: a workflow that does (container.yml) stays manual and off this list.
+ * publish: a workflow that does (container.yml, store-release.yml) stays manual
+ * and off this list.
  */
 export const WORKFLOWS = Object.freeze(['device-preview.yml']);
 

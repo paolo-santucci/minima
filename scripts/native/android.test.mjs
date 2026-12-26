@@ -1017,3 +1017,12 @@ test('static policy: checkout-local CLI, emulator checks, redaction and no widen
   assert.match(source, /tauri-cli 2\.13\.0/);
   assert.match(source, /cargo-mobile2 0\.23\.0/);
 });
+
+test('the Kotlin of the volume keys shares its names with the page and exposes one boolean', () => {
+  const kotlin = readFileSync(join(KOTLIN, 'VolumeKeys.kt'), 'utf8');
+  const page = readFileSync(fileURLToPath(new URL('../../src/lib/volume-keys.ts', import.meta.url)), 'utf8');
+  for (const name of ['MinimaVolumeKeys', 'minima-volume-key']) {
+    assert.ok(kotlin.includes(name) && page.includes(`'${name}'`), name);
+  }
+  assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun capture(on: Boolean) ']);
+});

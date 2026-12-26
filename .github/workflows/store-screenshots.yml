@@ -1,0 +1,60 @@
+name: Store screenshots
+
+# Captures the app for the store listings (store-assets/). It runs only on
+# branches store-assets/**, uploads nothing to a store and uses no secret.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['store-assets/**']
+    paths: ['store-assets/**', '.github/workflows/store-screenshots.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LOCALES: it-IT en-US
+  APP_ID: io.github.paolosantucci.minima
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      TARGETS: iphone-6.9 ipad-13
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/cache@v4
+        id: app
+        with:
+          path: store-assets/capture/App.app
+          key: ios-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'store-assets/capture/build_ios.sh') }}
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: bash store-assets/capture/build_ios.sh
+      - run: xcrun simctl list devicetypes | grep -E 'Pro Max|iPad.*13'; xcrun simctl list runtimes
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TARGETS: phone tablet-7 tablet-10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/cache@v4
+        id: app
+        with:
+          path: store-assets/capture/app.apk
+          key: android-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'store-assets/capture/build_android.sh') }}
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: bash store-assets/capture/build_android.sh

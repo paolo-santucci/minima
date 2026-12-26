@@ -1,0 +1,6 @@
+raw/
+build/
+preview/
+*.zip
+capture/App.app/
+capture/app.apk

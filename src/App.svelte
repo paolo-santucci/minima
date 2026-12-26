@@ -2543,7 +2543,7 @@
           onfilter={showMap} ongo={go} onactions={item => { cardActions = item; }} onclose={closePanel} onexport={() => void openExport(null)} />
       {/if}
       {#if cardActions}
-        <HighlightActionsSheet hasNote={cardActions.note.trim() !== ''} strings={annotationStrings}
+        <HighlightActionsSheet hasNote={cardActions.note.trim() !== ''} strings={annotationStrings} anchor={mapCard(cardActions.id)}
           onnote={noteFromCard} ondelete={deleteFromCard} onclose={closeCardActions} />
       {/if}
       {#if panel === 'sync'}

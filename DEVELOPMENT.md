@@ -172,14 +172,15 @@ Owner request: fix every difference between the app and `docs/references/mockups
 
 Not built: the book-map canvas and its Settings section (they followed, with `Export quote`, below). Checked in the browser preview and with a mocked native layer only, not on a device.
 
-## Increment: note and export cards (2026-12-26)
+## Increment: note, export and highlight actions cards (2026-12-26)
 
-From 600 px the note sheet and the export sheet are cards like the library's View card, instead of side sheets (bible §6.3.1, §6.4).
+From 600 px the note sheet, the export sheet and the book map's highlight actions are cards like the library's View card, instead of side sheets (bible §6.3.1, §6.4).
 
 - The note card hangs under the last visible line of the passage, or over it at the foot of the page, and follows it when the page is laid out again. From the book map it hangs under the highlight's card.
 - The export card hangs under the map's `Export` button, or under the book in the library. A press outside closes it.
 - `placeCard` (`anchored-card.ts`) is the one placement rule, now also for the View card: under the anchor, else over it, else inside the window. `lastVisibleLines` (`passage-anchor.ts`) and `ReaderEngine.passageRect` find the passage.
-- Below 600 px both stay bottom sheets. The highlight actions sheet of the book map is unchanged.
+- The highlight actions hang under the highlight's card on the map, where the note card then opens.
+- Below 600 px all three stay bottom sheets.
 - Checked in Chromium and by unit tests, not on a tablet with its on-screen keyboard.
 
 ## Increment: single-quote export (2026-12-25)

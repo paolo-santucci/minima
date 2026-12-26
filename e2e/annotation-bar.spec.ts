@@ -686,7 +686,7 @@ test.describe('note sheet', () => {
     expect(box.y + box.height).toBeLessThan(800);
   });
 
-  test('opened from the book map it hangs under the highlight', async ({ page }) => {
+  test('on the book map the highlight actions and then the note hang under the highlight', async ({ page }) => {
     await open(page);
     await addNote(page);
     await done(page).click();
@@ -694,11 +694,18 @@ test.describe('note sheet', () => {
     await page.locator('[data-tab="highlights"]').click();
     const card = page.locator('.book-map .quote');
     await card.click({ button: 'right' });
-    await page.getByRole('dialog', { name: 'Highlight' }).getByRole('button', { name: 'Add note' }).click();
+    const quote = (await card.boundingBox())!;
+    const hangsUnderQuote = async (dialog: Locator) => {
+      const box = (await dialog.boundingBox())!;
+      expect(Math.round(box.y - quote.y - quote.height)).toBe(8);
+      expect(Math.round(box.x)).toBe(Math.round(quote.x));
+    };
+    const actions = page.getByRole('dialog', { name: 'Highlight' });
+    await expect(actions).toBeVisible();
+    await hangsUnderQuote(actions);
+    await actions.getByRole('button', { name: 'Add note' }).click();
     await expect(noteField(page)).toBeFocused();
-    const [quote, box] = [(await card.boundingBox())!, (await sheet(page).boundingBox())!];
-    expect(Math.round(box.y - quote.y - quote.height)).toBe(8);
-    expect(Math.round(box.x)).toBe(Math.round(quote.x));
+    await hangsUnderQuote(sheet(page));
   });
 
   test('it follows the passage when the window is resized', async ({ page }) => {

@@ -28,6 +28,10 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     bookMenuExport: 'Export…',
     bookMenuEvictHint: 'Highlights and notes stay. It downloads again when opened.',
     bookMenuRemove: 'Remove from library',
+    bookMenuMergeHint: 'Highlights and notes come together in this one.',
+    mergeConfirm: 'Merge',
+    mergeConflict: 'A highlight in the other copy has two versions. Choose one in the sync details, then merge again. Nothing was changed.',
+    mergeNotRemoved: 'The highlights are in this copy, but another copy is still in the library. Try again.',
     bookStateOnDevice: 'On this device',
     bookStateNotOnDevice: 'Not on this device',
     removeBody: 'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
@@ -95,6 +99,10 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     bookMenuExport: 'Esporta…',
     bookMenuEvictHint: 'Evidenziazioni e note restano. Si scarica di nuovo quando lo apri.',
     bookMenuRemove: 'Rimuovi dalla libreria',
+    bookMenuMergeHint: 'Evidenziazioni e note si riuniscono in questa.',
+    mergeConfirm: 'Unisci',
+    mergeConflict: 'Un’evidenziazione dell’altra copia ha due versioni. Scegline una nei dettagli della sincronizzazione, poi unisci di nuovo. Non è stato modificato nulla.',
+    mergeNotRemoved: 'Le evidenziazioni sono in questa copia, ma un’altra copia è ancora nella libreria. Riprova.',
     bookStateOnDevice: 'Su questo dispositivo',
     bookStateNotOnDevice: 'Non su questo dispositivo',
     removeBody: 'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
@@ -146,7 +154,7 @@ const formatters = [
   'libraryHeading', 'books', 'booksInLibrary', 'bookNumber',
   'markRead', 'clearTitle', 'clearBody', 'clearBodyLocal', 'actionBusy', 'actionChanged', 'annotationCount',
   'stateDownloading', 'downloadPercent',
-  'removeTitle', 'positionThroughBook', 'annotationKeepVersion', 'deviceNumbered', 'readAt',
+  'removeTitle', 'bookMenuMerge', 'mergeTitle', 'mergeBody', 'merged', 'mergeUnplaced', 'positionThroughBook', 'annotationKeepVersion', 'deviceNumbered', 'readAt',
 ] as const;
 const counts = (format: (count: number) => string) => [0, 1, 2].map(format);
 
@@ -362,9 +370,19 @@ describe('string catalog', () => {
     }
   });
 
+  it('words the merge for one copy and for more, in both languages', () => {
+    for (const { bookMenuMerge, mergeTitle, mergeBody, merged, mergeUnplaced } of [CATALOG.en, CATALOG.it]) {
+      for (const format of [bookMenuMerge, mergeBody, mergeUnplaced]) expect(format(1)).not.toBe(format(2));
+      for (const format of [bookMenuMerge, mergeBody, mergeUnplaced]) expect(format(2)).toContain('2');
+      for (const format of [mergeTitle, merged]) expect(format('Emma')).toContain('“Emma”');
+    }
+    expect(CATALOG.en.mergeUnplaced(1)).toMatch(/Nothing was changed/);
+    expect(CATALOG.it.mergeUnplaced(1)).toMatch(/Non è stato modificato nulla/);
+  });
+
   it('exposes every new key through the catalogs and formatters', () => {
     const libraryKeys = [
-      'bookActions', 'bookMenuEvict', 'bookMenuRemove', 'bookStateOnDevice', 'bookStateNotOnDevice',
+      'bookActions', 'bookMenuEvict', 'bookMenuMergeHint', 'mergeConfirm', 'mergeConflict', 'mergeNotRemoved', 'bookMenuRemove', 'bookStateOnDevice', 'bookStateNotOnDevice',
       'removeBody', 'removeConfirm', 'removedSuccess', 'removedLabel', 'resolved',
       'lifecycleDownloadTitle', 'lifecycleDownloadBody', 'lifecycleDownloadConfirm',
       'lifecycleRedownloadTitle', 'lifecycleRedownloadBody', 'lifecycleRedownloadConfirm',

@@ -21,6 +21,9 @@ import { LocalBookConflictResolver } from './sync/local-book-conflict';
 import { RemoteBookConflictResolver } from './sync/remote-book-conflict';
 import { syncFailure, syncForeground } from './sync/provider-session';
 import type { ForegroundFinishInput, ForegroundTarget } from './sync/foreground-session';
+import { drainCapture } from './sync/coordinator';
+import { copyAnnotations } from './sync/copy-annotations';
+import { MergeCopies, type MergeCopiesPorts } from './merge-copies';
 import { ReaderSession } from './reader-session';
 import { SettingsRepository, browserSettingsStore, nativeSettingsStore } from './settings';
 
@@ -405,6 +408,19 @@ export const bookActions = new BookActions({
   clearer: nativeClearer ?? previewClearer,
   now: () => new Date().toISOString(),
 });
+
+/** Composes the merge of a book's copies; `undefined` in the preview, which cannot remove a book. */
+export function nativeMergeCopies(remove: MergeCopiesPorts['remove']): MergeCopies | undefined {
+  if (!journal) return undefined;
+  return new MergeCopies({
+    capture: async () => !(await drainCapture(journal)).pending,
+    annotations: async bookId => copyAnnotations(await journal.load(), bookId),
+    open: openReaderSession,
+    place: async (bytes, highlights) => (await import('./passage-book')).placeHighlights(bytes, highlights),
+    finish: bookId => bookActions.markFinished(bookId),
+    remove,
+  });
+}
 
 export async function fingerprint(file: Blob): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());

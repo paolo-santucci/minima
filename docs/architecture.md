@@ -92,6 +92,8 @@ A cover shows a thin progress bar, or a check when the book is finished, never a
 
 - `src/lib/reading-marks.ts` — pure derivation of one mark per book from the local reading summaries and the merged journal. Marks are derived on read and never written back, so another device's progress cannot move the position or pace stored here.
 - `src/lib/book-actions.ts` — the menu rows and the mark and clear actions over injected ports: one lease and outcome contract for the native app and the browser preview. `storage.ts` composes it.
+- `src/lib/duplicate-books.ts` — which books of the shelf look like copies of one book (LIB-017). Pure.
+- `src/lib/merge-copies.ts` — the order of a merge over injected ports: capture, place, store, capture, remove. `sync/copy-annotations.ts` reads what the journal knows of a copy; `highlight-relocation.ts` and `passage-search.ts` place its highlights in the kept copy, whose EPUB `passage-book.ts` reads. `storage.ts` composes it.
 - `reading_marks.rs` — the read-only command `list_reading_marks`: one item per listed book with a reading state, on its own connection, reading neither publication bytes nor the sync document.
 - `highlight_clear.rs` — the guarded command `clear_book_highlights`, described in [Synchronization](sync.md#finished-marks-progress-fraction-and-highlight-clear).
 

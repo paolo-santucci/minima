@@ -52,6 +52,19 @@ export interface LibraryStrings {
   /** Book-actions sheet heading, also the accessible name of its focus-only trigger. */
   bookActions: string;
   bookMenuEvict: string; bookMenuRemove: string;
+  /** Folds the other copies of the book, `count` of them, into this one. */
+  bookMenuMerge(count: number): string;
+  /** Line under `bookMenuMerge`: which copy is kept. */
+  bookMenuMergeHint: string;
+  mergeTitle(title: string): string;
+  mergeBody(count: number): string;
+  mergeConfirm: string;
+  merged(title: string): string;
+  /** Every refusal says that nothing was changed. */
+  mergeUnplaced(count: number): string;
+  mergeConflict: string;
+  /** The highlights were moved and a copy could not be removed. */
+  mergeNotRemoved: string;
   /** Line under `bookMenuEvict`: what the eviction keeps. */
   bookMenuEvictHint: string;
   /** Sheet header, after the copy's state; the notes part is left out when there are none. */
@@ -165,6 +178,17 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookMenuEvictHint: 'Highlights and notes stay. It downloads again when opened.',
     annotationCount: (highlights, notes) => englishHighlights(highlights) + (notes === 0 ? '' : `, ${englishNotes(notes)}`),
     bookMenuRemove: 'Remove from library',
+    bookMenuMerge: (count) => count === 1 ? 'Merge with the other copy' : `Merge with the other ${count} copies`,
+    bookMenuMergeHint: 'Highlights and notes come together in this one.',
+    mergeTitle: (title) => `Merge the copies of “${title}”?`,
+    mergeBody: (count) =>
+      `Highlights and notes move to this copy. ${count === 1 ? 'The other copy is' : `The other ${count} copies are`} removed on all devices; you can restore ${count === 1 ? 'it' : 'them'} in Settings → Synchronization → Removed books. If another device has newer highlights, synchronize it first.`,
+    mergeConfirm: 'Merge',
+    merged: (title) => `The copies of “${title}” are now one book.`,
+    mergeUnplaced: (count) =>
+      `${count === 1 ? '1 highlight has' : `${count} highlights have`} no matching passage in this copy. Nothing was changed. It may be a different edition.`,
+    mergeConflict: 'A highlight in the other copy has two versions. Choose one in the sync details, then merge again. Nothing was changed.',
+    mergeNotRemoved: 'The highlights are in this copy, but another copy is still in the library. Try again.',
     bookStateOnDevice: 'On this device',
     bookStateNotOnDevice: 'Not on this device',
     removeTitle: (title) => `Remove “${title}” from the library on all devices?`,
@@ -282,6 +306,17 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookMenuEvictHint: 'Evidenziazioni e note restano. Si scarica di nuovo quando lo apri.',
     annotationCount: (highlights, notes) => italianHighlights(highlights) + (notes === 0 ? '' : `, ${italianNotes(notes)}`),
     bookMenuRemove: 'Rimuovi dalla libreria',
+    bookMenuMerge: (count) => count === 1 ? 'Unisci con l’altra copia' : `Unisci con le altre ${count} copie`,
+    bookMenuMergeHint: 'Evidenziazioni e note si riuniscono in questa.',
+    mergeTitle: (title) => `Unire le copie di “${title}”?`,
+    mergeBody: (count) =>
+      `Evidenziazioni e note passano a questa copia. ${count === 1 ? 'L’altra copia viene rimossa' : `Le altre ${count} copie vengono rimosse`} da tutti i dispositivi; puoi ${count === 1 ? 'ripristinarla' : 'ripristinarle'} in Impostazioni → Sincronizzazione → Libri rimossi. Se un altro dispositivo ha evidenziazioni più recenti, sincronizzalo prima.`,
+    mergeConfirm: 'Unisci',
+    merged: (title) => `Le copie di “${title}” ora sono un solo libro.`,
+    mergeUnplaced: (count) =>
+      `${count === 1 ? '1 evidenziazione non trova' : `${count} evidenziazioni non trovano`} il passaggio in questa copia. Non è stato modificato nulla. Potrebbe essere un’altra edizione.`,
+    mergeConflict: 'Un’evidenziazione dell’altra copia ha due versioni. Scegline una nei dettagli della sincronizzazione, poi unisci di nuovo. Non è stato modificato nulla.',
+    mergeNotRemoved: 'Le evidenziazioni sono in questa copia, ma un’altra copia è ancora nella libreria. Riprova.',
     bookStateOnDevice: 'Su questo dispositivo',
     bookStateNotOnDevice: 'Non su questo dispositivo',
     removeTitle: (title) => `Rimuovere “${title}” dalla libreria su tutti i dispositivi?`,

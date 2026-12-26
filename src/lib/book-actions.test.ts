@@ -42,6 +42,20 @@ describe('bookMenuRows', () => {
   });
 });
 
+describe('the merge row', () => {
+  const none = marks({ kind: 'none' }, false);
+  const lifecycle = { evict: true, remove: true };
+  it('follows the finished mark on a copy that is on this device', () => {
+    expect(bookMenuRows({ onDevice: true, marks: none, lifecycle, copies: 1 }))
+      .toEqual(['export', 'finish', 'merge', 'evict', 'divider', 'remove']);
+  });
+
+  it('is left out without other copies, and on a copy that is not here to take the highlights', () => {
+    expect(bookMenuRows({ onDevice: true, marks: none, lifecycle, copies: 0 })).not.toContain('merge');
+    expect(bookMenuRows({ onDevice: false, marks: none, lifecycle, copies: 1 })).not.toContain('merge');
+  });
+});
+
 function harness() {
   const release = vi.fn(async () => {});
   const acquire = vi.fn<(id: string) => Promise<BookAccessReply>>(
@@ -320,6 +334,7 @@ describe('bookActionModel', () => {
       author: 'George Eliot',
       state: 'on-device',
       annotations: { highlights: 0, notes: 0 },
+      copies: 0,
       rows: ['export', 'finish'],
     });
     expect(bookActionModel({ entry: cloud, marks: undefined, lifecycle: { evict: false, remove: true } })).toEqual({
@@ -327,6 +342,7 @@ describe('bookActionModel', () => {
       author: 'Jane Austen',
       state: 'not-on-device',
       annotations: { highlights: 0, notes: 0 },
+      copies: 0,
       rows: ['finish', 'divider', 'remove'],
     });
   });

@@ -9,7 +9,7 @@ import type { ShelfEntry } from './shelf';
 import type { BookAccessReply } from './sync/inactive-highlights';
 
 /** The LIB-013 action slots; the divider is a layout row rather than an action. */
-export type BookActionSlot = 'export' | 'finish' | 'unfinish' | 'evict' | 'clear' | 'remove';
+export type BookActionSlot = 'export' | 'finish' | 'unfinish' | 'merge' | 'evict' | 'clear' | 'remove';
 export type BookMenuRow = BookActionSlot | 'divider';
 
 /** Header facts and ordered rows of the book-actions sheet. */
@@ -18,20 +18,25 @@ export interface BookActionsModel {
   author: string;
   state: 'on-device' | 'not-on-device';
   annotations: AnnotationCount;
+  /** The other copies of the book that `merge` would fold into this one. */
+  copies: number;
   rows: BookMenuRow[];
 }
 
 const NO_MARKS: BookMarks = { mark: { kind: 'none' }, highlights: 0, notes: 0, finishedBasis: [] };
 
 /** Bible §6.6 order; rows that do not apply are left out; a divider only before clear or remove. */
-export function bookMenuRows({ onDevice, marks, lifecycle }: {
+export function bookMenuRows({ onDevice, marks, lifecycle, copies = 0 }: {
   /** Export reads the EPUB's cover and this device's highlights, so the book must be here (OBS-011). */
   onDevice: boolean;
   marks: BookMarks;
   lifecycle: { evict: boolean; remove: boolean } | null;
+  /** Other copies that can be removed. The kept one takes their highlights, so it must be here. */
+  copies?: number;
 }): BookMenuRow[] {
   const rows: BookMenuRow[] = onDevice ? ['export'] : [];
   rows.push(marks.mark.kind === 'finished' ? 'unfinish' : 'finish');
+  if (onDevice && copies > 0) rows.push('merge');
   if (lifecycle?.evict) rows.push('evict');
   const danger: BookMenuRow[] = [];
   if (marks.highlights > 0) danger.push('clear');
@@ -47,10 +52,11 @@ export function bookMenuRows({ onDevice, marks, lifecycle }: {
  * support) omits eviction and removal. Eviction additionally requires a local entry;
  * removal follows the lifecycle facts for both local and cloud entries.
  */
-export function bookActionModel({ entry, marks, lifecycle }: {
+export function bookActionModel({ entry, marks, lifecycle, copies = 0 }: {
   entry: ShelfEntry;
   marks?: BookMarks | null;
   lifecycle?: { evict: boolean; remove: boolean } | null;
+  copies?: number;
 }): BookActionsModel {
   const lifecycleFacts = lifecycle
     ? { evict: entry.origin === 'local' && lifecycle.evict, remove: lifecycle.remove }
@@ -61,7 +67,8 @@ export function bookActionModel({ entry, marks, lifecycle }: {
     author: entry.book.authors[0]?.name ?? '',
     state: entry.origin === 'local' ? 'on-device' : 'not-on-device',
     annotations: { highlights, notes },
-    rows: bookMenuRows({ onDevice: entry.origin === 'local', marks: marks ?? NO_MARKS, lifecycle: lifecycleFacts }),
+    copies,
+    rows: bookMenuRows({ onDevice: entry.origin === 'local', marks: marks ?? NO_MARKS, lifecycle: lifecycleFacts, copies }),
   };
 }
 

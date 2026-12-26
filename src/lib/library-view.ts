@@ -40,8 +40,8 @@ export const DEFAULT_LIBRARY_VIEW: LibraryView = { groupBy: 'author', sortBy: 'p
 
 const TITLE_RANGES = ['A–C', 'D–F', 'G–I', 'J–L', 'M–O', 'P–R', 'S–U', 'V–Z'];
 
-/** Lower-case, accent-free form used to compare series names and pick title letters. */
-function fold(text: string): string {
+/** Lower-case, accent-free form used to compare names and titles and pick title letters. */
+export function fold(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }
 

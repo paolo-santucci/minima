@@ -57,6 +57,7 @@ on:
       - '.github/workflows/store-release.yml'
       - 'scripts/upload-play-bundle.mjs'
       - 'scripts/check-apple-keys.mjs'
+      - 'scripts/opaque-png.mjs'
       - 'src-tauri/mobile/**'
 
 permissions:
@@ -261,7 +262,8 @@ jobs:
           xcodebuild -version
 
       # The privacy manifest must be there when XcodeGen lists the sources. The
-      # icons replace the template's Tauri logo.
+      # icons replace the template's Tauri logo, without the alpha channel that App
+      # Store Connect refuses.
       - name: Generate the iOS project
         run: |
           set -euo pipefail
@@ -272,6 +274,7 @@ jobs:
           grep -q PrivacyInfo.xcprivacy src-tauri/gen/apple/minima.xcodeproj/project.pbxproj
           icons="$RUNNER_TEMP/icons"
           node_modules/.bin/tauri icon src-tauri/icons/android-icon.json -o "$icons"
+          node scripts/opaque-png.mjs "$icons"/ios/*.png
           cp "$icons"/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
 
       - name: Build the unsigned package

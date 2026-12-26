@@ -33,6 +33,10 @@ screen() {
 
 ADB wait-for-device
 ADB shell cmd overlay enable com.android.internal.systemui.navbar.gestural >/dev/null 2>&1 || true
+# A camera hole, as real phones have: the WebView of this image tells the page the height of the status
+# bar only when the display has a cutout, and without it the page draws under the clock.
+ADB shell cmd overlay enable com.android.internal.display.cutout.emulation.hole || true
+ADB shell cmd overlay list | grep cutout || true
 ADB shell cmd uimode night "$([ "${APPEARANCE:-light}" = dark ] && echo yes || echo no)" >/dev/null
 settle() { bash "$(dirname "$0")/wait_android.sh"; }
 settle

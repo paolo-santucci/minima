@@ -51,24 +51,25 @@ appId: ${APP_ID}
     visible: '.*(alla fine del capitolo|left in chapter).*'
     timeout: 20000
 - waitForAnimationToEnd
+# iOS splits the English sentence at its italics, and the middle of the first piece falls between two
+# lines, outside the highlight; the last italic word lies on one line.
 - repeat:
     times: 4
     while:
       notVisible: 'Modifica nota|Edit note'
     commands:
-      - tapOn: '«Or bene.*|.*easily forgive.*'
-      - waitForAnimationToEnd
-      # iOS splits the English sentence at its italics, and the middle of the first piece falls between
-      # two lines; the last italic word lies on one line.
       - runFlow:
           when:
-            notVisible: 'Modifica nota|Edit note'
+            visible: 'mine'
           commands:
-            - tapOn:
-                text: 'mine'
-                optional: true
-            - waitForAnimationToEnd
-# The app can put the bar away right after a touch, so the page is photographed even without it.
+            - tapOn: 'mine'
+      - runFlow:
+          when:
+            notVisible: 'mine'
+          commands:
+            - tapOn: '«Or bene.*|.*easily forgive.*'
+      - waitForAnimationToEnd
+- assertVisible: 'Modifica nota|Edit note'
 - waitForAnimationToEnd
 - takeScreenshot: shot_evidenziazione
 

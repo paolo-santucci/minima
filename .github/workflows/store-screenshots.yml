@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One job per device and language: the only graphics mode that keeps Android 17 up is slow.
+        # One job per device and language.
         device: [phone, tablet-7, tablet-10]
         locale: [it-IT, en-US]
     runs-on: ubuntu-24.04
@@ -110,10 +110,7 @@ jobs:
           CAPTURE_CMD: bash store-assets/capture/capture.sh
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
         with:
-          api-level: '37.0'
-          # Android 17: the page learns the size of the system bars only from a recent WebView. With the
-          # runner's default graphics its display service aborts (hasReadColorBufferDma).
-          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim
+          api-level: 35 # the display service of the Android 16 and 17 images aborts on these runners
           target: google_apis
           arch: x86_64
           profile: pixel_7_pro

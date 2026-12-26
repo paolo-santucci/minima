@@ -172,17 +172,20 @@ describe('messageFor', () => {
 });
 
 describe('purity', () => {
-  it('imports only the shared types, with no runtime Svelte, Tauri, SQLite or provider module', () => {
+  it('imports only the shared types and the copy, with no runtime Svelte, Tauri, SQLite or provider module', () => {
     const source = readFileSync(new URL('./settings.ts', import.meta.url), 'utf8');
     const importStatements = source.match(/^import .*;$/gm) ?? [];
-    expect(importStatements).toHaveLength(1);
-    const [statement = ''] = importStatements;
-    expect(statement.startsWith('import type ')).toBe(true);
+    expect(importStatements.map(statement => statement.startsWith('import type '))).toEqual([false, true]);
     const specifiers = [...source.matchAll(/from '([^']+)'/g)].map(match => match[1]);
-    expect(specifiers).toEqual(['./provider-session']);
+    expect(specifiers).toEqual(['./sync-strings', './provider-session']);
     const prohibited = /svelte|@tauri-apps|sqlite|dropbox|webdav|native-http|publication-providers/i;
     for (const specifier of specifiers) expect(specifier).not.toMatch(prohibited);
-    expect(source).not.toMatch(/^import (?!type\b)/m);
+  });
+
+  it('gets its copy from a catalog that reads nothing at runtime but the interface language', () => {
+    const source = readFileSync(new URL('./sync-strings.ts', import.meta.url), 'utf8');
+    const runtime = [...source.matchAll(/^import (?!type\b).*from '([^']+)';$/gm)].map(match => match[1]);
+    expect(runtime).toEqual(['../ui-language']);
   });
 });
 

@@ -13,6 +13,7 @@
     type Outcome,
   } from './lib/sync/materialization-contract';
   import type { Highlight } from './lib/model';
+  import { syncStrings } from './lib/sync/sync-strings';
 
   let {
     load,
@@ -112,15 +113,15 @@
               <p>{strings.annotationDeletionNote}</p>
             {/if}
             <details>
-              <summary>Technical details</summary>
-              {#if alternative.value}<p>Locator: {alternative.value.cfi}</p>{/if}
-              <p>Operation: {alternative.operationId}</p>
-              <p>Declared creation time: {alternative.provenance.declaredCreatedAt ?? 'none (deletion)'}</p>
-              <p>Causal parents: {alternative.provenance.parents.join(', ') || 'none'}</p>
+              <summary>{syncStrings.technicalDetails}</summary>
+              {#if alternative.value}<p>{syncStrings.detail.locator} {alternative.value.cfi}</p>{/if}
+              <p>{syncStrings.detail.operation} {alternative.operationId}</p>
+              <p>{syncStrings.detail.declaredCreation} {alternative.provenance.declaredCreatedAt ?? syncStrings.noneDeletion}</p>
+              <p>{syncStrings.detail.parents} {alternative.provenance.parents.join(', ') || syncStrings.none}</p>
               <p>{ANNOTATION_PROVENANCE_LABEL}</p>
-              <p>Journal revision {review.revision}</p>
-              <p>Book heads: {review.heads.join(', ')}</p>
-              <p>Highlight heads: {review.highlightHeads.join(', ')}</p>
+              <p>{syncStrings.detail.journalRevision} {review.revision}</p>
+              <p>{syncStrings.detail.bookHeads} {review.heads.join(', ')}</p>
+              <p>{syncStrings.detail.highlightHeads} {review.highlightHeads.join(', ')}</p>
             </details>
           </li>
         {/each}

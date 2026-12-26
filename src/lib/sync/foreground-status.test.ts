@@ -864,16 +864,17 @@ describe('purity', () => {
   it('has no runtime platform or provider import and cannot read a book-opening busy flag', () => {
     const source = readFileSync(new URL('./foreground-status.ts', import.meta.url), 'utf8');
     const importStatements = source.match(/^import .*;$/gm) ?? [];
-    expect(importStatements).toHaveLength(5);
+    expect(importStatements).toHaveLength(6);
     expect(source).toMatch(/^import type .* from '\.\/provider-session';$/m);
     expect(source).toMatch(/^import .* from '\.\/materialization-contract';$/m);
     expect(source).toMatch(/^import \{ messageFor \} from '\.\/settings';$/m);
-    // Pure copy and pure formatting only: neither module reaches the platform or a provider.
+    // Pure copy and pure formatting only: none of these modules reaches the platform or a provider.
+    expect(source).toMatch(/^import \{ syncStrings \} from '\.\/sync-strings';$/m);
     expect(source).toMatch(/^import \{ settingsStrings, strings \} from '\.\.\/strings';$/m);
     expect(source).toMatch(/^import \{ whenSynchronized, webdavDestinationLabel \} from '\.\/sync-section';$/m);
     const specifiers = [...source.matchAll(/from '([^']+)'/g)].map(match => match[1]);
     expect(specifiers).toEqual([
-      './provider-session', './materialization-contract', './settings', '../strings', './sync-section',
+      './provider-session', './materialization-contract', './settings', '../strings', './sync-strings', './sync-section',
     ]);
     for (const specifier of specifiers) {
       expect(specifier).not.toMatch(/svelte|@tauri-apps|sqlite|native-|publication-providers|foreground-session/);

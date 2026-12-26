@@ -201,7 +201,7 @@ describe('settings page source policy: real tree', () => {
 
   it('SyncSettings hides the Dropbox app key field when a build key is configured', () => {
     expect(read('src/SyncSettings.svelte')).toMatch(
-      /\{#if !BUILT_IN_DROPBOX_APP_KEY\}\s*<label for="sync-app-key">Dropbox app key<\/label>\s*<input id="sync-app-key"/,
+      /\{#if !BUILT_IN_DROPBOX_APP_KEY\}\s*<label for="sync-app-key">\{strings\.dropboxAppKey\}<\/label>\s*<input id="sync-app-key"/,
     );
   });
 

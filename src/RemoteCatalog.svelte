@@ -67,6 +67,7 @@
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
+  import { syncStrings } from './lib/sync/sync-strings';
 
   let {
     load,
@@ -142,11 +143,11 @@
     message = '';
     try {
       const snapshot = await load();
-      if (snapshot === undefined) message = 'The list is not available on this device.';
-      else if (snapshot === null) message = 'Local changes are pending. Refresh after synchronization.';
+      if (snapshot === undefined) message = syncStrings.listUnavailable;
+      else if (snapshot === null) message = syncStrings.listPending;
       else catalog = snapshot;
     } catch {
-      message = 'The list could not be read. Refresh to try again.';
+      message = syncStrings.listUnreadable;
     }
     // A readable catalog is reported to the application; a failed read keeps the last
     // known snapshot instead of replacing it with an empty one.
@@ -240,11 +241,11 @@
     outcome = '';
     try {
       const result = scope === 'local' ? await resolve(selection) : await resolveRemote(selection);
-      if (result.status === 'resolved') outcome = 'Conflict resolved on this device.';
-      else if (result.reason === 'book-busy') outcome = 'Book is busy. Review again when available.';
-      else outcome = 'This review is out of date. Review the refreshed list.';
+      if (result.status === 'resolved') outcome = syncStrings.conflictResolved;
+      else if (result.reason === 'book-busy') outcome = syncStrings.bookBusy;
+      else outcome = syncStrings.reviewOutdated;
     } catch {
-      outcome = 'Could not confirm the resolution result. Refresh and review before retrying.';
+      outcome = syncStrings.resolutionUnknown;
     } finally {
       try { await readCatalog(); }
       finally { busy = false; }
@@ -269,17 +270,17 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section aria-label="Synchronized books" tabindex="-1" bind:this={catalogPanel} onkeydown={onKeydown}>
+<section aria-label={syncStrings.books} tabindex="-1" bind:this={catalogPanel} onkeydown={onKeydown}>
   {#if !open}
-    <button class="text-button" onclick={refresh} disabled={disabled} bind:this={catalogTrigger}>Synchronized books</button>
+    <button class="text-button" onclick={refresh} disabled={disabled} bind:this={catalogTrigger}>{syncStrings.books}</button>
   {:else}
-    <h2>Synchronized books</h2>
-    <p>The books as of the last synchronization. Where two versions differ you can choose one. Nothing is downloaded or removed until you confirm.</p>
-    <button class="text-button" onclick={refresh} disabled={busy || disabled}>Refresh list</button>
-    <button class="text-button" onclick={closeCatalog} disabled={busy}>Close list</button>
+    <h2>{syncStrings.books}</h2>
+    <p>{syncStrings.booksIntro}</p>
+    <button class="text-button" onclick={refresh} disabled={busy || disabled}>{syncStrings.refreshList}</button>
+    <button class="text-button" onclick={closeCatalog} disabled={busy}>{syncStrings.closeList}</button>
     {#if outcome}<p role="status">{outcome}</p>{/if}
     {#if busy}
-      <p role="status">Updating the list…</p>
+      <p role="status">{syncStrings.updatingList}</p>
     {:else if message}
       <p role="status">{message}</p>
     {:else if shown}
@@ -297,7 +298,7 @@
               {#each row.versions as version, index (version.operationId)}
                 {@const choice = selectCatalogConflict(snapshot,entry.bookId,version.operationId)}
                 <li>
-                  {#if row.versions.length > 1}<strong>Version {index + 1}</strong>{/if}
+                  {#if row.versions.length > 1}<strong>{syncStrings.version(index + 1)}</strong>{/if}
                   {#if version.metadata}
                     <span>{version.metadata.title || version.metadata.filename}</span>
                     {#if version.metadata.author}<span> · {version.metadata.author}</span>{/if}
@@ -306,17 +307,17 @@
                     <span>{strings.removedLabel}</span>
                   {/if}
                   <details>
-                    <summary>Technical details</summary>
-                    <p>Version {version.operationId}</p>
-                    <p>Publication {entry.bookId}</p>
-                    <p>Journal revision {snapshot.revision}</p>
+                    <summary>{syncStrings.technicalDetails}</summary>
+                    <p>{syncStrings.detail.version} {version.operationId}</p>
+                    <p>{syncStrings.detail.publication} {entry.bookId}</p>
+                    <p>{syncStrings.detail.journalRevision} {snapshot.revision}</p>
                   </details>
                   {#if choice}
-                    <button class="text-button" data-review-id={version.operationId} onclick={event => openReview(choice, entry.local === 'native' ? 'local' : 'remote', event.currentTarget)} disabled={disabled || busy}>Review this version</button>
+                    <button class="text-button" data-review-id={version.operationId} onclick={event => openReview(choice, entry.local === 'native' ? 'local' : 'remote', event.currentTarget)} disabled={disabled || busy}>{syncStrings.reviewVersion}</button>
                     {#if review?.selection.bookId === entry.bookId && review.selection.selectedId === version.operationId}
                       <ReviewDialog title={strings.chooseVersionHeading} pending={busy} ondismiss={cancelReview}>
                         {#snippet children(dismiss)}
-                          <p>Keep this version and resolve all displayed competing versions? {review?.scope === 'local' ? 'Local EPUB bytes will be kept.' : 'The book will remain undownloaded.'}</p>
+                          <p>{syncStrings.keepVersionQuestion} {review?.scope === 'local' ? syncStrings.keepsLocalBytes : syncStrings.staysUndownloaded}</p>
                           <div class="confirm-actions">
                             <button class="filled-button" onclick={confirmReview} disabled={disabled || busy}>{strings.useThisVersion}</button>
                             <button class="confirm-cancel" onclick={dismiss} disabled={busy}>{strings.cancel}</button>
@@ -332,7 +333,7 @@
             {#if !entry.removed && !entry.pendingCapture}
               {#each annotationConflicts[entry.bookId] ?? [] as highlightId (highlightId)}
                 {@const key = entry.bookId + '/' + highlightId}
-                <button class="text-button" data-annotation={key} onclick={() => openAnnotation(entry.bookId, highlightId)} disabled={busy || disabled}>Review annotation conflict</button>
+                <button class="text-button" data-annotation={key} onclick={() => openAnnotation(entry.bookId, highlightId)} disabled={busy || disabled}>{syncStrings.reviewAnnotation}</button>
                 {#if annotation?.key === key}
                   <AnnotationReview load={annotation.flow.load} confirm={annotation.flow.confirm} cancel={cancelAnnotation} resolved={annotationResolved} {disabled} />
                 {/if}
@@ -345,15 +346,15 @@
                 <button class="text-button" onclick={event => ask('evict', entry, event.currentTarget)} disabled={busy || disabled}>{strings.bookMenuEvict}</button>
               {/if}
               {#if actions.remove}
-                <button class="text-button" onclick={event => ask('remove', entry, event.currentTarget)} disabled={busy || disabled}>Remove from synchronized library</button>
+                <button class="text-button" onclick={event => ask('remove', entry, event.currentTarget)} disabled={busy || disabled}>{syncStrings.removeFromLibrary}</button>
               {/if}
               {#if actions.verify}
-                <button class="text-button" onclick={event => ask('verify-copy', entry, event.currentTarget)} disabled={busy || disabled}>Verify remote copy</button>
+                <button class="text-button" onclick={event => ask('verify-copy', entry, event.currentTarget)} disabled={busy || disabled}>{syncStrings.verifyCopy}</button>
               {/if}
             </div>
           </li>
         {:else}
-          <li>No synchronized books.</li>
+          <li>{syncStrings.noBooks}</li>
         {/each}
       </ul>
     {/if}

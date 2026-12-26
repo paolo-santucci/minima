@@ -7,6 +7,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import { followInputModality } from './lib/input-modality';
 import { CHROME_FACES, fontFaceCSS } from './lib/reading-fonts';
+import { UI_LANGUAGE } from './lib/ui-language';
 import './style.css';
 // The page serif for the chrome's book titles and marks (bible §5), as 'minima Literata': the
 // faces the publication frame gets and the semibold of the titles (SIL OFL 1.1). The app document may load them
@@ -16,5 +17,7 @@ fonts.textContent = fontFaceCSS(CHROME_FACES);
 document.head.append(fonts);
 const target = document.getElementById('app');
 if (!target) throw new Error('Missing application root');
+// Screen readers and hyphenation read the chrome in the language it is written in.
+document.documentElement.lang = UI_LANGUAGE;
 followInputModality(document.documentElement);
 mount(App, { target });

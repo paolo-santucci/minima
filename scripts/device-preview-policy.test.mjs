@@ -126,8 +126,10 @@ test('the default flow uses the application id and its own accessible names', ()
   assert.match(read('src-tauri/tauri.conf.json'), new RegExp(`"identifier": "${APP_ID.replaceAll('.', '\\.')}"`));
   const app = read('src/App.svelte');
   assert.match(app, /<h1>minima<\/h1>/);
-  assert.match(app, /aria-label="Import EPUB"/);
-  assert.match(read('src/lib/strings.ts'), /settings: 'Settings'/);
+  assert.match(app, /aria-label=\{strings\.importEpub\}/);
+  const catalog = read('src/lib/strings.ts');
+  assert.match(catalog, /importEpub: 'Import EPUB'/);
+  assert.match(catalog, /settings: 'Settings'/);
   assert.match(flow, /assertVisible: 'minima'/);
   assert.match(flow, /extendedWaitUntil:\n +visible: 'Import EPUB'/);
   assert.match(flow, /tapOn: 'Settings'/);

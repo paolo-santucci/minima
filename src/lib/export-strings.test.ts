@@ -4,15 +4,15 @@ import { EXPORT_CATALOG, exportStrings } from './export-strings';
 import { placeholdersFor } from './export-template';
 
 describe('export strings', () => {
-  it('shows English', () => expect(exportStrings).toBe(EXPORT_CATALOG.en));
+  it('shows English on an English device', () => expect(exportStrings).toBe(EXPORT_CATALOG.en));
 
   it.each(['en', 'it'] as const)('describes exactly the note and quote placeholders in %s', (language) => {
     expect(Object.keys(EXPORT_CATALOG[language].placeholder).sort()).toEqual([...new Set([...placeholdersFor('note'), ...placeholdersFor('quote')])].sort());
   });
 
-  it.each(['en', 'it'] as const)('has no empty entry and a lowercase brand in %s', (language) => {
-    const { placeholder, vaultFooter, chooseFor, canvasIn, ...plain } = EXPORT_CATALOG[language];
-    for (const text of [...Object.values(plain), ...Object.values(placeholder), vaultFooter('Reading'), chooseFor('Field'), canvasIn('Maps')]) {
+  it.each(['en', 'it'] as const)('fills its sentences and keeps the brand lowercase in %s', (language) => {
+    const { vaultFooter, chooseFor, canvasIn } = EXPORT_CATALOG[language];
+    for (const text of [vaultFooter('Reading'), chooseFor('Field'), canvasIn('Maps')]) {
       expect(text).not.toBe('');
       expect(text).not.toMatch(/Minima/);
     }

@@ -7,6 +7,7 @@
   import ReviewDialog from './ReviewDialog.svelte';
   import { strings } from './lib/strings';
   import { deviceLabels, positionText, type ResumeReviewResult, type ResumeSelection } from './lib/sync/resume-review';
+  import { syncStrings } from './lib/sync/sync-strings';
 
   let {
     result,
@@ -91,13 +92,13 @@
               <p>{labels[device.deviceId]}: {positionText(candidate.fraction, strings)} · {strings.readAt(when(candidate.declaredReadAt))}</p>
             {/if}
             <details>
-              <summary>Technical details</summary>
-              <p>Device {device.deviceId}</p>
-              <p>Position {candidate.cfi}</p>
-              <p>Declared metadata, snapshot time: {candidate.declaredReadAt}</p>
-              <p>Head operations: {device.heads.join(', ')}</p>
-              <p>Journal revision {result.review.revision}</p>
-              <p>Current local position: {local.cfi ?? 'none'}</p>
+              <summary>{syncStrings.technicalDetails}</summary>
+              <p>{syncStrings.detail.device} {device.deviceId}</p>
+              <p>{syncStrings.detail.position} {candidate.cfi}</p>
+              <p>{syncStrings.detail.snapshotTime} {candidate.declaredReadAt}</p>
+              <p>{syncStrings.detail.headOperations} {device.heads.join(', ')}</p>
+              <p>{syncStrings.detail.journalRevision} {result.review.revision}</p>
+              <p>{syncStrings.detail.localPosition} {local.cfi ?? syncStrings.none}</p>
             </details>
           </li>
         {/each}

@@ -2074,24 +2074,28 @@ for (const width of [360, 390, 900]) {
 test.describe('with an Italian device locale', () => {
   test.use({ locale: 'it-IT' });
 
-  test('the grid, View sheet and folder stay in English', async ({ page }) => {
+  test('the grid, View sheet and folder speak Italian', async ({ page }) => {
     await installNativeMock(page, { books: [...SERIES, row(9, 'Nameless', '', null)] });
     await page.goto('/');
+    const library = page.getByRole('list', { name: 'Libreria' });
+    const seriesCard = library.getByRole('button', { name: 'Little Women, 7 libri', exact: true });
+    const series = page.getByRole('dialog', { name: 'Little Women' });
     expect(await page.evaluate(() => navigator.language)).toBe('it-IT');
-    await expect(page.getByText('Library · 9 books', { exact: true })).toBeVisible();
-    await expect(shelf(page).getByRole('heading', { name: 'Unknown author', exact: true })).toBeVisible();
-    await expect(folderCard(page)).toContainText('7 books');
-    await viewButton(page).click();
-    await expect(sheet(page).locator('h2, legend, label')).toHaveText(
-      ['View', 'Group by', 'Author', 'Publication year', 'Title', 'Sort by', 'Publication date', 'Author', 'Title', 'Order', 'Ascending', 'Descending']);
-    await expect(sheet(page).getByRole('button', { name: 'Close', exact: true })).toBeVisible();
-    await choose(page, 'Group by', 'Publication year');
+    await expect(page.getByText('Libreria · 9 libri', { exact: true })).toBeVisible();
+    await expect(library.getByRole('heading', { name: 'Autore sconosciuto', exact: true })).toBeVisible();
+    await expect(seriesCard).toContainText('7 libri');
+    await page.getByRole('button', { name: 'Vista', exact: true }).click();
+    const view = page.getByRole('dialog', { name: 'Vista' });
+    await expect(view.locator('h2, legend, label')).toHaveText(
+      ['Vista', 'Raggruppa per', 'Autore', 'Anno di pubblicazione', 'Titolo', 'Ordina per', 'Data di pubblicazione', 'Autore', 'Titolo', 'Ordine', 'Crescente', 'Decrescente']);
+    await expect(view.getByRole('button', { name: 'Chiudi', exact: true })).toBeVisible();
+    await view.getByRole('group', { name: 'Raggruppa per' }).getByText('Anno di pubblicazione', { exact: true }).click();
     await page.keyboard.press('Escape');
-    await expect(shelf(page).getByRole('heading', { name: 'Unknown year', exact: true })).toBeVisible();
-    await folderCard(page).click();
-    await expect(folder(page).getByRole('button', { name: 'Back', exact: true })).toBeVisible();
-    await expect(folder(page).locator('.folder-subtitle')).toHaveText('Louisa May Alcott · 7 books in your library');
-    await expect(folder(page).locator('.book', { hasText: 'Middle' })).toContainText('Book 1.5 · 1868');
+    await expect(library.getByRole('heading', { name: 'Anno sconosciuto', exact: true })).toBeVisible();
+    await seriesCard.click();
+    await expect(series.getByRole('button', { name: 'Indietro', exact: true })).toBeVisible();
+    await expect(series.locator('.folder-subtitle')).toHaveText('Louisa May Alcott · 7 libri nella tua libreria');
+    await expect(series.locator('.book', { hasText: 'Middle' })).toContainText('Libro 1,5 · 1868');
   });
 });
 

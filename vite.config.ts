@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -7,6 +7,7 @@ const policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-
 export default defineConfig({
   plugins: [svelte()],
   resolve: { alias: { '@foliate': fileURLToPath(new URL('./vendor/foliate-js', import.meta.url)) } },
+  test: { setupFiles: ['src/test-language.ts'] },
   clearScreen: false,
   server: { host: '127.0.0.1', port: 1420, strictPort: true, headers: { 'Content-Security-Policy': policy } },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true, headers: { 'Content-Security-Policy': policy.replace(' ws://127.0.0.1:1420', '') } },

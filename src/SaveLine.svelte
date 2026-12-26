@@ -3,10 +3,11 @@
      is the normal case, so the controls draw nothing for it. A failed save is a banner (ReaderNotices). -->
 <script lang="ts">
   import type { SaveStatus } from './lib/reader-session';
+  import { readerStrings } from './lib/reader-strings';
 
   let { saveStatus }: { saveStatus: SaveStatus } = $props();
 
-  const SAVE_LINES = { idle: 'Not saved yet', saving: 'Saving…', saved: 'Saved' } as const;
+  const SAVE_LINES = { idle: readerStrings.saveIdle, saving: readerStrings.saving, saved: readerStrings.saved } as const;
 </script>
 
 {#if saveStatus.kind !== 'failed'}

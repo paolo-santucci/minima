@@ -80,7 +80,7 @@
   <p class="shelf-heading" aria-hidden="true">{strings.libraryHeading(count)}</p>
   <button class="view-button" bind:this={viewButton} onclick={onview} disabled={viewDisabled}><Icon name="view" />{strings.view}</button>
 </div>
-<ul class="shelf" aria-label="Library">
+<ul class="shelf" aria-label={strings.library}>
   {#each sections as section, index (section.key)}
     <li class="library-group">
       <h2 id={'library-group-' + index} lang={section.language}>{section.heading}</h2>

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata, Highlight, ReadingState } from '../model';
 import { strings } from '../strings';
+import { syncStrings } from './sync-strings';
 import { messageFor } from './settings';
 
 /** Explicit content availability, independent of metadata and causal status. */
@@ -240,39 +241,20 @@ export const MAX_JOURNAL_BYTES = 8 * 1024 * 1024;
 /** Largest integer accepted for revisions and generations. */
 export const MAX_SAFE_REVISION = Number.MAX_SAFE_INTEGER;
 
-/** Verbatim fixed copy for every closed Outcome reason (spec §5.1). */
+/** Fixed copy for every closed Outcome reason (spec §5.1). */
 export const REASON_MESSAGES: Readonly<Record<OutcomeReason, string>> = {
-  'stale-revision': 'Library changed. Review again.',
-  'local-divergence': 'Local changes differ. Review again.',
-  'pending-capture': 'Some changes are not synchronized yet. Synchronize, then try again.',
-  'reader-busy': 'Close the reader and start a fresh action.',
-  contention: 'Storage is busy. Start a fresh action.',
-  'annotation-conflict': 'A highlight has two versions. Choose one.',
-  'stale-review': 'This review is out of date. Review again.',
-  'invalid-selection': 'Choose a displayed value or its deletion. Review again.',
-  'invalid-locator': 'This reading position cannot be opened.',
-  'content-absent': 'Download this book before continuing.',
-  'already-present': 'This book is already on this device.',
+  ...syncStrings.reasons,
   removed: strings.reasonRemoved,
-  'book-conflict': 'This book has two versions. Choose one.',
-  'not-recoverable': 'No verified remote copy is recorded. Keep the local copy.',
-  'evidence-stale': 'Remote-copy verification is out of date. Verify again.',
-  'only-known-copy': 'This may be the only copy. Keep it on this device.',
-  unavailable: 'This action is unavailable.',
-  cancelled: 'Action cancelled. Nothing was committed.',
-  offline: 'Connection unavailable. Start a fresh action when connected.',
-  'unsupported-content': 'This publication is unsupported or protected.',
-  'journal-limit': 'Journal capacity reached. Nothing was changed.',
 };
 
 /** Fixed copy for non-annotation actions choosing an invalid selection. */
-export const GENERAL_INVALID_SELECTION_MESSAGE = 'This selection is invalid. Review again.';
+export const GENERAL_INVALID_SELECTION_MESSAGE = syncStrings.selectionInvalid;
 
 /** Fixed display copy for an applied outcome. */
-export const APPLIED_MESSAGE = 'Applied.';
+export const APPLIED_MESSAGE = syncStrings.applied;
 
 /** Fixed display copy for an unchanged outcome. */
-export const UNCHANGED_MESSAGE = 'Already up to date.';
+export const UNCHANGED_MESSAGE = syncStrings.upToDate;
 
 /** Closed error codes produced by contract validation and decoding. */
 export type ContractErrorCode = 'invalid-request' | 'journal-limit' | 'storage-error';

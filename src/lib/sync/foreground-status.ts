@@ -3,6 +3,7 @@ import type { ProviderKind, Verification } from './provider-session';
 import { APPLIED_MESSAGE, DEFERRED_REASONS, REASON_MESSAGES, REFUSED_REASONS, UNCHANGED_MESSAGE, type MaterializationReport, type OutcomeReason } from './materialization-contract';
 import { messageFor } from './settings';
 import { settingsStrings, strings } from '../strings';
+import { syncStrings } from './sync-strings';
 import { whenSynchronized, webdavDestinationLabel } from './sync-section';
 
 /**
@@ -26,16 +27,9 @@ export const SYNC_DISPLAY_STATES = [
 export type SyncDisplayState = (typeof SYNC_DISPLAY_STATES)[number];
 
 /** One visible label per displayed state: the sync panel and the library header line. */
-export const FOREGROUND_STATE_LABELS: Record<SyncDisplayState, string> = {
-  disabled: 'Synchronization disabled',
-  authorizing: 'Authorizing the provider',
-  idle: 'Ready to synchronize',
-  pending: 'Pending changes',
-  synchronizing: 'Synchronizing',
-  offline: 'Provider unreachable',
-  'needs authorization': 'Authorization required',
+export const FOREGROUND_STATE_LABELS: Readonly<Record<SyncDisplayState, string>> = {
+  ...syncStrings.state,
   conflict: strings.conflictMessage,
-  error: 'Synchronization failed',
 };
 
 /**
@@ -221,49 +215,17 @@ export interface ForegroundResultView {
 }
 
 /** Fixed copy when the foreground outcome carries no materialization report. */
-export const MATERIALIZATION_NOT_EVALUATED = 'Not evaluated';
+export const MATERIALIZATION_NOT_EVALUATED = syncStrings.notEvaluated;
 
 /** Sanitized copy for an unknown or malformed materialization result. */
-export const MATERIALIZATION_ERROR_MESSAGE =
-  'The result is unavailable. Synchronize again.';
+export const MATERIALIZATION_ERROR_MESSAGE = syncStrings.resultUnavailable;
 
 /**
  * Local retention copy (`FR-18`). It claims only that local data stays on the
  * device and that edits made during a run remain staged; it never claims those
  * edits are unchanged and never claims remote content was verified.
  */
-export const LOCAL_RETENTION_COPY =
-  'Local books, reading state and notes stay on this device, and edits made during a run remain staged for a later synchronization; remote content is outside this status.';
-
-/** Sentence used when a reason is outside the closed vocabulary. */
-const GENERIC_STATUS_MESSAGE = 'The synchronization status is unavailable; retry the action.';
-
-/**
- * Foreground-specific copy. Native codes that are not listed here reuse the
- * sanitized sentence from the settings dictionary, so the two surfaces cannot
- * disagree about the same native failure. `cancelled` is overridden because the
- * settings sentence says "nothing was changed", which the status must not claim.
- */
-const LOCAL_MESSAGES: Partial<Record<StatusReason, string>> = {
-  'setup-absent': 'No provider is set up yet; connect one to enable synchronization.',
-  'consent-missing':
-    'No destination consent is recorded; disconnect and reconnect the provider to approve what may be sent.',
-  'preparation-missing':
-    'Required book-file preparation is unavailable; synchronization stays disabled.',
-  'runtime-unavailable':
-    'Synchronization is unavailable in this runtime; no provider request was sent.',
-  'invalid-credential':
-    'The stored credential is not usable; reconnect the provider.',
-  'capture-budget':
-    'More changes are staged than one synchronization can send; run it again to continue.',
-  'foreground-cancelled':
-    'Synchronization was cancelled; staged changes remain for a later run.',
-  offline:
-    'The provider is unreachable; check the connection and retry, and offline reading remains available.',
-  'journal-contention':
-    'The remote journal changed during synchronization; review the conflict and retry.',
-  cancelled: 'The previous synchronization was cancelled; local work remains available.',
-};
+export const LOCAL_RETENTION_COPY = syncStrings.retention;
 
 const KNOWN_REASONS: ReadonlySet<string> = new Set(STATUS_REASONS);
 
@@ -299,18 +261,17 @@ const FAILURE_STATES: Partial<Record<StatusReason, SyncDisplayState>> = {
  */
 export function foregroundReasonMessage(reason: string | null | undefined): string | null {
   if (reason === null || reason === undefined) return null;
-  if (!isStatusReason(reason)) return GENERIC_STATUS_MESSAGE;
-  return LOCAL_MESSAGES[reason] ?? messageFor(reason);
+  if (!isStatusReason(reason)) return syncStrings.statusReasonUnknown;
+  // Codes without a status sentence of their own reuse the settings one, so the two surfaces cannot
+  // disagree about the same native failure. `cancelled` has its own because the settings sentence
+  // says "nothing was changed", which the status must not claim.
+  return syncStrings.statusReasons[reason] ?? messageFor(reason);
 }
 
 /** Returns the fixed sentence for cancellation detail, or null when absent. */
 export function foregroundDetailMessage(detail: ForegroundDetail | null | undefined): string | null {
-  if (detail === 'cancel-pending') {
-    return 'Cancellation requested; the current operation will settle before synchronization stops.';
-  }
-  if (detail === 'cancelled') {
-    return 'Synchronization ended cancelled; settled work is preserved and no later stage started.';
-  }
+  if (detail === 'cancel-pending') return syncStrings.cancelPending;
+  if (detail === 'cancelled') return syncStrings.cancelled;
   return null;
 }
 
@@ -417,39 +378,39 @@ function isStatusReason(value: unknown): value is StatusReason {
  */
 export function formatOutcome(outcome: ForegroundOutcomeView): readonly OutcomeRow[] {
   return [
-    { outcome: 'journal', label: 'Journal', value: journalValue(outcome?.journal) },
-    { outcome: 'content', label: 'Book files', value: contentValue(outcome?.content) },
-    { outcome: 'application', label: 'Reading state', value: 'Not applied' },
+    { outcome: 'journal', label: syncStrings.journalRow, value: journalValue(outcome?.journal) },
+    { outcome: 'content', label: syncStrings.contentRow, value: contentValue(outcome?.content) },
+    { outcome: 'application', label: syncStrings.applicationRow, value: syncStrings.notApplied },
   ];
 }
 
 function journalValue(journal: unknown): string {
   switch (journal) {
     case 'converged':
-      return 'Synchronized (journal only)';
+      return syncStrings.journalConverged;
     case 'incomplete':
-      return 'Incomplete; run again to continue';
+      return syncStrings.journalIncomplete;
     case 'not-attempted':
-      return 'Not attempted';
+      return syncStrings.journalNotAttempted;
     default:
-      return 'Not verified';
+      return syncStrings.notVerified;
   }
 }
 
 function contentValue(content: unknown): string {
-  if (typeof content !== 'object' || content === null) return 'Not verified';
+  if (typeof content !== 'object' || content === null) return syncStrings.notVerified;
   const candidate = content as { status?: unknown; verifiedObjects?: unknown };
-  if (candidate.status === 'not-checked') return 'Not checked';
+  if (candidate.status === 'not-checked') return syncStrings.notChecked;
   if (candidate.status !== 'prepared' && candidate.status !== 'incomplete') {
-    return 'Not verified';
+    return syncStrings.notVerified;
   }
   const verified = candidate.verifiedObjects;
   if (typeof verified !== 'number' || !Number.isSafeInteger(verified) || verified < 0) {
-    return 'Not verified';
+    return syncStrings.notVerified;
   }
   return candidate.status === 'prepared'
-    ? `New references verified only (${verified} ${verified === 1 ? 'object' : 'objects'})`
-    : `New references not all verified (${verified} verified)`;
+    ? syncStrings.newReferencesVerified(verified)
+    : syncStrings.newReferencesIncomplete(verified);
 }
 
 /**
@@ -502,7 +463,7 @@ function summaryRow(
     entityKey: null,
     revision: null,
     reason: null,
-    label: 'Materialization',
+    label: syncStrings.materialization,
     value,
   };
 }
@@ -518,7 +479,7 @@ function errorRow(
     entityKey: null,
     revision: null,
     reason: null,
-    label: row === 'publication' ? 'Publication' : 'Entity',
+    label: row === 'publication' ? syncStrings.publication : syncStrings.entity,
     value: MATERIALIZATION_ERROR_MESSAGE,
   };
 }
@@ -541,7 +502,7 @@ function publicationRows(value: unknown): readonly MaterializationRow[] {
       entityKey: null,
       revision: outcome.revision,
       reason: outcome.reason,
-      label: 'Publication',
+      label: syncStrings.publication,
       value: outcome.value,
     },
   ];
@@ -573,7 +534,7 @@ function entityRow(value: unknown, bookId: string): MaterializationRow {
     entityKey,
     revision: outcome.revision,
     reason: outcome.reason,
-    label: 'Entity',
+    label: syncStrings.entity,
     value: outcome.value,
   };
 }
@@ -695,8 +656,7 @@ export function formatLastSuccess(
   const inline = { ...settingsStrings, syncedToday: settingsStrings.syncedTodayInline };
   // An unparseable timestamp drops the clause rather than printing the raw value.
   const when = whenSynchronized(current.completedAt, now, inline, undefined);
-  const timeClause = when === null ? '' : `, ${when}`;
-  return `Last journal synchronization for the current configuration: ${where}${timeClause}. Journal synchronized; book files and reading state not verified.`;
+  return syncStrings.lastJournal(where, when);
 }
 
 function providerLabel(kind: ProviderKind): string {
@@ -706,6 +666,6 @@ function providerLabel(kind: ProviderKind): string {
     case 'webdav':
       return 'WebDAV';
     default:
-      return 'Provider';
+      return syncStrings.provider;
   }
 }

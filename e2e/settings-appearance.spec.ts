@@ -10,8 +10,8 @@ import { EXPORT, REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './suppor
  * NFR-04, NFR-07, EC-27, EC-28, EC-30).
  *
  * Scope: Chromium and WebKit on the Linux CI host, native layer mocked. Not a device
- * WebView run and not a screen-reader pass. Italian rendering is not testable here
- * (OQ-20) and is covered by the localization checks of the plan.
+ * WebView run and not a screen-reader pass. The Italian
+ * interface has its own spec, `italian.spec.ts`.
  *
  * axe-core is not a dependency of this repository, and a dependency change is outside
  * this spec's scope, so accessibilityViolations runs the structural rules the Settings

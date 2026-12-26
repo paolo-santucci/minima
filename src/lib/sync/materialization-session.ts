@@ -59,20 +59,19 @@ import type {
   SelectedTransferResult,
   TransferFlowControl,
 } from './selected-book';
+import { syncStrings } from './sync-strings';
 
 /** Maximum coalesced snapshots settled before a fresh canonical snapshot is read. */
 export const CAPTURE_SETTLEMENT_LIMIT = 128;
 
 /** Fixed sanitized copy when a committed action could not refresh its surface. */
-export const MATERIALIZATION_REFRESH_MESSAGE =
-  'The action was committed, but the library could not refresh. Reread to continue.';
+export const MATERIALIZATION_REFRESH_MESSAGE = syncStrings.committedNotRefreshed;
 
 const FINGERPRINT = /^[a-f0-9]{64}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
 /** Fixed copy when a committed action could not release its book lease. */
-export const MATERIALIZATION_RELEASE_MESSAGE =
-  'The action was committed, but the book could not be released. Restart minima if it stays busy.';
+export const MATERIALIZATION_RELEASE_MESSAGE = syncStrings.committedNotReleased;
 
 /** Set on a committed result whose lease release failed afterwards. */
 export interface LeaseReleaseReport {

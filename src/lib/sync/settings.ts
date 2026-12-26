@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { syncStrings } from './sync-strings';
 import type { ConnectInput, DisclosureCategories, DisclosureConsent, ProviderKind, SyncError, SyncErrorCode, WebdavCredential } from './provider-session';
 
 /** Maximum destination length, counted in Unicode code points like native. */
@@ -12,51 +13,6 @@ const DESTINATION_FORBIDDEN = /[\p{Cc}\p{White_Space}]/u;
 
 /** Control characters are never valid inside a credential field. */
 const CREDENTIAL_CONTROL = /\p{Cc}/u;
-
-/** Sanitized, actionable sentence for every code of the shared union. */
-const MESSAGES: Record<SyncErrorCode, string> = {
-  'invalid-destination':
-    'Enter the folder as an HTTPS address with no query, fragment, user name or password.',
-  'invalid-credential': 'Enter a user name and password, or a bearer token, for this folder.',
-  'invalid-app-key': 'Enter the Dropbox app key exactly as the app console shows it.',
-  'invalid-request': 'The sync request was rejected before it was sent.',
-  'caller-authorization-rejected':
-    'The request carried credentials from the wrong layer and was refused.',
-  'destination-mismatch': 'The saved folder no longer matches this request; reconnect the provider.',
-  'stale-session': 'The provider session expired; reconnect to continue syncing.',
-  unapproved: 'No folder is approved for sync yet; connect a provider first.',
-  unverified: 'Provider setup is not verified yet; finish connecting the provider.',
-  'verification-failed': 'Provider verification failed; reconnect the provider to retry.',
-  inactive: 'The provider is disconnected; connect it before syncing.',
-  'credential-absent': 'No credential is stored; reconnect the provider.',
-  'secure-storage-unavailable': 'This system has no secure credential store; sync is disabled.',
-  'secure-storage-denied':
-    'Access to the secure credential store was denied; allow it and retry.',
-  'secure-storage-error': 'The secure credential store reported a failure; retry the operation.',
-  'reauthorization-required':
-    'The provider rejected the stored credential; reconnect the provider.',
-  'webdav-folder-unusable': 'The WebDAV folder is missing or not a collection; check the address.',
-  'provider-request-failed': 'The provider request failed; check the connection and retry.',
-  offline: 'The provider cannot be reached; check the connection and retry.',
-  'journal-contention': 'The journal changed concurrently; retry the synchronization.',
-  'authorization-in-progress':
-    'Another authorization is already running; finish or cancel it first.',
-  'authorization-denied': 'The authorization was denied; nothing was saved.',
-  cancelled: 'The operation was cancelled; nothing was changed.',
-  'timed-out': 'The provider did not answer in time; retry the operation.',
-  'port-unavailable':
-    'The local callback port is in use; close the other authorization and retry.',
-  contention: 'Another settings change is in progress; retry in a moment.',
-  'storage-error': 'The local settings store reported a failure; retry the operation.',
-  'runtime-unavailable':
-    'Synchronization is unavailable on this system; no provider request was sent.',
-};
-
-/**
- * Message of the unknown-code fallback. It names neither the provider, the
- * folder nor the rejected value, so EC-21 can never surface untrusted text.
- */
-const GENERIC_MESSAGE = 'The sync operation failed; retry in a moment.';
 
 /**
  * The Dropbox account root is the only destination the panel offers: the app
@@ -84,7 +40,7 @@ export const BUILT_IN_DROPBOX_APP_KEY = buildDropboxAppKey(
 
 /**
  * The ordered disclosure tuple of consent version 4, kept here so this module
- * stays free of runtime imports (provider-session imports it back, and pulls in
+ * needs no runtime import from there (provider-session imports it back, and pulls in
  * Tauri). `satisfies` makes the compiler reject any drift from the contract
  * declared in `provider-session`.
  */
@@ -100,13 +56,7 @@ const CONSENT_CATEGORIES = [
 const CONSENT_VERSION = 4 as const satisfies DisclosureConsent['disclosureVersion'];
 
 /** Human label of every category that may be sent; the identifier stays the contract. */
-export const CATEGORY_LABELS: Record<DisclosureCategories[number], string> = {
-  'library-metadata': 'Library metadata',
-  'highlights-and-notes': 'Highlights and notes',
-  'per-device-progress': 'Per-device reading progress',
-  'referenced-epub-files': 'Referenced EPUB files',
-  'book-covers': 'Cover images of your books',
-};
+export const CATEGORY_LABELS: Readonly<Record<DisclosureCategories[number], string>> = syncStrings.categories;
 
 /** The raw fields of the provider setup form, as typed by the user. */
 export interface SetupForm {
@@ -132,11 +82,11 @@ export type ValidationResult<T> =
  * never reaches the panel as text, and the operation still fails closed.
  */
 export function messageFor(code: string): string {
-  return isSyncErrorCode(code) ? MESSAGES[code] : GENERIC_MESSAGE;
+  return isSyncErrorCode(code) ? syncStrings.errors[code] : syncStrings.errorUnknown;
 }
 
 function isSyncErrorCode(code: string): code is SyncErrorCode {
-  return Object.hasOwn(MESSAGES, code);
+  return Object.hasOwn(syncStrings.errors, code);
 }
 
 /**

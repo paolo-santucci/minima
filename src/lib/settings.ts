@@ -8,6 +8,7 @@
  * kept is a {@link SettingsStore}: the native `settings` table under Tauri, or
  * `localStorage` in the browser preview.
  */
+import { exportStrings } from './export-strings';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { validateTemplate, type TemplateKind, type TemplateRole } from './export-template';
 import { MAX_FOLDER_PATH_BYTES, parseVaultPath } from './safe-path';
@@ -145,13 +146,13 @@ function hasLoneSurrogate(text: string): boolean {
  */
 export function validateSetting(key: SettingKey, value: string): string | null {
   // Serde refuses a lone surrogate, and JSON.stringify would silently escape it.
-  if (hasLoneSurrogate(value)) return 'This value contains characters that cannot be stored.';
+  if (hasLoneSurrogate(value)) return exportStrings.valueForbidden;
   // The native cap applies to the JSON text, where quotes and newlines are escaped.
-  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SETTING_BYTES) return 'This value is too long.';
+  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SETTING_BYTES) return exportStrings.valueTooLong;
   const rule = TEMPLATE_RULES[key];
   if (rule) return validateTemplate(value, rule.kind, rule.role);
   if (new TextEncoder().encode(value).length > MAX_FOLDER_PATH_BYTES || FOLDER_CONTROL.test(value) || parseVaultPath(value) === null) {
-    return 'Enter a folder inside the vault, such as Books/Notes, or leave it empty.';
+    return exportStrings.folderInvalid;
   }
   return null;
 }
@@ -196,7 +197,7 @@ export class SettingsRepository {
     } catch (error) {
       // The native side refused a value this validation accepted: report it as invalid.
       if (error instanceof SettingsStoreError && error.code === 'invalid-request') {
-        return { status: 'invalid', message: 'This value cannot be saved.' };
+        return { status: 'invalid', message: exportStrings.valueRefused };
       }
       throw error;
     }

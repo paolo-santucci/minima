@@ -4,8 +4,8 @@
  * whose id derives from the heads it merges. Two devices that merge in different orders
  * (incrementally versus all at once) write different merge operations, which converge to the same
  * value but can accumulate extra merge operations until a compaction exists. Heads are equivalent
- * when they differ at most in the file name: the same EPUB imported on two devices is one book, and
- * the name it had on each disk is no choice to put to the reader.
+ * when they agree on title and author: a book is its bytes, so the name it had on each disk and what
+ * each device read from the same EPUB are no choice to put to the reader.
  */
 import type { BookMetadata, Highlight } from '../model';
 
@@ -25,6 +25,9 @@ export interface BookEnrichment {
   subjects: string[];
   pages: number | null;
 }
+
+/** What a device read from an EPUB it holds; null where the EPUB declares nothing. */
+export type BookDescription = { readonly [Field in keyof BookEnrichment]: BookEnrichment[Field] | null };
 
 /**
  * A book value as callers supply it: the enrichment is optional because the outbox
@@ -129,8 +132,9 @@ function validValue(op: Record<string, unknown>): boolean {
   }
 }
 
-const BOOK_KEYS = ['title','author','filename','subtitle','titleSort','authors','published','series','seriesIndex',
-  'publisher','language','isbn10','isbn13','subjects','pages'];
+const DESCRIPTION_KEYS = ['subtitle','titleSort','authors','published','series','seriesIndex',
+  'publisher','language','isbn10','isbn13','subjects','pages'] as const satisfies readonly (keyof BookEnrichment)[];
+const BOOK_KEYS = ['title','author','filename',...DESCRIPTION_KEYS];
 
 function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value,key));
@@ -235,6 +239,19 @@ export function withBookDefaults(value: BookValue): Required<BookValue> {
   };
 }
 
+/** Whether the value says more than its title, author and file name do. */
+export function isDescribed(value: BookValue): boolean {
+  const { title, author, filename } = value;
+  return canonical(withBookDefaults(value)) !== canonical(withBookDefaults({ title, author, filename }));
+}
+
+/** The value with every field of `description` a journal accepts; a field out of its bounds keeps what it had. */
+export function describedBook(value: BookValue, description: BookDescription): Required<BookValue> {
+  const base = withBookDefaults(value);
+  const read = DESCRIPTION_KEYS.map(key => [key, description[key]] as const);
+  return { ...base, ...Object.fromEntries(read.filter(([key, field]) => validBook({ ...base, [key]: field }))) };
+}
+
 /** Completes a change before it enters the journal: book defaults and a null progress fraction. */
 export function normalizeChange(change: Change): Change {
   if (change.kind === 'book' && change.value) return { ...change, value: withBookDefaults(change.value) };
@@ -316,14 +333,20 @@ function mergeOperationId(parents: string[]): string {
 type LiveBook = Operation & { kind: 'book'; value: BookValue };
 const liveBook = (op: Operation): op is LiveBook => op.kind === 'book' && op.value !== null;
 
-/** What makes two versions of a book the same to the reader: everything but the file name. */
-function bookEquivalence({ value: { filename: _name, ...rest } }: LiveBook): string {
-  return canonical(rest);
+/** What makes two versions of a book the same to the reader. The rest is a file name or a fact read from the same bytes. */
+function bookEquivalence({ value: { title, author } }: LiveBook): string {
+  return canonical([title, author]);
 }
 
-/** The version whose file name every device picks, whatever the order it merges in. */
+/** The version every device picks, whatever the order it merges in: a described one, then the first file name. */
 function representative(versions: readonly LiveBook[]): LiveBook {
-  return versions.reduce((first, next) => (next.value.filename < first.value.filename ? next : first));
+  const rank = ({ value }: LiveBook) => [isDescribed(value) ? '0' : '1', value.filename, canonical(value)];
+  const precedes = (a: LiveBook, b: LiveBook) => {
+    const [x, y] = [rank(a), rank(b)];
+    const at = x.findIndex((part, index) => part !== y[index]);
+    return at !== -1 && x[at] < y[at];
+  };
+  return versions.reduce((first, next) => (precedes(next, first) ? next : first));
 }
 
 /**

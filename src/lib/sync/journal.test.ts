@@ -208,7 +208,21 @@ describe('journal v2 books without sources', () => {
     expect(encodeJournal(mergeJournals(desktop, phone))).toBe(encodeJournal(once));
     expect(encodeJournal(mergeJournals(once, desktop, phone))).toBe(encodeJournal(once));
   });
-  it('leaves heads that differ in any field the reader sees as a conflict', () => {
+  it('merges a described copy with a bare one into the described book, in either input order', () => {
+    const bare: Change = { kind: 'book', bookId, value: { title: 'Il nome della rosa', author: 'Umberto Eco', filename: 'a.epub' } };
+    const described = withBookDefaults((richBook() as Extract<Change, { kind: 'book' }>).value!);
+    const phone = appendChange(emptyJournal(), { ...bare, value: { ...bare.value!, title: described.title, author: described.author } }, id(2), []);
+    const once = mergeJournals(phone, root);
+    expect(merged(once).value).toEqual(described);
+    expect(encodeJournal(mergeJournals(root, phone))).toBe(encodeJournal(once));
+  });
+  it('merges copies two parser versions described differently, to one value in either input order', () => {
+    const a = edit(root, 2, 1, { subjects: ['A'] });
+    const b = edit(root, 3, 1, { subjects: ['B'] });
+    expect(encodeJournal(mergeJournals(b, a))).toBe(encodeJournal(mergeJournals(a, b)));
+    expect(merged(mergeJournals(a, b)).parents).toEqual([id(2), id(3)]);
+  });
+  it('leaves heads that differ in the title or the author as a conflict', () => {
     const a = edit(root, 2, 1, { title: 'Renamed' });
     const b = edit(root, 3, 1, { title: 'Other' });
     expect(heads(mergeJournals(a, b)).get(bookId + '/book')).toHaveLength(2);

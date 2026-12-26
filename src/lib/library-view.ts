@@ -52,6 +52,20 @@ function titleRange(titleSort: string): string {
 }
 
 /**
+ * The sort name of an author across the whole library. Two books can name the same author and give
+ * different sort names, or none (a sort name equal to the name), and are still by one author.
+ */
+function authorSortNames(books: LibraryBook[]): (author: LibraryBook['authors'][number]) => string {
+  const declared = new Map<string, string>();
+  for (const { name, sort } of books.flatMap((b) => b.authors)) {
+    const key = fold(name);
+    const known = declared.get(key);
+    if (fold(sort) !== key && (known === undefined || sort < known)) declared.set(key, sort);
+  }
+  return ({ name, sort }) => declared.get(fold(name)) ?? sort;
+}
+
+/**
  * Arranges books into ordered groups of cards.
  *
  * A series with two or more books in the whole library becomes one folder card.
@@ -63,7 +77,8 @@ function titleRange(titleSort: string): string {
 export function arrangeLibrary(books: LibraryBook[], view: LibraryView, locale?: string): LibraryGroup[] {
   const collator = new Intl.Collator(locale, { sensitivity: 'base' });
   const byTitle = (a: LibraryBook, b: LibraryBook) => collator.compare(a.titleSort, b.titleSort);
-  const firstAuthorSort = (b: LibraryBook) => b.authors[0]?.sort ?? '';
+  const sortName = authorSortNames(books);
+  const firstAuthorSort = (b: LibraryBook) => (b.authors[0] ? sortName(b.authors[0]) : '');
   const byAuthor = (a: LibraryBook, b: LibraryBook) => collator.compare(firstAuthorSort(a), firstAuthorSort(b));
   const byPublished = (a: LibraryBook, b: LibraryBook) => (a.published ?? '').localeCompare(b.published ?? '');
 
@@ -109,7 +124,7 @@ export function arrangeLibrary(books: LibraryBook[], view: LibraryView, locale?:
     let label: string | null;
     if (view.groupBy === 'author') {
       const first = lead.authors[0];
-      key = first ? fold(first.sort) : '';
+      key = first ? fold(sortName(first)) : '';
       label = first ? first.name : null;
     } else if (view.groupBy === 'year') {
       key = lead.published ? lead.published.slice(0, 4) : '';

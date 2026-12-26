@@ -45,7 +45,12 @@ select { appearance: none; padding: .5rem 2.25rem .5rem .75rem; background-image
    when a page opens. The ring is for the keyboard; a text field keeps it, since typing goes there. */
 :root[data-input="pointer"] :focus-visible:not(input, select, textarea) { outline: none; }
 button:disabled, .icon-button[aria-disabled=true] { color: var(--page-ink-muted); cursor: default; }
-.library { position: relative; max-width: 46rem; margin: auto; padding: max(2rem, var(--inset-top)) 1rem max(2rem, var(--inset-bottom)); height: 100%; overflow: auto; }
+.library { position: relative; max-width: 46rem; margin: auto; padding: var(--page-top) 1rem max(2rem, var(--inset-bottom)); height: 100%; overflow: auto; }
+/* What scrolls passes behind the status bar, whose background is transparent. A strip of page as
+   tall as the bar keeps the text off the clock. The offset cancels the padding a sticky box keeps. */
+.library, .series-folder, .settings-page { --page-top: max(2rem, var(--inset-top)); }
+.book-map { --page-top: max(.5rem, var(--inset-top)); }
+.library::before, .series-folder::before, .settings-page::before, .book-map::before { content: ''; display: block; flex: none; position: sticky; z-index: 2; top: calc(-1 * var(--page-top)); height: var(--inset-top); margin: calc(-1 * var(--page-top)) -1rem calc(var(--page-top) - var(--inset-top)); background: var(--page-sheet); pointer-events: none; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 /* Library header (bible §6.6): the wordmark pushes the icons to the end. */
 .library > header h1 { margin-right: auto; font-size: 2.25rem; line-height: 1; }
@@ -275,7 +280,7 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .book .folder-stack > .cover { inset: .5rem .5rem 0 0; width: auto; height: auto; aspect-ratio: auto; background: var(--page-sheet); }
 /* Series folder screen (bible §6.6): full screen on the page appearance; its scroll stays its own,
    so the library keeps its position. E-ink adds the black page edge. */
-.series-folder, .settings-page { position: fixed; inset: 0; margin: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: max(2rem, var(--inset-top)) 1rem max(2rem, var(--inset-bottom)); background: var(--page-sheet); color: var(--page-ink); border: var(--page-edge); }
+.series-folder, .settings-page { position: fixed; inset: 0; margin: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: var(--page-top) 1rem max(2rem, var(--inset-bottom)); background: var(--page-sheet); color: var(--page-ink); border: var(--page-edge); }
 .series-folder::backdrop, .settings-page::backdrop { background: transparent; }
 .folder-page { max-width: 44rem; margin-inline: auto; }
 /* A question or result raised from the folder stays in view over its list, on page.card (bible §6.7). */
@@ -434,7 +439,7 @@ main[data-appearance="eink"] .sheet-row.danger { font-weight: 700; }
 .library:has(> [data-lifecycle-status]) { scroll-padding-bottom: 7rem; }
 
 /* Book map (bible §6.3): full screen over the reader, a rail down the leading edge. */
-.book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: max(.5rem, var(--inset-top)) 1.5rem max(.5rem, var(--inset-bottom)); }
+.book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: var(--page-top) 1.5rem max(.5rem, var(--inset-bottom)); }
 .book-map header { display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
 /* Close and Export hold the first row; the glyphs, not their targets, line up with the text edge. The text runs under them. */
 .book-map header .icon-button { grid-row: 1; }

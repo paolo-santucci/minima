@@ -7,12 +7,12 @@ import {
   syncForeground,
   type ProviderSession,
 } from './provider-session';
-import { nativeLibrary } from '../native-library';
+import { nativeLibrary, readBookDescription } from '../native-library';
 import { nativeSelectedBookMaterializer } from '../storage';
 import { nativeStateRepository } from '../native-state';
 import type { CloudDownloadPorts } from './cloud-download';
 import { journalReview } from './journal-review';
-import { drainCapture, SyncCoordinator } from './coordinator';
+import { drainCapture, SyncCoordinator, type CaptureRepository } from './coordinator';
 import { DropboxJournalProvider } from './dropbox';
 import { WebDavJournalProvider } from './webdav';
 import { DropboxPublicationObjects, WebDavPublicationObjects } from './publication-providers';
@@ -38,14 +38,38 @@ function nativePublicationTransfer(session: ProviderSession): PublicationTransfe
 }
 
 /**
+ * The local journal with this device's own reading of the books it holds. Without it another
+ * device arranges a cloud book by its title and author alone; that is no reason to stop a
+ * synchronization, so only a cancellation passes.
+ */
+function describingRepository(): CaptureRepository {
+  const local = nativeJournalRepository();
+  const library = nativeLibrary();
+  if (!local || !library) throw new Error('Native sync unavailable');
+  const held = async () => new Set((await library.list()).map(({ id }) => id));
+  return {
+    load: () => local.load(),
+    merge: incoming => local.merge(incoming),
+    capture: (maxSnapshots, control) => local.capture(maxSnapshots, control),
+    describe: async control => {
+      try {
+        await local.describeBooks({ held, read: readBookDescription }, control);
+      } catch (error) {
+        control?.checkpoint();
+        console.error('Minima: the books of this device could not be described', error);
+      }
+    },
+  };
+}
+
+/**
  * Composes one coordinator for a native-approved provider session. The
  * session carries only the non-secret kind, generation and canonical
  * destination, so no adapter here receives a credential or derives a scope from
  * settings. Construction performs no provider traffic.
  */
 export function nativeSyncCoordinator(session: ProviderSession): SyncCoordinator {
-  const local = nativeJournalRepository();
-  if (!local) throw new Error('Native sync unavailable');
+  const local = describingRepository();
   const http = nativeHttpTransport(session);
   const journal = session.kind === 'dropbox'
     ? new DropboxJournalProvider(http,session.destination)

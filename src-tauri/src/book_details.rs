@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The catalog facts of one book, for the placeholders of an export template
-//! (OBS-010). `list_library` returns only what the grid draws; this reads the
-//! rest for a single book when an export asks for it.
+//! (OBS-010) and for what a sync tells the other devices about a held book. `list_library` returns only what the grid draws; this reads the
+//! rest for a single book when one of them asks for it.
 
 use crate::catalog_backfill::{CatalogBackfill, ManagedBackfill};
 use crate::library_store::{
     catalog_authors, catalog_text, is_publication_date, CatalogAuthor, MAX_CATALOG_NAME_BYTES,
+    MAX_CATALOG_TEXT_BYTES,
 };
 use crate::sync_http::{SyncError, SyncErrorCode};
 use rusqlite::{types::ValueRef, OptionalExtension};
@@ -19,6 +20,7 @@ use tauri::Manager;
 pub(crate) struct BookDetails {
     title: String,
     author: String,
+    title_sort: Option<String>,
     subtitle: Option<String>,
     authors: Option<Vec<CatalogAuthor>>,
     published: Option<String>,
@@ -33,7 +35,7 @@ pub(crate) struct BookDetails {
 }
 
 const DETAILS_SELECT: &str = "SELECT title, author, subtitle, authors_json, published, publisher,
-        language, series, series_index, isbn10, isbn13, subjects_json, pages
+        language, series, series_index, isbn10, isbn13, subjects_json, pages, title_sort
      FROM books WHERE id = ?1 AND removed = 0";
 
 /// Fill the metadata of a book that was never looked at (one imported moments
@@ -54,6 +56,8 @@ pub(crate) fn details(store: &CatalogBackfill, book_id: &str) -> Result<BookDeta
             Ok(BookDetails {
                 title: row.get(0)?,
                 author: row.get(1)?,
+                title_sort: catalog_text(row.get_ref(13)?, MAX_CATALOG_TEXT_BYTES)
+                    .map(str::to_owned),
                 subtitle: text(2)?,
                 authors: catalog_authors(row.get_ref(3)?),
                 published: text(4)?.filter(|date| is_publication_date(date)),

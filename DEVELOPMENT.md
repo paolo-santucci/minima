@@ -58,6 +58,7 @@ Follow-ups:
 - The pinned paginator throws and stays locked when a scrolled book is turned past either end, and ignores the first scroll after a jump that moved nothing. `engine.ts` guards both; keep its tests when the engine is updated.
 - The volume keys need Kotlin in the generated Android project: `src-tauri/mobile/kotlin/` is copied after `android init`. New shell code goes there in its own file.
 - Checked in Chromium and by unit tests. No physical device, touch momentum or e-ink panel has been tried.
+- The browser can scroll before the page hears of the wheel event that did it. `engine.ts` therefore judges a wheel gesture by the ends that were on screen before the event (`edgesBefore`); reading them at the event opened the next chapter with the notch that reached the end.
 
 ## Owner decision (2026-12-18) — library cover thumbnails
 

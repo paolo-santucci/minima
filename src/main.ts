@@ -7,6 +7,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import { followInputModality } from './lib/input-modality';
 import { CHROME_FACES, fontFaceCSS } from './lib/reading-fonts';
+import { followShellInsets } from './lib/shell-insets';
 import { UI_LANGUAGE } from './lib/ui-language';
 import './style.css';
 // The page serif for the chrome's book titles and marks (bible §5), as 'minima Literata': the
@@ -20,4 +21,5 @@ if (!target) throw new Error('Missing application root');
 // Screen readers and hyphenation read the chrome in the language it is written in.
 document.documentElement.lang = UI_LANGUAGE;
 followInputModality(document.documentElement);
+followShellInsets(window, document.documentElement);
 mount(App, { target });

@@ -292,6 +292,10 @@ On a phone in dark mode, Paper had white status icons and a grey band behind the
 - With three-button navigation the page now shows behind the buttons too, with no band.
 - `.maestro/system-bars.yaml` shows the bars in the three appearances.
 
+## Increment: Android insets from the shell (2026-12-26)
+
+The Android WebView of the preview emulator reports a bottom `env(safe-area-inset-bottom)` of zero under the navigation bar, so with three buttons a tap on Appearance opened the recent apps. `ShellInsets.kt` reports the system bars and the cutout to `src/lib/shell-insets.ts`. The stylesheet reads `--inset-*`, the larger of the two sources; use these and not `env()`. The on-screen keyboard is left out on purpose.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

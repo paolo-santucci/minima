@@ -466,6 +466,25 @@ type Box = { left: number; top: number; right: number; bottom: number };
 const overlap = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
 const pairwiseOverlaps = (boxes: Box[]) => boxes.flatMap((a, i) => boxes.slice(i + 1).filter(b => overlap(a, b)).map(() => i));
 
+test.describe('under the system bars of Android', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('the reading controls stay clear of bars that only the shell reports', async ({ page }) => {
+    await page.addInitScript(() => {
+      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 24, right: 0, bottom: 48, left: 0 } }));
+      Object.assign(window, { MinimaInsets: { request } });
+    });
+    await openFixture(page);
+    await revealControls(page);
+    const tabs = await boxesOf(page, '.reader-tools .tab');
+    expect(tabs).toHaveLength(3);
+    expect(tabs.every(tab => tab.bottom <= 844 - 48)).toBe(true);
+    expect((await boxesOf(page, '.reader-top .icon-button')).every(button => button.top >= 24)).toBe(true);
+    await page.locator('[data-tab="appearance"]').click();
+    await expect(page.getByRole('radio', { name: 'Night' })).toBeVisible();
+  });
+});
+
 test.describe('200% text (WCAG 1.4.4, bible §11)', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

@@ -7,11 +7,12 @@ import android.webkit.WebView
 
 /**
  * The application's activity. `scripts/native/android.sh` copies it over the one `tauri android init`
- * generates: it adds the volume keys and the system bars to the template and nothing else.
+ * generates: it adds the volume keys, the system bars and their insets to the template and nothing else.
  */
 class MainActivity : TauriActivity() {
   private val volumeKeys = VolumeKeys()
   private val systemBars = SystemBars(this)
+  private val shellInsets = ShellInsets()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     systemBars.followPhone()
@@ -22,6 +23,7 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     volumeKeys.attach(webView)
     systemBars.attach(webView)
+    shellInsets.attach(webView)
   }
 
   // Ahead of the WebView, which would otherwise have the key and never show it to the page.

@@ -1041,3 +1041,13 @@ test('the system bars are never left to the system theme, which draws a band beh
   assert.doesNotMatch(activity, /enableEdgeToEdge/);
   assert.doesNotMatch(bars, /enableEdgeToEdge\(\)|SystemBarStyle\.auto\(/);
 });
+
+test('the Kotlin of the insets shares its names with the page and only lets it ask', () => {
+  const kotlin = readFileSync(join(KOTLIN, 'ShellInsets.kt'), 'utf8');
+  const page = readFileSync(fileURLToPath(new URL('../../src/lib/shell-insets.ts', import.meta.url)), 'utf8');
+  for (const name of ['MinimaInsets', 'minima-insets']) {
+    assert.ok(kotlin.includes(name) && page.includes(`'${name}'`), name);
+  }
+  for (const side of ['top', 'right', 'bottom', 'left']) assert.ok(kotlin.includes(`${side}: `) && page.includes(`'${side}'`), side);
+  assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun request() ']);
+});

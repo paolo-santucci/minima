@@ -36,13 +36,13 @@
   let insetBottom = $state(0);
   let fine = $state(false);
 
-  // The pointer kind and the safe-area insets are read once: env() is not readable from script, so a
+  // The pointer kind and the safe-area insets are read once: they resolve only in a style, so a
   // probe takes the computed padding of the two insets and is removed at once.
   onMount(() => {
     fine = matchMedia('(pointer: fine)').matches;
     const probe = document.createElement('div');
     probe.setAttribute('aria-hidden', 'true');
-    probe.style.cssText = 'position:fixed;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+    probe.style.cssText = 'position:fixed;visibility:hidden;padding-top:var(--inset-top);padding-bottom:var(--inset-bottom)';
     document.body.append(probe);
     const style = getComputedStyle(probe);
     insetTop = parseFloat(style.paddingTop) || 0;

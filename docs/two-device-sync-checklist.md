@@ -9,7 +9,7 @@ The sync folder is minima's own storage (owner decision D18): only minima writes
 ## Before you start
 
 - Use a new, empty test folder that you own and that holds nothing you care about: a WebDAV folder, or the app folder of a Dropbox app made for testing (owner decision Q3). Do not reuse a folder from an earlier development build: books published there without a minima copy cannot be downloaded by another device.
-- Device A and device B need separate, fresh libraries: two machines, two user accounts or a virtual machine. Android cannot store a credential yet, so it cannot be either device.
+- Device A and device B need separate, fresh libraries: two machines, two user accounts or a virtual machine. A phone can be either device; for Dropbox, the app must also list the redirect URI `minima://oauth`.
 - Developer database: a database created by a disclosure version 2 or 3 build needs no reset, but its consent no longer counts (case 1). A database created by a disclosure version 1 build must be deleted (`minima.sqlite3` in the app data directory).
 - Use three DRM-free test EPUBs under 50 MiB, one of them close to that size so that a download lasts long enough to cancel. Keep the originals outside the test folder and note their SHA-256 (`sha256sum *.epub`).
 - Nothing synchronizes by itself. Every step that says "synchronize" means tapping the sync cloud, in the library header or in the reader's top bar.

@@ -257,11 +257,11 @@
     {#if provider === 'dropbox'}
       {#if !BUILT_IN_DROPBOX_APP_KEY}
         <label for="sync-app-key">Dropbox app key</label>
-        <input id="sync-app-key" type="text" autocomplete="off" bind:value={appKey} disabled={busy || switching} />
+        <input id="sync-app-key" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" bind:value={appKey} disabled={busy || switching} />
       {/if}
     {:else}
       <label for="sync-folder">WebDAV folder</label>
-      <input id="sync-folder" type="text" autocomplete="off" bind:value={folder} disabled={busy || switching} />
+      <input id="sync-folder" type="text" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" bind:value={folder} disabled={busy || switching} />
       <label for="sync-auth-mode">WebDAV authentication</label>
       <select id="sync-auth-mode" bind:value={authMode} disabled={busy || switching}>
         <option value="basic">Basic</option>
@@ -269,7 +269,7 @@
       </select>
       {#if authMode === 'basic'}
         <label for="sync-username">WebDAV user name</label>
-        <input id="sync-username" type="text" autocomplete="off" bind:value={username} disabled={busy || switching} />
+        <input id="sync-username" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" bind:value={username} disabled={busy || switching} />
         <label for="sync-password">WebDAV password</label>
         <input id="sync-password" type="password" autocomplete="off" bind:value={password} disabled={busy || switching} />
       {:else}

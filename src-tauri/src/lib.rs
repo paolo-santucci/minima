@@ -231,39 +231,6 @@ where
     let _ = registry.teardown_window(&owner);
 }
 
-/// TEMPORARY: shows on the library whether the real credential backend works.
-fn device_probe(window: tauri::WebviewWindow) {
-    use sync_secret::{CredentialAddress, ProviderKey, SecretCredential};
-    std::thread::spawn(move || {
-        let store = SecretStore::platform();
-        let address = CredentialAddress::new(ProviderKey::Webdav, "device-probe").expect("address");
-        let credential = SecretCredential::WebdavBearer("probe-value".into());
-        let before = store.load(&address);
-        let stored = store.store(&address, &credential);
-        let matches = store.load(&address) == sync_secret::SecretOutcome::Loaded(credential);
-        let presence = store.presence_noninteractive(&address);
-        let other = CredentialAddress::new(ProviderKey::Webdav, "device-other").expect("address");
-        let absent = store.presence_noninteractive(&other);
-        let erased = store.delete(&other);
-        let text = format!(
-            "PROBE before={before:?} store={stored:?} matches={matches} peek={presence:?} other={absent:?} erase={erased:?} admitted={}",
-            store.noninteractive_presence_supported()
-        );
-        #[cfg(target_os = "ios")]
-        let text = format!(
-            "{text} status={:?}",
-            security_framework::passwords::set_generic_password("minima-probe", "a", b"b")
-                .map_err(|error| error.code())
-        );
-        loop {
-            let _ = window.eval(format!(
-                "if(document.body&&!document.getElementById('probe')){{const e=document.createElement('p');e.id='probe';e.textContent={text:?};e.style='position:fixed;bottom:60px;left:0;font-size:12px;pointer-events:none';document.body.append(e)}}"
-            ));
-            std::thread::sleep(std::time::Duration::from_secs(2));
-        }
-    });
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
@@ -291,7 +258,6 @@ pub fn run() {
                 .map_err(|_| "the token exchange client could not be built")?;
             let state = native_state(&db, Arc::new(SecretStore::platform()), seams)?;
             manage_state(app, &db, state)?;
-            device_probe(app.get_webview_window("main").expect("main window"));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

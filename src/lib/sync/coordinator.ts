@@ -11,6 +11,8 @@ export interface CaptureControl extends CycleControl {
 }
 export interface CaptureRepository extends JournalRepository {
   capture(maxSnapshots: number, control?: CycleControl): Promise<{captured:number; pending:boolean}>;
+  /** Adds what this device read from the books it holds. Called once nothing awaits capture. */
+  describe?(control?: CycleControl): Promise<unknown>;
 }
 export type SyncCycle =
   | {status:'deferred'; captured:number; progress?:CaptureProgress}
@@ -48,6 +50,8 @@ export class SyncCoordinator {
         captured += batch.captured;
         control?.onCapture({batches,captured,pending:batch.pending});
         if (!batch.pending) {
+          await this.local.describe?.(control);
+          control?.checkpoint();
           const result = await this.engine.synchronize(control);
           return control
             ? {status:'reconciled',captured,result,progress:{batches,captured,pending:false}}

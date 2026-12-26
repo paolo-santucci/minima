@@ -2217,6 +2217,35 @@ test.describe('one shelf', () => {
     await expect(folder(page).locator('.cloud-disc')).toHaveCount(1);
   });
 
+  test('one author is one group whether a book is here or in the cloud, even one no device described', async ({ page }) => {
+    const local = [row(1, 'On Photography', 'Susan Sontag', '1977'), row(2, 'Supergods', 'Grant Morrison', '2011')];
+    const plain = { ...cloudValue('Regarding the Pain of Others', { author: 'Susan Sontag' }), published: null };
+    await openShelf(page, { journal: [{ id: ids(40), value: plain }] }, local);
+    expect(await groups(page)).toEqual([
+      ['Grant Morrison', ['Supergods']],
+      ['Susan Sontag', ['On Photography', 'Regarding the Pain of Others']],
+    ]);
+  });
+
+  test('every grouping, sorting and order applies to books in the cloud', async ({ page }) => {
+    const cloudRow = (index: number, title: string, first: string, last: string, published: string) => ({ id: ids(index),
+      value: cloudValue(title, { author: `${first} ${last}`, authors: [{ name: `${first} ${last}`, sort: `${last}, ${first}` }], titleSort: title, published }) });
+    await openShelf(page, { journal: [
+      cloudRow(40, 'Terror', 'Dan', 'Simmons', '2007'), cloudRow(41, 'Drood', 'Dan', 'Simmons', '2009'),
+      cloudRow(42, 'Time War', 'Amal', 'El-Mohtar', '2007'),
+    ] }, []);
+    expect(await groups(page)).toEqual([['Amal El-Mohtar', ['Time War']], ['Dan Simmons', ['Terror', 'Drood']]]);
+    await viewButton(page).click();
+    await choose(page, 'Sort by', 'Title');
+    expect(await groups(page)).toEqual([['Amal El-Mohtar', ['Time War']], ['Dan Simmons', ['Drood', 'Terror']]]);
+    await choose(page, 'Group by', 'Publication year');
+    expect(await groups(page)).toEqual([['2009', ['Drood']], ['2007', ['Terror', 'Time War']]]);
+    await choose(page, 'Sort by', 'Author');
+    expect(await groups(page)).toEqual([['2009', ['Drood']], ['2007', ['Time War', 'Terror']]]);
+    await choose(page, 'Order', 'Descending');
+    expect(await groups(page)).toEqual([['2009', ['Drood']], ['2007', ['Terror', 'Time War']]]);
+  });
+
   test('a restart offline shows the same cards without a provider request; disconnecting keeps the journal books', async ({ page }) => {
     await openShelf(page);
     await expect(shelf(page).locator('.book')).toHaveCount(4);

@@ -42,6 +42,34 @@ describe('library grouping', () => {
   });
 });
 
+describe('one author under two sort names', () => {
+  // A book another device has not described yet carries the plain name as its sort name.
+  const described = { name: 'Susan Sontag', sort: 'Sontag, Susan' };
+  const plain = { name: 'Susan Sontag', sort: 'Susan Sontag' };
+  const simmons = { name: 'Dan Simmons', sort: 'Simmons, Dan' };
+
+  it('is one group, placed by the declared sort name, in either input order', () => {
+    const books = [book('photography', { authors: [described] }), book('pain', { authors: [plain] }), book('ilium', { authors: [simmons] })];
+    for (const input of [books, [...books].reverse()]) {
+      const groups = arrangeLibrary(input, view({ sortBy: 'title' }), 'en');
+      expect(groups.map((g) => g.label)).toEqual(['Dan Simmons', 'Susan Sontag']);
+      expect(ids(groups[1].cards)).toEqual(['pain', 'photography']);
+    }
+  });
+
+  it('is one group when two books declare different sort names', () => {
+    const groups = arrangeLibrary([book('a', { authors: [described] }), book('b', { authors: [{ ...described, sort: 'Sontag, S.' }] })], view(), 'en');
+    expect(groups).toHaveLength(1);
+  });
+
+  it('sorts both books by the declared name inside another grouping', () => {
+    const groups = arrangeLibrary([
+      book('a', { authors: [plain], published: '2003' }), book('b', { authors: [described], published: '2003' }), book('c', { authors: [{ name: 'Zadie Smith', sort: 'Smith, Zadie' }], published: '2003' }),
+    ], view({ groupBy: 'year', sortBy: 'author' }), 'en');
+    expect(ids(groups[0].cards)).toEqual(['c', 'a', 'b']);
+  });
+});
+
 describe('library sorting', () => {
   const one = (extra: Partial<LibraryBook>[], v: Partial<LibraryView>) =>
     ids(arrangeLibrary(extra.map((e, i) => book(String(i), { authors: [eco], ...e })), view(v), 'en')[0].cards);

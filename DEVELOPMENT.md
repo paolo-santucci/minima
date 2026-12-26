@@ -296,6 +296,17 @@ On a phone in dark mode, Paper had white status icons and a grey band behind the
 
 The Android WebView of the preview emulator reports a bottom `env(safe-area-inset-bottom)` of zero under the navigation bar, so with three buttons a tap on Appearance opened the recent apps. `ShellInsets.kt` reports the system bars and the cutout to `src/lib/shell-insets.ts`. The stylesheet reads `--inset-*`, the larger of the two sources; use these and not `env()`. The on-screen keyboard is left out on purpose.
 
+## Increment: cloud books arranged like local ones (2026-12-27)
+
+A cloud card was arranged by title and author alone: the backfill reads series, date and sort names from the EPUB, but the outbox never staged them. So on another device a series fell apart, sorting by date had nothing to sort, and one author had two groups, "Sontag, Susan" for the book on the device and "Susan Sontag" for the one in the cloud.
+
+- A run now adds the description of the held books to the journal (`describeBooks`, see `docs/sync.md`). The device that holds the books must synchronize once with this version before the others see it.
+- Versions of a book compete only when title or author differ. Everything else is a file name or a fact read from the same bytes.
+- `arrangeLibrary` uses one sort name per author for the whole library.
+- The library, the full-screen dialogs and the book map paint a strip of page behind the transparent status bar, so scrolled text no longer runs under the clock.
+
+Checked with a mocked native layer in Chromium and WebKit, not on a device. Rubric v1 unchanged.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

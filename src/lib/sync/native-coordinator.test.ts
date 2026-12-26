@@ -281,6 +281,53 @@ describe('typed journal-store boundary', () => {
     expect(commands).not.toContain('sync_provider_binary');
   });
 
+  describe('the description of a held book', () => {
+    const plain = JSON.stringify({
+      version: 1,
+      deviceId: '00000000-0000-4000-8000-000000000000',
+      journal: { version: 1, operations: [{
+        kind: 'book', bookId: HELD_BOOK.id, id: '00000000-0000-4000-8000-000000000001', parents: [],
+        value: { title: 'Book', author: 'Author', filename: 'book.epub' },
+      }] },
+      observed: {},
+    });
+    const answering = (details: () => Promise<unknown>) => host.invoke.mockImplementation((command, args) => {
+      if (command === 'read_sync_snapshot') return Promise.resolve({ revision: 0, document: plain, pending: null });
+      if (command === 'commit_sync_snapshot') return Promise.resolve(true);
+      if (command === 'list_library') return Promise.resolve([HELD_BOOK]);
+      if (command === 'read_book_details') return details();
+      if (command === 'read_publication') return Promise.reject({ code: 'provider-request-failed', message: 'fixed' });
+      return Promise.resolve(args && { status: 404, headers: {}, body: '' });
+    });
+    const run = (control = { checkpoint: () => {}, onCapture: () => {} }) => rejection(nativeSyncCoordinator(webdav).run(control));
+    const commits = () => host.invoke.mock.calls.filter(([command]) => command === 'commit_sync_snapshot').map(([, args]) => String(args?.document));
+
+    it('enters the journal before the provider is read', async () => {
+      answering(() => Promise.resolve({ title: 'Book', author: 'Author', titleSort: 'Book', series: 'Saga', seriesIndex: 2 }));
+      await run();
+      expect(commits()[0]).toContain('"series":"Saga"');
+      const commands = host.invoke.mock.calls.map(([command]) => command);
+      expect(commands.indexOf('commit_sync_snapshot')).toBeLessThan(commands.indexOf('sync_provider_request'));
+    });
+
+    it('does not stop the run when it cannot be read', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      answering(() => Promise.reject({ code: 'storage-error', message: 'fixed' }));
+      await run();
+      expect(host.invoke.mock.calls.map(([command]) => command)).toContain('sync_provider_request');
+      expect(logged).toHaveBeenCalledOnce();
+      logged.mockRestore();
+    });
+
+    it('stops the run when the user cancels it', async () => {
+      const cancelled = new Error('cancelled');
+      let stop = false;
+      answering(() => { stop = true; return Promise.resolve({ series: 'Saga' }); });
+      expect(await run({ checkpoint: () => { if (stop) throw cancelled; }, onCapture: () => {} })).toBe(cancelled);
+      expect(commits()).toEqual([]);
+    });
+  });
+
   it('publishes the journal without the object of a book this device does not hold', async () => {
     const document = JSON.stringify({
       version: 1,

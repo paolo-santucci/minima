@@ -11,7 +11,7 @@ import {
   type SyncStorage,
 } from './persistent';
 import type { CycleControl } from './engine';
-import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, withBookDefaults, type Change, type Journal } from './journal';
+import { appendChange, decodeJournal, emptyJournal, encodeJournal, entityKey, heads, withBookDefaults, type BookDescription, type Change, type Journal } from './journal';
 import {
   sameBookMetadata,
   sameExpected,
@@ -1132,5 +1132,84 @@ describe('the same EPUB imported on two devices under different file names', () 
     const planned = await phone.repository.planPublication(bookId,phone.rows);
     expect(planned?.plan.result.outcome.kind).toBe('applied');
     expect(planned?.plan.nextState?.highlights).toEqual([highlight]);
+  });
+});
+
+describe('describing the books this device holds', () => {
+  const metadata = {id:bookId,title:'Ilium',author:'Dan Simmons',filename:'ilium.epub'};
+  const description: BookDescription = {
+    subtitle:null,titleSort:'Ilium',authors:[{name:'Dan Simmons',sort:'Simmons, Dan'}],published:'2003-07-01',
+    series:'Ilium',seriesIndex:1,publisher:null,language:'en',isbn10:null,isbn13:null,subjects:['Science Fiction'],pages:null,
+  };
+  const silent: BookDescription = {...description,titleSort:null,authors:null,published:null,series:null,seriesIndex:null,language:null,subjects:[]};
+  const source = (found: BookDescription = description, ids = [bookId]) =>
+    ({held:async () => new Set(ids),read:vi.fn(async () => found)});
+  const captured = async (first = 1000) => {
+    const storage = new Storage();
+    let next = first;
+    const repository = new PersistentJournalRepository(storage,() => uuid(next++));
+    storage.pending = {sequence:1,kind:'book',bookId,payload:JSON.stringify(metadata),capturedAt:'2026-12-26T10:00:00Z'};
+    await repository.capture();
+    return {storage,repository};
+  };
+  const bookHeads = async (repository: PersistentJournalRepository) => heads(await repository.load()).get(bookId+'/book') ?? [];
+
+  it('adds the description to a captured book as a version this device has observed', async () => {
+    const {repository} = await captured();
+    expect(await repository.describeBooks(source())).toBe(1);
+    const [head,...others] = await bookHeads(repository);
+    expect(others).toEqual([]);
+    expect(head.value).toEqual({title:'Ilium',author:'Dan Simmons',filename:'ilium.epub',...description});
+    expect((await repository.loadObserved()).observed[bookId+'/book']).toBe(head.id);
+  });
+
+  it('describes a book once and never overwrites another description', async () => {
+    const {repository} = await captured();
+    await repository.describeBooks(source());
+    const again = source({...description,series:'Other'});
+    expect(await repository.describeBooks(again)).toBe(0);
+    expect(again.read).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the EPUB declares nothing',source(silent)],
+    ['the book is not held',source(description,[])],
+  ])('writes nothing when %s', async (_case,descriptions) => {
+    const {storage,repository} = await captured();
+    const before = storage.document;
+    expect(await repository.describeBooks(descriptions)).toBe(0);
+    expect(storage.document).toBe(before);
+  });
+
+  it('leaves out a field the journal would refuse', async () => {
+    const {repository} = await captured();
+    await repository.describeBooks(source({...description,published:'2003-02-31',seriesIndex:-1}));
+    expect((await bookHeads(repository))[0].value).toMatchObject({series:'Ilium',seriesIndex:null,published:null});
+  });
+
+  it('waits for the capture of pending edits', async () => {
+    const {storage,repository} = await captured();
+    storage.pending = {sequence:2,kind:'book',bookId,payload:JSON.stringify(metadata),capturedAt:'2026-12-26T10:00:00Z'};
+    expect(await repository.describeBooks(source())).toBe(0);
+  });
+
+  it('keeps the description when the book is captured again', async () => {
+    const {storage,repository} = await captured();
+    await repository.describeBooks(source());
+    storage.pending = {sequence:2,kind:'book',bookId,payload:JSON.stringify({...metadata,filename:'b.epub'}),capturedAt:'2026-12-26T10:00:00Z'};
+    await repository.capture();
+    expect((await bookHeads(repository))[0].value).toMatchObject({filename:'b.epub',series:'Ilium'});
+  });
+
+  it('reaches a device that imported the same book without a conflict', async () => {
+    const desktop = await captured(1000);
+    const phone = await captured(2000);
+    await desktop.repository.describeBooks(source());
+    await phone.repository.merge(await desktop.repository.load());
+    const versions = await bookHeads(phone.repository);
+    expect(versions).toHaveLength(1);
+    expect(versions[0].value).toMatchObject({series:'Ilium',seriesIndex:1});
+    const planned = await phone.repository.planPublication(bookId,{metadata,state:null,content:null,removed:false});
+    expect(planned?.plan.result.outcome.kind).toBe('applied');
   });
 });

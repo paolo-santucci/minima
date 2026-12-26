@@ -45,10 +45,14 @@ android_key() {
   echo "Upload key: $dir. Keep a copy of that folder in your password manager."
 }
 
+# Nothing is stored unless Apple accepts the values.
 apple_key() {
   local file=$1 issuer=$2 team=$3 id
   id=$(basename "$file" .p8)
   id=${id#AuthKey_}
+  APP_STORE_CONNECT_KEY=$(<"$file") APP_STORE_CONNECT_KEY_ID=$id \
+    APP_STORE_CONNECT_ISSUER_ID=$issuer APPLE_TEAM_ID=$team \
+    node "$(dirname "$0")/check-apple-keys.mjs" io.github.paolosantucci.minima
   set_secret APP_STORE_CONNECT_KEY <"$file"
   printf '%s' "$id" | set_secret APP_STORE_CONNECT_KEY_ID
   printf '%s' "$issuer" | set_secret APP_STORE_CONNECT_ISSUER_ID

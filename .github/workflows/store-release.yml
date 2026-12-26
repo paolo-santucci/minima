@@ -56,6 +56,7 @@ on:
     paths:
       - '.github/workflows/store-release.yml'
       - 'scripts/upload-play-bundle.mjs'
+      - 'scripts/check-apple-keys.mjs'
       - 'src-tauri/mobile/**'
 
 permissions:
@@ -219,23 +220,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check that the signing keys are set
-        if: env.PUBLISHING == 'true'
-        env:
-          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
-          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          TEAM: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          : "${KEY:?secret APP_STORE_CONNECT_KEY is missing, see docs/store-release.md}"
-          : "${KEY_ID:?secret APP_STORE_CONNECT_KEY_ID is missing, see docs/store-release.md}"
-          : "${ISSUER:?secret APP_STORE_CONNECT_ISSUER_ID is missing, see docs/store-release.md}"
-          : "${TEAM:?secret APPLE_TEAM_ID is missing, see docs/store-release.md}"
-
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      # A wrong value would otherwise show only when the finished build is signed.
+      - name: Check the Apple keys
+        if: env.PUBLISHING == 'true'
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          node scripts/check-apple-keys.mjs "$APP_ID"
 
       - name: Provision pinned Foliate source
         run: |

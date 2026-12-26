@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 //
-// scripts/store-keys.sh against fake `gh`, `keytool` and `openssl`: which
+// scripts/store-keys.sh against fake `gh`, `keytool`, `openssl` and `node`: which
 // secret receives which value, and that an upload key is never replaced.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,6 +15,7 @@ const FAKES = {
   gh: '#!/bin/sh\n[ "$1 $2 $4 $5" = "secret set --env stores" ] || exit 9\ncat > "$FAKE_DIR/secret.$3"\n',
   keytool: '#!/bin/sh\nprintf "store %s" "$(ls "$FAKE_DIR" | wc -l)" > "$3"\n',
   openssl: '#!/bin/sh\necho password\n',
+  node: '#!/bin/sh\n[ "$APPLE_TEAM_ID" = team ] && [ "$APP_STORE_CONNECT_KEY_ID" = ABC123 ]\n',
 };
 
 function withFakes(run) {
@@ -49,6 +50,15 @@ test('the Apple key id comes from the file name Apple gives it', () => {
       APP_STORE_CONNECT_ISSUER_ID: 'issuer',
       APPLE_TEAM_ID: 'team',
     });
+  });
+});
+
+test('keys that fail the check are not stored', () => {
+  withFakes(({ dir, execute, secrets }) => {
+    const key = path.join(dir, 'AuthKey_ABC123.p8');
+    writeFileSync(key, 'private\n');
+    assert.notEqual(execute('apple', key, 'issuer', 'another-team').status, 0);
+    assert.deepEqual(secrets(), {});
   });
 });
 

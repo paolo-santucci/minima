@@ -25,7 +25,7 @@ decision, 2026-12-25). It cannot change after the first upload.
 
 The keys are secrets of the GitHub environment `stores`, usable from `main`
 only. [scripts/store-keys.sh](../scripts/store-keys.sh) sets them from your own
-computer (it needs `gh`, `openssl` and a JDK):
+computer (it needs `gh`, Node.js, `openssl` and a JDK):
 
 ```sh
 scripts/store-keys.sh environment
@@ -44,6 +44,10 @@ scripts/store-keys.sh play ~/Downloads/<service-account>.json
 | `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | Created by the script |
 | `PLAY_SERVICE_ACCOUNT` | JSON key of a Google Cloud service account, in a project with the Google Play Android Developer API enabled, invited in Play Console, Users and permissions, with the right to release to testing tracks |
 | `MINIMA_DROPBOX_APP_KEY` | Already a repository secret, shared with the Flatpak build |
+
+The `apple` command stores nothing until `scripts/check-apple-keys.mjs` has asked
+Apple whether the values belong together, the key is an Admin key and the App ID
+and the app record exist. The workflow repeats the check before it builds.
 
 No Mac, certificate or provisioning profile is needed: with the API key, Xcode
 on the runner uses a distribution certificate that Apple keeps.

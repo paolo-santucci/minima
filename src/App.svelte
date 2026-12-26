@@ -2546,7 +2546,7 @@
       <button class="reveal" inert={mapOpen} onclick={() => nav(1)}>{readerStrings.nextPage}</button>
       <!-- Notices are toasts and banners (bible §6.7); the wrapper is out of the grid flow so the
            saved line cannot resize the publication. -->
-      <div style="position:absolute;top:calc(env(safe-area-inset-top) + var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
+      <div style="position:absolute;top:calc(var(--inset-top) + var(--minima-touch-target) + 1rem + 2px);left:0;right:0;z-index:3">
         <ReaderNotices
           {saveStatus}
           {resumeFallback}

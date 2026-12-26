@@ -8,12 +8,18 @@
   /* Adopted minimum size of reader and library controls on every platform. Reader
      overlays are offset by it, so they stay clear of the controls they sit beside. */
   --minima-touch-target: 48px;
+  /* The edges the system covers. The Android WebView can leave its bars out of env(), so the shell
+     reports them too (src/lib/shell-insets.ts). Read these, never env(). */
+  --inset-top: max(env(safe-area-inset-top), var(--shell-inset-top, 0px));
+  --inset-right: max(env(safe-area-inset-right), var(--shell-inset-right, 0px));
+  --inset-bottom: max(env(safe-area-inset-bottom), var(--shell-inset-bottom, 0px));
+  --inset-left: max(env(safe-area-inset-left), var(--shell-inset-left, 0px));
   /* The least height of a book-actions row (bible §6.6): above the 48 px target, since each row also carries an icon. */
   --sheet-row-height: 56px; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 /* Edge-to-edge (bible §2): the left and right insets are kept once, for every surface. */
-main { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); height: 100dvh; color: var(--page-ink); background: var(--page-sheet); }
+main { padding-inline: var(--inset-left) var(--inset-right); height: 100dvh; color: var(--page-ink); background: var(--page-sheet); }
 button, textarea { font: inherit; color: inherit; }
 /* Buttons have no border (bible §5.1): a text button is accent text, a filled button is ink on the sheet. */
 button { cursor: pointer; border: 0; border-radius: var(--radius-control); background: transparent; padding: .5rem .7rem; }
@@ -39,7 +45,7 @@ select { appearance: none; padding: .5rem 2.25rem .5rem .75rem; background-image
    when a page opens. The ring is for the keyboard; a text field keeps it, since typing goes there. */
 :root[data-input="pointer"] :focus-visible:not(input, select, textarea) { outline: none; }
 button:disabled, .icon-button[aria-disabled=true] { color: var(--page-ink-muted); cursor: default; }
-.library { position: relative; max-width: 46rem; margin: auto; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); height: 100%; overflow: auto; }
+.library { position: relative; max-width: 46rem; margin: auto; padding: max(2rem, var(--inset-top)) 1rem max(2rem, var(--inset-bottom)); height: 100%; overflow: auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 /* Library header (bible §6.6): the wordmark pushes the icons to the end. */
 .library > header h1 { margin-right: auto; font-size: 2.25rem; line-height: 1; }
@@ -66,12 +72,12 @@ h2, h3 { overflow-wrap: anywhere; }
    the controls come and go. Notices stay out of the flow. */
 .reader { height: 100%; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto auto; position: relative; }
 /* The book frame keeps its own scheme: one that differs from the app's is painted opaque white. */
-.publication { color-scheme: normal; grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; margin-top: env(safe-area-inset-top); }
-.status { grid-area: 4 / 1; border: 0; border-radius: 0; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; padding: .35rem .5rem max(.5rem, env(safe-area-inset-bottom)); color: var(--page-ink-muted); width: 100%; }
+.publication { color-scheme: normal; grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; margin-top: var(--inset-top); }
+.status { grid-area: 4 / 1; border: 0; border-radius: 0; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; padding: .35rem .5rem max(.5rem, var(--inset-bottom)); color: var(--page-ink-muted); width: 100%; }
 .reader-top, .reader-tools, .panel, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
 /* Bible §6.2: a quiet top bar, a position row and three tab items; no bordered boxes. */
 .reader-top, .reader-tools { border: 0; }
-.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: env(safe-area-inset-top) .5rem 0; display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
+.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: var(--inset-top) .5rem 0; display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
 /* A 48 px button: the chapter and sync state opens the sync detail (bible §6.2). */
 .reader-title { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: var(--minima-touch-target); padding: 0 .25rem; border: 0; background: transparent; color: inherit; }
 /* The title and the chapter wrap and stop at a few lines, so they stay whole at 200% text (WCAG 1.4.4); the top bar grows with them. */
@@ -82,7 +88,7 @@ h2, h3 { overflow-wrap: anywhere; }
 .icon-button { display: inline-grid; place-items: center; width: var(--minima-touch-target); height: var(--minima-touch-target); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--page-ink); }
 /* The cap keeps the controls within a short screen; further rows scroll. */
 /* Spans the status row too: with the controls open the status line lives in the position row, so the bar reaches the bottom edge. */
-.reader-tools { grid-row: 3 / 5; grid-column: 1; position: static; max-height: 50dvh; overflow-y: auto; padding: .75rem .5rem max(.25rem, env(safe-area-inset-bottom)); }
+.reader-tools { grid-row: 3 / 5; grid-column: 1; position: static; max-height: 50dvh; overflow-y: auto; padding: .75rem .5rem max(.25rem, var(--inset-bottom)); }
 /* Approved mockup: a 6 px rounded track, the part read in ink; chapter and status value under it. */
 .position { padding: 0 1rem; }
 .position .track { height: 6px; background: var(--page-rule); border-radius: 3px; overflow: hidden; }
@@ -118,7 +124,7 @@ main[data-appearance="eink"] .tab[aria-pressed="true"] .tab-icon { background: v
 textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; padding: .5rem .75rem; background: transparent; border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); }
 /* Notices keep to the content width on wide screens (bible §6.7). */
 /* E-ink has no second paper tone, so its edges are 1.5 px (bible §8.2), as the separators are. */
-.notice { border-width: var(--page-rule-width); border-radius: 16px; position: fixed; top: max(.5rem, env(safe-area-inset-top)); left: .5rem; right: .5rem; z-index: 6; padding: .8rem; max-width: 46rem; margin-inline: auto; }
+.notice { border-width: var(--page-rule-width); border-radius: 16px; position: fixed; top: max(.5rem, var(--inset-top)); left: .5rem; right: .5rem; z-index: 6; padding: .8rem; max-width: 46rem; margin-inline: auto; }
 /* Motion (bible §7): chrome that appears fades in. The durations are 0ms in E-ink and under reduced
    motion, which makes the animation a no-op; the fades out are Svelte transitions in App.svelte. */
 @keyframes chrome-fade-in { from { opacity: 0; } }
@@ -129,12 +135,12 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; paddi
 /* The first notice is one target high plus its padding, border and top offset. */
 /* Containers that take the focus programmatically (the page, the map) draw no ring: the ring belongs to controls. */
 .reader:focus, .book-map:focus { outline: none; }
-.removal-toast { top: calc(max(.5rem, env(safe-area-inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
+.removal-toast { top: calc(max(.5rem, var(--inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
 /* The map makes room, so the toast covers neither its header nor its filters. */
-.has-toast .book-map { padding-top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2rem); }
-.reader-notice + .reader-notice { top: calc(env(safe-area-inset-top) + var(--minima-touch-target) + 2.6rem); }
+.has-toast .book-map { padding-top: calc(var(--inset-top) + var(--minima-touch-target) + 2rem); }
+.reader-notice + .reader-notice { top: calc(var(--inset-top) + var(--minima-touch-target) + 2.6rem); }
 /* Annotation toast (bible §6.7): the removal-toast offset, kept under the banners. The old selector stays until its markup is renamed. */
-.annotation-toast { top: calc(max(.5rem, env(safe-area-inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
+.annotation-toast { top: calc(max(.5rem, var(--inset-top)) + var(--banners) * (var(--minima-touch-target) + 2.1rem)); }
 /* Selection bar (bible §6.4): icon actions of one target each, 8 px apart, on a page.card pill with a
    page.rule edge and no shadow, as in the approved mockup. The reader sets its position inline. */
 .selection-bar { position: absolute; z-index: 4; display: flex; align-items: center; gap: .5rem; padding: .25rem .5rem; background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-radius: calc(var(--minima-touch-target) / 2 + .25rem); white-space: nowrap; animation: chrome-fade-in var(--motion-toast, 0ms) ease-out; }
@@ -269,13 +275,13 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .book .folder-stack > .cover { inset: .5rem .5rem 0 0; width: auto; height: auto; aspect-ratio: auto; background: var(--page-sheet); }
 /* Series folder screen (bible §6.6): full screen on the page appearance; its scroll stays its own,
    so the library keeps its position. E-ink adds the black page edge. */
-.series-folder, .settings-page { position: fixed; inset: 0; margin: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); background: var(--page-sheet); color: var(--page-ink); border: var(--page-edge); }
+.series-folder, .settings-page { position: fixed; inset: 0; margin: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: max(2rem, var(--inset-top)) 1rem max(2rem, var(--inset-bottom)); background: var(--page-sheet); color: var(--page-ink); border: var(--page-edge); }
 .series-folder::backdrop, .settings-page::backdrop { background: transparent; }
 .folder-page { max-width: 44rem; margin-inline: auto; }
 /* A question or result raised from the folder stays in view over its list, on page.card (bible §6.7). */
 .folder-flows { position: sticky; bottom: 0; z-index: 1; max-height: 70dvh; overflow-y: auto; background: var(--page-sheet); }
 /* It reaches the screen edge, so no list shows under it past the folder's own bottom padding. */
-.folder-flows:has(> *) { bottom: calc(-1 * max(2rem, env(safe-area-inset-bottom))); padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+.folder-flows:has(> *) { bottom: calc(-1 * max(2rem, var(--inset-bottom))); padding-bottom: max(1rem, var(--inset-bottom)); }
 .folder-flows > p { margin: 0; padding: .75rem 0; }
 /* The glyph, not its 48 px target, lines up with the covers. */
 .folder-back { margin-inline-start: -.75rem; }
@@ -288,7 +294,7 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-page .settings-title h2 { min-width: 0; margin: 0; }
 .settings-page .folder-subtitle { margin-bottom: 1rem; }
 .settings-section { border-top: var(--page-rule-width) solid var(--page-rule); }
-.settings-section-label { scroll-margin-top: calc(env(safe-area-inset-top) + 1rem); margin: 1rem 0 .5rem; font-size: .875rem; font-weight: 600; text-transform: uppercase; color: var(--page-ink-muted); }
+.settings-section-label { scroll-margin-top: calc(var(--inset-top) + 1rem); margin: 1rem 0 .5rem; font-size: .875rem; font-weight: 600; text-transform: uppercase; color: var(--page-ink-muted); }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: calc(100% + 2rem); min-height: var(--minima-touch-target); margin-inline: -1rem; padding: .75rem 1rem; border-radius: var(--radius-control); text-align: start; font: inherit; color: var(--page-ink); }
 .settings-row-text { display: grid; gap: .25rem; min-width: 0; overflow-wrap: anywhere; }
 .settings-detail { font-size: .875rem; color: var(--page-ink-muted); }
@@ -314,7 +320,7 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-control { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .settings-control > input, .folder-input { flex: 1 1 12rem; width: auto; min-width: 0; }
 /* The folders that complete a path float over the fields below, as the §6.6 cards do. */
-.folder-input { position: relative; scroll-margin-top: calc(env(safe-area-inset-top) + 3rem); }
+.folder-input { position: relative; scroll-margin-top: calc(var(--inset-top) + 3rem); }
 .folder-input ul { position: absolute; z-index: 1; inset: calc(100% + .25rem) 0 auto; max-height: calc(4.5 * var(--minima-touch-target)); overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; background: var(--page-card); border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); }
 .folder-input li { min-height: var(--minima-touch-target); padding: .5rem .75rem; align-content: center; overflow-wrap: anywhere; cursor: pointer; }
 .folder-input li[aria-selected="true"], .folder-input li:active { background: var(--page-rule); }
@@ -335,16 +341,16 @@ main[data-appearance="eink"] button.settings-row:active .settings-detail, main[d
 main[data-appearance="eink"] .settings-failure { color: var(--page-ink); }
 /* Sheet (bible §6.3.1): page.card, 24 px top corners, grab handle, a 1 px page.rule edge, no
    shadow or scrim. A bottom sheet on a phone, a side sheet of panel.width from 600 px. */
-.sheet { position: fixed; inset: auto 0 0 0; margin: 0; width: 100%; max-width: 100%; max-height: calc(100dvh - 4rem); overflow-y: auto; overscroll-behavior: contain; padding: .5rem 1rem max(1rem, env(safe-area-inset-bottom)); background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-bottom: 0; border-radius: 1.5rem 1.5rem 0 0; }
+.sheet { position: fixed; inset: auto 0 0 0; margin: 0; width: 100%; max-width: 100%; max-height: calc(100dvh - 4rem); overflow-y: auto; overscroll-behavior: contain; padding: .5rem 1rem max(1rem, var(--inset-bottom)); background: var(--page-card); color: var(--page-ink); border: 1px solid var(--page-rule); border-bottom: 0; border-radius: 1.5rem 1.5rem 0 0; }
 /* E-ink: white with a 1.5 px black edge. */
 main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0; }
 .sheet::backdrop { background: transparent; }
 /* Sheets and folders sit in the top layer, out of reach of main's padding, so they keep their own insets. */
-.sheet, .series-folder, .settings-page { padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right)); }
+.sheet, .series-folder, .settings-page { padding-inline: max(1rem, var(--inset-left)) max(1rem, var(--inset-right)); }
 /* WebKit stops Tab on a sheet or folder itself: the ring is the app's (§5), inside the edge. */
 .sheet:focus-visible, .series-folder:focus-visible, .settings-page:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
 @media (min-width: 600px) {
-  .sheet { inset-block: 0; inset-inline: auto 0; width: min(100%, 24rem); height: 100%; max-height: 100%; padding-top: max(.5rem, env(safe-area-inset-top)); }
+  .sheet { inset-block: 0; inset-inline: auto 0; width: min(100%, 24rem); height: 100%; max-height: 100%; padding-top: max(.5rem, var(--inset-top)); }
 }
 /* Compact sheet (note, highlight actions and export, bible §6.4): a content-fit height, so the top bar and a strip of the page stay visible.
    Below 600 px it already sits on the bottom edge. From 600 px one with an anchor is a card (below); one without keeps panel.width
@@ -428,7 +434,7 @@ main[data-appearance="eink"] .sheet-row.danger { font-weight: 700; }
 .library:has(> [data-lifecycle-status]) { scroll-padding-bottom: 7rem; }
 
 /* Book map (bible §6.3): full screen over the reader, a rail down the leading edge. */
-.book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: max(.5rem, env(safe-area-inset-top)) 1.5rem max(.5rem, env(safe-area-inset-bottom)); }
+.book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: max(.5rem, var(--inset-top)) 1.5rem max(.5rem, var(--inset-bottom)); }
 .book-map header { display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
 /* Close and Export hold the first row; the glyphs, not their targets, line up with the text edge. The text runs under them. */
 .book-map header .icon-button { grid-row: 1; }
@@ -487,10 +493,10 @@ main[data-appearance="eink"] .book-map .filters button:active::before { backgrou
 /* Opt-in page extras (bible §6.5): muted, small, out of the text's way and never tappable. */
 /* The running head owns a line of the page: with it on, the publication starts below it, so text never
    sits under it and the page does not jump when the controls come and go (bible §6.1, §6.5). */
-.reader.has-running-head .publication { margin-top: calc(env(safe-area-inset-top) + var(--running-head-height)); }
+.reader.has-running-head .publication { margin-top: calc(var(--inset-top) + var(--running-head-height)); }
 .reader { --running-head-height: 1.75rem; }
-.running-head { grid-area: 1 / 1; z-index: 2; margin: 0; padding: max(.35rem, env(safe-area-inset-top)) var(--minima-touch-target) 0; line-height: 1.25; text-align: center; font-family: var(--page-serif); text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.page-extra { grid-area: 4 / 1; z-index: 2; align-self: center; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; padding: .35rem .75rem max(.5rem, env(safe-area-inset-bottom)); }
+.running-head { grid-area: 1 / 1; z-index: 2; margin: 0; padding: max(.35rem, var(--inset-top)) var(--minima-touch-target) 0; line-height: 1.25; text-align: center; font-family: var(--page-serif); text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-extra { grid-area: 4 / 1; z-index: 2; align-self: center; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; padding: .35rem .75rem max(.5rem, var(--inset-bottom)); }
 .page-extra.clock { justify-self: start; }
 .page-extra.battery { justify-self: end; }
 /* The Dialog (bible §6.7), as drawn in the confirm-clear mockups: a centred card, no scrim. */

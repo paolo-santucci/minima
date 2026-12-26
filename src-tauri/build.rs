@@ -61,6 +61,7 @@ const COMMANDS: &[&str] = &[
     "read_vault",
     "choose_vault_folder",
     "choose_vault_subfolder",
+    "list_vault_folders",
     "find_vault_note",
     "create_vault_note",
     "create_vault_quote",

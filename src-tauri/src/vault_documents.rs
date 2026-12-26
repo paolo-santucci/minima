@@ -14,8 +14,9 @@
 use crate::obsidian_file::{note_text, NoteFileCode, NoteFileError, NoteTarget, MAX_NOTE_BYTES};
 use crate::settings_store::is_safe_relative_path;
 use crate::vault_port::{
-    cover_extension, is_safe_stem, numbered_names, CreatedFile, Found, OpenVault, VaultFile,
-    VaultFileKind, MAX_COVER_BYTES, MAX_NEW_FILE_BYTES, MAX_SCANNED_ENTRIES, MAX_SCANNED_NOTES,
+    cover_extension, is_safe_stem, listed_folders, numbered_names, CreatedFile, Found, OpenVault,
+    VaultFile, VaultFileKind, MAX_COVER_BYTES, MAX_NEW_FILE_BYTES, MAX_SCANNED_ENTRIES,
+    MAX_SCANNED_NOTES,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
@@ -314,6 +315,16 @@ impl OpenVault for DocumentVault {
             }
         }
         Ok(found.map_or(Found::None, |entry| Found::One(self.file(entry))))
+    }
+
+    fn folders(&self, folder: &str) -> Result<Vec<String>, NoteFileError> {
+        let Some(folder) = self.folder(folder, false)? else {
+            return Ok(Vec::new());
+        };
+        let entries = self.tree.list(&folder.id)?.into_iter();
+        Ok(listed_folders(
+            entries.filter(|entry| entry.folder).map(|entry| entry.name),
+        ))
     }
 
     fn create(
@@ -616,6 +627,22 @@ mod tests {
         ] {
             assert_eq!(path_inside(root, folder).as_deref(), path, "{folder}");
         }
+    }
+
+    #[test]
+    fn lists_the_folders_of_one_level() {
+        let vault = Fixture::new();
+        vault.tree.put("Books/Notes/a.md", "");
+        vault.tree.put("Books/b.md", "");
+        vault.tree.put(".obsidian/app.json", "");
+        let open = vault.open();
+        assert_eq!(open.folders("").unwrap(), ["Books"]);
+        assert_eq!(open.folders("books").unwrap(), ["Notes"]);
+        assert!(open.folders("Missing").unwrap().is_empty());
+        assert_eq!(
+            open.folders("../x").unwrap_err(),
+            failure(NoteFileCode::InvalidSelection)
+        );
     }
 
     #[test]

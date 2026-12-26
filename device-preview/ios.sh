@@ -15,8 +15,8 @@ lane() {
     bash scripts/native/ios.sh "$1" "$DEVICE_PREVIEW_OUT/lane/$1"
 }
 
-# What a flow can open or choose in the Files sheet: the smoke EPUB and an empty
-# vault folder, Reading, both in On My iPhone. That storage exists once Files has
+# What a flow can open or choose in the Files sheet: the smoke EPUB and a
+# vault folder, Reading, with a folder Books, both in On My iPhone. That storage exists once Files has
 # run; a flow that needs neither works without them.
 provide_files() {
     local storage
@@ -28,7 +28,7 @@ provide_files() {
         echo "device-preview: no local Files storage; the flow gets no files" >&2
         return 0
     fi
-    mkdir -p "$storage/File Provider Storage/Reading"
+    mkdir -p "$storage/File Provider Storage/Reading/Books"
     cp tests/fixtures/native-smoke/minima-smoke.epub "$storage/File Provider Storage/"
     xcrun simctl terminate "$DEVICE_PREVIEW_UDID" com.apple.DocumentsApp || true
 }

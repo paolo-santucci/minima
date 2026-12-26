@@ -216,6 +216,14 @@ Decisions worth keeping:
 
 Limits: a note iCloud keeps only online is not found; no `NSFileCoordinator`; nothing here ran on a physical phone.
 
+## Increment: folder completion in Settings (2026-12-26)
+
+Owner request: the folder fields suggest the folders of the vault while a path is typed (UX-017). One command, `list_vault_folders` (60 in total), on every platform.
+
+- One level is read at a time, when the path reaches it. Reading the whole tree first would take one provider query for each folder on Android.
+- The field is a combobox of our own (`FolderInput.svelte`), not a `datalist`, whose look and behaviour differ in each WebView. The order and the matching are in `folder-suggestions.ts`.
+- Suggestions are a help only: when the vault cannot be read there are none, and the field works as before.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

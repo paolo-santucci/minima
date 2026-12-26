@@ -45,6 +45,11 @@ export function chooseVaultSubfolder(): Promise<string | null> {
   return invoke<string | null>('choose_vault_subfolder');
 }
 
+/** The names of the folders directly inside a folder of the vault; none for one that does not exist. */
+export function listVaultFolders(folder: string): Promise<string[]> {
+  return invoke<string[]>('list_vault_folders', { folder });
+}
+
 export function findVaultFile(kind: VaultFileKind, bookId: string): Promise<NoteLookup> {
   return invoke<NoteLookup>('find_vault_note', { kind, bookId });
 }

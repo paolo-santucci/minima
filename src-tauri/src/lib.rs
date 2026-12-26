@@ -97,7 +97,7 @@ use sync_store::{
 use tauri::{webview::PageLoadEvent, Manager};
 use vault::{
     choose_vault_folder, choose_vault_subfolder, create_vault_note, create_vault_quote,
-    find_vault_note, read_vault, write_vault_cover, VaultStore,
+    find_vault_note, list_vault_folders, read_vault, write_vault_cover, VaultStore,
 };
 
 /// Non-secret native state shared by the provider-scoped commands.
@@ -327,6 +327,7 @@ pub fn run() {
             read_vault,
             choose_vault_folder,
             choose_vault_subfolder,
+            list_vault_folders,
             find_vault_note,
             create_vault_note,
             create_vault_quote,

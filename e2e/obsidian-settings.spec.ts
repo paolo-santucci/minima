@@ -15,6 +15,8 @@ interface Options {
   picked?: Vault | null;
   /** What the picker inside the vault answers. */
   subfolder?: string | { code: string };
+  /** The folders inside each folder of the vault; none by default. */
+  folders?: Record<string, string[]>;
   failSave?: boolean;
   /** A phone: no save dialog, a share sheet instead. */
   mobile?: boolean;
@@ -45,6 +47,7 @@ async function start(page: Page, options: Options = {}) {
             case 'choose_vault_subfolder':
               if (typeof options.subfolder === 'object') throw options.subfolder;
               return options.subfolder ?? null;
+            case 'list_vault_folders': return options.folders?.[args.folder] ?? [];
             case 'settings_load': return Object.entries(stored).map(([key, value]) => ({ key, value }));
             case 'settings_save':
               if (options.failSave) throw { code: 'storage-error' };
@@ -62,8 +65,11 @@ async function start(page: Page, options: Options = {}) {
 
 /** Placeholders and the reset stand in every export section, so each control is looked up in its own. */
 const section = (page: Page, name: string) => settingsPage(page).getByRole('region', { name, exact: true });
-const field = (page: Page, name: string, of?: string) =>
-  (of ? section(page, of) : settingsPage(page)).getByRole('textbox', { name, exact: true });
+const field = (page: Page, name: string, of?: string) => {
+  const place = of ? section(page, of) : settingsPage(page);
+  // A folder inside the vault completes from a list, so its field is a combobox.
+  return place.getByRole('textbox', { name, exact: true }).or(place.getByRole('combobox', { name, exact: true }));
+};
 /** Both the notes and the map have a covers folder. */
 const noteCovers = (page: Page) => field(page, EXPORT.coversFolder, EXPORT.section);
 const button = (page: Page, name: string, of = EXPORT.section) => section(page, of).getByRole('button', { name, exact: true });
@@ -96,6 +102,44 @@ test('values save as they are typed and are there when Settings opens again', as
   await openSettings(page);
   await expect(field(page, EXPORT.notesFolder)).toHaveValue('Books/Notes');
   await expect(field(page, EXPORT.noteTitleTemplate)).toHaveValue('{{title}}');
+});
+
+const FOLDERS = { '': ['Attachments', 'Reading', 'My reading'], Reading: ['Notes', 'Covers'] };
+const suggestions = (page: Page) => settingsPage(page).getByRole('listbox').getByRole('option');
+
+test('a folder is completed from those of the vault, one level at a time', async ({ page }) => {
+  await start(page, { vault: READING, folders: FOLDERS });
+  const notes = field(page, EXPORT.notesFolder);
+  await notes.click();
+  await expect(suggestions(page)).toHaveText(['Attachments', 'My reading', 'Reading']);
+  await notes.pressSequentially('read');
+  await expect(suggestions(page)).toHaveText(['Reading', 'My reading']);
+  await suggestions(page).first().click();
+  await expect(notes).toHaveValue('Reading');
+  await expect(notes).toBeFocused();
+  await suggestions(page).filter({ hasText: 'Notes' }).click();
+  await expect(notes).toHaveValue('Reading/Notes');
+  await expect(suggestions(page)).toHaveCount(0);
+  await expect.poll(() => stored(page)).toEqual({ 'obsidian.notesFolder': 'Reading/Notes' });
+});
+
+test('the suggestions work from the keyboard, and Escape closes only them', async ({ page }) => {
+  await start(page, { vault: READING, folders: FOLDERS });
+  const covers = noteCovers(page);
+  await covers.focus();
+  await expect(covers).toHaveAttribute('aria-expanded', 'true');
+  await covers.press('ArrowUp');
+  await expect(suggestions(page).last()).toHaveAttribute('aria-selected', 'true');
+  await covers.press('Enter');
+  await expect(covers).toHaveValue('Reading');
+  await expect(suggestions(page)).toHaveText(['Reading/Covers', 'Reading/Notes']);
+  await covers.press('Escape');
+  await expect(covers).toHaveAttribute('aria-expanded', 'false');
+  await expect(settingsPage(page)).toBeVisible();
+  await covers.press('ArrowDown');
+  await expect(suggestions(page)).toHaveCount(2);
+  await covers.press('Tab');
+  await expect(suggestions(page)).toHaveCount(0);
 });
 
 test('an invalid value is named under its field and never stored', async ({ page }) => {

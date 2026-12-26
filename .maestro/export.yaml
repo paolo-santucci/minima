@@ -71,6 +71,14 @@ appId: ${APP_ID}
       - tapOn: 'Open'
 - waitForAnimationToEnd
 - takeScreenshot: 06-settings-vault
+# A folder field completes from the folders of the vault.
+- tapOn: 'Notes folder'
+- extendedWaitUntil:
+    visible: 'Books'
+    timeout: 20000
+- takeScreenshot: 06-settings-completion
+- tapOn: 'Books'
+- takeScreenshot: 06-settings-completed
 - scrollUntilVisible:
     element: '.*a quote opens the share sheet.*'
     direction: DOWN

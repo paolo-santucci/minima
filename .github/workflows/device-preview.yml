@@ -120,6 +120,12 @@ jobs:
           flow: ${{ inputs.flow || '.maestro/preview.yaml' }}
           log-screenshots: ${{ github.event_name == 'pull_request' || inputs.log_screenshots }}
 
+      - name: Say why the flow failed
+        if: failure()
+        run: >-
+          find .device-preview-out -name maestro.log -print
+          -exec grep -E 'ERROR|FAILED|Exception|Caused by' {} \; | cut -c1-400 | tail -n 80
+
   ios:
     name: iOS simulator
     if: github.event_name == 'pull_request' || inputs.target != 'android'
@@ -171,3 +177,9 @@ jobs:
           app-id: io.github.paolosantucci.minima
           flow: ${{ inputs.flow || '.maestro/preview.yaml' }}
           log-screenshots: ${{ github.event_name == 'pull_request' || inputs.log_screenshots }}
+
+      - name: Say why the flow failed
+        if: failure()
+        run: >-
+          find .device-preview-out -name maestro.log -print
+          -exec grep -E 'ERROR|FAILED|Exception|Caused by' {} \; | cut -c1-400 | tail -n 80

@@ -57,6 +57,7 @@
     "allow-read-vault",
     "allow-choose-vault-folder",
     "allow-choose-vault-subfolder",
+    "allow-list-vault-folders",
     "allow-find-vault-note",
     "allow-create-vault-note",
     "allow-create-vault-quote",

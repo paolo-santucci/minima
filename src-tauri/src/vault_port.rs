@@ -19,6 +19,8 @@ pub(crate) const MAX_NAME_ATTEMPTS: u32 = 1_000;
 pub(crate) const MAX_STEM_BYTES: usize = 120;
 pub(crate) const MAX_NEW_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
+/// Folders suggested for one level of the vault.
+const MAX_LISTED_FOLDERS: usize = 1_000;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 
 /// The two files a book has in the vault (OBS-012, OBS-015). Each has its own
@@ -95,6 +97,10 @@ pub(crate) trait OpenVault {
         kind: VaultFileKind,
         book_id: &str,
     ) -> Result<Found, NoteFileError>;
+
+    /// The names of the folders directly inside `folder`, as [listed_folders] keeps
+    /// them. A missing folder has none.
+    fn folders(&self, folder: &str) -> Result<Vec<String>, NoteFileError>;
 
     /// Create `<stem>.<extension>`, numbered when the name is taken. Never replaces a file.
     fn create(
@@ -181,6 +187,22 @@ pub(crate) fn numbered_names(
     })
 }
 
+/// The folders to suggest among those of one level, in order: not the hidden ones, which
+/// hold Obsidian's configuration and its trash, nor a name the settings would refuse.
+pub(crate) fn listed_folders(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<_> = names
+        .filter(|name| {
+            !name.is_empty()
+                && !name.starts_with('.')
+                && !name.contains('/')
+                && is_safe_relative_path(name)
+        })
+        .collect();
+    names.sort_unstable();
+    names.truncate(MAX_LISTED_FOLDERS);
+    names
+}
+
 /// The extension of an image, from its first bytes (OBS-011).
 pub(crate) fn cover_extension(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -222,6 +244,15 @@ mod tests {
             &format!("---\na: b\n---\nminima_id: {ID}"),
             ID
         ));
+    }
+
+    #[test]
+    fn hidden_and_unusable_folders_are_not_listed() {
+        let names = ["b", ".obsidian", "", "a:b", "end.", "a/b", "A b"];
+        assert_eq!(
+            listed_folders(names.into_iter().map(str::to_owned)),
+            ["A b", "b"]
+        );
     }
 
     #[test]

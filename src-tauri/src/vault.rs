@@ -262,6 +262,11 @@ impl VaultStore {
         }
     }
 
+    /// The folders inside one folder of the vault, to complete a typed path.
+    fn folders(&self, folder: &str) -> Result<Vec<String>, NoteFileError> {
+        self.vault()?.folders(folder)
+    }
+
     /// Create the note or canvas of a book and remember it. Returns its file name.
     fn create(&self, note: &NewVaultNote) -> Result<String, NoteFileError> {
         require_book_id(&note.book_id)?;
@@ -366,6 +371,15 @@ pub(crate) async fn choose_vault_subfolder(
         store.relative_folder(&picked).map(Some)
     })
     .await
+}
+
+/// The names of the folders directly inside `folder`, a path relative to the vault.
+#[tauri::command]
+pub(crate) async fn list_vault_folders(
+    app: AppHandle,
+    folder: String,
+) -> Result<Vec<String>, NoteFileError> {
+    with_store(app, move |_, store| store.folders(&folder)).await
 }
 
 /// Find the note or canvas of a book (OBS-015).
@@ -493,6 +507,7 @@ mod tests {
         dir.close().unwrap();
         for store in [none, gone] {
             denied(store.find(&session, VaultFileKind::Note, ID));
+            denied(store.folders(""));
             denied(store.create(&new_note("x")));
             denied(store.write_cover(&cover));
         }

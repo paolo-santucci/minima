@@ -15,8 +15,9 @@
 use crate::obsidian_file::{NoteFileCode, NoteFileError, PathNote};
 use crate::settings_store::is_safe_relative_path;
 use crate::vault_port::{
-    cover_extension, is_safe_stem, numbered_names, CreatedFile, Found, OpenVault, VaultFile,
-    VaultFileKind, MAX_COVER_BYTES, MAX_NEW_FILE_BYTES, MAX_SCANNED_ENTRIES, MAX_SCANNED_NOTES,
+    cover_extension, is_safe_stem, listed_folders, numbered_names, CreatedFile, Found, OpenVault,
+    VaultFile, VaultFileKind, MAX_COVER_BYTES, MAX_NEW_FILE_BYTES, MAX_SCANNED_ENTRIES,
+    MAX_SCANNED_NOTES,
 };
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
@@ -77,6 +78,11 @@ impl OpenVault for FolderVault {
             Found::One(path) => Found::One(self.file(path)),
             Found::Several => Found::Several,
         })
+    }
+
+    fn folders(&self, folder: &str) -> Result<Vec<String>, NoteFileError> {
+        resolve_folder(&self.root, folder, false)?
+            .map_or(Ok(Vec::new()), |folder| subfolders(&self.root, &folder))
     }
 
     fn create(
@@ -167,6 +173,26 @@ fn relative_to(root: &Path, path: &Path) -> Option<String> {
         })
         .collect();
     segments.map(|segments| segments.join("/"))
+}
+
+/// The folders directly inside `folder`. A link counts when it leads to a folder of the
+/// vault, as [resolve_folder] would follow it.
+fn subfolders(root: &Path, folder: &Path) -> Result<Vec<String>, NoteFileError> {
+    let entries = fs::read_dir(folder).map_err(|e| NoteFileError::from_io(&e))?;
+    let is_folder = |entry: &fs::DirEntry| {
+        entry.file_type().is_ok_and(|kind| {
+            kind.is_dir()
+                || kind.is_symlink()
+                    && fs::canonicalize(entry.path())
+                        .is_ok_and(|target| target.starts_with(root) && target.is_dir())
+        })
+    };
+    let names = entries
+        .flatten()
+        .take(MAX_SCANNED_ENTRIES)
+        .filter(is_folder)
+        .filter_map(|entry| entry.file_name().into_string().ok());
+    Ok(listed_folders(names))
 }
 
 /// The remembered note or canvas, if it is still a regular file inside the vault that
@@ -328,6 +354,24 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, content).unwrap();
         path
+    }
+
+    #[test]
+    fn lists_the_folders_of_one_level_and_links_that_stay_inside() {
+        let (_dir, root) = vault();
+        let outside = tempfile::tempdir().unwrap();
+        put(&root, "Books/Notes/a.md", "");
+        put(&root, "Books/Covers/a.jpg", "");
+        put(&root, "Books/b.md", "");
+        put(&root, ".obsidian/app.json", "");
+        symlink(root.join("Books"), root.join("Linked")).unwrap();
+        symlink(outside.path(), root.join("Outside")).unwrap();
+        let vault = FolderVault { root };
+        assert_eq!(vault.folders("").unwrap(), ["Books", "Linked"]);
+        assert_eq!(vault.folders("Books").unwrap(), ["Covers", "Notes"]);
+        assert!(vault.folders("Missing").unwrap().is_empty());
+        assert_eq!(vault.folders("../x").unwrap_err(), invalid());
+        assert_eq!(vault.folders("Outside").unwrap_err(), invalid());
     }
 
     #[test]

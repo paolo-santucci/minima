@@ -28,6 +28,8 @@ export interface ExportStrings {
   notesFolder: string; notesHint: string;
   coversFolder: string; coversHint: string;
   outsideVault: string;
+  /** Accessible name of the list that completes a folder path. */
+  vaultFolders: string;
   noteTitleTemplate: string; noteTemplate: string;
   mapSection: string;
   canvasFolder: string; canvasHint: string;
@@ -72,6 +74,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     notesFolder: 'Notes folder', notesHint: 'Leave empty to use the vault folder itself.',
     coversFolder: 'Covers folder', coversHint: 'Leave empty to export no covers.',
     outsideVault: 'Choose a folder inside the vault.',
+    vaultFolders: 'Folders in the vault',
     noteTitleTemplate: 'Note title template', noteTemplate: 'Note template',
     mapSection: 'Book map',
     canvasFolder: 'Canvas folder', canvasHint: 'Leave empty to use the vault folder itself.',
@@ -124,6 +127,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     notesFolder: 'Cartella delle note', notesHint: 'Lascia vuoto per usare la cartella del vault.',
     coversFolder: 'Cartella delle copertine', coversHint: 'Lascia vuoto per non esportare le copertine.',
     outsideVault: 'Scegli una cartella dentro il vault.',
+    vaultFolders: 'Cartelle nel vault',
     noteTitleTemplate: 'Modello del titolo della nota', noteTemplate: 'Modello della nota',
     mapSection: 'Mappa del libro',
     canvasFolder: 'Cartella dei canvas', canvasHint: 'Lascia vuoto per usare la cartella del vault.',

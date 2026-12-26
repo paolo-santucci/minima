@@ -24,7 +24,14 @@ export interface ProjectionView {
 export interface ForegroundProjectionPorts {
   readonly read: () => Promise<ProjectionView>;
   readonly session: Pick<MaterializationSession, 'generation' | 'isCurrent' | 'projectPublication'>;
+  /** Runs `project` for a book that may be open in the reader, which gives the book up meanwhile. */
+  readonly lend?: LendBook;
 }
+
+export type LendBook = (
+  bookId: string,
+  project: () => Promise<ProjectionSessionResult>,
+) => Promise<ProjectionSessionResult>;
 
 /** Cooperative cancellation of the foreground run that owns the stage. */
 export interface ProjectionControl {
@@ -63,6 +70,24 @@ export function projectionCandidates(view: ProjectionView): string[] {
     if (versions.length > 1 || view.observed[key] !== head.id) pending.add(head.bookId);
   }
   return [...pending].sort();
+}
+
+/** Whether projecting the publication would remove it, which never happens under an open reader. */
+function isRemoval(view: ProjectionView, bookId: string): boolean {
+  const versions = heads(view.journal).get(bookId + '/book') ?? [];
+  return versions.length === 1 && versions[0]?.value === null;
+}
+
+/**
+ * Applies what an earlier synchronization already received for one book, right before it opens: a
+ * book just downloaded, or one that could not be changed then. Contacts no provider and never
+ * removes the book. False when there was nothing to apply.
+ */
+export async function projectReceived(ports: ForegroundProjectionPorts, bookId: string): Promise<boolean> {
+  const view = await ports.read();
+  if (!projectionCandidates(view).includes(bookId) || isRemoval(view, bookId)) return false;
+  await ports.session.projectPublication(bookId);
+  return true;
 }
 
 /** A removed publication is reconsidered only for a sole live book head that
@@ -108,7 +133,8 @@ export async function projectForeground(
     let result: ProjectionSessionResult = { kind: 'ignored' };
     if (flow.isCurrent(generation)) {
       try {
-        result = await ports.session.projectPublication(bookId, flow);
+        const project = () => ports.session.projectPublication(bookId, flow);
+        result = ports.lend && !isRemoval(view, bookId) ? await ports.lend(bookId, project) : await project();
       } catch {
         // Only an uncommitted flow can reject (its lease release failed).
         publications.push({ bookId, outcome: { kind: 'refused', reason: 'unavailable' }, entities: [] });

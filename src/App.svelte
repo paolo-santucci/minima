@@ -74,7 +74,8 @@
   import { nativeCloudDownloadParts, nativeCoverPass, nativeForegroundPorts } from './lib/sync/native-coordinator';
   import { CloudDownloads, type CloudCardState, type CloudDownloadPorts, type CloudNotice } from './lib/sync/cloud-download';
   import { REASON_MESSAGES } from './lib/sync/materialization-contract';
-  import { projectForeground, type ProjectionControl } from './lib/sync/foreground-projection';
+  import { projectForeground, projectReceived, type ForegroundProjectionPorts, type LendBook, type ProjectionControl } from './lib/sync/foreground-projection';
+  import { changedMarks, withReceived, type ReceivedHighlights } from './lib/received-highlights';
   import {
     currentJournalSuccess,
     mapForegroundStatus,
@@ -871,27 +872,65 @@
     coverUrls = next;
   }
 
-  /**
-   * The projection stage of the user-started run: apply the merged journal to the
-   * publications of this device, then reread what the library displays. It runs
-   * nowhere else.
-   */
-  async function projectSynchronized(control: ProjectionControl): Promise<MaterializationReport | undefined> {
+  function projectionPorts(): ForegroundProjectionPorts | undefined {
     const session = materializationSession();
     const ipc = nativeMaterializationIpc();
     const journal = nativeJournalRepository();
     if (!session || !ipc || !journal) return undefined;
+    return {
+      session,
+      read: async () => {
+        const { revision, items } = await ipc.listMaterializationCatalog();
+        const local = await journal.loadObserved();
+        return { revision, items, journal: local.journal, observed: local.observed };
+      },
+    };
+  }
+
+  /** The open book gives way to its own projection and then shows what arrived. Any other book is left to `project`. */
+  const lendOpenBook: LendBook = async (bookId, project) => {
+    const session = readerSession;
+    if (!session || openingReader || current?.id !== bookId) return project();
+    noteSheet?.flush(); // what the reader is writing counts as written before the change arrives
+    commitPending();
+    let result: Awaited<ReturnType<typeof project>> | undefined;
+    await session.lend(async () => { result = await project(); }, received => {
+      if (!destroyed && readerSession === session) showReceived(received);
+    });
+    return result ?? project();
+  };
+
+  /** Brings received highlights into the open book: its state, the page and the map. */
+  function showReceived(received: ReceivedHighlights): void {
+    if (!reading) return;
+    const session = readerSession;
+    const before = $state.snapshot(shownHighlights);
+    reading.highlights = withReceived($state.snapshot(reading).highlights, received);
+    const { gone, arrived } = changedMarks(before, $state.snapshot(shownHighlights));
+    if (!gone.length && !arrived.length) return;
+    if (gone.some(item => item.cfi === barHighlight?.cfi)) barHighlight = null;
+    engine?.replaceMarks(gone, arrived).catch(e => { if (!destroyed && readerSession === session) fail(e); });
+  }
+
+  /** What an earlier synchronization left for this book is applied before it opens; a failure never keeps it closed. */
+  async function applyReceived(bookId: string): Promise<void> {
+    const ports = projectionPorts();
+    if (!ports) return;
+    try { await projectReceived(ports, bookId); }
+    catch (reason) { console.error('Minima:', reason); }
+  }
+
+  /**
+   * The projection stage of the user-started run: apply the merged journal to the
+   * publications of this device, then reread what the library displays.
+   */
+  async function projectSynchronized(control: ProjectionControl): Promise<MaterializationReport | undefined> {
+    const ports = projectionPorts();
+    if (!ports) return undefined;
     let report: MaterializationReport | undefined;
     let notice = '';
     try {
-      const result = await projectForeground({
-        session,
-        read: async () => {
-          const { revision, items } = await ipc.listMaterializationCatalog();
-          const local = await journal.loadObserved();
-          return { revision, items, journal: local.journal, observed: local.observed };
-        },
-      }, control);
+      const result = await projectForeground({ ...ports, lend: lendOpenBook }, control);
       report = result.report;
       lifecycleReport = report;
       if (result.refreshFailed) notice = MATERIALIZATION_REFRESH_MESSAGE;
@@ -1084,6 +1123,8 @@
     if (destroyed) return;
     openingReader = true;
     try {
+      await applyReceived(book.id);
+      if (destroyed) return;
       const session = await openReaderSession(book.id);
       if (!session) throw new Error(readerStrings.bookSynchronizing);
       readerSession = session;

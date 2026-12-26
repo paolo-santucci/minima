@@ -1109,3 +1109,28 @@ describe('highlight clear', () => {
     await expect(repo.clearHighlights(plan,uuid(700))).rejects.toThrow('revision');
   });
 });
+
+describe('the same EPUB imported on two devices under different file names', () => {
+  it('brings the highlights of one device to the other', async () => {
+    const device = async (filename: string, first: number, highlights: Highlight[]) => {
+      const storage = new Storage();
+      let next = first;
+      const repository = new PersistentJournalRepository(storage, () => uuid(next++));
+      const metadata = {id:bookId,title:'Olympos',author:'Dan Simmons',filename};
+      const rows = {metadata,state:state(highlights),content:null,removed:false};
+      for (const [kind,payload] of [['book',metadata],['state',rows.state]] as const) {
+        storage.pending = {sequence:++storage.sequence,kind,bookId,payload:JSON.stringify(payload),capturedAt:'2026-12-26T10:00:00Z'};
+        await repository.capture();
+      }
+      return {repository,rows};
+    };
+    const desktop = await device('Simmons - Olympos.epub',1000,[highlight]);
+    const phone = await device('Olympos (1).epub',2000,[]);
+
+    await phone.repository.merge(await desktop.repository.load());
+
+    const planned = await phone.repository.planPublication(bookId,phone.rows);
+    expect(planned?.plan.result.outcome.kind).toBe('applied');
+    expect(planned?.plan.nextState?.highlights).toEqual([highlight]);
+  });
+});

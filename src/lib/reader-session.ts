@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { ReadingState } from './model';
-import type { NativeBookLeasePort, ReaderSessionGate } from './sync/inactive-highlights';
+import { withReceived, type ReceivedHighlights } from './received-highlights';
+import type { BookAccessLease, NativeBookLeasePort, ReaderSessionGate } from './sync/inactive-highlights';
 
 /** Canonical repositories bound to one reader lease. */
 export interface ReaderSessionPorts {
@@ -53,8 +54,15 @@ interface RetainedSave {
   onError: (error: unknown) => void;
 }
 
+/** What a lent book received, and the last capture made without knowing it. */
+interface Receipt {
+  readonly through: number;
+  readonly highlights: ReceivedHighlights;
+}
+
 /** Owns a per-book lease until every accepted save has settled.
- * Closing rejects new saves immediately, but never releases the lease early. */
+ * Closing rejects new saves immediately, but never releases the lease early.
+ * `lend` is the one time another owner holds the book while the session lives. */
 export class ReaderSession {
   private pending: Promise<void> = Promise.resolve();
   private closing: Promise<void> | undefined;
@@ -64,17 +72,21 @@ export class ReaderSession {
   private retained: RetainedSave | undefined;
   private listener: ((status: SaveStatus) => void) | undefined;
   private lastEmitted: SaveStatus = { kind: 'idle' };
+  private readonly receipts: Receipt[] = [];
+  /** The stored state changed in a way this session could not read: saving would undo it. */
+  private outdated = false;
 
+  /** `lease` is null only while the book is lent, or after it could not be taken back. */
   private constructor(
-    private lease: () => Promise<void>,
+    private lease: BookAccessLease | null,
     private readonly bookId: string,
-    private readonly leaseId: string | undefined,
     private readonly ports?: ReaderSessionPorts,
+    private readonly gate?: ReaderSessionGate,
   ) {}
 
   static tryOpen(gate: ReaderSessionGate, bookId: string): ReaderSession | null {
     const release = gate.tryAcquire(bookId);
-    return release ? new ReaderSession(async () => release(), bookId, undefined) : null;
+    return release ? new ReaderSession({ leaseId: undefined, release: async () => release() }, bookId) : null;
   }
 
   /** Acquire the shared JS gate and native reader lease before canonical
@@ -86,7 +98,7 @@ export class ReaderSession {
   ): Promise<ReaderSession | null> {
     const access = await gate.acquire(bookId, 'reader', ports.leases);
     if (access.kind === 'deferred') return null;
-    return new ReaderSession(access.lease.release, bookId, access.lease.leaseId, ports);
+    return new ReaderSession(access.lease, bookId, ports, gate);
   }
 
   private requireOpen(): void {
@@ -169,6 +181,68 @@ export class ReaderSession {
     return true;
   }
 
+  /**
+   * Lets `work` own the book for as long as it runs, without closing the reader. Accepted saves
+   * settle first and later ones wait. `received` runs before any of them with the highlights `work`
+   * stored; a snapshot captured before that call gets them too, so no save can undo what arrived.
+   * Returns false, without running `work`, when the session is closing or its last save failed.
+   */
+  lend(work: () => Promise<void>, received: (highlights: ReceivedHighlights) => void): Promise<boolean> {
+    const { ports } = this;
+    if (this.closing || !ports) return Promise.resolve(false);
+    const task = this.pending.catch(() => {}).then(async () => {
+      if (this.closing || this.outdated || this.saveStatus.kind === 'failed') return false;
+      const before = (await ports.readState(this.bookId)).highlights;
+      await this.releaseLease();
+      try {
+        await work();
+      } finally {
+        await this.receive(ports, before, received);
+        // A lease that cannot be taken back now is asked for again by the next save.
+        await this.ownedLease().catch(() => undefined);
+      }
+      return true;
+    });
+    this.pending = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
+  private async receive(
+    ports: ReaderSessionPorts,
+    before: ReceivedHighlights['before'],
+    received: (highlights: ReceivedHighlights) => void,
+  ): Promise<void> {
+    let highlights: ReceivedHighlights;
+    try {
+      highlights = { before, after: (await ports.readState(this.bookId)).highlights };
+    } catch {
+      this.outdated = true;
+      return;
+    }
+    this.receipts.push({ through: this.captured, highlights });
+    received(highlights);
+  }
+
+  /** The snapshot with everything that was received after it was captured. */
+  private current(seq: number, state: ReadingState): ReadingState {
+    return this.receipts.filter(receipt => seq <= receipt.through).reduce(
+      (known, receipt) => ({ ...known, highlights: withReceived(known.highlights, receipt.highlights) }), state);
+  }
+
+  private async releaseLease(): Promise<void> {
+    const { lease } = this;
+    this.lease = null;
+    await lease?.release();
+  }
+
+  private async ownedLease(): Promise<BookAccessLease> {
+    if (this.lease) return this.lease;
+    const access = await this.gate?.acquire(this.bookId, 'reader', this.ports?.leases);
+    if (access?.kind !== 'acquired') throw new LocalSaveError('runtime-unavailable');
+    this.lease = access.lease;
+    return this.lease;
+  }
+
   private submit(seq: number, state: ReadingState, onError: (error: unknown) => void): void {
     this.inFlight += 1;
     this.emit();
@@ -176,9 +250,10 @@ export class ReaderSession {
     this.pending = this.pending
       .catch(() => {})
       .then(async () => {
-        if (!ports) throw new LocalSaveError('runtime-unavailable');
+        if (!ports || this.outdated) throw new LocalSaveError('runtime-unavailable');
         if (state.id !== this.bookId) throw new LocalSaveError('invalid-request');
-        await ports.saveState(state, this.leaseId);
+        const { leaseId } = await this.ownedLease();
+        await ports.saveState(this.current(seq, state), leaseId);
       })
       .then(
         () => {
@@ -218,7 +293,7 @@ export class ReaderSession {
           failure = error;
         }
         try {
-          await this.lease();
+          await this.releaseLease();
         } catch (releaseError) {
           if (failure === undefined && this.saveStatus.kind !== 'failed') throw releaseError;
         }

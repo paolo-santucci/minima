@@ -199,7 +199,16 @@ describe('journal v2 books without sources', () => {
     expect(encodeJournal(mergeJournals(once, a, b))).toBe(encodeJournal(once));
     expect(decodeJournal(encodeJournal(once))).toEqual(once);
   });
-  it('leaves heads that differ in any field as a conflict', () => {
+  it('merges the same book imported under different file names into one, in either input order', () => {
+    const phone = appendChange(emptyJournal(), richBook({ filename: 'rosa (1).epub' }), id(2), []);
+    const desktop = appendChange(emptyJournal(), richBook({ filename: 'Eco - rosa.epub' }), id(3), []);
+    const once = mergeJournals(phone, desktop);
+    expect(merged(once).parents).toEqual([id(2), id(3)]);
+    expect(merged(once).value).toMatchObject({ filename: 'Eco - rosa.epub' });
+    expect(encodeJournal(mergeJournals(desktop, phone))).toBe(encodeJournal(once));
+    expect(encodeJournal(mergeJournals(once, desktop, phone))).toBe(encodeJournal(once));
+  });
+  it('leaves heads that differ in any field the reader sees as a conflict', () => {
     const a = edit(root, 2, 1, { title: 'Renamed' });
     const b = edit(root, 3, 1, { title: 'Other' });
     expect(heads(mergeJournals(a, b)).get(bookId + '/book')).toHaveLength(2);

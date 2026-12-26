@@ -94,7 +94,7 @@ appId: ${APP_ID}
 - tapOn: 'Chiudi|Close'
 - waitForAnimationToEnd
 
-# 5. The library. On Android the Back key, because the button can lie under the status bar.
+# 5. The library. On Android the Back key, because without a cutout the button lies under the status bar.
 - runFlow:
     when:
       platform: Android

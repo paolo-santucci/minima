@@ -324,6 +324,17 @@ async function readDownload(download: Download) {
   return readFile(path, 'utf8');
 }
 
+test('from the library the export sheet is a card under the book', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 }); // room for all its rows under the book
+  await installNativeMock(page, nativeExportOptions({}));
+  const card = await openLibraryExport(page);
+  const sheet = page.getByRole('dialog', { name: 'Export', exact: true });
+  await expect(saveToVault(page)).toBeVisible();
+  const [book, box] = [(await card.boundingBox())!, (await sheet.boundingBox())!];
+  expect(Math.round(box.y - book.y - book.height)).toBe(8);
+  expect(Math.round(box.x)).toBe(Math.round(Math.max(book.x, 16)));
+});
+
 test.describe('export outcomes', () => {
   test('cancelled shows non-success text and never "Saved"', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({ selections: [null] }));
@@ -545,12 +556,16 @@ test.describe('export outcomes', () => {
         await openSheet(page);
         await saveToVault(page).click();
         await expect(exportNotice(page)).toContainText('Note saved.');
+        const place = async () => { const box = (await exportSheet(page).boundingBox())!; return [box.x, box.y].map(Math.round); };
+        const before = await place();
         await setUpMap(page).click();
         await expect(heading(page, EXPORT.mapSection)).toBeFocused();
         await expect(heading(page, EXPORT.mapSection)).toBeInViewport();
         await expect(exportSheet(page)).toHaveCount(0);
         await settingsPage(page).getByRole('combobox', { name: EXPORT.canvasFolder, exact: true }).fill('Maps');
         await leaveSettings(page);
+        await expect(page.getByRole('button', { name: 'Export map Canvas · Maps', exact: true })).toBeVisible();
+        expect(await place()).toEqual(before); // still the card under what opened it
         await page.getByRole('button', { name: 'Export map Canvas · Maps', exact: true }).click();
         await expect(exportNotice(page)).toContainText('Map saved');
         expect((await callsOf(page, 'create_vault_note')).map(({ note }) => note.kind)).toEqual(['note', 'canvas']);

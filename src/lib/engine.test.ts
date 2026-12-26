@@ -1292,7 +1292,7 @@ describe('ReaderEngine measureSpans, unionRange and replaceMarks', () => {
   function setup() {
     const view = new FakeView();
     vi.stubGlobal('document', { createElement: () => view });
-    const host = { replaceChildren: vi.fn(), getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 600 }) } as unknown as HTMLElement;
+    const host = { replaceChildren: vi.fn(), getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600 }) } as unknown as HTMLElement;
     const resolveCFI = vi.fn((cfi: string) => {
       if (cfi.includes('(')) throw new Error('cannot parse ' + cfi);
       if (cfi === 'cfi-other-section') return { index: 1, anchor: () => new FakeRange(textNode, 0, textNode, 3) };
@@ -1312,6 +1312,25 @@ describe('ReaderEngine measureSpans, unionRange and replaceMarks', () => {
     return { view, engine, events };
   }
   afterEach(() => vi.unstubAllGlobals());
+
+  describe('passageRect', () => {
+    it('is the last visible lines of the passage, in window coordinates', () => {
+      const { engine } = setup();
+      const line = (top: number, left: number, right: number) => ({ top, bottom: top + 20, left, right });
+      // The frame is as wide as the section and starts one page to the left of the 400 px page.
+      const doc = { defaultView: { frameElement: { getBoundingClientRect: () => ({ left: -400, top: 10 }) } } };
+      Object.assign(FakeRange.prototype, { getClientRects: () => [line(500, 50, 350), line(20, 450, 750), line(50, 450, 500), line(20, 850, 1150)] });
+      const loaded = (engine as unknown as { documents: Map<number, unknown> }).documents;
+      loaded.set(0, doc);
+      expect(engine.passageRect(0, 'cfi-quick')).toEqual({ top: 30, bottom: 80, left: 50, right: 350 });
+    });
+
+    it('is null for a CFI that does not resolve or a section that is not loaded', () => {
+      const { engine } = setup();
+      expect(engine.passageRect(0, 'cfi-unknown')).toBeNull();
+      expect(engine.passageRect(1, 'cfi-quick')).toBeNull();
+    });
+  });
 
   describe('measureSpans', () => {
     it('measures resolvable CFIs in characters of the section body, start before end', () => {

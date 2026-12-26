@@ -346,20 +346,22 @@ main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0
 @media (min-width: 600px) {
   .sheet { inset-block: 0; inset-inline: auto 0; width: min(100%, 24rem); height: 100%; max-height: 100%; padding-top: max(.5rem, env(safe-area-inset-top)); }
 }
-/* Compact sheet (note sheet, bible §6.4): the §6.3.1 placement with a content-fit height, so the top bar and a strip of the page stay visible.
-   Below 600 px it already sits on the bottom edge; from 600 px it stays a side sheet at panel.width, anchored to the bottom edge.
-   <!-- CANON GAP: OQ-15. §6.3.1 gives no compact side-sheet surface or edge; it keeps page.card and the sheet edge above
-   (E-ink: white with the 1.5 px black edge) and a 24 px top corner. Revisit when the owner picks others. --> */
+/* Compact sheet (note, highlight actions and export, bible §6.4): a content-fit height, so the top bar and a strip of the page stay visible.
+   Below 600 px it already sits on the bottom edge. From 600 px one with an anchor is a card (below); one without keeps panel.width
+   at the bottom edge.
+   <!-- CANON GAP: OQ-15. §6.3.1 gives no surface or edge for that one; it keeps page.card and the sheet edge above. --> */
 .sheet.compact { height: auto; animation: chrome-fade-in var(--motion-controls-in, 0ms) ease-out; }
 @media (min-width: 600px) {
   .sheet.compact { inset-block: auto 0; height: auto; max-height: calc(100dvh - 4rem); padding-top: .5rem; }
 }
-/* The View card (bible §6.6): from 600 px a small card under its button, only as tall as its options.
-   Sheet.svelte sets the three values. */
+/* The View, note, highlight actions and export cards (bible §6.6, §6.4, §6.3.1): from 600 px a small card under what opened it,
+   only as tall as its content. Sheet.svelte sets the three values. */
 @media (min-width: 600px) {
-  .sheet.anchored { inset: var(--card-top, 1rem) var(--card-right, 1rem) auto auto; width: 18rem; max-width: calc(100% - 2rem); height: auto; max-height: var(--card-max-height, calc(100dvh - 2rem)); padding: .5rem 1rem 1rem; border: 1px solid var(--page-ink-muted); border-radius: 1rem; }
+  .sheet.anchored { inset: var(--card-top, 1rem) auto auto var(--card-left, 1rem); width: 18rem; max-width: calc(100% - 2rem); height: auto; max-height: var(--card-max-height, calc(100dvh - 2rem)); padding: .5rem 1rem 1rem; border: 1px solid var(--page-ink-muted); border-radius: 1rem; }
   main[data-appearance="eink"] .sheet.anchored { border: var(--page-edge); }
   .sheet.anchored > .grab-handle { display: none; }
+  /* A field or two-line rows need panel.width. */
+  .sheet.anchored.compact { width: 24rem; }
   /* The pair shares one row; at large text it wraps as before. */
   .sheet.anchored .direction label { flex: 1 0 auto; padding-inline: .75rem; }
 }

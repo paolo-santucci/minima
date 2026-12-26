@@ -117,6 +117,8 @@ jobs:
           project: minima
           app-id: io.github.paolosantucci.minima
           container-env: MINIMA_FOLIATE_SOURCE=/workspace/.device-preview-out/foliate.tar.gz
+          # The hosted emulator often drops adb while Maestro starts the app.
+          attempts: '6'
           flow: ${{ inputs.flow || '.maestro/preview.yaml' }}
           log-screenshots: ${{ github.event_name == 'pull_request' || inputs.log_screenshots }}
 

@@ -36,14 +36,14 @@ case "${1:-}" in
         ;;
     install)
         export MINIMA_ANDROID_SERIAL="$ANDROID_SERIAL"
+        # Without burst mode adb waits for each packet to be taken: the emulator
+        # otherwise goes offline while Maestro starts the app.
+        adb kill-server
+        ADB_BURST_MODE=0 adb start-server
+        adb -s "$ANDROID_SERIAL" wait-for-device
         lane install
         provide_files
         lane launch
-        # The flow starts the app afresh. Stopping it here, with time for adb to
-        # come back, spares the flow a connection lost at its first step.
-        adb -s "$ANDROID_SERIAL" shell am force-stop io.github.paolosantucci.minima || true
-        sleep 5
-        adb -s "$ANDROID_SERIAL" wait-for-device
         ;;
     *) echo "usage: $0 build|install" >&2; exit 2 ;;
 esac

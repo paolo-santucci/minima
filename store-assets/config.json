@@ -1,0 +1,47 @@
+{
+  "app": {"name": "minima", "icon": "store-assets/icon/icon-1024.png", "icon_background": "#F7F1E5"},
+  "targets": ["iphone-6.9", "iphone-6.3", "ipad-13", "phone", "tablet-7", "tablet-10"],
+  "orientation": {},
+  "locales": [
+    {"id": "it-IT", "apple": "it", "google": "it-IT"},
+    {"id": "en-US", "apple": "en-US", "google": "en-US"}
+  ],
+  "style": {
+    "theme": "aurora",
+    "colors": ["#2A5472", "#162F42"],
+    "accent": "#C58A35",
+    "text": "#F7F1E5",
+    "font_headline": "store-assets/fonts/literata-semibold.ttf",
+    "device_frame": {"apple": true, "google": false}
+  },
+  "screens": [
+    {"id": "lettura", "layout": "top",
+     "headline": {"it-IT": "Nient’altro che il libro", "en-US": "Nothing but the book"},
+     "subtitle": {"it-IT": "Il testo e il tempo che manca", "en-US": "Your text and the time left"}},
+    {"id": "evidenziazione", "layout": "bottom",
+     "headline": {"it-IT": "Tieni i passaggi che contano", "en-US": "Keep the lines that matter"},
+     "subtitle": {"it-IT": "Evidenzia e aggiungi una nota", "en-US": "Highlight and add a note"}},
+    {"id": "esporta", "layout": "full",
+     "headline": {"it-IT": "Le tue note, in Markdown", "en-US": "Your notes, as Markdown"},
+     "subtitle": {"it-IT": "Testo semplice, da portare dove vuoi", "en-US": "Plain text you can take anywhere"}},
+    {"id": "mappa", "layout": "top",
+     "headline": {"it-IT": "Il libro a colpo d’occhio", "en-US": "The book at a glance"},
+     "subtitle": {"it-IT": "Capitoli, evidenziazioni e note", "en-US": "Chapters, highlights and notes"}},
+    {"id": "libreria", "layout": "top",
+     "headline": {"it-IT": "I tuoi libri, e basta", "en-US": "Just your books"},
+     "subtitle": {"it-IT": "File EPUB senza DRM, nessun account", "en-US": "DRM-free EPUB files, no account"}},
+    {"id": "notte", "layout": "bottom",
+     "headline": {"it-IT": "Di giorno e di notte", "en-US": "By day and by night"},
+     "subtitle": {"it-IT": "Scegli Carta, Notte o E-ink", "en-US": "Choose Paper, Night or E-ink"}}
+  ],
+  "feature_graphic": {
+    "headline": {"it-IT": "Nient’altro che il libro", "en-US": "Nothing but the book"},
+    "screens": ["lettura", "evidenziazione"]
+  },
+  "apple_creative": {
+    "enabled": true,
+    "headline": {"it-IT": "Nient’altro che il libro", "en-US": "Nothing but the book"},
+    "screens": ["lettura", "evidenziazione"]
+  },
+  "in_app_purchases": []
+}

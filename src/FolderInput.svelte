@@ -13,6 +13,7 @@
   /** The option the arrow keys are on; -1 is the text itself. */
   let active = $state(-1);
   let list = $state<HTMLUListElement>();
+  let field = $state<HTMLDivElement>();
   /** Read again on every visit to the field: the vault may change in between. */
   let folders: ListFolders = rememberFolders(listVaultFolders);
   /** Only the answer to the latest question is shown. */
@@ -22,8 +23,17 @@
     const question = ++asked;
     const found = await suggestFolders(typed, folders);
     if (question !== asked) return;
+    const opens = options.length === 0 && found.length > 0;
     active = -1;
     options = found;
+    if (opens) await clearKeyboard();
+  }
+
+  /** On Android the on-screen keyboard lies over the page without resizing it: the field goes to the top, so that its list shows. */
+  async function clearKeyboard() {
+    if (!matchMedia('(pointer: coarse)').matches) return;
+    await tick();
+    field?.scrollIntoView({ block: 'start' });
   }
 
   function close() {
@@ -66,7 +76,7 @@
   }
 </script>
 
-<div class="folder-input">
+<div class="folder-input" bind:this={field}>
   <input {id} type="text" role="combobox" autocomplete="off" autocapitalize="off" spellcheck="false" {value} {disabled}
     aria-autocomplete="list" aria-expanded={options.length > 0} aria-controls="{id}-folders"
     aria-activedescendant={active >= 0 ? `${id}-folder-${active}` : undefined}

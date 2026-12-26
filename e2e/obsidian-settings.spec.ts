@@ -142,6 +142,21 @@ test('the suggestions work from the keyboard, and Escape closes only them', asyn
   await expect(suggestions(page)).toHaveCount(0);
 });
 
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 412, height: 915 } });
+
+  test('the suggestions show above the on-screen keyboard, which covers the lower half', async ({ page }) => {
+    await start(page, { vault: READING, folders: FOLDERS });
+    await field(page, EXPORT.notesFolder).tap();
+    await expect(suggestions(page)).toHaveCount(3);
+    const lowerEdge = () => suggestions(page).last().evaluate(option => option.getBoundingClientRect().bottom / innerHeight);
+    await expect.poll(lowerEdge).toBeLessThan(.5);
+    await expect(settingsPage(page).getByText(EXPORT.notesFolder, { exact: true })).toBeInViewport();
+    await suggestions(page).filter({ hasText: 'Attachments' }).tap();
+    await expect(field(page, EXPORT.notesFolder)).toHaveValue('Attachments');
+  });
+});
+
 test('an invalid value is named under its field and never stored', async ({ page }) => {
   await start(page, { vault: READING });
   const template = field(page, EXPORT.noteTemplate);

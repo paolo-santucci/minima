@@ -82,8 +82,9 @@ appId: ${APP_ID}
     when:
       platform: iOS
     commands:
+      - takeScreenshot: 06-settings-completion
       - tapOn:
-          point: '18%,34%'
+          point: '18%,21%'
       - tapOn: 'Done'
 - takeScreenshot: 06-settings-completed
 - scrollUntilVisible:

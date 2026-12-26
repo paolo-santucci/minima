@@ -223,6 +223,7 @@ Owner request: the folder fields suggest the folders of the vault while a path i
 - One level is read at a time, when the path reaches it. Reading the whole tree first would take one provider query for each folder on Android.
 - The field is a combobox of our own (`FolderInput.svelte`), not a `datalist`, whose look and behaviour differ in each WebView. The order and the matching are in `folder-suggestions.ts`.
 - Suggestions are a help only: when the vault cannot be read there are none, and the field works as before.
+- On Android the on-screen keyboard lies over the page and does not resize it, so on a touch screen the field scrolls to the top when its list opens. The Android preview showed the list hidden behind the keyboard; `obsidian-settings.spec.ts` checks the place of the list, not a real keyboard.
 
 ## Work remaining
 

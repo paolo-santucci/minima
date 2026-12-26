@@ -311,7 +311,7 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-control { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .settings-control > input, .folder-input { flex: 1 1 12rem; width: auto; min-width: 0; }
 /* The folders that complete a path float over the fields below, as the §6.6 cards do. */
-.folder-input { position: relative; }
+.folder-input { position: relative; scroll-margin-top: calc(env(safe-area-inset-top) + 3rem); }
 .folder-input ul { position: absolute; z-index: 1; inset: calc(100% + .25rem) 0 auto; max-height: calc(4.5 * var(--minima-touch-target)); overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; background: var(--page-card); border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); }
 .folder-input li { min-height: var(--minima-touch-target); padding: .5rem .75rem; align-content: center; overflow-wrap: anywhere; cursor: pointer; }
 .folder-input li[aria-selected="true"], .folder-input li:active { background: var(--page-rule); }

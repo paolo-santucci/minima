@@ -13,8 +13,8 @@ appId: ${APP_ID}
     commands:
       - tapOn: 'Wait|Attendi'
 - extendedWaitUntil:
-    visible: '(Libreria|Library) · 12.*'
-    timeout: 120000
+    visible: '(Libreria|Library) · 18.*'
+    timeout: 90000
 - waitForAnimationToEnd
 
 # 1. The page
@@ -84,7 +84,7 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
 - tapOn: 'Libreria|Library'
 - extendedWaitUntil:
-    visible: '(Libreria|Library) · 12.*'
+    visible: '(Libreria|Library) · 18.*'
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: shot_libreria

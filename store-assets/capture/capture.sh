@@ -25,7 +25,7 @@ seed() {
   rm "$database"
 }
 
-for attempt in 1 2 3; do
+for attempt in 1 2; do
   seed
   output="$(mktemp -d)"
   if (cd "$SHOTS_DIR" && maestro --device "$DEVICE_ID" test --test-output-dir "$output" --debug-output "$output" \
@@ -37,6 +37,12 @@ for attempt in 1 2 3; do
   name="$(date +%H%M%S)-$DEVICE_ID-$LOCALE-$attempt"
   mkdir -p "$debug/$name"
   cp -R "$output/." "$debug/$name/"
+  if [[ $DEVICE_ID == emulator-* ]]; then
+    adb -s "$DEVICE_ID" logcat -d -t 4000 > "$debug/$name/logcat.txt"
+    adb -s "$DEVICE_ID" exec-out screencap -p > "$debug/$name/last.png"
+  else
+    xcrun simctl io "$DEVICE_ID" screenshot "$debug/$name/last.png"
+  fi
   find "$SHOTS_DIR" -name '*.png' -exec mv {} "$debug/$name/" \;
 done
 exit 1

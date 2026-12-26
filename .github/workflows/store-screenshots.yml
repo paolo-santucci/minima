@@ -21,7 +21,7 @@ env:
 
 jobs:
   ios:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       TARGETS: iphone-6.9 ipad-13
@@ -30,13 +30,19 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: app
         with:
           path: store-assets/capture/App.app
           key: ios-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'store-assets/capture/build_ios.sh') }}
       - if: steps.app.outputs.cache-hit != 'true'
         run: bash store-assets/capture/build_ios.sh
+      # Saved at once, so a failed capture does not cost the next run a build.
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: store-assets/capture/App.app
+          key: ${{ steps.app.outputs.cache-primary-key }}
       - name: Install Maestro
         run: |
           curl -fsSL https://get.maestro.mobile.dev | bash
@@ -47,6 +53,9 @@ jobs:
           CAPTURE_CMD: bash store-assets/capture/capture.sh
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
         run: bash store-assets/capture/capture_ios.sh
+      - name: Print the captures
+        if: always()
+        run: bash store-assets/capture/print_raw.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: raw-ios, path: store-assets/raw, if-no-files-found: warn, retention-days: 7 }
@@ -63,13 +72,19 @@ jobs:
         with: { node-version: '22' }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: app
         with:
           path: store-assets/capture/app.apk
           key: android-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'store-assets/capture/build_android.sh') }}
       - if: steps.app.outputs.cache-hit != 'true'
         run: bash store-assets/capture/build_android.sh
+      # Saved at once, so a failed capture does not cost the next run a build.
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: store-assets/capture/app.apk
+          key: ${{ steps.app.outputs.cache-primary-key }}
       - name: Install Maestro
         run: |
           curl -fsSL https://get.maestro.mobile.dev | bash
@@ -91,6 +106,9 @@ jobs:
           arch: x86_64
           profile: pixel_7_pro
           script: bash store-assets/capture/capture_android.sh
+      - name: Print the captures
+        if: always()
+        run: bash store-assets/capture/print_raw.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: raw-android, path: store-assets/raw, if-no-files-found: warn, retention-days: 7 }

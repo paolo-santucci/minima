@@ -33,7 +33,7 @@ function englishChapters() {
 
 const LIBRARY = {
   'it-IT': {
-    main: 0, chapters: italianChapters,
+    main: 2, chapters: italianChapters,
     marks: [
       { chapter: 0, find: 'Or bene', note: 'La frase da cui parte tutto.' },
       { chapter: 0, find: 'cuor di leone', note: '' },
@@ -41,17 +41,23 @@ const LIBRARY = {
       { chapter: 7, find: 'Carneade', note: '' },
     ],
     books: [
+      ['Adelchi', 'Alessandro Manzoni', '1822', '#3B5068', 0.64],
+      ['Fermo e Lucia', 'Alessandro Manzoni', '1823', '#2F5D5A'],
       ['I promessi sposi', 'Alessandro Manzoni', '1840', '#6B2B2B'],
-      ['Adelchi', 'Alessandro Manzoni', '1822', '#3B5068', .64],
+      ['Il conte di Carmagnola', 'Alessandro Manzoni', '1820', '#8A5A2B', 0.88],
+      ['Inni sacri', 'Alessandro Manzoni', '1815', '#5A3B5E'],
       ['Storia della colonna infame', 'Alessandro Manzoni', '1842', '#5B5A3C'],
-      ['Il fu Mattia Pascal', 'Luigi Pirandello', '1904', '#2F5D5A', .31],
-      ['Uno, nessuno e centomila', 'Luigi Pirandello', '1926', '#8A5A2B'],
-      ['Novelle per un anno', 'Luigi Pirandello', '1922', '#5A3B5E', .12],
-      ['Una vita', 'Italo Svevo', '1892', '#465A3A'],
-      ['Senilità', 'Italo Svevo', '1898', '#7A3F35', .88],
-      ['La coscienza di Zeno', 'Italo Svevo', '1923', '#28486A', .47],
-      ['I Malavoglia', 'Giovanni Verga', '1881', '#24506B', .73],
-      ['Novelle rusticane', 'Giovanni Verga', '1883', '#84632A'],
+      ['Il fu Mattia Pascal', 'Luigi Pirandello', '1904', '#28486A', 0.31],
+      ['L’esclusa', 'Luigi Pirandello', '1901', '#465A3A', 1],
+      ['I vecchi e i giovani', 'Luigi Pirandello', '1913', '#7A3F35'],
+      ['Novelle per un anno', 'Luigi Pirandello', '1922', '#2F5D5A', 0.12],
+      ['Uno, nessuno e centomila', 'Luigi Pirandello', '1926', '#84632A'],
+      ['Quaderni di Serafino Gubbio operatore', 'Luigi Pirandello', '1925', '#4B3A2F'],
+      ['Storia di una capinera', 'Giovanni Verga', '1871', '#5A3B5E'],
+      ['Vita dei campi', 'Giovanni Verga', '1880', '#465A3A', 0.47],
+      ['I Malavoglia', 'Giovanni Verga', '1881', '#24506B', 0.73],
+      ['Novelle rusticane', 'Giovanni Verga', '1883', '#8A5A2B'],
+      ['Cavalleria rusticana', 'Giovanni Verga', '1884', '#6B2B2B'],
       ['Mastro-don Gesualdo', 'Giovanni Verga', '1889', '#4B3A2F'],
     ],
   },
@@ -64,24 +70,30 @@ const LIBRARY = {
       { chapter: 5, find: 'Happiness in marriage', sentence: /Happiness in marriage is entirely a matter of chance\./, note: '' },
     ],
     books: [
-      ['Sense and Sensibility', 'Jane Austen', '1811', '#3B5068', .64],
+      ['Sense and Sensibility', 'Jane Austen', '1811', '#3B5068', 0.64],
       ['Pride and Prejudice', 'Jane Austen', '1813', '#6B2B2B'],
-      ['Emma', 'Jane Austen', '1815', '#5B5A3C'],
-      ['Oliver Twist', 'Charles Dickens', '1838', '#2F5D5A', .31],
-      ['David Copperfield', 'Charles Dickens', '1850', '#8A5A2B'],
-      ['Great Expectations', 'Charles Dickens', '1861', '#5A3B5E', .12],
-      ['Treasure Island', 'Robert Louis Stevenson', '1883', '#28486A', .88],
-      ['Kidnapped', 'Robert Louis Stevenson', '1886', '#465A3A'],
-      ['The Black Arrow', 'Robert Louis Stevenson', '1888', '#7A3F35', .47],
-      ['The Adventures of Tom Sawyer', 'Mark Twain', '1876', '#84632A', .73],
-      ['The Prince and the Pauper', 'Mark Twain', '1881', '#4B3A2F'],
-      ['Adventures of Huckleberry Finn', 'Mark Twain', '1884', '#24506B'],
+      ['Mansfield Park', 'Jane Austen', '1814', '#2F5D5A'],
+      ['Emma', 'Jane Austen', '1815', '#8A5A2B', 0.88],
+      ['Northanger Abbey', 'Jane Austen', '1817', '#5A3B5E'],
+      ['Persuasion', 'Jane Austen', '1818', '#5B5A3C'],
+      ['Oliver Twist', 'Charles Dickens', '1838', '#28486A', 0.31],
+      ['A Christmas Carol', 'Charles Dickens', '1843', '#465A3A', 1],
+      ['David Copperfield', 'Charles Dickens', '1850', '#7A3F35'],
+      ['Bleak House', 'Charles Dickens', '1853', '#2F5D5A', 0.12],
+      ['Hard Times', 'Charles Dickens', '1854', '#84632A'],
+      ['Great Expectations', 'Charles Dickens', '1861', '#4B3A2F'],
+      ['The Innocents Abroad', 'Mark Twain', '1869', '#5A3B5E'],
+      ['The Adventures of Tom Sawyer', 'Mark Twain', '1876', '#465A3A', 0.47],
+      ['The Prince and the Pauper', 'Mark Twain', '1881', '#24506B', 0.73],
+      ['Life on the Mississippi', 'Mark Twain', '1883', '#8A5A2B'],
+      ['Adventures of Huckleberry Finn', 'Mark Twain', '1884', '#6B2B2B'],
+      ['A Connecticut Yankee in King Arthur’s Court', 'Mark Twain', '1889', '#4B3A2F'],
     ],
   },
 };
 
 const coverPage = (title, author, color) => `<style>*{margin:0;box-sizing:border-box}body{width:600px;height:900px;background:${color};color:#F7F1E5;font-family:Lit;text-align:center;display:flex;flex-direction:column;align-items:center;padding:84px 48px}
-p{font-size:33px;letter-spacing:.13em;text-transform:uppercase;line-height:1.35}div{margin:auto 0;width:100%;border:solid #F7F1E5aa;border-width:3px 0;padding:54px 0}h1{font-size:${title.length > 22 ? 62 : 74}px;font-weight:600;line-height:1.18}
+p{font-size:33px;letter-spacing:.13em;text-transform:uppercase;line-height:1.35}div{margin:auto 0;width:100%;border:solid #F7F1E5aa;border-width:3px 0;padding:54px 0}h1{font-size:${title.length > 30 ? 54 : title.length > 22 ? 62 : 74}px;font-weight:600;line-height:1.18}
 @font-face{font-family:Lit;font-weight:400;src:url(data:font/woff2;base64,${font(400)})}@font-face{font-family:Lit;font-weight:600;src:url(data:font/woff2;base64,${font(600)})}</style><p>${esc(author)}</p><div><h1>${esc(title)}</h1></div>`;
 const font = weight => readFileSync(`node_modules/@fontsource/literata/files/literata-latin-${weight}-normal.woff2`).toString('base64');
 

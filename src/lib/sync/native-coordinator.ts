@@ -12,7 +12,7 @@ import { nativeSelectedBookMaterializer } from '../storage';
 import { nativeStateRepository } from '../native-state';
 import type { CloudDownloadPorts } from './cloud-download';
 import { journalReview } from './journal-review';
-import { SyncCoordinator } from './coordinator';
+import { drainCapture, SyncCoordinator } from './coordinator';
 import { DropboxJournalProvider } from './dropbox';
 import { WebDavJournalProvider } from './webdav';
 import { DropboxPublicationObjects, WebDavPublicationObjects } from './publication-providers';
@@ -20,7 +20,7 @@ import { PublicationTransfer } from './publications';
 import { nativeBinaryTransport, nativeHttpTransport } from './native-http';
 import { nativeJournalRepository, nativeMaterializationIpc } from './native-repository';
 import { nativeCoverObjects, nativeRemoteLibrary } from './remote-library';
-import type { TransferFlowControl } from './selected-book';
+import type { SelectedTransferResult, TransferFlowControl } from './selected-book';
 
 /**
  * The immutable publication objects of one approved session, fed by the local library. A book
@@ -98,10 +98,24 @@ export function nativeCoverPass(): ((session: ProviderSession, control: CoverPas
   };
 }
 
+/** Reviews of one downloaded book before an edit that keeps arriving is reported. */
+const INSTALL_ATTEMPTS = 3;
+
+/** Whether a local edit reached the store after the review, so a new review can succeed. */
+function editedSinceReview(result: SelectedTransferResult): boolean {
+  return result.status === 'outcome' && result.outcome.kind === 'deferred'
+    && (result.outcome.reason === 'pending-capture' || result.outcome.reason === 'stale-revision');
+}
+
 /**
  * The native parts of a tapped cloud download. The application supplies admission
  * and the screen ports. The provider session is the admitted one, passed per
  * call. Construction does not initiate traffic.
+ *
+ * Reading or importing any book stages an edit, and the native install refuses while one is
+ * staged. The install therefore captures the edits into the local journal first; the next
+ * synchronization publishes them. An edit made during the install starts a new review of the
+ * same bytes, a bounded number of times.
  */
 export function nativeCloudDownloadParts(): Pick<CloudDownloadPorts, 'remote' | 'installObject'> {
   const journal = nativeJournalRepository();
@@ -109,6 +123,35 @@ export function nativeCloudDownloadParts(): Pick<CloudDownloadPorts, 'remote' | 
   const state = nativeStateRepository();
   if (!journal || !catalog || !state) throw new Error('Native sync unavailable');
   const reviewing = (flow: TransferFlowControl) => journalReview({ journal, catalog, state, flow });
+  const install: CloudDownloadPorts['installObject'] = async (bookId, bytes, flow) => {
+    await drainCapture(journal);
+    const review = await reviewing(flow)(bookId);
+    switch (review.kind) {
+      case 'capture-pending':
+        return { status: 'outcome', outcome: { kind: 'deferred', reason: 'pending-capture' } };
+      case 'removed':
+        return { status: 'outcome', outcome: { kind: 'refused', reason: 'removed' } };
+      case 'conflicted':
+        return { status: 'outcome', outcome: { kind: 'refused', reason: 'book-conflict' } };
+      // The card came from the journal, which no longer knows the book.
+      case 'unknown':
+        return { status: 'outcome', outcome: { kind: 'refused', reason: 'stale-review' } };
+      case 'known': {
+        if (review.install) {
+          // The guarded selected-download path (mutation lease, revision and row guards) with
+          // its read swapped to the bytes the caller already verified, so no second remote
+          // read happens. The path re-verifies the bytes by design.
+          const { install } = review;
+          const materializer = nativeSelectedBookMaterializer(async id =>
+            id === install.selection.bookId ? bytes : null);
+          if (!materializer) throw new Error('Native sync unavailable');
+          return materializer.transfer(install);
+        }
+        const { title, author, filename } = review.value;
+        return { status: 'already-local', book: { id: bookId, title, author, filename } };
+      }
+    }
+  };
   return {
     remote: session => {
       const remote = nativeRemoteLibrary(session);
@@ -116,32 +159,11 @@ export function nativeCloudDownloadParts(): Pick<CloudDownloadPorts, 'remote' | 
       return remote;
     },
     installObject: async (bookId, bytes, flow) => {
-      const review = await reviewing(flow)(bookId);
-      switch (review.kind) {
-        case 'capture-pending':
-          return { status: 'outcome', outcome: { kind: 'deferred', reason: 'pending-capture' } };
-        case 'removed':
-          return { status: 'outcome', outcome: { kind: 'refused', reason: 'removed' } };
-        case 'conflicted':
-          return { status: 'outcome', outcome: { kind: 'refused', reason: 'book-conflict' } };
-        // The card came from the journal, which no longer knows the book.
-        case 'unknown':
-          return { status: 'outcome', outcome: { kind: 'refused', reason: 'stale-review' } };
-        case 'known': {
-          if (review.install) {
-            // The guarded selected-download path (mutation lease, revision and row guards) with
-            // its read swapped to the bytes the caller already verified, so no second remote
-            // read happens. The path re-verifies the bytes by design.
-            const { install } = review;
-            const materializer = nativeSelectedBookMaterializer(async id =>
-              id === install.selection.bookId ? bytes : null);
-            if (!materializer) throw new Error('Native sync unavailable');
-            return materializer.transfer(install);
-          }
-          const { title, author, filename } = review.value;
-          return { status: 'already-local', book: { id: bookId, title, author, filename } };
-        }
+      let result = await install(bookId, bytes, flow);
+      for (let attempt = 1; attempt < INSTALL_ATTEMPTS && editedSinceReview(result); attempt++) {
+        result = await install(bookId, bytes, flow);
       }
+      return result;
     },
   };
 }

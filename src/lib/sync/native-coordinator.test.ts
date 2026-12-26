@@ -3,10 +3,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { strToU8, zipSync } from 'fflate';
 
 const host = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(),
-  isTauri: vi.fn<() => boolean>(),
+  // True from the start: storage.ts picks the native library when it is imported.
+  isTauri: vi.fn<() => boolean>(() => true),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
@@ -343,5 +345,117 @@ describe('foreground cycle composition', () => {
     expect(() => nativeForegroundPorts('0').cycle(webdav)).toThrow('Native sync unavailable');
     expect(() => nativeCloudDownloadParts()).toThrow('Native sync unavailable');
     expect(host.invoke).not.toHaveBeenCalled();
+  });
+});
+
+/* --- a tapped download with local edits still staged in the outbox --- */
+
+describe('installing a downloaded book while local edits are staged', () => {
+  const HEAD = '00000000-0000-4000-8000-000000000001';
+  const LEASE = '00000000-0000-4000-8000-0000000000aa';
+  const flow = { generation: () => 0, isCurrent: () => true };
+
+  function epub(): ArrayBuffer {
+    return new Uint8Array(zipSync({
+      mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+      'META-INF/container.xml': strToU8('<container/>'),
+    })).buffer;
+  }
+
+  /** The reading state of another, local book, as the native trigger stages it. */
+  function readingEdit(sequence: number) {
+    const id = sequence.toString(16).padStart(64, 'b');
+    return {
+      sequence, kind: 'state', bookId: id, capturedAt: '2026-12-26T22:00:00.000Z',
+      payload: JSON.stringify({ id, cfi: 'epubcfi(/6/2!/4/' + sequence + ')', wordsPerMinute: 225, highlights: [] }),
+    };
+  }
+
+  /** A native store that guards the install as `materialization_store.rs` does. */
+  async function nativeStore(staged: number) {
+    const bytes = epub();
+    const bookId = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte =>
+      byte.toString(16).padStart(2, '0')).join('');
+    const journal = appendChange(emptyJournal(), {
+      kind: 'book', bookId, value: { title: 'Cloud', author: 'Author', filename: 'cloud.epub' },
+    }, HEAD, []);
+    let document = JSON.stringify({
+      version: 1, deviceId: '00000000-0000-4000-8000-000000000000', journal, observed: {},
+    });
+    let revision = 3;
+    let sequence = 0;
+    const outbox: ReturnType<typeof readingEdit>[] = [];
+    const stage = () => { outbox.push(readingEdit(++sequence)); };
+    for (let index = 0; index < staged; index++) stage();
+    const hooks = { beforeInstall: () => {} };
+
+    host.invoke.mockImplementation(async (command, args) => {
+      switch (command) {
+        case 'read_sync_snapshot': return { revision, document, pending: (args?.includePending && outbox[0]) || null };
+        case 'commit_sync_snapshot':
+          if (args?.revision !== revision) return false;
+          document = args.document as string;
+          revision += 1;
+          if (outbox[0]?.sequence === args.acknowledge) outbox.shift();
+          return true;
+        case 'list_materialization_catalog': return { revision, pendingCapture: outbox.length > 0, items: [] };
+        case 'list_library': return [];
+        case 'read_reading_state_v2': return null;
+        case 'acquire_book_lease': return { kind: 'acquired', leaseId: LEASE };
+        case 'release_book_lease': return { released: true };
+        case 'install_sync_content': {
+          hooks.beforeInstall();
+          const { revision: reviewed } = args?.input as { revision: number };
+          if (reviewed !== revision) return { kind: 'deferred', reason: 'stale-revision' };
+          if (outbox.length) return { kind: 'deferred', reason: 'pending-capture' };
+          revision += 1;
+          return { kind: 'applied', revision };
+        }
+        default: throw new Error('Unexpected native command: ' + command);
+      }
+    });
+    return {
+      hooks, stage,
+      install: () => nativeCloudDownloadParts().installObject(bookId, bytes, flow),
+      journal: () => (JSON.parse(document) as { journal: { operations: { kind: string }[] } }).journal,
+      calls: (name: string) => host.invoke.mock.calls.filter(([command]) => command === name).length,
+    };
+  }
+
+  beforeEach(() => {
+    host.invoke.mockReset();
+    host.isTauri.mockReset().mockReturnValue(true);
+  });
+
+  it('captures the edits of other books and installs, without a provider request', async () => {
+    const store = await nativeStore(2);
+    expect(await store.install()).toMatchObject({ status: 'outcome', outcome: { kind: 'applied' } });
+    // The edits are kept for the next synchronization, not dropped.
+    expect(store.journal().operations.filter(({ kind }) => kind === 'progress')).toHaveLength(2);
+    expect(store.calls('sync_provider_request')).toBe(0);
+  });
+
+  it('drains more edits than one capture batch holds', async () => {
+    const store = await nativeStore(130);
+    expect(await store.install()).toMatchObject({ outcome: { kind: 'applied' } });
+  });
+
+  it('reviews again when an edit is staged between the review and the install', async () => {
+    const store = await nativeStore(0);
+    store.hooks.beforeInstall = () => {
+      store.hooks.beforeInstall = () => {};
+      store.stage();
+    };
+    expect(await store.install()).toMatchObject({ outcome: { kind: 'applied' } });
+    expect(store.calls('install_sync_content')).toBe(2);
+  });
+
+  it('gives up after a bounded number of reviews when edits keep arriving', async () => {
+    const store = await nativeStore(0);
+    store.hooks.beforeInstall = store.stage;
+    expect(await store.install()).toEqual({
+      status: 'outcome', outcome: { kind: 'deferred', reason: 'pending-capture' },
+    });
+    expect(store.calls('install_sync_content')).toBe(3);
   });
 });

@@ -69,6 +69,10 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     anotherDevice: 'Another device',
     conflictMessage: 'Two versions of a book need your choice. Choose in Synchronized books.',
     reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
+    importEpub: 'Import EPUB', emptyLibrary: 'Nothing but the book. Import an EPUB to begin.',
+    continueReading: 'Continue reading', library: 'Library', openingBook: 'Opening book…', dismiss: 'Dismiss',
+    importUnavailable: 'The selected file could not be read. Nothing was added to the library.',
+    detailsNotRead: 'Book details could not be read; the library still works.',
   },
   it: {
     view: 'Vista', close: 'Chiudi', back: 'Indietro', order: 'Ordine', groupBy: 'Raggruppa per', sortBy: 'Ordina per',
@@ -132,6 +136,10 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     anotherDevice: 'Un altro dispositivo',
     conflictMessage: 'Due versioni di un libro richiedono una scelta. Scegli in Libri sincronizzati.',
     reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
+    importEpub: 'Importa EPUB', emptyLibrary: 'Nient’altro che il libro. Importa un EPUB per iniziare.',
+    continueReading: 'Continua a leggere', library: 'Libreria', openingBook: 'Apertura del libro…', dismiss: 'Ignora',
+    importUnavailable: 'Non è stato possibile leggere il file scelto. Non è stato aggiunto nulla alla libreria.',
+    detailsNotRead: 'Non è stato possibile leggere i dettagli dei libri. La libreria funziona comunque.',
   },
 };
 const formatters = [
@@ -261,7 +269,7 @@ describe('settings string catalog', () => {
     ['removedBooks', 'Libri rimossi', 'Removed books'],
     ['removedBooksEmpty', 'Nessun libro rimosso.', 'No removed books.'],
     ['restore', 'Ripristina', 'Restore'],
-  ] as const)('keeps the provisional Italian for %s distinct and non-empty', (key, italian, english) => {
+  ] as const)('keeps the Italian for %s distinct and non-empty', (key, italian, english) => {
     expect(it_[key]).toBe(italian);
     expect(it_[key]).not.toBe(english);
     expect(it_[key]).not.toBe('');
@@ -305,7 +313,8 @@ describe('string catalog', () => {
 
   it.each(['en', 'it'] as const)('uses the approved %s wording', (language) => {
     const words = Object.fromEntries(
-      Object.entries(CATALOG[language]).filter(([key]) => !(formatters as readonly string[]).includes(key)),
+      Object.entries(CATALOG[language]).filter(([key, value]) =>
+        typeof value !== 'object' && !(formatters as readonly string[]).includes(key)),
     );
     expect(words).toEqual(plain[language]);
   });
@@ -342,7 +351,7 @@ describe('string catalog', () => {
     expect(CATALOG.en.positionThroughBook(42)).toBe('42% through the book');
   });
 
-  it('holds distinct provisional Italian for every string entry', () => {
+  it('holds distinct Italian for every string entry', () => {
     for (const [key, value] of Object.entries(CATALOG.en)) {
       if (typeof value !== 'string') continue;
       const italian = CATALOG.it[key as keyof LibraryStrings];
@@ -510,15 +519,6 @@ describe('string catalog', () => {
     }
     expect(CATALOG.en.removeTitle('Emma')).toBe('Remove “Emma” from the library on all devices?');
     expect(CATALOG.it.removeTitle('Emma')).toBe('Rimuovere “Emma” dalla libreria su tutti i dispositivi?');
-  });
-
-  it('stays English on an Italian device', async () => {
-    vi.stubGlobal('navigator', { language: 'it-IT' });
-    vi.resetModules();
-    const fresh = await import('./strings');
-    expect(UI_LANGUAGE).toBe('en');
-    expect(fresh.strings.view).toBe('View');
-    expect(strings).toBe(CATALOG.en);
   });
 });
 

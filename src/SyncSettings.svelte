@@ -23,6 +23,7 @@
     validateWebdavCredential,
     validateWebdavDestination,
   } from './lib/sync/settings';
+  import { syncStrings as strings } from './lib/sync/sync-strings';
 
   interface Props {
     /** The one credential-free settings snapshot, read by the application; null until it has been read. */
@@ -83,7 +84,7 @@
   const foregroundMessage = $derived(foregroundReasonMessage(foregroundReason));
   /** The one sentence the scoped status region announces: progress, or a pending switch. */
   const statusText = $derived(
-    busy ? progress : switching ? 'The new destination needs your approval before the switch continues.' : '',
+    busy ? progress : switching ? strings.switchPending : '',
   );
 
   // The form opens on the provider that is set up, so the fields shown are the ones in use and not the
@@ -117,7 +118,7 @@
     // state survives the submit.
     clearCredential();
     busy = true;
-    progress = 'Connecting to the provider…';
+    progress = strings.connecting;
     try {
       // The application gates the foreground action and settles the admitted
       // run before the native operation changes the configuration.
@@ -147,7 +148,7 @@
     }
     clearCredential();
     busy = true;
-    progress = 'Reauthorizing the provider…';
+    progress = strings.reauthorizing;
     try {
       // The application gates the foreground action and settles the admitted
       // run before the credential of the configuration is replaced.
@@ -205,7 +206,7 @@
     }
     clearCredential();
     busy = true;
-    progress = 'Switching the provider…';
+    progress = strings.switching;
     try {
       // The application gates the foreground action and settles the admitted
       // run before the former provider is revoked.
@@ -243,49 +244,49 @@
   }
 </script>
 
-<section class="sync-settings" aria-label="Synchronization settings">
-  <p>Approve one provider for this device. The native application keeps the credential; this page never stores it.</p>
+<section class="sync-settings" aria-label={strings.setupRegion}>
+  <p>{strings.setupIntro}</p>
   {#if statusText}<p role="status">{statusText}</p>{/if}
   {#if foregroundMessage && foregroundMessage !== failure}<p class="sync-foreground-reason" data-sync-foreground-reason>{foregroundMessage}</p>{/if}
   {#if failure}<p role="alert">{failure}</p>{/if}
   <div class="fields">
-    <label for="sync-provider">Provider</label>
+    <label for="sync-provider">{strings.provider}</label>
     <select id="sync-provider" bind:value={provider} disabled={busy || switching}>
       <option value="dropbox">Dropbox</option>
       <option value="webdav">WebDAV</option>
     </select>
     {#if provider === 'dropbox'}
       {#if !BUILT_IN_DROPBOX_APP_KEY}
-        <label for="sync-app-key">Dropbox app key</label>
+        <label for="sync-app-key">{strings.dropboxAppKey}</label>
         <input id="sync-app-key" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" bind:value={appKey} disabled={busy || switching} />
       {/if}
     {:else}
-      <label for="sync-folder">WebDAV folder</label>
+      <label for="sync-folder">{strings.webdavFolder}</label>
       <input id="sync-folder" type="text" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" bind:value={folder} disabled={busy || switching} />
-      <label for="sync-auth-mode">WebDAV authentication</label>
+      <label for="sync-auth-mode">{strings.webdavAuthentication}</label>
       <select id="sync-auth-mode" bind:value={authMode} disabled={busy || switching}>
-        <option value="basic">Basic</option>
-        <option value="bearer">Bearer</option>
+        <option value="basic">{strings.basic}</option>
+        <option value="bearer">{strings.bearer}</option>
       </select>
       {#if authMode === 'basic'}
-        <label for="sync-username">WebDAV user name</label>
+        <label for="sync-username">{strings.webdavUser}</label>
         <input id="sync-username" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" bind:value={username} disabled={busy || switching} />
-        <label for="sync-password">WebDAV password</label>
+        <label for="sync-password">{strings.webdavPassword}</label>
         <input id="sync-password" type="password" autocomplete="off" bind:value={password} disabled={busy || switching} />
       {:else}
-        <label for="sync-token">WebDAV bearer token</label>
+        <label for="sync-token">{strings.webdavToken}</label>
         <input id="sync-token" type="password" autocomplete="off" bind:value={token} disabled={busy || switching} />
       {/if}
     {/if}
   </div>
   {#if !providerRecord}
     <div class="disclosure" data-sync-disclosure>
-      <h3>What the next synchronization may send</h3>
+      <h3>{strings.disclosureTitle}</h3>
       <p>
         {#if formDestination}
-          The next synchronization to <span data-sync-disclosure-destination>{destinationLabel(formDestination)}</span> may send:
+          {strings.disclosureBefore} <span data-sync-disclosure-destination>{destinationLabel(formDestination)}</span> {strings.disclosureAfter}
         {:else}
-          The next synchronization may send, once a valid folder is entered:
+          {strings.disclosureNoFolder}
         {/if}
       </p>
       <ul class="categories">
@@ -297,31 +298,31 @@
   {/if}
   {#if switching}
     <div class="confirmation" data-switch-confirmation>
-      <h3>Approve the new destination</h3>
-      <p>The next synchronization to <span data-switch-destination>{destinationLabel(pendingDestination)}</span> may send:</p>
+      <h3>{strings.approveTitle}</h3>
+      <p>{strings.disclosureBefore} <span data-switch-destination>{destinationLabel(pendingDestination)}</span> {strings.disclosureAfter}</p>
       <ul class="categories">
         {#each DISCLOSURE_CATEGORIES as category}
           <li data-disclosure-category={category}>{CATEGORY_LABELS[category]}</li>
         {/each}
       </ul>
-      <p>The former setup is disconnected first, and nothing is sent before you confirm.</p>
+      <p>{strings.approveNote}</p>
       <div class="actions">
-        <button class="text-button" onclick={confirmSwitch} disabled={busy}>Confirm switch</button>
-        <button class="text-button" onclick={declineSwitch} disabled={busy}>Keep current setup</button>
+        <button class="text-button" onclick={confirmSwitch} disabled={busy}>{strings.confirmSwitch}</button>
+        <button class="text-button" onclick={declineSwitch} disabled={busy}>{strings.keepSetup}</button>
       </div>
     </div>
   {/if}
   <div class="actions">
     {#if !providerRecord}
-      <button class="text-button" onclick={connect} disabled={busy}>Connect</button>
+      <button class="text-button" onclick={connect} disabled={busy}>{strings.connect}</button>
     {:else if providerActive}
-      <button class="text-button" onclick={reauthorize} disabled={busy}>Reauthorize</button>
-      <button class="text-button" onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
+      <button class="text-button" onclick={reauthorize} disabled={busy}>{strings.reauthorize}</button>
+      <button class="text-button" onclick={requestSwitch} disabled={busy}>{strings.switchProvider}</button>
     {:else}
-      <button class="text-button" onclick={requestSwitch} disabled={busy}>Switch provider or destination</button>
+      <button class="text-button" onclick={requestSwitch} disabled={busy}>{strings.switchProvider}</button>
     {/if}
     {#if busy}
-      <button class="text-button" onclick={cancel}>Cancel</button>
+      <button class="text-button" onclick={cancel}>{strings.cancel}</button>
     {/if}
   </div>
 </section>

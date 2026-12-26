@@ -4,6 +4,7 @@
  * saved, and rendering with values for one book. Pure and independent of the
  * export destinations; callers supply the values and decide where output goes.
  */
+import { exportStrings } from './export-strings';
 import { sanitizeFileName } from './safe-path';
 
 export type TemplateKind = 'note' | 'canvas' | 'quote';
@@ -40,10 +41,10 @@ function parse(source: string): Parsed {
     if (source.startsWith('\\{{', i)) { text += '{{'; i += 3; continue; }
     if (!source.startsWith('{{', i)) { text += source[i]; i += 1; continue; }
     const close = source.indexOf('}}', i + 2);
-    if (close < 0) return { error: 'A placeholder is not closed: expected }}.' };
+    if (close < 0) return { error: exportStrings.placeholderOpen };
     const [name, ...modifiers] = source.slice(i + 2, close).split('|').map((part) => part.trim());
-    if (!/^[a-z0-9_]+$/.test(name)) return { error: 'Unknown placeholder {{' + name + '}}.' };
-    if (modifiers.some((m) => m !== 'link') || modifiers.length > 1) return { error: 'Unknown modifier in {{' + name + '}}. Only |link exists.' };
+    if (!/^[a-z0-9_]+$/.test(name)) return { error: exportStrings.placeholderUnknown(name) };
+    if (modifiers.some((m) => m !== 'link') || modifiers.length > 1) return { error: exportStrings.modifierUnknown(name) };
     if (text) tokens.push({ text });
     text = '';
     tokens.push({ name, link: modifiers.length === 1 });
@@ -65,7 +66,7 @@ function frontmatterLines(lines: string[]): [number, number] | null {
  * @returns null when valid, otherwise a sentence for the inline error.
  */
 export function validateTemplate(source: string, kind: TemplateKind, role: TemplateRole): string | null {
-  if (role === 'title' && /[\r\n]/.test(source)) return 'A title template must be a single line.';
+  if (role === 'title' && /[\r\n]/.test(source)) return exportStrings.titleOneLine;
   const lines = source.split('\n');
   const frontmatter = frontmatterLines(lines);
   let highlightLines = 0;
@@ -74,16 +75,16 @@ export function validateTemplate(source: string, kind: TemplateKind, role: Templ
     if ('error' in parsed) return parsed.error;
     for (const token of parsed.tokens) {
       if (!('name' in token)) continue;
-      if (!PLACEHOLDERS[kind].has(token.name)) return 'Unknown placeholder {{' + token.name + '}}.';
-      if (token.link && !LINKABLE.has(token.name)) return '{{' + token.name + '}} does not accept |link.';
-      if (role === 'title' && BLOCK_PLACEHOLDERS.has(token.name)) return '{{' + token.name + '}} cannot be part of a file name.';
+      if (!PLACEHOLDERS[kind].has(token.name)) return exportStrings.placeholderUnknown(token.name);
+      if (token.link && !LINKABLE.has(token.name)) return exportStrings.linkRefused(token.name);
+      if (role === 'title' && BLOCK_PLACEHOLDERS.has(token.name)) return exportStrings.notInFileName(token.name);
       if (token.name !== 'highlights') continue;
       const inFrontmatter = frontmatter !== null && index >= frontmatter[0] && index < frontmatter[1];
-      if (inFrontmatter || line.trim() !== '{{highlights}}') return '{{highlights}} must stand alone on its own line, outside the frontmatter.';
+      if (inFrontmatter || line.trim() !== '{{highlights}}') return exportStrings.highlightsAlone;
       highlightLines += 1;
     }
   }
-  if (role === 'body' && kind === 'note' && highlightLines !== 1) return 'A note template needs {{highlights}} exactly once.';
+  if (role === 'body' && kind === 'note' && highlightLines !== 1) return exportStrings.highlightsOnce;
   return null;
 }
 

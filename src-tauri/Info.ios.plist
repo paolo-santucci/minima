@@ -3,13 +3,20 @@
 <!--
   SPDX-License-Identifier: MPL-2.0
 
-  Deep-link registration for the Minima Dropbox/WebDAV callback.
+  Deep-link registration for the Minima Dropbox/WebDAV callback, and the languages
+  of the interface: iOS offers them in Settings and draws its own menus and file
+  picker over the app in the same one.
 
   Tauri merges this file into the generated iOS project Info.plist. The opened
   link reaches src/sync_auth/deep_link.rs.
 -->
 <plist version="1.0">
 <dict>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>it</string>
+    </array>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

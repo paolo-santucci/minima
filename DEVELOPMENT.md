@@ -52,6 +52,14 @@ Follow-ups:
 - Done: the reader header, panel, toolbar and chapter time are grid rows, so an open panel ends where a wrapped toolbar begins; on a short screen the toolbar scrolls.
 - Open, out of scope here: the selection button (`bottom: 7rem`) can still overlap a wrapped toolbar.
 
+## Scroll layout and volume keys (2026-12-25)
+
+- `Layout: Pages · Scroll` and, on Android, `Volume keys turn pages` in the Appearance panel (bible §4.4, §6.5, §9). Both are device-local. E-ink stays in pages and has the volume keys on by default.
+- The pinned paginator throws and stays locked when a scrolled book is turned past either end, and ignores the first scroll after a jump that moved nothing. `engine.ts` guards both; keep its tests when the engine is updated.
+- The volume keys need Kotlin in the generated Android project: `src-tauri/mobile/kotlin/` is copied after `android init`. New shell code goes there in its own file.
+- Checked in Chromium and by unit tests. No physical device, touch momentum or e-ink panel has been tried.
+- The browser can scroll before the page hears of the wheel event that did it. `engine.ts` therefore judges a wheel gesture by the ends that were on screen before the event (`edgesBefore`); reading them at the event opened the next chapter with the notch that reached the end.
+
 ## Owner decision (2026-12-18) — library cover thumbnails
 
 - Covers are a device-local cache (LIB-003): table `cover_thumbnails` (fingerprint, MIME, ≤ 256 KiB bytes) applied by `CoverStore::open` with `CREATE TABLE IF NOT EXISTS`, no migration version and no sync trigger. Commands `read_cover_thumbnail` / `write_cover_thumbnail` (base64 `{ mime, encoded }`, JPEG/PNG/WebP checked by magic bytes, visible catalog books only).
@@ -206,12 +214,45 @@ The iOS Keychain refuses every call from an unsigned build, and `scripts/native/
 
 Known limit: if the system ends minima while the browser is open, the sign-in has to be started again. Not verified: a live Dropbox or WebDAV run, and a physical device. Rubric v1 unchanged.
 
+## Increment: Italian interface (2026-12-25)
+
+- The interface follows the device: `ui-language.ts` takes the first preferred language that is English or Italian, else English, once at start. There is no setting for it. `<html lang>` follows, and `Info.ios.plist` declares both languages, so iOS draws its own menus over the app in the same one.
+- The text that was written in components and modules moved to catalogs with both languages: `reader-strings.ts` and `sync/sync-strings.ts` are new, `strings.ts` and `export-strings.ts` grew. The English wording did not change.
+- `untranslated-text.test.ts` parses every component and fails on text outside a catalog; `catalogs.test.ts` checks that both languages have the same entries. Unit tests always read English (`src/test-language.ts`). `e2e/italian.spec.ts` walks the library, the reader and Settings in Italian at 320 px and fails on cut text.
+- Still English in Italian: technical errors outside the closed error lists (for example an IndexedDB failure), and the `Section N` name a highlight stores when its book has no contents, which is synchronized data.
+- Not verified: the language minima reads in an installed Android, iOS or Flatpak app. The Italian wording has not been read by a second person.
+
 ## Increment: faster CI (2026-12-25)
 
 Four WebKit shards instead of two; no CI run on `main` for a tree that passed in its pull request; no Flatpak build on pull requests that do not touch the packaging. The rules are in [development setup](docs/development.md#continuous-integration).
 
 - The marker is named after the Git tree, not the commit: a merge commit is always new, its files usually are not. It is an artifact because caches of a pull request cannot be read from `main`.
 - A `CI` run on `main` with skipped jobs is green because its tree passed elsewhere: cite the pull request run its log names as evidence.
+
+## Increment: export on Android and iOS (2026-12-25)
+
+OBS-008, OBS-009 and OBS-014 on mobile: the vault folder, the note, the map and the share sheet. One command, `share_note` (59 in total). The interface is the desktop one; only `Share note…` and the Quote export section differ.
+
+Decisions worth keeping:
+
+- `vault.rs` knows two traits (`vault_port.rs`), and each platform implements them. Desktop and iOS share the path code; Android has no paths, so `vault_documents.rs` keeps the same rules over documents.
+- Those Android rules are in Rust, behind a small trait, because Linux can test them there. The Kotlin plugin only carries calls and has no capability, so the page cannot reach it.
+- An Android document cannot be replaced atomically. The note is copied to the app's own storage before the write and restored when what is found is a beginning of the new text; anything else is somebody's edit and is left alone.
+- A separate plugin crate was not used: a path dependency would break the image's `cargo fetch`, which sees only `Cargo.toml` and `Cargo.lock`.
+- iOS uses typed UIKit bindings (`objc2`, already in the tree) and no Swift. The security scope of the last opened vault stays open until the next one, because the guarded write follows the search in another command.
+- `cargo check` for the Android and iOS targets runs on Linux with a stub C compiler; it checks the types, and the device preview builds the rest.
+- Nothing is reported after a share, on either platform: Android never says what was done.
+
+Limits: a note iCloud keeps only online is not found; no `NSFileCoordinator`; nothing here ran on a physical phone.
+
+## Increment: folder completion in Settings (2026-12-26)
+
+Owner request: the folder fields suggest the folders of the vault while a path is typed (UX-017). One command, `list_vault_folders` (60 in total), on every platform.
+
+- One level is read at a time, when the path reaches it. Reading the whole tree first would take one provider query for each folder on Android.
+- The field is a combobox of our own (`FolderInput.svelte`), not a `datalist`, whose look and behaviour differ in each WebView. The order and the matching are in `folder-suggestions.ts`.
+- Suggestions are a help only: when the vault cannot be read there are none, and the field works as before.
+- On Android the on-screen keyboard lies over the page and does not resize it, so there the field scrolls to the top when its list opens. iOS scrolls by itself, and a second scroll took the field out of view. The Android preview showed the list hidden behind the keyboard; `obsidian-settings.spec.ts` checks the place of the list, not a real keyboard.
 
 ## Work remaining
 

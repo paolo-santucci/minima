@@ -59,7 +59,7 @@ describe('exportToVault', () => {
 
   it('updates the note it finds through the guarded write', async () => {
     const content = await existing();
-    route({ find_vault_note: () => ({ status: 'found', token: 't', content, filename: 'Mine.md' }), supports_obsidian_file_export: () => true, write_obsidian_note: () => null });
+    route({ find_vault_note: () => ({ status: 'found', token: 't', content, filename: 'Mine.md' }), write_obsidian_note: () => null });
     expect(await exportToVault(draft([h, { ...h, id: 'two', text: 'Second' }]), null)).toEqual({ kind: 'saved', filename: 'Mine.md' });
     expect(argsOf('write_obsidian_note')).toMatchObject({ token: 't' });
     expect(argsOf('write_obsidian_note').content).toContain('Second');
@@ -81,6 +81,9 @@ describe('exportToVault', () => {
   });
 
   it('asks for the vault again when it is denied, and never writes elsewhere', async () => {
+    const found = { status: 'found', token: 't', content: await existing(), filename: 'Mine.md' };
+    route({ find_vault_note: () => found, write_obsidian_note: reject('denied') });
+    expect(await exportToVault(draft([h, { ...h, id: 'two', text: 'Second' }]), null)).toEqual({ kind: 'vault-denied' });
     const denials: Parameters<typeof route>[0][] = [
       { find_vault_note: reject('denied') },
       { find_vault_note: missing, write_vault_cover: reject('denied') },

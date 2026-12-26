@@ -266,7 +266,7 @@ This diagram describes target states. The current implementation keeps much of t
 3. **Book map** — `Canvas folder`, `Covers folder`, `Canvas title template`.
 4. **Quote export** (called "Export" by the owner) — `Quotes folder` (default: same as notes), `Quote title template`, `Quote template`.
 
-- Folder fields are relative-path text fields with a `Choose` button that opens the picker inside the vault where the platform allows. Folders are disabled until a vault is chosen.
+- Folder fields are relative-path text fields with a `Choose` button that opens the picker inside the vault where the platform allows. While one is typed, the folders the vault has are suggested, one level at a time (owner decision, 2026-12-26). Folders are disabled until a vault is chosen.
 - Template fields are textareas (≥ 64 px, UX-014) with an expandable `Placeholders` list taken from §9.5, inline validation, and `Reset to default`.
 - Changes save on input, with no Save button, matching the appearance panel.
 - Persistence: a device-local native SQLite table `settings` (`key TEXT PRIMARY KEY`, `value TEXT` JSON) with no sync trigger and no outbox capture. The vault grant lives only on the native side. Browser preview uses `localStorage` `minima.settings.v1` and has no vault (download fallback).
@@ -1192,7 +1192,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 58 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 60 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
@@ -1204,7 +1204,9 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 | `supports_obsidian_file_export` | none | Desktop capability boolean. |
 | `choose_obsidian_note` | proposed filename | Cancel or one-use token, existing content and selected filename. |
 | `write_obsidian_note` | token, merged content | Guarded native write; no arbitrary path argument. |
+| `share_note` | sanitized stem, content | Opens the mobile share sheet with the note as text and as a `.md` file; `unavailable` on desktop. |
 | `read_vault`, `choose_vault_folder`, `choose_vault_subfolder` | none | Vault display name and state, never its path; a folder relative to the vault. |
+| `list_vault_folders` | a folder relative to the vault | The names of the folders directly inside it, at most 1000, without hidden ones; none when it does not exist. |
 | `find_vault_note` | `note` or `canvas`, book fingerprint | Missing, ambiguous, or a one-use token with content and filename. |
 | `create_vault_note`, `create_vault_quote`, `write_vault_cover` | sanitized stem, content or Base64 image | New file in the configured folder, never a replacement. |
 | `read_book_details` | book fingerprint | Catalog metadata of one book. |
@@ -1218,7 +1220,7 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 
 ## 14. Mobile platform integration
 
-The two mobile targets are the primary products. The current repository includes shared Tauri-compatible code and a mobile entry-point attribute, but no initialized Android or iOS projects, mobile CI or signed application builds. The desktop-only dialog dependency and file-export capability gate deliberately exclude current native vault writing on mobile. A successful browser test is useful evidence of web behavior, not of native OS integration.
+The two mobile targets are the primary products. The current repository includes shared Tauri-compatible code and a mobile entry-point attribute, but no initialized Android or iOS projects, mobile CI or signed application builds. The save dialog is desktop only; mobile writes into the vault the user granted and otherwise opens the share sheet. A successful browser test is useful evidence of web behavior, not of native OS integration.
 
 ### 14.1 iOS requirements
 
@@ -1341,7 +1343,7 @@ Numerical values in this section are proposed initial engineering targets, not m
 | NFR-010 | Maintainability | Shared domain code, explicit interfaces, regression tests, no duplicated mobile business logic; review complexity and dependency boundaries. |
 | NFR-011 | Reproducibility | Commit npm/Cargo lockfiles, use locked installs in CI, pin engine and relevant actions, record toolchain and image revisions. Current baseline lacks lockfiles. |
 | NFR-012 | Observability | Useful local error categories and optional redacted diagnostic reports; never leak content or credentials. |
-| NFR-013 | Internationalization | Unicode metadata, text and filenames; RTL and multilingual word counting validation. UI strings currently English; localization architecture and supported languages TBD. |
+| NFR-013 | Internationalization | Unicode metadata, text and filenames; RTL and multilingual word counting validation. UI in English and Italian, following the device language (`docs/canon/ui-design-bible.md` §10). |
 | NFR-014 | Resilience | OS termination, disk full, storage revocation, expired tokens and intermittent connectivity do not corrupt previously committed data. |
 
 ## 17. Error handling and recovery

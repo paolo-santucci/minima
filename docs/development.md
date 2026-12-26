@@ -171,6 +171,9 @@ flow's own steps held on a hosted emulator or simulator. It is **not**
 the smoke of [docs/native-smoke.md](native-smoke.md), it records no operator
 observation and it never edits the register.
 
+The `Store release` workflow uploads signed builds to TestFlight and to the Play
+internal testing track; see [store-release.md](store-release.md).
+
 ### Runs without a runner
 
 GitHub cancels a job that finds no free runner, mostly on macOS, and marks the
@@ -182,8 +185,9 @@ looks for such runs every 30 minutes and reruns their failed jobs. The rules are
 in `scripts/rerun-unacquired-runs.mjs`:
 
 - It examines the failed runs of the last 24 hours of `device-preview.yml`, the
-  only workflow on hosted macOS runners. A workflow that gains a macOS job must
-  join the `WORKFLOWS` list; a tooling test checks it.
+  only workflow on hosted macOS runners that cannot publish. A workflow that
+  gains a macOS job must join the `WORKFLOWS` list unless it can publish; a
+  tooling test checks it.
 - Every unsuccessful job, skipped ones aside, must have that annotation. One job
   that failed for another reason leaves the whole run alone.
 - The commit must still be the head of its open pull request or, for other
@@ -191,7 +195,8 @@ in `scripts/rerun-unacquired-runs.mjs`:
   (rerunning the older one would cancel it).
 - A run is rerun at most three times.
 - A run that can publish is never rerun: not one started from a version tag, nor
-  `container.yml`, which publishes the development image. `native-smoke.yml` is
+  `container.yml`, which publishes the development image, nor
+  `store-release.yml`, which uploads to the stores. `native-smoke.yml` is
   left out too: it uses the owner's own runners and an operator starts it.
 
 The log says for each run whether it was rerun or why it was skipped. By hand

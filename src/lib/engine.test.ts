@@ -988,6 +988,32 @@ describe('ReaderEngine in the Scroll layout', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(renderer.turned).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['before the page hears of the scroll', false],
+    ['after the page heard of the scroll', true],
+  ])('stays in the chapter when one wheel event is what reached its end, told %s', async (_name, scrollFirst) => {
+    const { view, renderer } = await setup();
+    const doc = Object.assign(new EventTarget(), { getSelection: () => null });
+    view.dispatchEvent(new CustomEvent('load', { detail: { doc, index: 0 } }));
+    const wheelOf = (timeStamp: number) => {
+      const event = Object.assign(new Event('wheel'), { deltaMode: 0, deltaY: 120 });
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+      doc.dispatchEvent(event);
+    };
+    vi.advanceTimersByTime(1000);
+    const turnedAt = performance.now();
+    vi.advanceTimersByTime(16);
+    renderer.start = 2200;
+    if (scrollFirst) renderer.dispatchEvent(new Event('scroll'));
+    wheelOf(turnedAt);
+    expect(renderer.turned).not.toHaveBeenCalled();
+    renderer.dispatchEvent(new Event('scroll'));
+    renderer.dispatchEvent(new CustomEvent('relocate', { detail: { reason: 'scroll' } }));
+    vi.advanceTimersByTime(1000);
+    wheelOf(performance.now());
+    expect(renderer.turned).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('ReaderEngine page-turn motion (bible §7)', () => {

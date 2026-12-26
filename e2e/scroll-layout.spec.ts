@@ -71,8 +71,15 @@ async function wheel(page: Page, delta: number) {
   await page.mouse.wheel(0, delta);
   await page.waitForTimeout(500);
 }
+/** Scrolls to the end, letting each wheel land first: one sent late, when the last had already arrived there, would go on to the next chapter. */
 async function wheelToEnd(page: Page) {
-  for (let i = 0; i < 40 && !await atEnd(page); i++) { await page.mouse.move(195, 400); await page.mouse.wheel(0, 2000); await page.waitForTimeout(50); }
+  for (let i = 0; i < 40 && !await atEnd(page); i++) {
+    const before = await top(page);
+    await page.mouse.move(195, 400);
+    await page.mouse.wheel(0, 2000);
+    await expect.poll(() => top(page)).toBeGreaterThan(before);
+    for (let last = -1; last !== await top(page);) { last = await top(page); await page.waitForTimeout(100); }
+  }
   expect(await atEnd(page)).toBe(true);
   await page.waitForTimeout(700);
 }
@@ -237,4 +244,15 @@ test('in E-ink the volume keys are on, and turn the pages of the book map too', 
   await press(page, 'up');
   await press(page, 'up');
   await expect(pager).toContainText('Page 1 of');
+});
+
+test('one wheel notch that reaches the end stays in the chapter', async ({ page }) => {
+  await open(page);
+  await wheelToEnd(page);
+  await wheel(page, -300);
+  await wheel(page, 2000);
+  expect(await chapter(page)).toBe('One');
+  expect(await atEnd(page)).toBe(true);
+  await wheel(page, 120);
+  expect(await chapter(page)).toBe('Two');
 });

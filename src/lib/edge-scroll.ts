@@ -19,12 +19,13 @@ export class EdgeScroll {
   private wheelRun: { at: number; edges: ScrollEdges; travelled: number; spent: boolean } | null = null;
   private touch: { from: TouchPoint; edges: ScrollEdges } | null = null;
 
-  constructor(private readonly edges: () => ScrollEdges, private readonly cross: (direction: ScrollDirection) => void) {}
+  /** @param edges which ends were on screen: before the wheel event of time `at`, or now without one. */
+  constructor(private readonly edges: (at?: number) => ScrollEdges, private readonly cross: (direction: ScrollDirection) => void) {}
 
   /** @param delta vertical distance in CSS pixels, positive downwards. @param at event time in ms. */
   wheel(delta: number, at: number): void {
     if (!this.wheelRun || at - this.wheelRun.at > WHEEL_GAP) {
-      this.wheelRun = { at, edges: this.edges(), travelled: 0, spent: false };
+      this.wheelRun = { at, edges: this.edges(at), travelled: 0, spent: false };
     }
     const run = this.wheelRun;
     run.at = at;

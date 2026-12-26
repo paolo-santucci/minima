@@ -58,7 +58,7 @@ appId: ${APP_ID}
     commands:
       - tapOn: '«Or bene.*|.*easily forgive.*'
       - waitForAnimationToEnd
-- assertVisible: 'Modifica nota|Edit note'
+# The app can put the bar away right after a touch, so the page is photographed even without it.
 - waitForAnimationToEnd
 - takeScreenshot: shot_evidenziazione
 

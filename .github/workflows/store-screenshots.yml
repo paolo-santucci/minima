@@ -102,7 +102,7 @@ jobs:
           CAPTURE_CMD: bash store-assets/capture/capture.sh
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
         with:
-          api-level: 35
+          api-level: '36.1' # its WebView reports the system bars to the page
           target: google_apis
           arch: x86_64
           profile: pixel_7_pro

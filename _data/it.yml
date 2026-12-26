@@ -37,6 +37,25 @@ notes:
   chapter: Capitolo 1
   comment: Il ponte come segno di confine.
 
+obsidian:
+  title: Di casa in Obsidian
+  body: Se tieni le tue note in Obsidian, scegli una volta la cartella del vault nelle impostazioni di minima. Da quel momento per esportare basta un tocco, e i file arrivano dove vuoi tu.
+  kinds:
+    - name: Una nota per ogni libro
+      text: Raccoglie evidenziazioni e note, capitolo per capitolo. Se esporti di nuovo, minima aggiorna la stessa nota e lascia com’era quello che hai scritto attorno alla sua sezione. Alle note nuove puoi dare la forma che preferisci con un modello.
+    - name: Una mappa del libro
+      text: "È un canvas di Obsidian: il libro al centro, i capitoli attorno, le evidenziazioni collegate ai capitoli. Sposta le schede e aggiungi le tue: all’esportazione successiva le ritrovi dove le hai messe."
+    - name: Una singola citazione
+      text: Un passaggio diventa una nota a sé, con il libro e l’autore. Su telefono e tablet scegli tu a quale app mandarla.
+  map_label: Come si presenta una mappa
+  author: Alessandro Manzoni
+  branches:
+    - chapter: Capitolo 1
+      highlight: e segni il punto in cui il lago cessa, e l’Adda rincomincia
+    - chapter: Capitolo 8
+      highlight: Addio, monti sorgenti dall’acque, ed elevati al cielo
+  disclaimer: Obsidian è un’app a sé stante e non serve per usare minima. minima è un progetto indipendente, non affiliato a Obsidian né approvato da Obsidian. Il nome Obsidian appartiene al suo proprietario.
+
 appearance:
   title: Una pagina per ogni luce
   body: Carta per il giorno, Notte per le stanze buie ed E-ink, nero puro su bianco, per gli schermi di carta elettronica. Provali su questo sito.

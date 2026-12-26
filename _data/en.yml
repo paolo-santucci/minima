@@ -44,6 +44,25 @@ notes:
   chapter: Chapter 1
   comment: The neighbours have decided for him.
 
+obsidian:
+  title: At home in Obsidian
+  body: If you keep your notes in Obsidian, choose your vault folder once in minima’s settings. From then on, exporting takes a tap and the files land where you want them.
+  kinds:
+    - name: A note for each book
+      text: It holds your highlights and notes, chapter by chapter. Export again and minima updates the same note, leaving what you wrote around its section as it was. You can shape new notes with a template.
+    - name: A map of the book
+      text: "It’s an Obsidian canvas: the book in the centre, its chapters around it, your highlights attached to them. Move the cards and add your own, and they stay where you put them at the next export."
+    - name: A single quote
+      text: One passage becomes a note of its own, with its book and author. On a phone or tablet, you choose which app to send it to.
+  map_label: What a map looks like
+  author: Jane Austen
+  branches:
+    - chapter: Chapter 1
+      highlight: this truth is so well fixed in the minds of the surrounding families
+    - chapter: Chapter 3
+      highlight: She is tolerable; but not handsome enough to tempt me.
+  disclaimer: Obsidian is a separate app, and you don’t need it to use minima. minima is an independent project, not affiliated with Obsidian or endorsed by it. The Obsidian name belongs to its owner.
+
 appearance:
   title: A page for the light you’re in
   body: Paper for the day, Night for dark rooms, and E-ink, pure black on white, for e-paper screens. Try them on this site.

@@ -36,6 +36,32 @@ layout: default
 </section>
 
 <section class="passage">
+  <h2>{{ t.obsidian.title }}</h2>
+  <div>
+    <p>{{ t.obsidian.body }}</p>
+    <dl class="kinds">
+      {%- for kind in t.obsidian.kinds %}
+      <div>
+        <dt>{{ kind.name }}</dt>
+        <dd>{{ kind.text }}</dd>
+      </div>
+      {%- endfor %}
+    </dl>
+    <figure class="book-map">
+      <figcaption>{{ t.obsidian.map_label }}</figcaption>
+      <div class="map-cards">
+        <p class="map-highlight">{{ t.obsidian.branches[0].highlight }}</p>
+        <p class="map-chapter">{{ t.obsidian.branches[0].chapter }}</p>
+        <p class="map-book"><b>{{ t.sample.book }}</b> {{ t.obsidian.author }}</p>
+        <p class="map-chapter">{{ t.obsidian.branches[1].chapter }}</p>
+        <p class="map-highlight">{{ t.obsidian.branches[1].highlight }}</p>
+      </div>
+    </figure>
+    <p class="fine-print">{{ t.obsidian.disclaimer }}</p>
+  </div>
+</section>
+
+<section class="passage">
   <h2>{{ t.appearance.title }}</h2>
   <div>
     <p>{{ t.appearance.body }}</p>

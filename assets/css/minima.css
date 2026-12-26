@@ -127,6 +127,23 @@ mark { background: var(--highlight); color: inherit; text-decoration: underline 
 pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(--card); font: 400 .875rem/1.65 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: break-word; }
 [data-appearance="eink"] pre { border: 1.5px solid #000; }
 
+.kinds { max-width: 34em; margin: 1.5rem 0 0; }
+.kinds div + div { margin-top: 1.25rem; }
+.kinds dt { font-weight: 600; }
+.kinds dd { margin: 0; }
+.book-map { margin: 2.5rem 0 2rem; }
+.book-map figcaption { margin-bottom: .75rem; font: 400 .875rem/1.5 var(--chrome); color: var(--muted); }
+/* A branch on each side of the book: a column on a phone, a row when there is room. */
+.map-cards { display: flex; flex-direction: column; align-items: center; font-size: .9375rem; line-height: 1.45; }
+.map-cards p { position: relative; margin: 0; border: 1px solid var(--muted); text-align: center; }
+.map-cards p + p { margin-top: 1.75rem; }
+.map-cards p + p::before { content: ""; position: absolute; left: 50%; bottom: 100%; height: 1.75rem; border-left: 1px solid var(--muted); }
+.map-cards .map-highlight { max-width: 17rem; padding: .75rem 1rem; border-radius: 14px; font-style: italic; }
+.map-cards .map-chapter { padding: .375rem 1rem; border-radius: 2rem; white-space: nowrap; }
+.map-cards .map-book { padding: 1.25rem 1rem; border: 2px solid var(--ink); border-radius: 14px; }
+.map-book b { display: block; font-size: 1.125rem; line-height: 1.3; }
+.passage > div > .fine-print { font: 400 .875rem/1.6 var(--chrome); color: var(--muted); }
+
 .appearances { display: grid; grid-template-columns: repeat(3, minmax(0, 9rem)); gap: 1rem; margin: 2rem 0 0; padding: 0; border: 0; font: 400 1rem/1.5 var(--chrome); }
 .appearance { display: block; text-align: center; cursor: pointer; }
 .appearance input { accent-color: var(--accent); }
@@ -168,6 +185,12 @@ pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(-
   .passage { grid-template-columns: 15rem minmax(0, 1fr); gap: 5rem; }
   .passage h2 { padding-top: .1rem; }
   .extract { grid-template-columns: 1fr 1fr; gap: 3rem; }
+}
+@media (min-width: 72rem) {
+  .map-cards { flex-direction: row; }
+  .map-cards p + p { margin: 0 0 0 1.5rem; }
+  .map-cards p + p::before { left: auto; right: 100%; bottom: 50%; width: 1.5rem; height: 0; border: 0; border-top: 1px solid var(--muted); }
+  .map-cards .map-highlight, .map-cards .map-book { flex: 1 1 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media print { .status-line, .site-header nav, .skip { display: none !important; } }

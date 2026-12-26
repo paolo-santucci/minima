@@ -67,8 +67,8 @@ jobs:
       fail-fast: false
       matrix:
         # One job per device and language.
-        device: [phone, tablet-7, tablet-10]
-        locale: [it-IT, en-US]
+        device: [phone]
+        locale: [en-US]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:

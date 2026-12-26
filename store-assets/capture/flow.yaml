@@ -155,9 +155,12 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
 - tapOn: 'Indice|Contents'
 - waitForAnimationToEnd
+# To the very top: under the status bar the first chapter is visible, but a tap on it is the system's.
 - scrollUntilVisible:
-    element: 'Capitolo I|Chapter 1'
+    element: 'Chiudi|Close'
     direction: UP
+    speed: 80
+- waitForAnimationToEnd
 - tapOn: 'Capitolo I|Chapter 1'
 - extendedWaitUntil:
     visible: '.*(alla fine del capitolo|left in chapter).*'

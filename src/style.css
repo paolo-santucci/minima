@@ -29,13 +29,17 @@ main[data-appearance="eink"] button:not(.filled-button):active:not(:disabled) { 
 input, select { font: inherit; color: inherit; background: inherit; border: 1px solid var(--page-ink-muted); border-radius: var(--radius-control); padding: .4rem; }
 button, select, input:not([type=range], [type=checkbox], [type=radio]) { min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--page-accent); outline-offset: 3px; }
+/* A form field has an edge of its own: its ring is drawn over that edge, so the field never wears two lines. */
+:is(textarea, select, input:not([type=range], [type=checkbox], [type=radio])):focus-visible { outline-offset: -1px; }
+/* WebKitGTK paints its native frame behind the field's own edge; the field draws its arrow instead. */
+select { appearance: none; padding: .5rem 2.25rem .5rem .75rem; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%); background-size: 5px 5px; background-position: right 1.0625rem center, right .75rem center; background-repeat: no-repeat; }
 /* Border-less buttons sit against a clipping edge, so their outline is drawn inside. */
 .toc:focus-visible, .quote:focus-visible, .status:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
 /* After a tap WebKit still matches :focus-visible on a control that minima focuses itself, such as Back
    when a page opens. The ring is for the keyboard; a text field keeps it, since typing goes there. */
 :root[data-input="pointer"] :focus-visible:not(input, select, textarea) { outline: none; }
 button:disabled, .icon-button[aria-disabled=true] { color: var(--page-ink-muted); cursor: default; }
-.library { max-width: 46rem; margin: auto; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); height: 100%; overflow: auto; }
+.library { position: relative; max-width: 46rem; margin: auto; padding: max(2rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom)); height: 100%; overflow: auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 /* Library header (bible §6.6): the wordmark pushes the icons to the end. */
 .library > header h1 { margin-right: auto; font-size: 2.25rem; line-height: 1; }
@@ -182,10 +186,13 @@ main[data-appearance="eink"] .appearance-panel .size button[aria-disabled=true] 
 /* Foreground synchronization status. It reuses the existing palette, border and
    spacing values; no new token is introduced for this surface. */
 .sync-status { margin-top: 1.5rem; display: grid; gap: .5rem; }
-/* The sync details (bible §6.6): an inline card under the header line, status only. A plain
+/* The sync details (bible §6.6): a card that floats under the sync line, status only; the shelf keeps its place. A plain
    `display` would beat the UA rule for `hidden`, so it applies only while shown. */
-.sync-panel:not([hidden]) { display: grid; gap: .75rem; width: min(100%, 24rem); margin: 0 0 1rem; padding: 1rem; background: var(--page-card); border: 1px solid var(--page-ink-muted); border-radius: 1rem; }
+.sync-panel:not([hidden]) { display: grid; gap: .75rem; position: absolute; z-index: 2; width: min(100% - 2rem, 24rem); max-height: max(12rem, 100dvh - 11rem); overflow-y: auto; overscroll-behavior: contain; padding: 1rem; background: var(--page-card); border: 1px solid var(--page-ink-muted); border-radius: 1rem; }
 main[data-appearance="eink"] .sync-panel:not([hidden]) { border: var(--page-edge); }
+/* Covers the shelf, not the header or the sync line, while the details are open. */
+.sync-dismiss { position: fixed; inset: 0; z-index: 1; }
+.library:has(> .sync-dismiss) > :is(header, .sync-line) { position: relative; z-index: 2; }
 .sync-panel .sync-status { margin-top: 0; }
 /* Grid items default to min-width: auto, so one unbroken token (a timestamp) would stretch the card past the viewport at 200 % text. */
 .sync-panel > *, .sync-panel .sync-status > * { min-width: 0; overflow-wrap: anywhere; }
@@ -332,6 +339,15 @@ main[data-appearance="eink"] .sheet { border: var(--page-edge); border-bottom: 0
 .sheet.compact { height: auto; animation: chrome-fade-in var(--motion-controls-in, 0ms) ease-out; }
 @media (min-width: 600px) {
   .sheet.compact { inset-block: auto 0; height: auto; max-height: calc(100dvh - 4rem); padding-top: .5rem; }
+}
+/* The View card (bible §6.6): from 600 px a small card under its button, only as tall as its options.
+   Sheet.svelte sets the three values. */
+@media (min-width: 600px) {
+  .sheet.anchored { inset: var(--card-top, 1rem) var(--card-right, 1rem) auto auto; width: 18rem; max-width: calc(100% - 2rem); height: auto; max-height: var(--card-max-height, calc(100dvh - 2rem)); padding: .5rem 1rem 1rem; border: 1px solid var(--page-ink-muted); border-radius: 1rem; }
+  main[data-appearance="eink"] .sheet.anchored { border: var(--page-edge); }
+  .sheet.anchored > .grab-handle { display: none; }
+  /* The pair shares one row; at large text it wraps as before. */
+  .sheet.anchored .direction label { flex: 1 0 auto; padding-inline: .75rem; }
 }
 /* Reduced motion: the bar, the compact sheet and the toast appear in one frame (bible §7, motion at 0). */
 @media (prefers-reduced-motion: reduce) {

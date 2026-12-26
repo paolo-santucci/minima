@@ -8,11 +8,12 @@
 //! portable crates, so it unit-tests in `cargo test --lib` on Linux without a
 //! platform shell, listener, browser or host API.
 //!
-//! This module is the desktop shell around that core: a pre-bound
-//! `127.0.0.1:53682` loopback listener, a single-pending-flow registry, the
-//! external browser launch and cancellation. The mobile `minima://oauth`
-//! adapter is compiled only for mobile targets; desktop registers no deep-link
-//! scheme or plugin.
+//! This module is the shell around that core: a single-pending-flow registry,
+//! the external browser launch, the bounded wait and cancellation. The callback
+//! reaches a flow through a [`CallbackChannel`]: desktop binds the
+//! `127.0.0.1:53682` [`loopback`] listener before the browser opens, mobile
+//! receives `minima://oauth` through [`deep_link`]. Desktop registers no
+//! deep-link scheme.
 //!
 //! It also owns the two native-only halves of the token lifecycle. The
 //! [`TokenSender`] port carries one POST to the fixed
@@ -23,27 +24,21 @@
 //! and a failed refresh leaves it empty.
 
 pub(crate) mod core;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+pub(crate) mod deep_link;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) mod loopback;
 
 use crate::sync_auth::core::{
-    exchange_form, parse_callback, parse_token_response, PendingFlow, TokenError, TokenResponse,
-    MAX_TOKEN_REPLY, TOKEN_ENDPOINT,
+    exchange_form, parse_token_response, PendingFlow, TokenError, TokenResponse, MAX_TOKEN_REPLY,
+    TOKEN_ENDPOINT,
 };
 use serde::Deserialize;
 use std::fmt;
 use std::future::Future;
-use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
 use std::time::{Duration, Instant};
-
-/// Fixed desktop callback address. The listener binds this exact endpoint so
-/// the redirect constant in [`core`] and the server cannot drift apart.
-pub(crate) const LOOPBACK_ADDR: &str = "127.0.0.1:53682";
-
-/// Upper bound for one accepted callback request line, CRLF excluded.
-const MAX_REQUEST_LINE: usize = 8 * 1024;
 
 /// Upper bound for waiting for the browser callback after a successful bind.
 pub(crate) const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -51,9 +46,6 @@ pub(crate) const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 /// Polling interval for the non-blocking accept/read loop. It bounds cancel
 /// latency without busy-waiting for the whole callback timeout.
 const WAIT_POLL: Duration = Duration::from_millis(10);
-
-const ACCEPTED_BODY: &str = "Authorization received. You can close this tab.";
-const REJECTED_BODY: &str = "The authorization callback was rejected.";
 
 /// Monotonic time source for the callback deadline.
 ///
@@ -675,24 +667,26 @@ impl FlowRegistry {
         }
     }
 
-    /// Take the single pending-flow slot and bind the loopback listener,
-    /// without opening the browser.
+    /// Take the single pending-flow slot and open the callback channel, without
+    /// opening the browser.
     ///
     /// Reserving first is what makes the gate (EC-09) precede the caller's
     /// other setup work, while [`PendingAuthorization::launch`] lets the caller
     /// open the browser only once that work succeeded. The returned handle owns
-    /// the listener, the pending verifier and the registration; dropping it
+    /// the callback source, the pending verifier and the registration; dropping it
     /// without calling [`PendingAuthorization::wait`] still releases all three.
     ///
     /// # Errors
     ///
     /// Returns [`BeginError::AuthorizationInProgress`] when a flow is already
-    /// pending, [`BeginError::PortUnavailable`] when the fixed port cannot be
-    /// bound and [`BeginError::Entropy`] when PKCE generation fails.
-    pub(crate) fn reserve(
+    /// pending, the channel's own error (for the loopback listener
+    /// [`BeginError::PortUnavailable`]) and [`BeginError::Entropy`] when PKCE
+    /// generation fails.
+    pub(crate) fn reserve<C: CallbackChannel>(
         self: &Arc<Self>,
         app_key: &str,
-    ) -> Result<PendingAuthorization, BeginError> {
+        channel: &C,
+    ) -> Result<PendingAuthorization<C::Source>, BeginError> {
         let mut slot = match self.pending.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -701,10 +695,7 @@ impl FlowRegistry {
             return Err(BeginError::AuthorizationInProgress);
         }
 
-        let listener = TcpListener::bind(LOOPBACK_ADDR).map_err(|_| BeginError::PortUnavailable)?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|_| BeginError::PortUnavailable)?;
+        let source = channel.open()?;
         let pkce = core::pkce().map_err(|_| BeginError::Entropy)?;
         let flow = PendingFlow::begin(pkce);
         let url = flow.authorization_url(app_key);
@@ -719,12 +710,14 @@ impl FlowRegistry {
 
         Ok(PendingAuthorization {
             registry: Arc::clone(self),
-            listener,
+            source,
             flow,
             url,
-            cancel,
-            start: self.clock.now(),
-            clock: Arc::clone(&self.clock),
+            bound: WaitBound {
+                cancel,
+                start: self.clock.now(),
+                clock: Arc::clone(&self.clock),
+            },
         })
     }
 
@@ -776,28 +769,72 @@ impl FlowRegistry {
     }
 }
 
-/// One bound loopback flow waiting for its browser callback.
-///
-/// The type owns the listener, the single-use pending verifier and the
-/// registry slot. Every exit path (success, denial, cancel, timeout, a dropped
-/// handle or a launcher failure) releases all three before the value is gone.
-pub(crate) struct PendingAuthorization {
-    registry: Arc<FlowRegistry>,
-    listener: TcpListener,
-    flow: PendingFlow,
-    url: String,
+/// Opens the way one provider callback reaches a flow.
+pub(crate) trait CallbackChannel {
+    type Source: CallbackSource;
+
+    /// Start receiving, before the browser opens, so a callback cannot be lost.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`BeginError`] that explains why no callback could arrive.
+    fn open(&self) -> Result<Self::Source, BeginError>;
+}
+
+/// Receives the callback of one pending flow; dropping it stops receiving.
+pub(crate) trait CallbackSource: Send {
+    /// Block until the callback for `flow` arrives or `bound` ends the wait.
+    ///
+    /// The verifier is consumed from `flow` at most once, so a duplicated
+    /// callback cannot cause a second exchange.
+    fn receive(&mut self, flow: &mut PendingFlow, bound: &WaitBound) -> Result<Granted, Stop>;
+}
+
+/// The authorization code and the verifier its exchange needs. Never `Debug`.
+pub(crate) struct Granted {
+    code: String,
+    verifier: String,
+}
+
+/// What ends a wait early: an explicit cancel or [`CALLBACK_TIMEOUT`].
+pub(crate) struct WaitBound {
     cancel: Arc<AtomicBool>,
     start: Instant,
     clock: Arc<dyn MonotonicClock>,
 }
 
-impl PendingAuthorization {
+impl WaitBound {
+    fn check(&self) -> Result<(), Stop> {
+        if self.cancel.load(Ordering::SeqCst) {
+            return Err(Stop::Cancelled);
+        }
+        if self.clock.now().saturating_duration_since(self.start) >= CALLBACK_TIMEOUT {
+            return Err(Stop::TimedOut);
+        }
+        Ok(())
+    }
+}
+
+/// One reserved flow waiting for its browser callback.
+///
+/// The type owns the callback source, the single-use pending verifier and the
+/// registry slot. Every exit path (success, denial, cancel, timeout, a dropped
+/// handle or a launcher failure) releases all three before the value is gone.
+pub(crate) struct PendingAuthorization<S> {
+    registry: Arc<FlowRegistry>,
+    source: S,
+    flow: PendingFlow,
+    url: String,
+    bound: WaitBound,
+}
+
+impl<S> PendingAuthorization<S> {
     /// Open the authorization URL once through `launch`.
     ///
-    /// The listener is already live, so a callback cannot outrun the server.
+    /// The callback source is already live, so a callback cannot outrun it.
     /// No registry lock is held while `launch` runs. On failure the handle
     /// stays owned by the caller, which drops it to release the slot, the
-    /// listener and the verifier.
+    /// source and the verifier.
     ///
     /// # Errors
     ///
@@ -808,118 +845,31 @@ impl PendingAuthorization {
     ) -> Result<(), BeginError> {
         launch(&self.url).map_err(|()| BeginError::LaunchFailed)
     }
+}
 
-    /// Wait for at most one callback and run `exchange` at most once.
+impl<S: CallbackSource> PendingAuthorization<S> {
+    /// Wait for the callback and run `exchange` at most once.
     ///
     /// On a matching callback the verifier is consumed from the pending flow
-    /// and moved into `exchange`; the shell keeps no copy afterwards. A second
-    /// connection is never parsed, so a duplicated callback cannot cause a
-    /// second exchange. The listener and the registry slot are released before
-    /// this method returns.
+    /// and moved into `exchange`; the shell keeps no copy afterwards. The
+    /// callback source and the registry slot are released before this method
+    /// returns.
     pub(crate) fn wait<R>(mut self, exchange: impl FnOnce(&str, String) -> R) -> AuthOutcome<R> {
-        let outcome = self.wait_inner(exchange);
-        self.registry.finish(&self.cancel);
-        outcome
-    }
-
-    fn wait_inner<R>(&mut self, exchange: impl FnOnce(&str, String) -> R) -> AuthOutcome<R> {
-        let stream = match self.accept_one() {
-            Ok(stream) => stream,
-            Err(stop) => return stop.into_outcome(),
-        };
-        self.complete(stream, exchange)
-    }
-
-    /// Accept exactly one connection, honouring cancel and the deadline.
-    fn accept_one(&mut self) -> Result<TcpStream, Stop> {
-        loop {
-            if self.cancel.load(Ordering::SeqCst) {
-                return Err(Stop::Cancelled);
-            }
-            if self.clock.now().saturating_duration_since(self.start) >= CALLBACK_TIMEOUT {
-                return Err(Stop::TimedOut);
-            }
-            match self.listener.accept() {
-                Ok((stream, _)) => return Ok(stream),
-                Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(WAIT_POLL),
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(_) => return Err(Stop::Denied),
-            }
-        }
-    }
-
-    fn complete<R>(
-        &mut self,
-        mut stream: TcpStream,
-        exchange: impl FnOnce(&str, String) -> R,
-    ) -> AuthOutcome<R> {
-        if stream.set_nonblocking(true).is_err() {
-            return AuthOutcome::Denied;
-        }
-        let target = match self.read_request_line(&mut stream) {
-            Ok(target) => target,
-            Err(stop) => return stop.into_outcome(),
-        };
-        let callback = match parse_callback(&target, false) {
-            Ok(callback) => callback,
-            Err(_) => {
-                respond(&mut stream, "400 Bad Request", REJECTED_BODY);
-                return AuthOutcome::Denied;
-            }
-        };
-        let verifier = match self.flow.consume(callback.state()) {
-            Some(verifier) => verifier,
-            None => {
-                respond(&mut stream, "400 Bad Request", REJECTED_BODY);
-                return AuthOutcome::Denied;
-            }
-        };
-        respond(&mut stream, "200 OK", ACCEPTED_BODY);
-        AuthOutcome::Completed(exchange(callback.code(), verifier))
-    }
-
-    /// Read at most one request line, bounded by [`MAX_REQUEST_LINE`].
-    ///
-    /// The stream is non-blocking and every iteration re-checks cancel and the
-    /// deadline, so a silent or slow client cannot pin the flow past the bound.
-    fn read_request_line(&self, stream: &mut TcpStream) -> Result<String, Stop> {
-        let mut line = Vec::with_capacity(256);
-        let mut chunk = [0u8; 1024];
-        loop {
-            if self.cancel.load(Ordering::SeqCst) {
-                return Err(Stop::Cancelled);
-            }
-            if self.clock.now().saturating_duration_since(self.start) >= CALLBACK_TIMEOUT {
-                return Err(Stop::TimedOut);
-            }
-            match stream.read(&mut chunk) {
-                Ok(0) => return Err(Stop::Denied),
-                Ok(read) => {
-                    if let Some(end) = chunk[..read].iter().position(|byte| *byte == b'\n') {
-                        line.extend_from_slice(&chunk[..end]);
-                        return finish_request_line(line);
-                    }
-                    line.extend_from_slice(&chunk[..read]);
-                    if line.len() > MAX_REQUEST_LINE {
-                        return Err(Stop::Denied);
-                    }
-                }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(WAIT_POLL),
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(_) => return Err(Stop::Denied),
-            }
+        match self.source.receive(&mut self.flow, &self.bound) {
+            Ok(granted) => AuthOutcome::Completed(exchange(&granted.code, granted.verifier)),
+            Err(stop) => stop.into_outcome(),
         }
     }
 }
 
-impl Drop for PendingAuthorization {
+impl<S> Drop for PendingAuthorization<S> {
     fn drop(&mut self) {
-        self.registry.finish(&self.cancel);
+        self.registry.finish(&self.bound.cancel);
     }
 }
 
 /// Internal terminal reason while waiting; mapped to [`AuthOutcome`].
-enum Stop {
+pub(crate) enum Stop {
     Denied,
     Cancelled,
     TimedOut,
@@ -935,84 +885,16 @@ impl Stop {
     }
 }
 
-/// Accept only a well-formed `GET <target> HTTP/x` request line.
-fn finish_request_line(mut line: Vec<u8>) -> Result<String, Stop> {
-    if line.last() == Some(&b'\r') {
-        line.pop();
-    }
-    if line.len() > MAX_REQUEST_LINE {
-        return Err(Stop::Denied);
-    }
-    let line = String::from_utf8(line).map_err(|_| Stop::Denied)?;
-    let mut parts = line.split_whitespace();
-    let method = parts.next().ok_or(Stop::Denied)?;
-    let target = parts.next().ok_or(Stop::Denied)?;
-    if method != "GET" || !target.starts_with('/') || parts.next().is_none() {
-        return Err(Stop::Denied);
-    }
-    Ok(target.to_string())
-}
-
-/// Write one small, constant response and close the connection.
-///
-/// Errors are ignored: the browser may have closed first and the outcome must
-/// not depend on it. The bodies are native constants and never echo a callback
-/// value, code or verifier.
-fn respond(stream: &mut TcpStream, status: &str, body: &str) {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes());
-    let _ = stream.flush();
-}
-
-/// Mobile `minima://oauth` callback adapter.
-///
-/// Authored for the mobile shell and compiled only for Android and iOS; desktop
-/// builds register no deep-link scheme, plugin or handler. Mobile platform
-/// wiring (plist, manifest, idempotent merge) is a separate task, so this module
-/// is recorded as authored-not-compiled in the desktop workspace.
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub(crate) mod mobile {
-    use super::core::{parse_callback, CallbackError, CallbackParams, CALLBACK_PATH, REDIRECT_URI};
-
-    /// Parse one `minima://oauth?...` URL delivered by the operating system.
-    ///
-    /// The custom scheme and host are stripped and the shared `/callback`
-    /// target is rebuilt, so mobile and desktop accept exactly the same
-    /// code/state and error rules.
-    ///
-    /// # Errors
-    ///
-    /// Returns the same [`CallbackError`] variants as [`parse_callback`] for a
-    /// wrong scheme, host, path, query or provider error.
-    pub(crate) fn parse_deep_link(url: &str) -> Result<CallbackParams, CallbackError> {
-        let query = match url.strip_prefix(REDIRECT_URI) {
-            Some("") => "",
-            Some(rest) => rest.strip_prefix('?').ok_or(CallbackError::WrongPath)?,
-            None => return Err(CallbackError::WrongPath),
-        };
-        let target = if query.is_empty() {
-            CALLBACK_PATH.to_string()
-        } else {
-            format!("{CALLBACK_PATH}?{query}")
-        };
-        parse_callback(&target, false)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::core::{
         exchange_form, parse_token_response, MAX_TOKEN_REPLY, REDIRECT_URI, TOKEN_ENDPOINT,
     };
+    use super::loopback::{Loopback, LoopbackListener, LOOPBACK_ADDR};
     use super::{
         exchange, post_token_form, AccessTokenCache, AuthOutcome, BeginError, ExchangeError,
         FlowRegistry, MonotonicClock, NativeTokenSender, TokenReply, TokenSender, CALLBACK_TIMEOUT,
-        LOOPBACK_ADDR, TOKEN_BUDGET, TOKEN_CONNECT_TIMEOUT,
+        TOKEN_BUDGET, TOKEN_CONNECT_TIMEOUT,
     };
     use std::collections::VecDeque;
     use std::future::Future;
@@ -1065,7 +947,7 @@ mod tests {
             &self,
             app_key: &str,
             launch: impl FnOnce(&str) -> Result<(), ()>,
-        ) -> Result<super::PendingAuthorization, BeginError>;
+        ) -> Result<super::PendingAuthorization<LoopbackListener>, BeginError>;
     }
 
     impl BeginAndLaunch for Arc<FlowRegistry> {
@@ -1073,8 +955,8 @@ mod tests {
             &self,
             app_key: &str,
             launch: impl FnOnce(&str) -> Result<(), ()>,
-        ) -> Result<super::PendingAuthorization, BeginError> {
-            let pending = self.reserve(app_key)?;
+        ) -> Result<super::PendingAuthorization<LoopbackListener>, BeginError> {
+            let pending = self.reserve(app_key, &Loopback)?;
             pending.launch(launch)?;
             Ok(pending)
         }
@@ -1324,9 +1206,9 @@ mod tests {
 
         assert!(
             production.contains(
-                "#[cfg(any(target_os = \"android\", target_os = \"ios\"))]\npub(crate) mod mobile {"
+                "#[cfg(any(target_os = \"android\", target_os = \"ios\", test))]\npub(crate) mod deep_link;"
             ),
-            "the minima:// adapter must be declared exactly under mobile cfg"
+            "the minima:// channel must be compiled only for mobile targets and tests"
         );
         for forbidden in [
             "tauri_plugin_deep_link",

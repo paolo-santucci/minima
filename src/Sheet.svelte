@@ -2,6 +2,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
+  import { placeCard } from './lib/anchored-card';
 
   /**
    * The sheet of bible §6.3.1: a modal dialog, at the bottom on a phone and at the trailing
@@ -9,8 +10,9 @@
    * restores the focus. The close button and Escape both end in the native `close` event.
    * `compact` fits the height to the content and `lightDismiss` lets a tap on the backdrop close
    * it too (the note sheet, bible §6.4); both default to false, which leaves every other sheet as it was.
+   * With an `anchor`, the sheet is from 600 px a small card under that button (the View card, bible §6.6).
    */
-  let { title, bookTitle = false, subtitle = null, closeLabel, compact = false, lightDismiss = false, onclose, children }: {
+  let { title, bookTitle = false, subtitle = null, closeLabel, compact = false, lightDismiss = false, anchor, onclose, children }: {
     title: string;
     /** The title is a book's, set in the page serif as every book title is (bible §4.3). */
     bookTitle?: boolean;
@@ -19,6 +21,7 @@
     closeLabel: string;
     compact?: boolean;
     lightDismiss?: boolean;
+    anchor?: HTMLElement;
     onclose: () => void;
     children: Snippet;
   } = $props();
@@ -30,6 +33,25 @@
 
   // Modal, so everything behind is inert and Tab cannot reach it.
   $effect(() => { dialog?.showModal(); });
+
+  /** Hands the card's place to the stylesheet, which uses it from 600 px only. */
+  function place(): void {
+    if (!dialog || !anchor) return;
+    const placed = placeCard(anchor.getBoundingClientRect(), dialog.scrollHeight + dialog.offsetHeight - dialog.clientHeight, { width: innerWidth, height: innerHeight });
+    dialog.style.setProperty('--card-top', `${placed.top}px`);
+    dialog.style.setProperty('--card-right', `${placed.right}px`);
+    dialog.style.setProperty('--card-max-height', `${placed.maxHeight}px`);
+  }
+  // The library can still scroll behind the card, and a new grouping can move the button.
+  $effect(() => {
+    if (!dialog || !anchor) return;
+    place();
+    const resized = new ResizeObserver(place);
+    resized.observe(dialog);
+    addEventListener('resize', place);
+    addEventListener('scroll', place, true);
+    return () => { resized.disconnect(); removeEventListener('resize', place); removeEventListener('scroll', place, true); };
+  });
 
   /** Escape is this layer's: the window listeners behind must not act on it too (bible §9.3). */
   function onkeydown(event: KeyboardEvent) {
@@ -49,7 +71,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog class={compact ? 'sheet compact' : 'sheet'} bind:this={dialog} aria-labelledby={titleId} aria-describedby={subtitle ? subtitleId : undefined} {onclose} {onkeydown} {onclick}>
+<dialog class={compact ? 'sheet compact' : 'sheet'} class:anchored={!!anchor} bind:this={dialog} aria-labelledby={titleId} aria-describedby={subtitle ? subtitleId : undefined} {onclose} {onkeydown} {onclick}>
   <span class="grab-handle" aria-hidden="true"></span>
   <header>
     <h2 id={titleId} class:book-title={bookTitle}>{title}</h2>

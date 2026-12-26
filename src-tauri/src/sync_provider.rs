@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 use crate::sync_auth::core::TokenResponse;
 use crate::sync_auth::{
-    exchange, AccessTokenCache, AuthOutcome, BeginError, ExchangeError, FlowRegistry,
-    NativeTokenSender, SystemClock, TokenSender,
+    exchange, AccessTokenCache, AuthOutcome, BeginError, CallbackChannel, CallbackSource,
+    ExchangeError, FlowRegistry, NativeTokenSender, SystemClock, TokenSender,
 };
 use crate::sync_foreground::AdmissionWatermark;
 use crate::sync_http::{validate_destination, SyncError, SyncErrorCode, SyncSessionCounter};
@@ -1904,7 +1904,7 @@ impl ProbeFactory for NativeProbes {
 
 /// One pending authorization, waiting for its single callback.
 ///
-/// `wait` is blocking because it drives the loopback listener; the lifecycle
+/// `wait` is blocking because it drives the callback channel; the lifecycle
 /// calls it on the blocking pool, never on an async worker.
 pub(crate) trait PendingFlow: Send + 'static {
     /// Wait for at most one callback and exchange it at most once.
@@ -1917,7 +1917,8 @@ pub(crate) trait BrowserLauncher: Send + Sync {
     fn open(&self, url: &str) -> Result<(), ()>;
 }
 
-/// Production launcher: the external system browser on desktop.
+/// Production launcher: the external system browser.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) struct SystemBrowser;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1927,30 +1928,39 @@ impl BrowserLauncher for SystemBrowser {
     }
 }
 
-/// Mobile shells deliver the callback through the `minima://` adapter, which
-/// is authored but not wired in M2 (TASK-14). Until then a mobile setup cannot
-/// complete, so it reports the typed denial instead of opening anything.
+/// Production launcher: the default browser, reached through the opener plugin
+/// because only an application context can start another application on mobile.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) struct SystemBrowser(pub(crate) tauri::AppHandle);
+
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl BrowserLauncher for SystemBrowser {
-    fn open(&self, _url: &str) -> Result<(), ()> {
-        Err(())
+    fn open(&self, url: &str) -> Result<(), ()> {
+        use tauri_plugin_opener::OpenerExt;
+        self.0.opener().open_url(url, None::<&str>).map_err(|_| ())
     }
 }
 
+/// The way the provider callback reaches this platform.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) type PlatformCallback = crate::sync_auth::loopback::Loopback;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) type PlatformCallback = crate::sync_auth::deep_link::DeepLinkInbox;
+
 /// The single-pending-flow registry plus the bounded token exchange.
 ///
-/// The production implementation binds `127.0.0.1:53682` on `begin`, opens the
-/// browser on a later `launch` and exchanges the callback once. It exists as a
+/// The production implementation opens the callback channel on `begin`, opens
+/// the browser on a later `launch` and exchanges the callback once. It exists as a
 /// seam so the lifecycle and its gates are unit-tested without a listener or a
 /// browser; the listener, callback parsing and exchange bounds are covered by
 /// their own module tests.
 pub(crate) trait AuthorizationFlow: Send + Sync {
     type Pending: PendingFlow;
 
-    /// Refuse a second flow, take the pending slot and bind the listener,
-    /// without opening the browser.
+    /// Refuse a second flow, take the pending slot and open the callback
+    /// channel, without opening the browser.
     ///
-    /// Dropping the returned handle releases the slot and the listener.
+    /// Dropping the returned handle releases the slot and the channel.
     ///
     /// # Errors
     ///
@@ -1977,33 +1987,27 @@ pub(crate) trait AuthorizationFlow: Send + Sync {
     fn cancel(&self) -> bool;
 }
 
-/// Desktop authorization flow: loopback listener, system browser, one exchange.
-pub(crate) struct LoopbackFlow<T, L> {
+/// Production authorization flow: one callback channel, the system browser and
+/// one token exchange.
+pub(crate) struct BrowserFlow<T, L, C> {
     registry: Arc<FlowRegistry>,
     sender: Arc<T>,
-    launcher: Arc<L>,
+    launcher: L,
+    callback: Arc<C>,
 }
 
-impl<T, L> LoopbackFlow<T, L> {
-    pub(crate) fn new(registry: Arc<FlowRegistry>, sender: Arc<T>, launcher: Arc<L>) -> Self {
-        Self {
-            registry,
-            sender,
-            launcher,
-        }
-    }
-}
-
-impl<T, L> AuthorizationFlow for LoopbackFlow<T, L>
+impl<T, L, C> AuthorizationFlow for BrowserFlow<T, L, C>
 where
     T: TokenSender + Send + Sync + 'static,
     L: BrowserLauncher,
+    C: CallbackChannel + Send + Sync,
+    C::Source: 'static,
 {
-    type Pending = LoopbackPending<T>;
+    type Pending = BrowserPending<T, C::Source>;
 
     fn begin(&self, app_key: &str) -> Result<Self::Pending, BeginError> {
-        let pending = self.registry.reserve(app_key)?;
-        Ok(LoopbackPending {
+        let pending = self.registry.reserve(app_key, &*self.callback)?;
+        Ok(BrowserPending {
             pending,
             sender: Arc::clone(&self.sender),
             app_key: app_key.to_string(),
@@ -2023,16 +2027,17 @@ where
     }
 }
 
-/// One bound loopback flow that owns the listener and the pending verifier.
-pub(crate) struct LoopbackPending<T> {
-    pending: crate::sync_auth::PendingAuthorization,
+/// One reserved flow that owns the callback source and the pending verifier.
+pub(crate) struct BrowserPending<T, S> {
+    pending: crate::sync_auth::PendingAuthorization<S>,
     sender: Arc<T>,
     app_key: String,
 }
 
-impl<T> PendingFlow for LoopbackPending<T>
+impl<T, S> PendingFlow for BrowserPending<T, S>
 where
     T: TokenSender + Send + Sync + 'static,
+    S: CallbackSource + 'static,
 {
     fn wait(self) -> AuthOutcome<Result<TokenResponse, ExchangeError>> {
         let Self {
@@ -2055,27 +2060,31 @@ pub(crate) struct SetupSeams<P, F> {
     pub(crate) flow: Arc<F>,
 }
 
-/// Build the seams the desktop application manages.
+/// The authorization flow the application manages on this platform.
+pub(crate) type PlatformFlow = BrowserFlow<NativeTokenSender, SystemBrowser, PlatformCallback>;
+
+/// Build the seams the application manages.
 ///
-/// Every seam is constructed here and none performs I/O: the token client is
-/// built but no request is sent, and the flow registry binds its port only when
-/// an authorization starts.
+/// Construction performs no I/O: the token client is built but no request is
+/// sent, and the callback channel opens only when an authorization starts.
 ///
 /// # Errors
 ///
 /// Returns the token-client construction error when the TLS backend cannot be
 /// initialised.
 pub(crate) fn platform_seams(
-) -> Result<SetupSeams<NativeProbes, LoopbackFlow<NativeTokenSender, SystemBrowser>>, ExchangeError>
-{
+    browser: SystemBrowser,
+    callback: Arc<PlatformCallback>,
+) -> Result<SetupSeams<NativeProbes, PlatformFlow>, ExchangeError> {
     Ok(SetupSeams {
         tokens: Arc::new(AccessTokenCache::new(Arc::new(SystemClock))),
         probes: Arc::new(NativeProbes),
-        flow: Arc::new(LoopbackFlow::new(
-            Arc::new(FlowRegistry::default()),
-            Arc::new(NativeTokenSender::new()?),
-            Arc::new(SystemBrowser),
-        )),
+        flow: Arc::new(BrowserFlow {
+            registry: Arc::new(FlowRegistry::default()),
+            sender: Arc::new(NativeTokenSender::new()?),
+            launcher: browser,
+            callback,
+        }),
     })
 }
 
@@ -3223,9 +3232,8 @@ async fn current_snapshot(
         .map_err(|_| storage_error())?
 }
 
-/// The lifecycle the desktop application manages.
-pub(crate) type NativeLifecycle =
-    ProviderLifecycle<NativeProbes, LoopbackFlow<NativeTokenSender, SystemBrowser>>;
+/// The lifecycle the application manages.
+pub(crate) type NativeLifecycle = ProviderLifecycle<NativeProbes, PlatformFlow>;
 
 /// Resolve the single pending authorization as cancelled.
 #[tauri::command]
@@ -3282,7 +3290,7 @@ pub(crate) mod fake {
     //! A scripted authorization flow and a scripted probe transport stand in
     //! for the loopback listener, the browser and the provider, so a setup test
     //! opens no socket, launches no browser and reaches no provider. The
-    //! production seams are `LoopbackFlow`, `NativeProbes` and
+    //! production seams are `BrowserFlow`, `NativeProbes` and
     //! `NativeTokenSender`.
 
     use super::*;

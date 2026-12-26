@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { openSyncPanel, syncDetails, syncNow } from './support/sync-ui';
+import { closeSyncPanel, openSyncPanel, syncDetails, syncNow } from './support/sync-ui';
 import { zipSync, strToU8 } from 'fflate';
 
 
@@ -476,6 +476,7 @@ test.describe('foreground synchronization session', () => {
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
 
     // The stored book opens while the run is still admitted.
+    await closeSyncPanel(page);
     await bookEntry(page).click();
     const chapterStatus = page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
     await expect(chapterStatus).toContainText('min left in chapter', { timeout: 20000 });

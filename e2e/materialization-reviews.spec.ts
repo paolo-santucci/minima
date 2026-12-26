@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { closeSettings, confirmDisconnect, openSyncPanel } from './support/sync-ui';
+import { closeSettings, closeSyncPanel, confirmDisconnect, openSyncPanel } from './support/sync-ui';
 import { cardNotes } from './support/annotation';
 import { LIBRARY, REVIEWS } from './support/names';
 import { EINK_PAINTS, paintedBy, structuralViolations, textLayout, undersizedControls } from './support/dialog-checks';
@@ -369,6 +369,7 @@ test('annotation review lists complete facts without preselection and resolves b
   expect(requests).toEqual([]);
 
   // The reader reopens from the committed projection.
+  await closeSyncPanel(page);
   await bookRow(page).click();
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Highlights', exact: true }).click();
@@ -553,6 +554,36 @@ test('keep local opens the reader without adopting; Cancel and Escape write noth
   await readingText(page, 'Reading is the quiet beginning.');
   expect(await count(page, 'adopt_sync_resume')).toBe(0);
   expect(requests).toEqual([]);
+});
+
+test('a kept position is not asked about again, until the other device reads on', async ({ page }) => {
+  await installMock(page, positions());
+  await openResume(page);
+  await keepPosition(resumePanel(page)).click();
+  await expect(reader(page)).toBeVisible();
+
+  // The same positions after a restart: the reader has already answered.
+  await page.reload();
+  await bookRow(page).click();
+  await expect(reader(page)).toBeVisible();
+  await expect(resumePanel(page)).toHaveCount(0);
+
+  await page.reload();
+  await expect(bookRow(page)).toBeVisible();
+  await page.evaluate(operation => (window as unknown as { __addOperation(o: unknown): void }).__addOperation(operation),
+    progress(65, REMOTE, POINT_CFI, [uuid(62), uuid(63)]));
+  await bookRow(page).click();
+  await expect(resumePanel(page)).toBeVisible();
+});
+
+test('a book read last on this device opens without a question', async ({ page }) => {
+  const { operations, observed } = positions();
+  const [here, ...elsewhere] = operations;
+  await installMock(page, { observed, operations: [{ ...here, value: { ...here.value, readAt: '2099-01-01T00:00:00.000Z' } }, ...elsewhere] });
+  await page.goto('/');
+  await bookRow(page).click();
+  await expect(reader(page)).toBeVisible();
+  await expect(resumePanel(page)).toHaveCount(0);
 });
 
 test('a pending adoption disables duplicate confirmation and reports a refusal', async ({ page }) => {

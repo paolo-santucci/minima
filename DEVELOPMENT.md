@@ -193,6 +193,19 @@ Decisions worth keeping:
 
 The layout was looked at in a drawing of the JSON, not in Obsidian. Not built: the mobile vault and share sheet. Rubric v1 unchanged.
 
+## Increment: synchronization on Android and iOS (2026-12-25)
+
+Three things kept sync off on phones: Android had no credential store, the iOS Keychain branch was reported as unable to read without a prompt, so no run was ever admitted, and the Dropbox sign-in opened no browser and received no callback.
+
+- Android: `android-native-keyring-store` behind the existing `SecretStore` port. The key asks for no authentication, so a run never prompts. A store restored from a backup has lost its key and is started again; the user reconnects.
+- iOS: presence is read with a query that skips items that would ask for authentication. macOS stays off, because its login keychain can ask for a password.
+- Dropbox: the default browser opens through the opener plugin and comes back with `minima://oauth`. Tauri delivers opened links itself (`RunEvent::Opened`), on Android too, so `tauri-plugin-deep-link` is gone. A link with another state is skipped instead of ending the sign-in, because any application can open one.
+- The Dropbox app must list `minima://oauth` among its redirect URIs, beside the desktop one.
+
+The iOS Keychain refuses every call from an unsigned build, and `scripts/native/ios.sh` never signs: on that simulator build a credential cannot be kept, and it says nothing about a signed one. A Device preview with a temporary probe and a locally signed simulator build ([run](https://github.com/paolo-santucci/minima/actions/runs/51863691154)) kept a credential across a restart, as the [Android emulator](https://github.com/paolo-santucci/minima/actions/runs/51860938490) did, and on both the sign-in opened the browser and took the callback. A preview is not evidence.
+
+Known limit: if the system ends minima while the browser is open, the sign-in has to be started again. Not verified: a live Dropbox or WebDAV run, and a physical device. Rubric v1 unchanged.
+
 ## Increment: faster CI (2026-12-25)
 
 Four WebKit shards instead of two; no CI run on `main` for a tree that passed in its pull request; no Flatpak build on pull requests that do not touch the packaging. The rules are in [development setup](docs/development.md#continuous-integration).

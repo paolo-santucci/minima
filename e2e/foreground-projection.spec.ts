@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
-import { openSyncPanel } from './support/sync-ui';
+import { closeSyncPanel, openSyncPanel } from './support/sync-ui';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -307,6 +307,7 @@ test('a remote highlight appears in the reader only after a user-started synchro
   expect(await commandCount(page, 'read_publication_v2')).toBe(0);
   expect(await commandCount(page, 'read_publication')).toBe(0);
 
+  await closeSyncPanel(page);
   await bookEntry(page).click();
   await openHighlights(page);
   await expect(page.getByRole('button', { name: 'Remote highlight 0' })).toBeVisible();
@@ -317,6 +318,7 @@ test('a publication open in the reader is reported deferred and left unchanged',
   await page.goto('/');
   await openSyncPanel(page);
   await synchronize(page).click();
+  await closeSyncPanel(page);
   await bookEntry(page).click();
   await openHighlights(page);
 

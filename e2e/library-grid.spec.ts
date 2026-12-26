@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { bookActionsSheet, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openSyncPanel, sheetRow, syncDetails, syncNow } from './support/sync-ui';
+import { bookActionsSheet, closeSyncPanel, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openSyncPanel, sheetRow, syncDetails, syncNow } from './support/sync-ui';
 import { BOOK_ACTIONS, REVIEWS } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
@@ -775,6 +775,7 @@ test.describe('library refresh', () => {
     await closeReader(page);
     await openSyncPanel(page);
     await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
+    await closeSyncPanel(page);
     for (const remaining of [BOOKS.length - 1, BOOKS.length - 2]) {
       await removeBook(page, 1);
       await expect(shelf(page).locator('.book')).toHaveCount(remaining);
@@ -796,6 +797,7 @@ test.describe('library refresh', () => {
     await openSyncPanel(page);
     await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(shelf(page).locator('.book-actions')).toHaveCount(3);
+    await closeSyncPanel(page);
     await hold(page, 'list_library');
     await unhold(page, 'backfill_catalog_metadata');
     await release(page, 'backfill_catalog_metadata');
@@ -818,6 +820,7 @@ test.describe('library refresh', () => {
     await openSyncPanel(page);
     await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     await expect(shelf(page).locator('.book-actions')).toHaveCount(3);
+    await closeSyncPanel(page);
     await hold(page, 'list_library');
     await removeBook(page, 1);
     await expect.poll(() => pending(page, 'list_library')).toBe(1);
@@ -1088,6 +1091,51 @@ async function openSheet(page: Page, books: Book[] = SHELF) {
 }
 
 test.describe('view sheet', () => {
+  test('on a wide window it is a small card under View that leaves the shelf in place', async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    const before = await shelf(page).boundingBox();
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await shelf(page).boundingBox()).toEqual(before);
+    await viewButton(page).click();
+    expect(await shelf(page).boundingBox()).toEqual(before);
+    const button = (await page.locator('.view-button').boundingBox())!;
+    await expect.poll(async () => Math.round((await sheet(page).boundingBox())!.y - button.y - button.height)).toBe(8);
+    const card = (await sheet(page).boundingBox())!;
+    expect(card.x + card.width).toBeCloseTo(button.x + button.width, 0);
+    expect(card.width).toBeLessThanOrEqual(288);
+    expect(await sheet(page).evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(0);
+    await expect(sheet(page).locator('.grab-handle')).toBeHidden();
+  });
+
+  test('on a short wide window it stays inside the window', async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    await expect.poll(async () => { const box = (await sheet(page).boundingBox())!; return box.y >= 0 && box.y + box.height <= 390 && box.x >= 0 && box.x + box.width <= 844; }).toBe(true);
+  });
+
+  test('on a phone it stays the bottom sheet', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    const box = (await sheet(page).boundingBox())!;
+    expect(box.width).toBe(390);
+    expect(box.y + box.height).toBeCloseTo(844, 0);
+    await expect(sheet(page).locator('.grab-handle')).toBeVisible();
+  });
+
+  test('a press outside closes it and focuses View', async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await installNativeMock(page, { books: SHELF });
+    await openSheet(page);
+    await page.mouse.click(60, 860);
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(viewButton(page)).toBeFocused();
+  });
+
   test('it shows the current choices and applies a new one before it closes', async ({ page }) => {
     await installNativeMock(page, { books: SHELF });
     await openSheet(page);
@@ -1202,7 +1250,7 @@ test.describe('view sheet', () => {
   });
 
   for (const [width, height] of [[390, 844], [900, 700]]) {
-    test(`at ${width} px it is a ${width < 600 ? 'bottom' : 'trailing side'} sheet with 48 px targets`, async ({ page }) => {
+    test(`at ${width} px it is a ${width < 600 ? 'bottom sheet' : 'card under View'} with 48 px targets`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await installNativeMock(page, { books: SHELF });
       await openSheet(page);
@@ -1211,8 +1259,10 @@ test.describe('view sheet', () => {
         expect([box.x, box.width, box.y + box.height]).toEqual([0, width, height]);
         expect(box.y).toBeGreaterThan(0);
       } else {
-        // panel.width: min(100%, 24rem).
-        expect([box.x + box.width, box.width, box.y, box.height]).toEqual([width, 384, 0, height]);
+        // 18 rem wide, 8 px under the button, and inside the window (bible §6.6).
+        const button = (await viewButton(page).boundingBox())!;
+        expect([box.width, Math.round(box.y - button.y - button.height)]).toEqual([288, 8]);
+        expect(box.y + box.height).toBeLessThanOrEqual(height);
       }
       const small = await sheet(page).locator('button, label').evaluateAll(targets => targets
         .map(target => target.getBoundingClientRect())
@@ -1460,7 +1510,9 @@ test.describe('flows over a series folder', () => {
       await syncButton(page).click();
       await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
     }
-    await folderCard(page, name).click();
+    // A press outside the floating panel only closes it, so with the panel open the click goes to the card itself.
+    if (sync) await folderCard(page, name).evaluate(element => (element as HTMLElement).click());
+    else await folderCard(page, name).click();
     await expect(folder(page)).toBeVisible();
   }
 

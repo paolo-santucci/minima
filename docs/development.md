@@ -243,7 +243,7 @@ The M3 foreground session is reachable as manual product wiring. Its validation 
 - `e2e/foreground-sync.spec.ts` exercises the library-owned run, the restart watermark and the offline, conflict and error states against the simulated native mock in Chromium and WebKit; it is not a native run.
 - The locked Rust library command above compiles and drives the foreground module with injected credential backends and scripted providers.
 
-No timer, scheduler or startup synchronization exists: the action is the explicit "Synchronize now" control. Startup reads the credential-free settings snapshot without prompting or starting provider traffic. Prompt-free acquisition is implemented for the Linux Secret Service branch; the Apple Keychain branch and every other target, including Android, keep the foreground path disabled with `runtime-unavailable` or the descriptive `secure-storage-unavailable` instead of prompting. No installed application, real keyring session, mobile device or live provider has exercised the path, so M3 evidence stays `product-wiring`/`landed-component` with `provider: n/a`; installed smoke and live providers remain in the pending lanes below.
+No timer, scheduler or startup synchronization exists: the action is the explicit "Synchronize now" control. Startup reads the credential-free settings snapshot without prompting or starting provider traffic. Prompt-free acquisition is implemented for the Linux Secret Service, the Android Keystore and the iOS Keychain; macOS and every other target keep the foreground path disabled with `runtime-unavailable` or the descriptive `secure-storage-unavailable` instead of prompting. No installed application, real keyring session, mobile device or live provider has exercised the path, so M3 evidence stays `product-wiring`/`landed-component` with `provider: n/a`; installed smoke and live providers remain in the pending lanes below.
 
 ### M4 materialization
 
@@ -266,10 +266,10 @@ The following are **pending**, with the environment reason:
 - **Flatpak sandbox**: no `flatpak` or `flatpak-builder` host is available, so
   the network, session-bus and `org.freedesktop.secrets` grants are validated
   by policy test only.
-- **Mobile compile and devices**: no JDK, Android SDK/NDK or Xcode is present,
-  so the `minima://oauth` adapter, the iOS `Info.plist` entry and the Android
-  intent-filter are authored-not-compiled. No device or simulator run has
-  happened.
+- **Mobile compile and devices**: no Android SDK/NDK or Xcode is present, so the
+  mobile credential backends and the `minima://oauth` callback are built and
+  looked at only by the `Device preview` workflow (`.maestro/sync-setup.yaml`),
+  on an emulator and a simulator. No physical device has run them.
 - **Live providers**: Dropbox and WebDAV need owner-gated credentials and an
   owner-selected test folder. No live login, folder check or probe has been
   executed; the verification gate is proven only with scripted and

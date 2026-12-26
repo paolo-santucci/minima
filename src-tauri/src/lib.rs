@@ -599,8 +599,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 59);
-        assert_eq!(handlers.len(), 59);
+        assert_eq!(manifest.len(), 60);
+        assert_eq!(handlers.len(), 60);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

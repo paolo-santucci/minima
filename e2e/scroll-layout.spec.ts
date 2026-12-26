@@ -34,7 +34,16 @@ async function frameOf(page: Page): Promise<Frame> {
   }, { timeout: 15000 }).toBe(true);
   return found!;
 }
-const chapter = async (page: Page) => (await frameOf(page)).locator('h1').textContent();
+/** The title of the chapter on the page; a frame the reader replaces while it is read is looked up again. */
+async function chapter(page: Page): Promise<string> {
+  let title: string | null = null;
+  await expect.poll(async () => {
+    const frame = await frameOf(page);
+    try { title = await frame.locator('h1').textContent({ timeout: 1000 }); } catch { title = null; /* replaced */ }
+    return title;
+  }, { timeout: 15000 }).not.toBeNull();
+  return title!;
+}
 /** Where the chapter is: how far its top is above the page, its height and the page's. */
 async function place(page: Page) {
   const frame = (await (await (await frameOf(page)).frameElement()).boundingBox())!;

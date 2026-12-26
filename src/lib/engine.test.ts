@@ -1467,3 +1467,75 @@ describe('ReaderEngine measureSpans, unionRange and replaceMarks', () => {
     });
   });
 });
+
+describe('ReaderEngine settling the page after a touch', () => {
+  class FakeRenderer extends EventTarget {
+    start = 400;
+    dir = 'ltr';
+    snapped = vi.fn();
+    snap = (vx: number, vy: number) => { this.snapped(vx, vy); };
+    setAttribute = vi.fn();
+    getAttribute = () => this.dir;
+    setStyles = vi.fn();
+    getContents = () => [];
+    rest(start: number) { this.start = start; this.dispatchEvent(new Event('relocate')); }
+    drag(...stops: number[]) { for (const start of stops) { this.start = start; this.dispatchEvent(new Event('scroll')); } }
+  }
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer = new FakeRenderer();
+    open = vi.fn(async () => undefined);
+    init = vi.fn(async () => undefined);
+    close = vi.fn();
+    goLeft = vi.fn(async () => undefined);
+    goRight = vi.fn(async () => undefined);
+  }
+  async function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const engine = new ReaderEngine({ replaceChildren: vi.fn() } as unknown as HTMLElement, { sections: [] } as Publication, [], {
+      relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(),
+    });
+    await engine.start(null);
+    view.renderer.rest(400);
+    return { view, renderer: view.renderer, engine };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('drops the snap of a tap, which moved nothing, even off a whole pixel', async () => {
+    const { renderer } = await setup();
+    renderer.start = 400.4;
+    renderer.snap(0, 0);
+    expect(renderer.snapped).not.toHaveBeenCalled();
+  });
+
+  it('turns after a swipe whose last sample went one pixel back', async () => {
+    const { renderer } = await setup();
+    renderer.drag(500, 601, 600);
+    renderer.snap(-0.06, 0);
+    expect(renderer.snapped.mock.calls).toEqual([[1, 1]]);
+  });
+
+  it('follows the finger the other way in a right-to-left chapter', async () => {
+    const { renderer } = await setup();
+    renderer.dir = 'rtl';
+    renderer.drag(601, 600);
+    renderer.snap(0.06, 0);
+    expect(renderer.snapped.mock.calls).toEqual([[-1, -1]]);
+  });
+
+  it('never snaps against a running turn, and settles a page dragged meanwhile once it ends', async () => {
+    const { view, renderer, engine } = await setup();
+    let finish = () => {};
+    view.goRight.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+    const turning = engine.navigate(1);
+    renderer.drag(500);
+    renderer.snap(0, 0);
+    expect(renderer.snapped).not.toHaveBeenCalled();
+    renderer.rest(800);
+    renderer.drag(820);
+    finish();
+    await turning;
+    expect(renderer.snapped).toHaveBeenCalledTimes(1);
+  });
+});

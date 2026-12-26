@@ -9,6 +9,7 @@ import { pageLayout, readerCSS, type PageLayout, type Typography, DEFAULT_TYPOGR
 import { tapAction, type TapPreset } from './tap-zones';
 import { pageGeometry } from './page-geometry';
 import { EdgeScroll, type ScrollDirection, type ScrollEdges } from './edge-scroll';
+import { releaseSpeed, SWIPE_MIN_DISTANCE } from './swipe-release';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
 import { lastVisibleLines } from './passage-anchor';
 import type { AnchorRect } from './selection-bar-placement';
@@ -49,6 +50,7 @@ interface View extends HTMLElement {
     setStyles?: (css: string) => void; page?: number; pages?: number;
     atEnd?: boolean; scrolled?: boolean; viewSize?: number; size?: number; start?: number; end?: number;
     next?: (distance?: number) => Promise<unknown>; prev?: (distance?: number) => Promise<unknown>;
+    snap?: (vx: number, vy: number) => void;
     getContents(): { doc: Document; index?: number; overlayer?: { hitTest(point: { x: number; y: number }): unknown[] } }[];
   };
 }
@@ -132,8 +134,6 @@ export interface EngineEvents {
   pastEnd?: () => void;
 }
 
-/** How far a finger must travel sideways, in CSS pixels, for a swipe to count as a turn. */
-const SWIPE_MIN_DISTANCE = 50;
 /** Swipes starting this close to a side edge of the window belong to the system (bible §9.2). */
 const SWIPE_GESTURE_INSET = 24;
 // <!-- CANON GAP: bible §9.2 gives no swipe distance and no gesture inset width. -->
@@ -178,6 +178,10 @@ export class ReaderEngine {
   private layout: PageLayout = 'pages';
   /** The scroll offset of the last relocate, to notice a scroll the paginator did not report. */
   private reportedStart = 0;
+  /** How far the page was dragged at most since the last relocate, in CSS pixels. */
+  private furthestDrag = 0;
+  /** A finger lifted while a turn was running, so the page may still need to settle. */
+  private snapPending = false;
   /** Whether the last report found the page somewhere else than the report before it. */
   private moved = false;
   /** Where the last scroll event left the chapter, and when (`performance.now()`). */
@@ -243,6 +247,7 @@ export class ReaderEngine {
     await this.view.open(this.book);
     this.view.renderer.setAttribute('flow', 'paginated');
     this.refuseSelectionTurns();
+    this.settleTouches();
     if (this.pageTurnMotion) this.view.renderer.setAttribute('animated', '');
     this.appearance = appearance;
     this.setAppearance(appearance, typography, moreContrast);
@@ -258,8 +263,9 @@ export class ReaderEngine {
       const start = this.view.renderer.start ?? 0;
       this.moved = Math.abs(start - this.reportedStart) > 1;
       this.reportedStart = start;
+      this.furthestDrag = 0;
     }, { signal: this.abort.signal, capture: true });
-    this.view.renderer.addEventListener?.('scroll', () => this.followScroll(), { signal: this.abort.signal });
+    this.view.renderer.addEventListener?.('scroll', () => { this.furthestDrag = Math.max(this.furthestDrag, Math.abs(this.dragged())); this.followScroll(); }, { signal: this.abort.signal });
     // A swipe turns inside the paginator, without passing through navigate(). The paginator snaps after
     // every touch, a tap too, so only a snap that lands on another page is a turn.
     this.view.renderer.addEventListener?.('relocate', event => {
@@ -290,6 +296,35 @@ export class ReaderEngine {
         return turn(distance ?? this.screenDistance());
       };
     }
+  }
+  /** How far the page stands from where the last relocate left it, in CSS pixels, positive towards the next page. */
+  private dragged(): number { return (this.view.renderer.start ?? 0) - this.reportedStart; }
+  /**
+   * The paginator snaps to a page after every touch, a tap too. Where a CSS pixel is not a whole
+   * number of screen pixels (many Android phones), a page never rests exactly on the offset it snaps
+   * to, so the snap of a tap slides back to the page the tap has just left, against the turn. A snap
+   * with nothing to settle is therefore dropped, and one asked for during a turn waits for its end.
+   */
+  private settleTouches() {
+    const { renderer } = this.view;
+    const snap = renderer.snap?.bind(renderer);
+    if (!snap) return;
+    renderer.snap = (vx, vy) => {
+      if (this.navigating) { this.snapPending = true; return; }
+      const moved = this.dragged();
+      if (Math.abs(moved) <= 1) return;
+      const furthest = Math.max(this.furthestDrag, Math.abs(moved));
+      // The paginator's speed follows the finger, which goes the other way in a right-to-left chapter.
+      const forward = renderer.getAttribute('dir') === 'rtl' ? -1 : 1;
+      const settled = (speed: number) => forward * releaseSpeed({ moved, furthest, speed: forward * speed });
+      snap(settled(vx), settled(vy));
+    };
+  }
+  /** Settles a page that a finger dragged and left during a turn. */
+  private settleAfterTurn() {
+    if (!this.snapPending) return;
+    this.snapPending = false;
+    if (!this.disposed) this.view.renderer.snap?.(0, 0);
   }
   private lineHeight(): number { return this.typography.lineHeight * 16 * this.typography.size / 100; }
   /** How far one turn scrolls: a screen, less the lines kept in view; never less than half a screen.
@@ -610,6 +645,7 @@ export class ReaderEngine {
       this.forwardPageTurn = false;
       this.navigated = false;
       this.navigating = false;
+      this.settleAfterTurn();
     }
   }
   async goTo(target: string) {
@@ -619,7 +655,7 @@ export class ReaderEngine {
     this.forwardPageTurn = false;
     this.events.turned?.();
     try { return await this.view.goTo(target); }
-    finally { this.navigated = false; this.navigating = false; }
+    finally { this.navigated = false; this.navigating = false; this.settleAfterTurn(); }
   }
   private draw(h: Highlight) {
     this.view.addAnnotation({ value: h.cfi }).catch(this.events.error);

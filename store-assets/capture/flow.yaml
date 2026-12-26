@@ -20,7 +20,7 @@ appId: ${APP_ID}
 # 1. The page
 - tapOn: '(I promessi sposi|Pride and Prejudice).*'
 - extendedWaitUntil:
-    visible: '.*(alla fine del capitolo|left in chapter)'
+    visible: '.*(alla fine del capitolo|left in chapter).*'
     timeout: 60000
 - waitForAnimationToEnd
 - takeScreenshot: shot_lettura
@@ -48,7 +48,7 @@ appId: ${APP_ID}
 # 2. A highlight and what can be done with it
 - tapOn: '«Or bene.*|.*easily forgive.*'
 - extendedWaitUntil:
-    visible: '.*(alla fine del capitolo|left in chapter)'
+    visible: '.*(alla fine del capitolo|left in chapter).*'
     timeout: 20000
 - waitForAnimationToEnd
 - tapOn: '«Or bene.*|.*easily forgive.*'
@@ -92,7 +92,7 @@ appId: ${APP_ID}
 # 6. The page at night, one page further than the first screen
 - tapOn: '(I promessi sposi|Pride and Prejudice).*'
 - extendedWaitUntil:
-    visible: '.*(alla fine del capitolo|left in chapter)'
+    visible: '.*(alla fine del capitolo|left in chapter).*'
     timeout: 60000
 - repeat:
     times: 5
@@ -123,7 +123,7 @@ appId: ${APP_ID}
     direction: UP
 - tapOn: 'Capitolo I|Chapter 1'
 - extendedWaitUntil:
-    visible: '.*(alla fine del capitolo|left in chapter)'
+    visible: '.*(alla fine del capitolo|left in chapter).*'
     timeout: 20000
 - waitForAnimationToEnd
 - tapOn:

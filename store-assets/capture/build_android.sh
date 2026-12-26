@@ -20,5 +20,10 @@ cp -R src-tauri/mobile/kotlin/. "$package/"
 cp src-tauri/mobile/release.pro src-tauri/gen/android/app/
 cp -R src-tauri/icons/android/. "$main/res/"
 rm -f "$main/res/drawable/ic_launcher_background.xml" "$main/res/drawable-v24/ic_launcher_foreground.xml"
-node_modules/.bin/tauri android build --ci --debug --target x86_64 --apk -- --locked
+# Maven Central sometimes answers a shared runner with 429: what was downloaded stays, so try again.
+for pause in 60 120 0; do
+  node_modules/.bin/tauri android build --ci --debug --target x86_64 --apk -- --locked && break
+  (( pause > 0 )) || exit 1
+  sleep "$pause"
+done
 cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk store-assets/capture/app.apk

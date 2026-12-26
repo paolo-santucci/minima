@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# The six screens of the store listings, on the sample library that capture.sh puts in place.
+# One flow for both platforms and both languages: selectors are the accessible names the
+# application already has, Italian or English.
+appId: ${APP_ID}
+---
+- launchApp:
+    stopApp: true
+- runFlow:
+    when:
+      visible: '.*responding|.*non risponde'
+    commands:
+      - tapOn: 'Wait|Attendi'
+- extendedWaitUntil:
+    visible: '(Libreria|Library) · 12.*'
+    timeout: 120000
+- waitForAnimationToEnd
+
+# 1. The page
+- tapOn: '(I promessi sposi|Pride and Prejudice).*'
+- extendedWaitUntil:
+    visible: '.*(alla fine del capitolo|left in chapter)'
+    timeout: 60000
+- waitForAnimationToEnd
+- takeScreenshot: shot_lettura
+
+# 3. The export, over the list of highlights
+- repeat:
+    times: 4
+    while:
+      notVisible: 'Indice|Contents'
+    commands:
+      - tapOn:
+          point: '50%,50%'
+      - waitForAnimationToEnd
+- tapOn: 'Evidenziazioni|Highlights'
+- waitForAnimationToEnd
+- tapOn: 'Esporta|Export'
+- extendedWaitUntil:
+    visible: '(Condividi nota|Share note).*'
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: shot_esporta
+- tapOn: 'Chiudi|Close'
+- waitForAnimationToEnd
+
+# 2. A highlight and what can be done with it
+- tapOn: '«Or bene.*|.*easily forgive.*'
+- extendedWaitUntil:
+    visible: '.*(alla fine del capitolo|left in chapter)'
+    timeout: 20000
+- waitForAnimationToEnd
+- tapOn: '«Or bene.*|.*easily forgive.*'
+- extendedWaitUntil:
+    visible: 'Modifica nota|Edit note'
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: shot_evidenziazione
+
+# 4. The map of the book
+- repeat:
+    times: 5
+    while:
+      notVisible: 'Indice|Contents'
+    commands:
+      - tapOn:
+          point: '50%,86%'
+      - waitForAnimationToEnd
+- tapOn: 'Indice|Contents'
+- waitForAnimationToEnd
+- takeScreenshot: shot_mappa
+- tapOn: 'Chiudi|Close'
+- waitForAnimationToEnd
+
+# 5. The library
+- repeat:
+    times: 5
+    while:
+      notVisible: 'Indice|Contents'
+    commands:
+      - tapOn:
+          point: '50%,86%'
+      - waitForAnimationToEnd
+- tapOn: 'Libreria|Library'
+- extendedWaitUntil:
+    visible: '(Libreria|Library) · 12.*'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: shot_libreria
+
+# 6. The page at night, one page further than the first screen
+- tapOn: '(I promessi sposi|Pride and Prejudice).*'
+- extendedWaitUntil:
+    visible: '.*(alla fine del capitolo|left in chapter)'
+    timeout: 60000
+- repeat:
+    times: 5
+    while:
+      notVisible: 'Indice|Contents'
+    commands:
+      - tapOn:
+          point: '50%,86%'
+      - waitForAnimationToEnd
+- tapOn: 'Aspetto|Appearance'
+- waitForAnimationToEnd
+- tapOn: 'Notte|Night'
+- waitForAnimationToEnd
+- tapOn: 'Chiudi|Close'
+- waitForAnimationToEnd
+- repeat:
+    times: 5
+    while:
+      notVisible: 'Indice|Contents'
+    commands:
+      - tapOn:
+          point: '50%,86%'
+      - waitForAnimationToEnd
+- tapOn: 'Indice|Contents'
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: 'Capitolo I|Chapter 1'
+    direction: UP
+- tapOn: 'Capitolo I|Chapter 1'
+- extendedWaitUntil:
+    visible: '.*(alla fine del capitolo|left in chapter)'
+    timeout: 20000
+- waitForAnimationToEnd
+- tapOn:
+    point: '95%,50%'
+- waitForAnimationToEnd
+- takeScreenshot: shot_notte

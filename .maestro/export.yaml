@@ -166,9 +166,10 @@ appId: ${APP_ID}
 - tapOn: 'Export…'
 - waitForAnimationToEnd
 - takeScreenshot: 09-export-sheet
+# A second attempt on the same device finds the note and the map of the first.
 - tapOn: 'Save to vault.*'
 - extendedWaitUntil:
-    visible: 'Note saved.*'
+    visible: 'Note (saved|updated|already up to date).*'
     timeout: 20000
 - takeScreenshot: 10-note-saved
 - tapOn: 'Save to vault.*'
@@ -177,7 +178,7 @@ appId: ${APP_ID}
     timeout: 20000
 - tapOn: 'Export map.*'
 - extendedWaitUntil:
-    visible: 'Map saved.*'
+    visible: 'Map (saved|updated|already up to date).*'
     timeout: 20000
 - takeScreenshot: 11-map-saved
 - tapOn: 'Export map.*'

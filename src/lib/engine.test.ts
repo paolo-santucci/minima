@@ -1226,6 +1226,35 @@ describe('ReaderEngine selection and annotation geometry', () => {
     expect(events.annotation).toHaveBeenCalledWith({ cfi: 'epubcfi(/6/2!/4,/1:0,/1:3)', rect: { left: 110, top: 70, right: 160, bottom: 90 } });
   });
 
+  /** Two highlighted lines, from 0 to 20 and from 24 to 44, and the highlight each belongs to. */
+  const twoLines = (range: unknown, first: string, second: string) => (event: unknown): unknown[] => {
+    const { y } = event as { y: number };
+    if (y >= 0 && y < 20) return [first, range];
+    return y >= 24 && y < 44 ? [second, range] : [];
+  };
+  const clickAt = (y: number) => Object.assign(new Event('click'), { x: 12, y, clientX: 12, clientY: y });
+
+  it('takes a tap between two lines of a highlight for a tap on the highlight', () => {
+    const { doc, hitTest, events, range, state } = setup();
+    state.text = '';
+    state.rects = [rect(10, 0, 60, 44)];
+    hitTest.mockImplementation(twoLines(range, 'epubcfi(/6/2!/4)', 'epubcfi(/6/2!/4)'));
+    doc.dispatchEvent(clickAt(22));
+    expect(events.annotation).toHaveBeenCalledWith({ cfi: 'epubcfi(/6/2!/4)', rect: { left: 110, top: 50, right: 160, bottom: 94 } });
+    expect(events.toggle).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['between two different highlights', 22, 'epubcfi(/6/2!/6)'],
+    ['below the last line of a highlight', 46, 'epubcfi(/6/2!/4)'],
+  ])('leaves a tap %s to the page', (_name, y, second) => {
+    const { doc, hitTest, events, range, state } = setup();
+    state.text = '';
+    hitTest.mockImplementation(twoLines(range, 'epubcfi(/6/2!/4)', second));
+    doc.dispatchEvent(clickAt(y));
+    expect(events.annotation).not.toHaveBeenCalled();
+  });
+
   it.each([[[]], [undefined]])('leaves a right-click that misses every highlight alone (%j)', hit => {
     const { doc, hitTest, events } = setup();
     hitTest.mockReturnValue(hit as unknown[]);

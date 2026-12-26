@@ -998,10 +998,10 @@
   /** The resting focus while reading is the page itself, so Space and Enter act on it (bible §9.3). */
   function focusPage() { readerSurface?.focus({ preventScroll: true }); }
   let libraryButton = $state<HTMLButtonElement | null>(null);
-  /** Opens the export sheet and reads its destinations; one that cannot be read is not offered. `book` is a library book; null is the open one. The card hangs under `anchor`. */
-  async function openExport(book: BookMetadata | null, anchor: HTMLElement | undefined) {
+  /** Opens the export sheet and reads its destinations; one that cannot be read is not offered. `book` is a library book; null is the open one. The card hangs under that book, or under the map's Export button. */
+  async function openExport(book: BookMetadata | null) {
     exportBook = book;
-    exportAnchor = anchor;
+    exportAnchor = book ? libraryRows[book.id] : mapExportButton();
     exportOutcome = null;
     vault = null;
     exportOpen = true;
@@ -1039,7 +1039,10 @@
     const book = exportBook;
     exportBook = null;
     if (book) { void tick().then(() => focusBook(book.id, { preventScroll: true })); return; }
-    void tick().then(() => readerSurface?.querySelector<HTMLElement>('.book-map .trailing')?.focus());
+    void tick().then(() => mapExportButton()?.focus());
+  }
+  function mapExportButton(): HTMLElement | undefined {
+    return readerSurface?.querySelector<HTMLElement>('.book-map .trailing') ?? undefined;
   }
   /** Contents opens the map on everything, Highlights on the highlights (bible §6.3); a second tap closes. */
   function openPanel(id: 'toc' | 'highlights' | 'appearance') {
@@ -1438,7 +1441,7 @@
   /** The export sheet replaces the actions; closing it returns the focus to the book. */
   async function exportFromSheet(book: BookMetadata): Promise<void> {
     await closeBookActions();
-    await openExport(book, libraryRows[book.id]);
+    await openExport(book);
   }
 
   function runSheetRow(row: Exclude<BookMenuRow, 'divider'>, trigger: HTMLButtonElement): void {
@@ -2537,7 +2540,7 @@
         <BookMap bind:this={bookMap} title={current.title} author={current.author} {toc} highlights={shownHighlights} {openings} strings={annotationStrings}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
           remaining={statusBrief} activeCfi={activeAnnotation} paged={appearance === 'eink'} covered={exportOpen} fadeOut={motion.controlsOut}
-          onfilter={showMap} ongo={go} onactions={item => { cardActions = item; }} onclose={closePanel} onexport={button => void openExport(null, button)} />
+          onfilter={showMap} ongo={go} onactions={item => { cardActions = item; }} onclose={closePanel} onexport={() => void openExport(null)} />
       {/if}
       {#if cardActions}
         <HighlightActionsSheet hasNote={cardActions.note.trim() !== ''} strings={annotationStrings}

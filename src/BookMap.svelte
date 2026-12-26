@@ -35,8 +35,7 @@
     onactions: (item: Highlight) => void;
     onclose: () => void;
     /** Opens the export sheet over the map (bible §6.3). */
-    /** `button` is what the export card hangs under. */
-    onexport: (button: HTMLElement) => void;
+    onexport: () => void;
     /** Another layer (the export sheet) is on top of the map: it is inert until that closes. */
     covered?: boolean;
     /** `motion.controls` fade-out in ms (bible §7); 0 in E-ink and under reduced motion. */
@@ -111,7 +110,7 @@
     {#if author}<p class="author">{author}</p>{/if}
     <p class="summary">{summary}</p>
     <!-- Export acts on the whole book, so it sits opposite Close in the map's header (bible §6.3). -->
-    <button class="icon-button trailing" aria-label={readerStrings.exportBook} onclick={event => onexport(event.currentTarget)}><Icon name="export" /></button>
+    <button class="icon-button trailing" aria-label={readerStrings.exportBook} onclick={onexport}><Icon name="export" /></button>
   </header>
   <div class="filters" role="group" aria-label={readerStrings.show}>
     {#each FILTERS as item (item)}

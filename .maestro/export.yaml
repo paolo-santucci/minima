@@ -73,11 +73,22 @@ appId: ${APP_ID}
 - takeScreenshot: 06-settings-vault
 # A folder field completes from the folders of the vault.
 - tapOn: 'Notes folder'
-- extendedWaitUntil:
-    visible: 'Books'
-    timeout: 20000
+- waitForAnimationToEnd
 - takeScreenshot: 06-settings-completion
-- tapOn: 'Books'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: 'Books'
+      - hideKeyboard
+# Maestro does not find the options of the list on iOS: tap the first by its place.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          point: '18%,34%'
+      - tapOn: 'Done'
 - takeScreenshot: 06-settings-completed
 - scrollUntilVisible:
     element: '.*a quote opens the share sheet.*'

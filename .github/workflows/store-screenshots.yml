@@ -24,7 +24,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     env:
-      TARGETS: iphone-6.9 ipad-13
+      TARGETS: iphone-6.9
+      LOCALES: en-US
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

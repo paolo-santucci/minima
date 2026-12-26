@@ -58,6 +58,16 @@ appId: ${APP_ID}
     commands:
       - tapOn: '«Or bene.*|.*easily forgive.*'
       - waitForAnimationToEnd
+      # iOS splits the English sentence at its italics, and the middle of the first piece falls between
+      # two lines; the last italic word lies on one line.
+      - runFlow:
+          when:
+            notVisible: 'Modifica nota|Edit note'
+          commands:
+            - tapOn:
+                text: 'mine'
+                optional: true
+            - waitForAnimationToEnd
 # The app can put the bar away right after a touch, so the page is photographed even without it.
 - waitForAnimationToEnd
 - takeScreenshot: shot_evidenziazione

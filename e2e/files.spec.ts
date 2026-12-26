@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { zipSync, strToU8 } from 'fflate';
 import { selectionBar, selectRange, tapHighlight } from './support/annotation';
+import { EXPORT, SETTINGS } from './support/names';
+import { settingsPage } from './support/sync-ui';
 
 /**
  * Import and export outcomes at the UI boundary (spec M5 FR-01, FR-02, FR-03, FR-08, FR-09, NFR-03).
@@ -130,7 +132,9 @@ type NativeOptions = {
   capability?: boolean | 'first';
   highlight?: boolean;
   /** The granted vault; without it none was chosen. */
-  vault?: { name: string; lookup: Record<string, unknown> | { code: string } };
+  vault?: { name: string; lookup: Record<string, unknown> | { code: string }; reachable?: boolean };
+  /** The folder the vault picker answers; without it the picker is cancelled. */
+  picked?: string;
   /** Error thrown by create_vault_quote. */
   quoteError?: Record<string, unknown>;
   /** Stored setting values. */
@@ -149,6 +153,9 @@ async function installNativeMock(page: Page, options: NativeOptions) {
     let probes = 0;
     let chosen = 0;
     const settings = { secureStorage: 'available', provider: null };
+    const stored: Record<string, string> = { ...options.settings };
+    const vaultView = (name: string | null, reachable = name !== null) => ({ supported: true, name, reachable, folderPicker: reachable });
+    let vault = vaultView(options.vault?.name ?? null, options.vault ? options.vault.reachable !== false : false);
     Object.assign(window, {
       isTauri: true,
       __calls: calls,
@@ -175,14 +182,18 @@ async function installNativeMock(page: Page, options: NativeOptions) {
             case 'write_leased_reading_state': state = args.input.state; return { saved: true };
             case 'read_publication_v2': return Uint8Array.from(atob(fixtureBase64), c => c.charCodeAt(0)).buffer;
             case 'settings_load':
-              return Object.entries(options.settings ?? {}).map(([key, value]) => ({ key, value: JSON.stringify(value) }));
-            case 'read_vault':
-              return { supported: true, name: options.vault?.name ?? null, reachable: !!options.vault, folderPicker: !!options.vault };
+              return Object.entries(stored).map(([key, value]) => ({ key, value: JSON.stringify(value) }));
+            case 'settings_save': stored[args.key] = JSON.parse(args.value); return null;
+            case 'read_vault': return vault;
+            case 'choose_vault_folder':
+              if (!options.picked) return null;
+              return vault = vaultView(options.picked);
+            case 'list_vault_folders': return [];
             case 'read_book_details':
               return { subtitle: null, authors: null, published: '1813', publisher: null, language: 'en', series: null, seriesIndex: null,
                 isbn10: null, isbn13: null, subjects: ['Fiction'], pages: 320 };
             case 'find_vault_note': {
-              const lookup = options.vault!.lookup;
+              const lookup = options.vault?.lookup ?? { status: 'missing' };
               if ('code' in lookup) throw lookup;
               return lookup;
             }
@@ -305,6 +316,8 @@ const nativeExportOptions = (extra: NativeOptions): NativeOptions =>
   ({ library: [{ id: FINGERPRINT, ...METADATA }], highlight: true, capability: true, ...extra });
 const exportNotice = (page: Page) => page.locator('.notice').filter({ hasNotText: 'Opening book' });
 const saveToVault = (page: Page) => page.getByRole('button', { name: 'Save to vault' });
+/** The save dialog, whatever vault is chosen. */
+const saveWithDialog = (page: Page) => page.getByRole('button', { name: 'Export Markdown…' });
 async function readDownload(download: Download) {
   const path = await download.path();
   if (!path) throw new Error('Missing downloaded Markdown');
@@ -312,6 +325,7 @@ async function readDownload(download: Download) {
 }
 
 test('from the library the export sheet is a card under the book', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 }); // room for all its rows under the book
   await installNativeMock(page, nativeExportOptions({}));
   const card = await openLibraryExport(page);
   const sheet = page.getByRole('dialog', { name: 'Export', exact: true });
@@ -325,7 +339,7 @@ test.describe('export outcomes', () => {
   test('cancelled shows non-success text and never "Saved"', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({ selections: [null] }));
     await openReaderWithControls(page);
-    await saveToVault(page).click();
+    await saveWithDialog(page).click();
     const notice = exportNotice(page);
     await expect(notice).toHaveAttribute('role', 'alert');
     await expect(notice).toContainText('Export cancelled. Nothing was written.');
@@ -340,7 +354,7 @@ test.describe('export outcomes', () => {
       writeErrors: { [token]: { code: 'denied', message: SECRET_PATH } },
     }));
     await openReaderWithControls(page);
-    await saveToVault(page).click();
+    await saveWithDialog(page).click();
     const notice = exportNotice(page);
     await expect(notice).toHaveAttribute('role', 'alert');
     await expect(notice).toContainText('not allowed to write');
@@ -369,7 +383,7 @@ test.describe('export outcomes', () => {
       writeErrors: { [token]: { code: 'changed', message: SECRET_PATH + ' ' + HIGHLIGHT_TEXT + ' Authorization: Bearer x' } },
     }));
     await openReaderWithControls(page);
-    await saveToVault(page).click();
+    await saveWithDialog(page).click();
     const notice = exportNotice(page);
     await expect(notice).toHaveAttribute('role', 'alert');
     await expect(notice).toContainText('The note changed after you chose it');
@@ -384,7 +398,7 @@ test.describe('export outcomes', () => {
   test('saved reports success from the single write', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({ selections: [{ token: 'token-ok', content: null, filename: 'vault-note.md' }] }));
     await openReaderWithControls(page);
-    await saveToVault(page).click();
+    await saveWithDialog(page).click();
     const notice = exportNotice(page);
     await expect(notice).toHaveAttribute('role', 'status');
     await expect(notice).toContainText('Note saved.');
@@ -397,7 +411,7 @@ test.describe('export outcomes', () => {
   test('a book is exported from the library actions with its stored highlights, and the focus returns to it', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({ selections: [{ token: 'token-library', content: null, filename: 'vault-note.md' }] }));
     const card = await openLibraryExport(page);
-    await saveToVault(page).click();
+    await saveWithDialog(page).click();
     await expect(exportNotice(page)).toContainText('Note saved.');
     const writes = await callsOf(page, 'write_obsidian_note');
     expect(writes).toHaveLength(1);
@@ -410,7 +424,7 @@ test.describe('export outcomes', () => {
   test('capability probe false after mount gives a download copy and zero write calls', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({ capability: 'first' }));
     await openReaderWithControls(page);
-    await saveToVault(page).click();
+    await saveWithDialog(page).click();
     const notice = exportNotice(page);
     await expect(notice).toContainText('not available here');
     await expect(notice).not.toContainText(/saved/i);
@@ -425,8 +439,6 @@ test.describe('export outcomes', () => {
     const share = page.getByRole('button', { name: 'Share note… As text and a Markdown file', exact: true });
     await installNativeMock(page, nativeExportOptions({ capability: false }));
     await openReaderWithControls(page);
-    await expect(page.locator('.sheet-row')).toHaveCount(1);
-    await expect(page.getByText('Choose a vault folder in Settings to save there directly.')).toBeVisible();
     await share.click();
     await expect.poll(async () => (await callsOf(page, 'share_note')).length).toBe(1);
     const [{ note }] = await callsOf(page, 'share_note');
@@ -447,8 +459,8 @@ test.describe('export outcomes', () => {
   test('with native export the download-only Markdown actions are not offered', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({}));
     await openReaderWithControls(page);
-    await expect(saveToVault(page)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Export Markdown' })).toHaveCount(0);
+    await expect(saveWithDialog(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Export Markdown', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Update Markdown copy' })).toHaveCount(0);
   });
 
@@ -494,10 +506,10 @@ test.describe('export outcomes', () => {
 
   test('a map that cannot be read is refused and left alone', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({
-      vault: { name: 'Reading', lookup: { status: 'found', token: 't', filename: 'm.canvas', content: '{' } },
+      vault: { name: 'Reading', lookup: { status: 'found', token: 't', filename: 'm.canvas', content: '{' } }, settings: { 'map.canvasFolder': 'Maps' },
     }));
     await openReaderWithControls(page);
-    await page.getByRole('button', { name: 'Export map Canvas · Reading', exact: true }).click();
+    await page.getByRole('button', { name: 'Export map Canvas · Maps', exact: true }).click();
     await expect(exportNotice(page)).toContainText('minima can’t update the map of this book.');
     expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(0);
   });
@@ -529,14 +541,107 @@ test.describe('export outcomes', () => {
     }
   });
 
+  test.describe('an export that is not set up', () => {
+    const unset = (page: Page, name: string) => page.getByRole('button', { name: name + ' ' + EXPORT.setUpInSettings, exact: true });
+    const setUpNote = (page: Page) => unset(page, EXPORT.saveToVault);
+    const setUpMap = (page: Page) => unset(page, EXPORT.exportMap);
+    const heading = (page: Page, name: string) => settingsPage(page).getByRole('heading', { name, exact: true });
+    const exportSheet = (page: Page) => page.getByRole('dialog', { name: EXPORT.sheetTitle, exact: true });
+    const leaveSettings = (page: Page) => settingsPage(page).getByRole('button', { name: SETTINGS.back, exact: true }).click();
+    const reading = { name: 'Reading', lookup: { status: 'missing' } };
+
+    for (const [place, openSheet] of [['the open book', openReaderWithControls], ['a library book', openLibraryExport]] as const) {
+      test(`the note of ${place} goes to the vault while the map asks for its folder in Settings`, async ({ page }) => {
+        await installNativeMock(page, nativeExportOptions({ vault: reading }));
+        await openSheet(page);
+        await saveToVault(page).click();
+        await expect(exportNotice(page)).toContainText('Note saved.');
+        const place = async () => { const box = (await exportSheet(page).boundingBox())!; return [box.x, box.y].map(Math.round); };
+        const before = await place();
+        await setUpMap(page).click();
+        await expect(heading(page, EXPORT.mapSection)).toBeFocused();
+        await expect(heading(page, EXPORT.mapSection)).toBeInViewport();
+        await expect(exportSheet(page)).toHaveCount(0);
+        await settingsPage(page).getByRole('combobox', { name: EXPORT.canvasFolder, exact: true }).fill('Maps');
+        await leaveSettings(page);
+        await expect(page.getByRole('button', { name: 'Export map Canvas · Maps', exact: true })).toBeVisible();
+        expect(await place()).toEqual(before); // still the card under what opened it
+        await page.getByRole('button', { name: 'Export map Canvas · Maps', exact: true }).click();
+        await expect(exportNotice(page)).toContainText('Map saved');
+        expect((await callsOf(page, 'create_vault_note')).map(({ note }) => note.kind)).toEqual(['note', 'canvas']);
+      });
+    }
+
+    for (const capability of [true, false]) {
+      test(`without a vault both open the Obsidian section, ${capability ? 'on a computer' : 'on a phone'}`, async ({ page }) => {
+        await installNativeMock(page, nativeExportOptions({ capability, picked: 'Reading' }));
+        const card = await openLibraryExport(page);
+        await expect(page.locator('.sheet-row')).toHaveCount(3);
+        await setUpMap(page).click();
+        await expect(heading(page, EXPORT.section)).toBeFocused();
+        await page.keyboard.press('Escape');
+        await setUpNote(page).click();
+        await expect(heading(page, EXPORT.section)).toBeFocused();
+        await settingsPage(page).getByRole('button', { name: EXPORT.chooseFor(EXPORT.vaultFolder), exact: true }).click();
+        await leaveSettings(page);
+        await page.getByRole('button', { name: 'Save to vault Reading', exact: true }).click();
+        await expect(exportNotice(page)).toContainText('Note saved.');
+        await expect(setUpMap(page)).toBeVisible();
+        expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
+        await page.keyboard.press('Escape');
+        await expect(card).toBeFocused();
+      });
+    }
+
+    test('a vault that is gone is chosen again there', async ({ page }) => {
+      await installNativeMock(page, nativeExportOptions({ vault: { ...reading, reachable: false } }));
+      await openReaderWithControls(page);
+      await setUpNote(page).click();
+      await expect(settingsPage(page).getByRole('alert')).toHaveText(EXPORT.vaultUnreachable);
+      expect(await callsOf(page, 'find_vault_note')).toHaveLength(0);
+    });
+
+    test('over an open book Escape leaves Settings for the sheet, and the keys never reach the book', async ({ page }) => {
+      await installNativeMock(page, nativeExportOptions({}));
+      await openReaderWithControls(page);
+      await setUpNote(page).click();
+      await expect(heading(page, EXPORT.section)).toBeFocused();
+      const saves = (await callsOf(page, 'write_leased_reading_state')).length;
+      for (const key of ['PageDown', 'ArrowRight', ' ']) await page.keyboard.press(key);
+      await expect(settingsPage(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(settingsPage(page)).toHaveCount(0);
+      await expect(exportSheet(page)).toBeVisible();
+      expect(await callsOf(page, 'write_leased_reading_state')).toHaveLength(saves);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.book-map .trailing')).toBeFocused();
+    });
+
+    test('Settings opened by its own button starts at the top and closes to the library', async ({ page }) => {
+      await installNativeMock(page, nativeExportOptions({}));
+      await openLibraryExport(page);
+      await setUpNote(page).click();
+      await leaveSettings(page);
+      await expect(exportSheet(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      const gear = page.getByRole('button', { name: SETTINGS.settings, exact: true });
+      await gear.click();
+      await expect(settingsPage(page).getByRole('textbox', { name: EXPORT.vaultFolder, exact: true })).toBeVisible();
+      await expect(heading(page, EXPORT.section)).not.toBeFocused();
+      await leaveSettings(page);
+      await expect(exportSheet(page)).toHaveCount(0);
+      await expect(gear).toBeFocused();
+    });
+  });
+
   test('two exports in a row write only with the second selection token', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({
       selections: [null, { token: 'token-second', content: null, filename: 'vault-note.md' }],
     }));
     await openReaderWithControls(page);
-    await saveToVault(page).click();
+    await saveWithDialog(page).click();
     await expect(exportNotice(page)).toContainText('Export cancelled');
-    await saveToVault(page).click();
+    await saveWithDialog(page).click();
     await expect(exportNotice(page)).toContainText('Note saved.');
     expect((await callsOf(page, 'write_obsidian_note')).map(args => args.token)).toEqual(['token-second']);
     expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(2);

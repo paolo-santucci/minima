@@ -87,6 +87,24 @@ appId: ${APP_ID}
           point: '18%,34%'
       - tapOn: 'Done'
 - takeScreenshot: 06-settings-completed
+# The map needs a folder of its own; a new name is made by the first export.
+- scrollUntilVisible:
+    element: 'Canvas folder'
+    direction: DOWN
+    centerElement: true
+- tapOn: 'Canvas folder'
+- waitForAnimationToEnd
+- inputText: 'Maps'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: 'Done'
 - scrollUntilVisible:
     element: '.*a quote opens the share sheet.*'
     direction: DOWN

@@ -12,6 +12,8 @@ export interface ExportStrings {
   exportMap: string;
   /** Row detail: the kind of file, then the folder it goes to. */
   canvasIn(folder: string): string;
+  /** Row detail: tapping opens Settings, because the destination is not chosen yet. */
+  setUpInSettings: string;
   /** Row detail: the destination is chosen in a system dialog. */
   chooseDestination: string;
   exportMarkdown: string;
@@ -21,7 +23,6 @@ export interface ExportStrings {
   shareNote: string; shareNoteDetail: string;
   updateMarkdown: string; updateMarkdownDetail: string;
   vaultFooter(name: string): string;
-  noVaultFooter: string;
 
   section: string;
   vaultFolder: string; notChosen: string; vaultHint: string;
@@ -88,13 +89,13 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     sheetTitle: 'Export', close: 'Close',
     saveToVault: 'Save to vault',
     exportMap: 'Export map', canvasIn: (folder) => `Canvas · ${folder}`,
+    setUpInSettings: 'Set it up in Settings',
     chooseDestination: 'Choose where to save the note',
     exportMarkdown: 'Export Markdown', exportMarkdownTo: 'Export Markdown…',
     downloadNote: 'Download the note',
     shareNote: 'Share note…', shareNoteDetail: 'As text and a Markdown file',
     updateMarkdown: 'Update Markdown copy', updateMarkdownDetail: 'Choose a note and download it updated',
     vaultFooter: (name) => `Vault: ${name}. Folders and templates are in Settings.`,
-    noVaultFooter: 'Choose a vault folder in Settings to save there directly.',
 
     section: 'Obsidian',
     vaultFolder: 'Vault folder', notChosen: 'Not chosen',
@@ -108,7 +109,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     vaultFolders: 'Folders in the vault',
     noteTitleTemplate: 'Note title template', noteTemplate: 'Note template',
     mapSection: 'Book map',
-    canvasFolder: 'Canvas folder', canvasHint: 'Leave empty to use the vault folder itself.',
+    canvasFolder: 'Canvas folder', canvasHint: 'Export map saves here, and needs a folder.',
     mapCoversHint: 'Leave empty for a map without a cover.',
     canvasTitleTemplate: 'Canvas title template',
     quoteSection: 'Quote export',
@@ -182,13 +183,13 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     sheetTitle: 'Esporta', close: 'Chiudi',
     saveToVault: 'Salva nel vault',
     exportMap: 'Esporta mappa', canvasIn: (folder) => `Canvas · ${folder}`,
+    setUpInSettings: 'Da configurare nelle Impostazioni',
     chooseDestination: 'Scegli dove salvare la nota',
     exportMarkdown: 'Esporta Markdown', exportMarkdownTo: 'Esporta Markdown…',
     downloadNote: 'Scarica la nota',
     shareNote: 'Condividi nota…', shareNoteDetail: 'Come testo e file Markdown',
     updateMarkdown: 'Aggiorna copia Markdown', updateMarkdownDetail: 'Scegli una nota e scaricala aggiornata',
     vaultFooter: (name) => `Vault: ${name}. Cartelle e modelli sono nelle Impostazioni.`,
-    noVaultFooter: 'Scegli una cartella vault nelle Impostazioni per salvarci direttamente.',
 
     section: 'Obsidian',
     vaultFolder: 'Cartella del vault', notChosen: 'Non scelta',
@@ -202,7 +203,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     vaultFolders: 'Cartelle nel vault',
     noteTitleTemplate: 'Modello del titolo della nota', noteTemplate: 'Modello della nota',
     mapSection: 'Mappa del libro',
-    canvasFolder: 'Cartella dei canvas', canvasHint: 'Lascia vuoto per usare la cartella del vault.',
+    canvasFolder: 'Cartella dei canvas', canvasHint: 'Esporta mappa salva qui: la cartella è necessaria.',
     mapCoversHint: 'Lascia vuoto per una mappa senza copertina.',
     canvasTitleTemplate: 'Modello del titolo del canvas',
     quoteSection: 'Esportazione citazioni',

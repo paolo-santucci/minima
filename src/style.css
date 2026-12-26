@@ -288,7 +288,7 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-page .settings-title h2 { min-width: 0; margin: 0; }
 .settings-page .folder-subtitle { margin-bottom: 1rem; }
 .settings-section { border-top: var(--page-rule-width) solid var(--page-rule); }
-.settings-section-label { margin: 1rem 0 .5rem; font-size: .875rem; font-weight: 600; text-transform: uppercase; color: var(--page-ink-muted); }
+.settings-section-label { scroll-margin-top: calc(env(safe-area-inset-top) + 1rem); margin: 1rem 0 .5rem; font-size: .875rem; font-weight: 600; text-transform: uppercase; color: var(--page-ink-muted); }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: calc(100% + 2rem); min-height: var(--minima-touch-target); margin-inline: -1rem; padding: .75rem 1rem; border-radius: var(--radius-control); text-align: start; font: inherit; color: var(--page-ink); }
 .settings-row-text { display: grid; gap: .25rem; min-width: 0; overflow-wrap: anywhere; }
 .settings-detail { font-size: .875rem; color: var(--page-ink-muted); }

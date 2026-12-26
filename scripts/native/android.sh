@@ -56,6 +56,10 @@ ANDROID_INTENT_FILTER_REL=src-tauri/mobile/android-intent-filter.xml
 # (docs/development.md) and copied over the template's after `android init`.
 ANDROID_ICONS_REL=src-tauri/icons/android
 ANDROID_RES_REL=src-tauri/gen/android/app/src/main/res
+# Reviewed Kotlin sources of the shell, copied into the generated package after
+# `android init`. One named MainActivity.kt would replace the template's.
+ANDROID_KOTLIN_REL=src-tauri/mobile/kotlin
+ANDROID_PACKAGE_REL=src-tauri/gen/android/app/src/main/java/io/github/paolosantucci/minima
 DEEP_LINK_SCHEME=minima
 DEEP_LINK_HOST=oauth
 DEVICE_LABEL="disposable x86_64 emulator (emulator-N, ro.kernel.qemu=1, sys.boot_completed=1)"
@@ -487,6 +491,13 @@ main() {
         native_finish
       fi
       native_add_command "merged $ANDROID_INTENT_FILTER_REL into $ANDROID_MANIFEST_REL"
+      # A template that moved its activity would leave two of them; fail instead.
+      if [[ ! -f $ROOT/$ANDROID_PACKAGE_REL/MainActivity.kt ]]; then
+        native_fail "android init generated no MainActivity.kt in $ANDROID_PACKAGE_REL"
+        native_finish
+      fi
+      run_action "$ROOT" "cp -R $ANDROID_KOTLIN_REL/. $ANDROID_PACKAGE_REL/" \
+        cp -R "$ROOT/$ANDROID_KOTLIN_REL/." "$ROOT/$ANDROID_PACKAGE_REL/"
       run_action "$ROOT" "cp -R $ANDROID_ICONS_REL/. $ANDROID_RES_REL/" \
         cp -R "$ROOT/$ANDROID_ICONS_REL/." "$ROOT/$ANDROID_RES_REL/"
       # The template's vector layers (Tauri logo on green) are unused once the

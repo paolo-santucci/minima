@@ -41,6 +41,9 @@ const TAURI_CONFIG = fileURLToPath(new URL('../../src-tauri/tauri.conf.json', im
 const GENERATED_MANIFEST_REL = 'src-tauri/gen/android/app/src/main/AndroidManifest.xml';
 const DEEP_LINK_FRAGMENT_REL = 'src-tauri/mobile/android-intent-filter.xml';
 const ICONS = fileURLToPath(new URL('../../src-tauri/icons/', import.meta.url));
+const KOTLIN = fileURLToPath(new URL('../../src-tauri/mobile/kotlin/', import.meta.url));
+const KOTLIN_REL = 'src-tauri/mobile/kotlin';
+const GENERATED_PACKAGE_REL = 'src-tauri/gen/android/app/src/main/java/io/github/paolosantucci/minima';
 const ICONS_REL = 'src-tauri/icons/android';
 const GENERATED_RES_REL = 'src-tauri/gen/android/app/src/main/res';
 const TEMPLATE_ICON_DRAWABLES = [
@@ -146,6 +149,10 @@ if [[ "\${1:-}" == android && "\${2:-}" == init ]]; then
     </application>
 </manifest>
 MINIMA_MANIFEST
+  if [[ "\${MINIMA_TEST_NO_ACTIVITY:-}" != 1 ]]; then
+    mkdir -p src-tauri/gen/android/app/src/main/java/io/github/paolosantucci/minima
+    echo 'class MainActivity : TauriActivity()' > src-tauri/gen/android/app/src/main/java/io/github/paolosantucci/minima/MainActivity.kt
+  fi
   res=src-tauri/gen/android/app/src/main/res
   mkdir -p "$res/drawable" "$res/drawable-v24" "$res/mipmap-mdpi"
   echo '<color>#3DDC84</color>' > "$res/drawable/ic_launcher_background.xml"
@@ -271,6 +278,7 @@ function setup(t, options = {}) {
   copyFileSync(MOBILE_ANDROID_FRAGMENT, join(repo, DEEP_LINK_FRAGMENT_REL));
 
   cpSync(join(ICONS, 'android'), join(repo, ICONS_REL), { recursive: true });
+  cpSync(KOTLIN, join(repo, KOTLIN_REL), { recursive: true });
 
   const template = join(root, 'local-tauri-template');
   writeExecutable(template, LOCAL_CLI_BODY);
@@ -367,10 +375,10 @@ function createApk(repo) {
   writeFileSync(apk, 'fixture apk bytes\n');
 }
 
-function runAndroid(harness, action) {
+function runAndroid(harness, action, extra = {}) {
   return spawnSync('/bin/bash', [join(harness.repo, 'scripts', 'native', 'android.sh'), action, harness.out], {
     encoding: 'utf8',
-    env: harness.env,
+    env: { ...harness.env, ...extra },
     timeout: 30_000,
   });
 }
@@ -640,6 +648,28 @@ test('generate merges the reviewed fragment after android init', (t) => {
   assert.equal((manifest.match(/android:scheme="minima"/g) ?? []).length, 1);
   assert.equal((manifest.match(/android:host="oauth"/g) ?? []).length, 1);
   assert.match(argv(harness), /local-tauri android init/);
+});
+
+test('generate puts the reviewed Kotlin sources over the template activity', (t) => {
+  const harness = setup(t, { localCli: false });
+  const result = runAndroid(harness, 'generate');
+
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of readdirSync(KOTLIN)) {
+    assert.equal(
+      readFileSync(join(harness.repo, GENERATED_PACKAGE_REL, name), 'utf8'),
+      readFileSync(join(KOTLIN, name), 'utf8'),
+      name,
+    );
+  }
+});
+
+test('generate fails when the template activity is not where the sources go', (t) => {
+  const harness = setup(t, { localCli: false });
+  const result = runAndroid(harness, 'generate', { MINIMA_TEST_NO_ACTIVITY: '1' });
+
+  assert.equal(result.status, 1, result.stderr);
+  assert.ok(!existsSync(join(harness.repo, GENERATED_PACKAGE_REL)));
 });
 
 test('generate replaces the template launcher icons with the tracked brand set', (t) => {
@@ -977,4 +1007,13 @@ test('static policy: checkout-local CLI, emulator checks, redaction and no widen
   assert.match(source, /android build --ci --debug --target x86_64 --apk -- --locked/);
   assert.match(source, /tauri-cli 2\.13\.0/);
   assert.match(source, /cargo-mobile2 0\.23\.0/);
+});
+
+test('the Kotlin of the volume keys shares its names with the page and exposes one boolean', () => {
+  const kotlin = readFileSync(join(KOTLIN, 'VolumeKeys.kt'), 'utf8');
+  const page = readFileSync(fileURLToPath(new URL('../../src/lib/volume-keys.ts', import.meta.url)), 'utf8');
+  for (const name of ['MinimaVolumeKeys', 'minima-volume-key']) {
+    assert.ok(kotlin.includes(name) && page.includes(`'${name}'`), name);
+  }
+  assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun capture(on: Boolean) ']);
 });

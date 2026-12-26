@@ -36,10 +36,9 @@ case "${1:-}" in
         ;;
     install)
         export MINIMA_ANDROID_SERIAL="$ANDROID_SERIAL"
-        # Without burst mode adb waits for each packet to be taken: the emulator
-        # otherwise goes offline while Maestro starts the app.
+        # The server's own log says why a connection to the emulator ends.
         adb kill-server
-        ADB_BURST_MODE=0 adb start-server
+        TMPDIR="$DEVICE_PREVIEW_OUT" ADB_TRACE=transport adb start-server
         adb -s "$ANDROID_SERIAL" wait-for-device
         lane install
         provide_files

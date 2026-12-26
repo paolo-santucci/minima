@@ -31,6 +31,10 @@ provide_files() {
 
 case "${1:-}" in
     build)
+        # Over its vsock pipe the hosted emulator drops adb while Maestro starts
+        # the app: use the older goldfish pipe. The emulator starts after this.
+        mkdir -p "$HOME/.android"
+        echo 'VirtioVsockPipe = off' >> "$HOME/.android/advancedFeatures.ini"
         lane generate
         lane build
         ;;

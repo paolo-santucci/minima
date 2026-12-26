@@ -36,10 +36,6 @@ case "${1:-}" in
         ;;
     install)
         export MINIMA_ANDROID_SERIAL="$ANDROID_SERIAL"
-        # The server's own log says why a connection to the emulator ends.
-        adb kill-server
-        TMPDIR="$DEVICE_PREVIEW_OUT" ADB_TRACE=transport adb start-server
-        adb -s "$ANDROID_SERIAL" wait-for-device
         lane install
         provide_files
         lane launch

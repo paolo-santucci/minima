@@ -73,7 +73,9 @@ appId: ${APP_ID}
     when:
       platform: Android
     commands:
+      - takeScreenshot: 06-settings-completion
       - tapOn: 'Books'
+      - takeScreenshot: 06-settings-picked
       - hideKeyboard
 # Maestro does not find the options of the list on iOS: tap the first by its place.
 - runFlow:
@@ -87,11 +89,13 @@ appId: ${APP_ID}
 - scrollUntilVisible:
     element: '.*a quote opens the share sheet.*'
     direction: DOWN
-- takeScreenshot: 07-settings-quotes
 - scrollUntilVisible:
     element: 'Back'
     direction: UP
     timeout: 40000
+# The top of the page can still be under the status bar.
+- swipe:
+    direction: DOWN
 - tapOn: 'Back'
 - extendedWaitUntil:
     visible: 'Import EPUB'
@@ -151,10 +155,11 @@ appId: ${APP_ID}
     visible: '.*Native Smoke.*'
     timeout: 60000
 - waitForAnimationToEnd
-- takeScreenshot: 02-library
 
 # The export, from the actions of the book
-- longPressOn: '.*Native Smoke.*'
+- longPressOn:
+    text: '.*Native Smoke.*'
+    below: 'Library.*'
 - waitForAnimationToEnd
 - takeScreenshot: 08-book-actions
 - tapOn: 'Export…'

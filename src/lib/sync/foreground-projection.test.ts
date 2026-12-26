@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   projectForeground,
+  projectReceived,
   projectionCandidates,
   type ForegroundProjectionPorts,
   type ProjectionView,
@@ -229,5 +230,45 @@ describe('projectForeground', () => {
       { cancelled: () => false },
     )).rejects.toThrow('storage');
     expect(project).not.toHaveBeenCalled();
+  });
+});
+
+describe('a book open in the reader', () => {
+  it('is lent for its projection, but never for its removal', async () => {
+    const injected = ports(async bookId => applied(bookId));
+    const lent: string[] = [];
+    await projectForeground({
+      ...injected,
+      read: async () => view([book(1, A), tombstone(2, B)]),
+      lend: (bookId, project) => { lent.push(bookId); return project(); },
+    }, { cancelled: () => false });
+    expect(lent).toEqual([A]);
+    expect(injected.projected).toEqual([A, B]);
+  });
+});
+
+describe('projectReceived', () => {
+  it('applies only the named book, and only when something waits for it', async () => {
+    const waiting = ports(async bookId => applied(bookId));
+    expect(await projectReceived(waiting, A)).toBe(true);
+    expect(waiting.projected).toEqual([A]);
+
+    const settled = ports(async bookId => applied(bookId));
+    const read = async () => view([book(1, A)], { observed: { [A + '/book']: id(1) } });
+    expect(await projectReceived({ ...settled, read }, A)).toBe(false);
+    expect(settled.projected).toEqual([]);
+  });
+
+  it('brings the highlights of a book whose own version was already observed', async () => {
+    const injected = ports(async bookId => applied(bookId));
+    const read = async () => view([book(1, A), highlight(2, A)], { observed: { [A + '/book']: id(1) } });
+    expect(await projectReceived({ ...injected, read }, A)).toBe(true);
+  });
+
+  it('never removes the book the reader is opening', async () => {
+    const injected = ports(async bookId => applied(bookId));
+    const read = async () => view([book(1, A), tombstone(2, A, [id(1)])], { observed: { [A + '/book']: id(1) } });
+    expect(await projectReceived({ ...injected, read }, A)).toBe(false);
+    expect(injected.projected).toEqual([]);
   });
 });

@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Known behaviour (BUG-003, accepted): identical concurrent book heads are merged by an operation
+ * Known behaviour (BUG-003, accepted): equivalent concurrent book heads are merged by an operation
  * whose id derives from the heads it merges. Two devices that merge in different orders
  * (incrementally versus all at once) write different merge operations, which converge to the same
- * value but can accumulate extra merge operations until a compaction exists. Heads that differ in
- * anything else are never merged.
+ * value but can accumulate extra merge operations until a compaction exists. Heads are equivalent
+ * when they differ at most in the file name: the same EPUB imported on two devices is one book, and
+ * the name it had on each disk is no choice to put to the reader.
  */
 import type { BookMetadata, Highlight } from '../model';
 
@@ -213,7 +214,7 @@ export function mergeJournals(...journals: Journal[]): Journal {
   }
   const operations = [...byId.values()].sort((a,b) => a.id.localeCompare(b.id));
   checkGraph(operations);
-  return { version: 2, operations: withIdenticalHeadMerges(operations) };
+  return { version: 2, operations: withEquivalentHeadMerges(operations) };
 }
 export function encodeJournal(journal: Journal): string {
   const result = canonical(mergeJournals(journal));
@@ -315,27 +316,37 @@ function mergeOperationId(parents: string[]): string {
 type LiveBook = Operation & { kind: 'book'; value: BookValue };
 const liveBook = (op: Operation): op is LiveBook => op.kind === 'book' && op.value !== null;
 
+/** What makes two versions of a book the same to the reader: everything but the file name. */
+function bookEquivalence({ value: { filename: _name, ...rest } }: LiveBook): string {
+  return canonical(rest);
+}
+
+/** The version whose file name every device picks, whatever the order it merges in. */
+function representative(versions: readonly LiveBook[]): LiveBook {
+  return versions.reduce((first, next) => (next.value.filename < first.value.filename ? next : first));
+}
+
 /**
- * Appends one merge operation for every book entity whose concurrent heads are identical, so they
+ * Appends one merge operation for every book entity whose concurrent heads are equivalent, so they
  * never surface as a book conflict. Tombstone heads are not merged.
- * The operation id is derived from the sorted head ids and the value is the heads' own, hence two
- * devices that merge the same heads write byte-identical operations; a merge over a union that
- * already merged is a no-op (a single head remains). Heads that differ in anything stay for the
- * user to resolve.
+ * The operation id is derived from the sorted head ids and the value is the one of a head chosen by
+ * its value alone, hence two devices that merge the same heads write byte-identical operations; a
+ * merge over a union that already merged is a no-op (a single head remains). Heads that differ in
+ * anything the reader sees stay for the user to resolve.
  */
-function withIdenticalHeadMerges(operations: Operation[]): Operation[] {
+function withEquivalentHeadMerges(operations: Operation[]): Operation[] {
   const merges: Operation[] = [];
   for (const group of heads({ version: 2, operations }).values()) {
-    const identical = new Map<string, LiveBook[]>();
+    const equivalent = new Map<string, LiveBook[]>();
     for (const op of group.filter(liveBook)) {
-      const key = canonical(op.value);
-      identical.set(key, [...(identical.get(key) ?? []), op]);
+      const key = bookEquivalence(op);
+      equivalent.set(key, [...(equivalent.get(key) ?? []), op]);
     }
-    for (const partition of identical.values()) {
+    for (const partition of equivalent.values()) {
       if (partition.length < 2) continue;
       const parents = partition.map(op => op.id).sort();
       merges.push({ kind: 'book', bookId: partition[0].bookId, id: mergeOperationId(parents), parents,
-        value: partition[0].value });
+        value: representative(partition).value });
     }
   }
   if (merges.length === 0) return operations;

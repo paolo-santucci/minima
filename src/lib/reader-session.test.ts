@@ -464,3 +464,91 @@ describe('reader session retained failed save', () => {
     await b.close();
   });
 });
+
+describe('lending an open book', () => {
+  const mark = (n: number, note = '') => ({ id: 'h' + n, cfi: 'c' + n, section: 0, chapter: '', offset: n, text: 't', note, createdAt: '' });
+  const reading = (...highlights: ReturnType<typeof mark>[]): ReadingState => ({ ...emptyState(id), highlights });
+
+  async function openReader(initial: ReadingState) {
+    const gate = new ReaderSessionGate();
+    const store = readerPorts(initial);
+    const session = (await ReaderSession.open(gate, id, store.ports))!;
+    return { gate, store, session };
+  }
+
+  it('hands the book over after pending saves, then takes it back', async () => {
+    const { gate, store, session } = await openReader(reading());
+    session.enqueueState(reading(mark(1)), vi.fn());
+    const received = vi.fn();
+    const lent = await session.lend(async () => {
+      expect(store.committed.highlights).toEqual([mark(1)]);
+      const mutation = await gate.acquire(id, 'mutation');
+      if (mutation.kind !== 'acquired') throw new Error('still held');
+      store.committed = reading(mark(1), mark(2));
+      await mutation.lease.release();
+    }, received);
+    expect(lent).toBe(true);
+    expect(received).toHaveBeenCalledExactlyOnceWith({ before: [mark(1)], after: [mark(1), mark(2)] });
+    expect(gate.currentMode(id)).toBe('reader');
+    await session.close();
+    expect(gate.currentMode(id)).toBeNull();
+  });
+
+  it('never lets a snapshot captured before the arrival undo it', async () => {
+    const { store, session } = await openReader(reading(mark(1)));
+    const lent = session.lend(async () => {
+      session.enqueueState({ ...reading(mark(1), mark(9)), cfi: 'later' }, vi.fn());
+      store.committed = reading(mark(1, 'theirs'), mark(2));
+    }, vi.fn());
+    await lent;
+    await session.close();
+    expect(store.committed).toMatchObject({ cfi: 'later', highlights: [mark(1, 'theirs'), mark(9), mark(2)] });
+  });
+
+  it('saves a removal made after the arrival', async () => {
+    const { store, session } = await openReader(reading());
+    await session.lend(async () => { store.committed = reading(mark(1)); }, vi.fn());
+    session.enqueueState(reading(), vi.fn());
+    await session.close();
+    expect(store.committed.highlights).toEqual([]);
+  });
+
+  it('takes the book back and shows what arrived when the work fails', async () => {
+    const { gate, session } = await openReader(reading());
+    await expect(session.lend(async () => { throw new Error('release'); }, vi.fn())).rejects.toThrow('release');
+    expect(gate.currentMode(id)).toBe('reader');
+    await session.close();
+  });
+
+  it('keeps an unsaved position instead of lending the book', async () => {
+    const { store, session } = await openReader(reading());
+    store.ports.saveState.mockRejectedValueOnce(new Error('disk'));
+    session.enqueueState(reading(mark(1)), vi.fn());
+    const work = vi.fn(async () => {});
+    expect(await session.lend(work, vi.fn())).toBe(false);
+    expect(work).not.toHaveBeenCalled();
+    await expect(session.close()).rejects.toBeInstanceOf(ReaderSaveFailedError);
+  });
+
+  it('saves nothing over a state it could not read back', async () => {
+    const { store, session } = await openReader(reading());
+    await session.lend(async () => {
+      store.committed = reading(mark(1));
+      store.ports.readState.mockRejectedValueOnce(new Error('disk'));
+    }, vi.fn());
+    session.enqueueState(reading(), vi.fn());
+    await expect(session.close()).rejects.toBeInstanceOf(ReaderSaveFailedError);
+    expect(store.committed.highlights).toEqual([mark(1)]);
+  });
+
+  it('asks for the lease again with the next save when it could not take it back', async () => {
+    const { gate, store, session } = await openReader(reading());
+    let other: (() => void) | null = null;
+    await session.lend(async () => { other = gate.tryAcquire(id, 'mutation'); }, vi.fn());
+    other!();
+    session.enqueueState(reading(mark(1)), vi.fn());
+    await session.close();
+    expect(store.committed.highlights).toEqual([mark(1)]);
+    expect(gate.currentMode(id)).toBeNull();
+  });
+});

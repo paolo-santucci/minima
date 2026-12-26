@@ -52,6 +52,8 @@ type MockOptions = {
   gateProvider?: boolean;
   /** The first publication commit is held until the test releases it. */
   gateApply?: boolean;
+  /** The remote highlights are already in the local journal, not yet applied. */
+  received?: boolean;
 };
 
 /**
@@ -75,7 +77,7 @@ async function installNativeMock(page: Page, options: MockOptions) {
         version: 1,
         deviceId: '00000000-0000-4000-8000-0000000000d1',
         observed: Object.fromEntries(local.map(op => [op.bookId + '/book', op.id])),
-        journal: { version: 1, operations: local },
+        journal: { version: 1, operations: options.received ? [...local, ...remote] : local },
       });
       const states = new Map<string, unknown>(options.books.map(book =>
         [book.id, { id: book.id, cfi: null, highlights: [], wordsPerMinute: 225 }]));
@@ -248,6 +250,7 @@ async function installNativeMock(page: Page, options: MockOptions) {
         isTauri: true,
         __TAURI_INTERNALS__: { invoke, transformCallback: () => 0 },
         __commands: commands,
+        __highlights: (id: string) => (states.get(id) as { highlights: unknown[] }).highlights.length,
         __releaseProvider: () => releaseProvider(),
         __releaseApply: () => releaseApply(),
       });
@@ -313,7 +316,7 @@ test('a remote highlight appears in the reader only after a user-started synchro
   await expect(page.getByRole('button', { name: 'Remote highlight 0' })).toBeVisible();
 });
 
-test('a publication open in the reader is reported deferred and left unchanged', async ({ page }) => {
+test('a remote highlight appears in the open book when the synchronization ends', async ({ page }) => {
   await installNativeMock(page, { books: [BOOK], gateProvider: true });
   await page.goto('/');
   await openSyncPanel(page);
@@ -321,17 +324,30 @@ test('a publication open in the reader is reported deferred and left unchanged',
   await closeSyncPanel(page);
   await bookEntry(page).click();
   await openHighlights(page);
+  await expect(page.getByText('No highlights yet.')).toBeVisible();
 
   await release(page, '__releaseProvider');
-  await expect.poll(() => commandCount(page, 'finish_sync_run')).toBe(1);
-  await expect(page.getByText('No highlights yet.')).toBeVisible();
+
+  await expect(page.getByRole('button', { name: 'Remote highlight 0' })).toBeVisible();
+  expect(await commandCount(page, 'apply_sync_publication')).toBe(1);
   // The map covers the top bar (bible §6.3): close it to reach Library.
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await openSyncPanel(page);
+  await expect(publicationRow(page, 'applied')).toHaveCount(1);
+  // The position saved on the way out kept what had arrived.
+  const kept = await page.evaluate(id => (window as unknown as { __highlights: (id: string) => number }).__highlights(id), BOOK.id);
+  expect(kept).toBe(1);
+});
 
-  await expect(publicationRow(page, 'deferred')).toHaveText('Close the reader and start a fresh action.');
-  expect(await commandCount(page, 'apply_sync_publication')).toBe(0);
+test('highlights received earlier are there when a book left behind is opened', async ({ page }) => {
+  // The journal of this device already holds the highlight, as after downloading the book from the cloud.
+  await installNativeMock(page, { books: [BOOK], received: true });
+  await page.goto('/');
+  await bookEntry(page).click();
+  await openHighlights(page);
+  await expect(page.getByRole('button', { name: 'Remote highlight 0' })).toBeVisible();
+  expect(await commandCount(page, 'acquire_sync_session')).toBe(0);
 });
 
 test('cancelling stops further publications and keeps the committed one', async ({ page }) => {

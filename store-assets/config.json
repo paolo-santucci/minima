@@ -9,7 +9,7 @@
   "style": {
     "theme": "aurora",
     "colors": ["#2A5472", "#162F42"],
-    "accent": "#C58A35",
+    "accent": "#3F7296",
     "text": "#F7F1E5",
     "font_headline": "store-assets/fonts/literata-semibold.ttf",
     "device_frame": {"apple": true, "google": false}
@@ -21,7 +21,7 @@
     {"id": "evidenziazione", "layout": "bottom",
      "headline": {"it-IT": "Tieni i passaggi che contano", "en-US": "Keep the lines that matter"},
      "subtitle": {"it-IT": "Evidenzia e aggiungi una nota", "en-US": "Highlight and add a note"}},
-    {"id": "esporta", "layout": "full",
+    {"id": "esporta", "layout": "bottom",
      "headline": {"it-IT": "Le tue note, in Markdown", "en-US": "Your notes, as Markdown"},
      "subtitle": {"it-IT": "Testo semplice, da portare dove vuoi", "en-US": "Plain text you can take anywhere"}},
     {"id": "mappa", "layout": "top",

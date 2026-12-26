@@ -171,6 +171,9 @@ flow's own steps held on a hosted emulator or simulator. It is **not**
 the smoke of [docs/native-smoke.md](native-smoke.md), it records no operator
 observation and it never edits the register.
 
+The `Store release` workflow uploads signed builds to TestFlight and to the Play
+internal testing track; see [store-release.md](store-release.md).
+
 ### Runs without a runner
 
 GitHub cancels a job that finds no free runner, mostly on macOS, and marks the
@@ -182,8 +185,9 @@ looks for such runs every 30 minutes and reruns their failed jobs. The rules are
 in `scripts/rerun-unacquired-runs.mjs`:
 
 - It examines the failed runs of the last 24 hours of `device-preview.yml`, the
-  only workflow on hosted macOS runners. A workflow that gains a macOS job must
-  join the `WORKFLOWS` list; a tooling test checks it.
+  only workflow on hosted macOS runners that cannot publish. A workflow that
+  gains a macOS job must join the `WORKFLOWS` list unless it can publish; a
+  tooling test checks it.
 - Every unsuccessful job, skipped ones aside, must have that annotation. One job
   that failed for another reason leaves the whole run alone.
 - The commit must still be the head of its open pull request or, for other
@@ -191,7 +195,8 @@ in `scripts/rerun-unacquired-runs.mjs`:
   (rerunning the older one would cancel it).
 - A run is rerun at most three times.
 - A run that can publish is never rerun: not one started from a version tag, nor
-  `container.yml`, which publishes the development image. `native-smoke.yml` is
+  `container.yml`, which publishes the development image, nor
+  `store-release.yml`, which uploads to the stores. `native-smoke.yml` is
   left out too: it uses the owner's own runners and an operator starts it.
 
 The log says for each run whether it was rerun or why it was skipped. By hand
@@ -238,7 +243,7 @@ The M3 foreground session is reachable as manual product wiring. Its validation 
 - `e2e/foreground-sync.spec.ts` exercises the library-owned run, the restart watermark and the offline, conflict and error states against the simulated native mock in Chromium and WebKit; it is not a native run.
 - The locked Rust library command above compiles and drives the foreground module with injected credential backends and scripted providers.
 
-No timer, scheduler or startup synchronization exists: the action is the explicit "Synchronize now" control. Startup reads the credential-free settings snapshot without prompting or starting provider traffic. Prompt-free acquisition is implemented for the Linux Secret Service branch; the Apple Keychain branch and every other target, including Android, keep the foreground path disabled with `runtime-unavailable` or the descriptive `secure-storage-unavailable` instead of prompting. No installed application, real keyring session, mobile device or live provider has exercised the path, so M3 evidence stays `product-wiring`/`landed-component` with `provider: n/a`; installed smoke and live providers remain in the pending lanes below.
+No timer, scheduler or startup synchronization exists: the action is the explicit "Synchronize now" control. Startup reads the credential-free settings snapshot without prompting or starting provider traffic. Prompt-free acquisition is implemented for the Linux Secret Service, the Android Keystore and the iOS Keychain; macOS and every other target keep the foreground path disabled with `runtime-unavailable` or the descriptive `secure-storage-unavailable` instead of prompting. No installed application, real keyring session, mobile device or live provider has exercised the path, so M3 evidence stays `product-wiring`/`landed-component` with `provider: n/a`; installed smoke and live providers remain in the pending lanes below.
 
 ### M4 materialization
 
@@ -261,10 +266,10 @@ The following are **pending**, with the environment reason:
 - **Flatpak sandbox**: no `flatpak` or `flatpak-builder` host is available, so
   the network, session-bus and `org.freedesktop.secrets` grants are validated
   by policy test only.
-- **Mobile compile and devices**: no JDK, Android SDK/NDK or Xcode is present,
-  so the `minima://oauth` adapter, the iOS `Info.plist` entry and the Android
-  intent-filter are authored-not-compiled. No device or simulator run has
-  happened.
+- **Mobile compile and devices**: no Android SDK/NDK or Xcode is present, so the
+  mobile credential backends and the `minima://oauth` callback are built and
+  looked at only by the `Device preview` workflow (`.maestro/sync-setup.yaml`),
+  on an emulator and a simulator. No physical device has run them.
 - **Live providers**: Dropbox and WebDAV need owner-gated credentials and an
   owner-selected test folder. No live login, folder check or probe has been
   executed; the verification gate is proven only with scripted and

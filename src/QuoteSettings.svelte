@@ -6,7 +6,12 @@
   import type { ExportStrings } from './lib/export-strings';
 
   /** The Quote export section of Settings (bible §6.8, spec OBS-014). The Obsidian section reads the values it shows. */
-  let { form, strings }: { form: ExportSettings; strings: ExportStrings } = $props();
+  let { form, strings, shared }: {
+    form: ExportSettings;
+    strings: ExportStrings;
+    /** Quotes go to the share sheet, so they have no folder. */
+    shared: boolean;
+  } = $props();
   const id = $props.id();
 </script>
 
@@ -16,7 +21,9 @@
     <p class="settings-note">{strings.unreadable}</p>
   {:else if form.values}
     {@const values = form.values}
-    {#if form.vault.supported}
+    {#if shared}
+      <p class="settings-note">{strings.quotesShared}</p>
+    {:else if form.vault.supported}
       <SettingsFolder {form} {values} {strings} key="quote.folder" label={strings.quotesFolder} hint={strings.quotesHint} />
     {/if}
     <SettingsTemplates {form} {values} {strings} kind="quote" rows={15}

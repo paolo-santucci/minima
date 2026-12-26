@@ -189,6 +189,7 @@ async function installNativeMock(page: Page, options: NativeOptions) {
             case 'create_vault_quote':
               if (options.quoteError) throw options.quoteError;
               return args.quote.stem + '.md';
+            case 'share_note': return null;
             case 'create_vault_note': return args.note.stem + (args.note.kind === 'canvas' ? '.canvas' : '.md');
             case 'choose_obsidian_note': {
               const list = options.selections ?? [null];
@@ -410,19 +411,26 @@ test.describe('export outcomes', () => {
     expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(0);
   });
 
-  test('without the capability the Markdown copy is delivered by download only', async ({ page }) => {
+  test('on mobile the note is shared, and written to the vault once there is one', async ({ page }) => {
+    const share = page.getByRole('button', { name: 'Share note… As text and a Markdown file', exact: true });
     await installNativeMock(page, nativeExportOptions({ capability: false }));
     await openReaderWithControls(page);
-    await expect(saveToVault(page)).toHaveCount(0);
-    const first = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export Markdown' }).click();
-    const note = await readDownload(await first);
-    const source = Buffer.from(note + '\nMy manual notes\n');
-    const second = page.waitForEvent('download');
-    await page.locator('input[accept=".md,text/markdown"]').setInputFiles({ name: 'note.md', mimeType: 'text/markdown', buffer: source });
-    // The merge of an unchanged highlight set returns the source byte for byte.
-    expect(Buffer.from(await readDownload(await second))).toEqual(source);
-    expect(await callsOf(page, 'write_obsidian_note')).toHaveLength(0);
+    await expect(page.locator('.sheet-row')).toHaveCount(1);
+    await expect(page.getByText('Choose a vault folder in Settings to save there directly.')).toBeVisible();
+    await share.click();
+    await expect.poll(async () => (await callsOf(page, 'share_note')).length).toBe(1);
+    const [{ note }] = await callsOf(page, 'share_note');
+    expect(note.stem).toBe('Minima Fixture - Test Author');
+    expect(note.content).toContain('> ' + HIGHLIGHT_TEXT);
+    await expect(exportNotice(page)).toHaveCount(0);
+
+    await installNativeMock(page, nativeExportOptions({ capability: false, vault: { name: 'Reading', lookup: { status: 'missing' } } }));
+    await openReaderWithControls(page);
+    await expect(page.locator('.sheet-row')).toHaveCount(3);
+    await expect(share).toBeVisible();
+    await saveToVault(page).click();
+    await expect(exportNotice(page)).toContainText('Note saved.');
+    expect(await callsOf(page, 'create_vault_note')).toHaveLength(1);
     expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
   });
 
@@ -603,12 +611,16 @@ test.describe('quote export (OBS-014)', () => {
     await expect(exportNotice(page)).not.toContainText(SECRET_PATH);
   });
 
-  test('is not offered where a quote cannot be delivered', async ({ page }) => {
-    const frame = await openPage(page, { capability: false });
+  test('on mobile the share sheet opens, whatever vault is chosen, and nothing is said', async ({ page }) => {
+    const frame = await openPage(page, { capability: false, vault });
     await tapHighlight(page, frame);
-    await expect(bar(page).getByRole('button')).toHaveCount(2);
-    await page.keyboard.press('e');
-    await expect(bar(page)).toBeVisible();
-    expect(await callsOf(page, 'read_vault')).toHaveLength(0);
+    await bar(page).getByRole('button', { name: 'Export quote', exact: true }).click();
+    await expect.poll(async () => (await callsOf(page, 'share_note')).length).toBe(1);
+    const [{ note }] = await callsOf(page, 'share_note');
+    expect(note.stem).toMatch(/^Minima Fixture - \d{4}-\d\d-\d\d$/);
+    expect(note.content).toContain('minima_highlight: "00000000-0000-4000-8000-000000000040"');
+    await expect(bar(page)).toHaveCount(0);
+    await expect(exportNotice(page)).toHaveCount(0);
+    expect(await callsOf(page, 'create_vault_quote')).toHaveLength(0);
   });
 });

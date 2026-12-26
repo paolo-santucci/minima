@@ -59,8 +59,12 @@ export function outcomeFromNativeError(error: unknown, copy: NoteCopy | null): E
   throw new Error(exportStrings.fileSystemError);
 }
 
-export async function nativeExportAvailable(): Promise<boolean> {
-  return isTauri() && await invoke<boolean>('supports_obsidian_file_export');
+/** How a note leaves the app outside the vault: a save dialog on desktop, the share sheet on mobile, a download in a browser. */
+export type NoteDelivery = 'dialog' | 'share' | 'download';
+
+export async function noteDelivery(): Promise<NoteDelivery> {
+  if (!isTauri()) return 'download';
+  return await invoke<boolean>('supports_obsidian_file_export') ? 'dialog' : 'share';
 }
 
 const noteFilename = (draft: NoteDraft) => draft.stem + '.md';
@@ -79,7 +83,7 @@ export async function exportSnapshot(draft: NoteDraft, existing: string | null =
  * capability probe succeeds.
  */
 export async function exportToFile(draft: NoteDraft): Promise<ExportOutcome> {
-  if (!await nativeExportAvailable()) return unavailableWithCopy(draft);
+  if (await noteDelivery() !== 'dialog') return unavailableWithCopy(draft);
   let selection: NoteSelection | null;
   try {
     selection = await invoke<NoteSelection | null>('choose_obsidian_note', { filename: noteFilename(draft) });
@@ -97,7 +101,7 @@ export async function exportToFile(draft: NoteDraft): Promise<ExportOutcome> {
 /** Asks where to save a new file. A file already there is refused, never replaced. */
 export async function saveNewNote(stem: string, content: string): Promise<ExportOutcome> {
   const copy = { filename: stem + '.md', content };
-  if (!await nativeExportAvailable()) return { kind: 'unavailable', copy };
+  if (await noteDelivery() !== 'dialog') return { kind: 'unavailable', copy };
   let selection: NoteSelection | null;
   try {
     selection = await invoke<NoteSelection | null>('choose_obsidian_note', { filename: copy.filename });
@@ -112,13 +116,30 @@ export async function saveNewNote(stem: string, content: string): Promise<Export
 /** The guarded write of a note chosen in the dialog or found in the vault. */
 export async function writeSelected(selection: NoteSelection, content: string): Promise<ExportOutcome> {
   const copy = { filename: selection.filename, content };
-  if (!await nativeExportAvailable()) return { kind: 'unavailable', copy };
   try {
     await invoke<void>('write_obsidian_note', { token: selection.token, content });
   } catch (error) {
     return outcomeFromNativeError(error, copy);
   }
   return { kind: 'saved', filename: selection.filename };
+}
+
+/**
+ * Opens the system share sheet with a note as text and as a `.md` file (OBS-008, OBS-014). Resolves with
+ * null once it is open: the system does not say what the reader did with it.
+ */
+export async function shareNote(stem: string, content: string): Promise<ExportOutcome | null> {
+  try {
+    await invoke<void>('share_note', { note: { stem, content } });
+    return null;
+  } catch (error) {
+    return outcomeFromNativeError(error, null);
+  }
+}
+
+/** Shares the note of a book as a new one. */
+export async function shareBookNote(draft: NoteDraft): Promise<ExportOutcome | null> {
+  return shareNote(draft.stem, (await mergeNote(draft, null)).content);
 }
 
 async function unavailableWithCopy(draft: NoteDraft): Promise<ExportOutcome> {

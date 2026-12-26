@@ -43,10 +43,9 @@ const CARGO_MANIFEST = path.join(SRC_TAURI, 'Cargo.toml');
 const CAPABILITY = path.join(SRC_TAURI, 'capabilities', 'default.json');
 const LIB_RS = path.join(SRC_TAURI, 'src', 'lib.rs');
 
-// `tauri-plugin-deep-link` is valid only behind the mobile target predicate;
-// declaring it unconditionally would drag Android/iOS support into desktop
-// builds and register a scheme desktop builds must not have.
-const MOBILE_ONLY_DEPENDENCY = 'tauri-plugin-deep-link';
+// The Android credential backend is valid only behind the mobile target
+// predicate; declaring it unconditionally would drag JNI into desktop builds.
+const MOBILE_ONLY_DEPENDENCY = 'android-native-keyring-store';
 // A Dropbox client secret must never be authored: the flow is PKCE-only.
 const SECRET_FIELD = /client[_-]?secret/i;
 // No command crossing IPC may be named after a credential-bearing concept.
@@ -210,13 +209,13 @@ function assertNoUnconditionalMobileDependencies(sections) {
   assert.equal(
     unconditional.has(MOBILE_ONLY_DEPENDENCY),
     false,
-    `Cargo.toml: mobile-only dependency '${MOBILE_ONLY_DEPENDENCY}' must not be declared in [dependencies]; it belongs under the mobile target section so desktop builds do not pull Android/iOS support`,
+    `Cargo.toml: mobile-only dependency '${MOBILE_ONLY_DEPENDENCY}' must not be declared in [dependencies]; it belongs under its mobile target section so desktop builds do not pull Android support`,
   );
   const mobile = mobileOnlyDependencies(sections);
   assert.notEqual(
     mobile.get(MOBILE_ONLY_DEPENDENCY),
     undefined,
-    `Cargo.toml: '${MOBILE_ONLY_DEPENDENCY}' must be declared under a mobile-only target section (cfg(any(target_os = "android", target_os = "ios")))`,
+    `Cargo.toml: '${MOBILE_ONLY_DEPENDENCY}' must be declared under a mobile-only target section (cfg(target_os = "android"))`,
   );
   for (const [name, header] of mobile) {
     assert.equal(
@@ -354,11 +353,11 @@ test('drift: a client secret field fails naming the file', () => {
 
 test('drift: an unconditional mobile-only dependency fails naming it', () => {
   const drifted = cargoSections(`[dependencies]
-tauri-plugin-deep-link = "2"
+android-native-keyring-store = "2"
 `);
   assert.throws(
     () => assertNoUnconditionalMobileDependencies(drifted),
-    /mobile-only dependency 'tauri-plugin-deep-link' must not be declared in \[dependencies\]/,
+    /mobile-only dependency 'android-native-keyring-store' must not be declared in \[dependencies\]/,
   );
 });
 

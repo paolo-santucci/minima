@@ -7,10 +7,8 @@
   of the interface: iOS offers them in Settings and draws its own menus and file
   picker over the app in the same one.
 
-  Tauri merges this file into the generated iOS project Info.plist. It is
-  authored here but compiled by no lane in this container: no iOS toolchain is
-  available, so the wiring is authored-not-compiled until a macOS host builds
-  the simulator app.
+  Tauri merges this file into the generated iOS project Info.plist. The opened
+  link reaches src/sync_auth/deep_link.rs.
 -->
 <plist version="1.0">
 <dict>

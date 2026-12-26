@@ -18,6 +18,7 @@ export interface ExportStrings {
   /** The same action beside `Save to vault`, where it opens a dialog. */
   exportMarkdownTo: string;
   downloadNote: string;
+  shareNote: string; shareNoteDetail: string;
   updateMarkdown: string; updateMarkdownDetail: string;
   vaultFooter(name: string): string;
   noVaultFooter: string;
@@ -28,6 +29,8 @@ export interface ExportStrings {
   notesFolder: string; notesHint: string;
   coversFolder: string; coversHint: string;
   outsideVault: string;
+  /** Accessible name of the list that completes a folder path. */
+  vaultFolders: string;
   noteTitleTemplate: string; noteTemplate: string;
   mapSection: string;
   canvasFolder: string; canvasHint: string;
@@ -35,6 +38,8 @@ export interface ExportStrings {
   canvasTitleTemplate: string;
   quoteSection: string;
   quotesFolder: string; quotesHint: string;
+  /** In place of the folder where a quote is shared, not saved. */
+  quotesShared: string;
   quoteTitleTemplate: string; quoteTemplate: string;
   choose: string;
   /** Accessible name of a `Choose` button: the visible word first, then its field. */
@@ -86,6 +91,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     chooseDestination: 'Choose where to save the note',
     exportMarkdown: 'Export Markdown', exportMarkdownTo: 'Export Markdown…',
     downloadNote: 'Download the note',
+    shareNote: 'Share note…', shareNoteDetail: 'As text and a Markdown file',
     updateMarkdown: 'Update Markdown copy', updateMarkdownDetail: 'Choose a note and download it updated',
     vaultFooter: (name) => `Vault: ${name}. Folders and templates are in Settings.`,
     noVaultFooter: 'Choose a vault folder in Settings to save there directly.',
@@ -99,6 +105,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     notesFolder: 'Notes folder', notesHint: 'Leave empty to use the vault folder itself.',
     coversFolder: 'Covers folder', coversHint: 'Leave empty to export no covers.',
     outsideVault: 'Choose a folder inside the vault.',
+    vaultFolders: 'Folders in the vault',
     noteTitleTemplate: 'Note title template', noteTemplate: 'Note template',
     mapSection: 'Book map',
     canvasFolder: 'Canvas folder', canvasHint: 'Leave empty to use the vault folder itself.',
@@ -106,6 +113,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     canvasTitleTemplate: 'Canvas title template',
     quoteSection: 'Quote export',
     quotesFolder: 'Quotes folder', quotesHint: 'Leave empty to use the notes folder.',
+    quotesShared: 'On iPhone, iPad and Android a quote opens the share sheet.',
     quoteTitleTemplate: 'Quote title template', quoteTemplate: 'Quote template',
     choose: 'Choose', chooseFor: (field) => `Choose: ${field}`,
     resetTemplates: 'Reset to default', undoReset: 'Undo reset',
@@ -177,6 +185,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     chooseDestination: 'Scegli dove salvare la nota',
     exportMarkdown: 'Esporta Markdown', exportMarkdownTo: 'Esporta Markdown…',
     downloadNote: 'Scarica la nota',
+    shareNote: 'Condividi nota…', shareNoteDetail: 'Come testo e file Markdown',
     updateMarkdown: 'Aggiorna copia Markdown', updateMarkdownDetail: 'Scegli una nota e scaricala aggiornata',
     vaultFooter: (name) => `Vault: ${name}. Cartelle e modelli sono nelle Impostazioni.`,
     noVaultFooter: 'Scegli una cartella vault nelle Impostazioni per salvarci direttamente.',
@@ -190,6 +199,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     notesFolder: 'Cartella delle note', notesHint: 'Lascia vuoto per usare la cartella del vault.',
     coversFolder: 'Cartella delle copertine', coversHint: 'Lascia vuoto per non esportare le copertine.',
     outsideVault: 'Scegli una cartella dentro il vault.',
+    vaultFolders: 'Cartelle nel vault',
     noteTitleTemplate: 'Modello del titolo della nota', noteTemplate: 'Modello della nota',
     mapSection: 'Mappa del libro',
     canvasFolder: 'Cartella dei canvas', canvasHint: 'Lascia vuoto per usare la cartella del vault.',
@@ -197,6 +207,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     canvasTitleTemplate: 'Modello del titolo del canvas',
     quoteSection: 'Esportazione citazioni',
     quotesFolder: 'Cartella delle citazioni', quotesHint: 'Lascia vuoto per usare la cartella delle note.',
+    quotesShared: 'Su iPhone, iPad e Android una citazione apre il foglio di condivisione.',
     quoteTitleTemplate: 'Modello del titolo della citazione', quoteTemplate: 'Modello della citazione',
     choose: 'Scegli', chooseFor: (field) => `Scegli: ${field}`,
     resetTemplates: 'Ripristina predefiniti', undoReset: 'Annulla ripristino',

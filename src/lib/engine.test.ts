@@ -30,6 +30,7 @@ vi.mock('@foliate/overlayer.js', () => ({
   },
 }));
 
+import { DEFAULT_TYPOGRAPHY, type Typography } from './typography';
 import { FoliateLocatorValidator, ReaderEngine, type Publication } from './engine';
 
 function epubBytes(): ArrayBuffer {
@@ -880,6 +881,112 @@ describe('ReaderEngine end of book', () => {
       doc.dispatchEvent(Object.assign(new Event('wheel'), { deltaX: 500 }));
       expect(pastEnd).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('ReaderEngine in the Scroll layout', () => {
+  const SCROLL: Typography = { ...DEFAULT_TYPOGRAPHY, layout: 'scroll' };
+  class FakeRenderer extends EventTarget {
+    flow = '';
+    scrolled = false;
+    viewSize = 3000;
+    size = 800;
+    start = 0;
+    index = 0;
+    get end() { return this.start + this.size; }
+    setAttribute = vi.fn((name: string, value: string) => { if (name === 'flow') { this.flow = value; this.scrolled = value === 'scrolled'; } });
+    setStyles = vi.fn();
+    turned = vi.fn();
+    next = async (distance?: number) => { this.turned('next', distance); };
+    prev = async (distance?: number) => { this.turned('prev', distance); };
+    getContents = () => [{ index: this.index, doc: { getSelection: () => null } }];
+  }
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer = new FakeRenderer();
+    open = vi.fn(async () => undefined);
+    init = vi.fn(async () => undefined);
+    close = vi.fn();
+    goLeft = async () => { await this.renderer.prev(); };
+    goRight = async () => { await this.renderer.next(); };
+  }
+  async function setup(typography = SCROLL, appearance: 'paper' | 'eink' = 'paper') {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const events = { relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(), pastEnd: vi.fn(), scrolled: vi.fn() };
+    const engine = new ReaderEngine({ replaceChildren: vi.fn(), clientWidth: 400 } as unknown as HTMLElement, { sections: [{}, {}] } as Publication, [], events);
+    await engine.start(null, appearance, typography);
+    return { view, renderer: view.renderer, engine, events };
+  }
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('follows the choice, and keeps E-ink in pages (bible §8.2)', async () => {
+    const { renderer, engine } = await setup();
+    expect(renderer.flow).toBe('scrolled');
+    engine.setAppearance('eink', SCROLL);
+    expect(renderer.flow).toBe('paginated');
+    engine.setAppearance('paper', SCROLL);
+    expect(renderer.flow).toBe('scrolled');
+    expect((await setup(SCROLL, 'eink')).renderer.flow).toBe('paginated');
+  });
+
+  it('turns by a screen less two lines, and by a page in the Pages layout', async () => {
+    const { renderer, engine } = await setup();
+    await engine.navigate(1);
+    expect(renderer.turned).toHaveBeenLastCalledWith('next', Math.round(800 - 2 * 1.65 * 16));
+    const pages = await setup(DEFAULT_TYPOGRAPHY);
+    await pages.engine.navigate(1);
+    expect(pages.renderer.turned).toHaveBeenLastCalledWith('next', undefined);
+  });
+
+  it('never asks the paginator to leave the book, which would lock it', async () => {
+    const { renderer, engine } = await setup();
+    await engine.navigate(-1);
+    renderer.index = 1;
+    renderer.start = 2200;
+    await engine.navigate(1);
+    await engine.scrollLines(1);
+    expect(renderer.turned).not.toHaveBeenCalled();
+    renderer.index = 0;
+    await engine.navigate(1);
+    expect(renderer.turned).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes to the next chapter with an arrow at the end, but not while it is held', async () => {
+    const { renderer, engine } = await setup();
+    await engine.scrollLines(1);
+    expect(renderer.turned).toHaveBeenLastCalledWith('next', Math.round(3 * 1.65 * 16));
+    renderer.start = 2200;
+    await engine.scrollLines(1, true);
+    expect(renderer.turned).toHaveBeenCalledTimes(1);
+    await engine.scrollLines(1);
+    expect(renderer.turned).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts a finger scroll as the reader’s own move and reports no pages', async () => {
+    const { view, renderer, events } = await setup();
+    Object.assign(renderer, { page: 1, pages: 9 });
+    const report = (reason: string) => {
+      renderer.dispatchEvent(new CustomEvent('relocate', { detail: { reason } }));
+      view.dispatchEvent(new CustomEvent('relocate', { detail: { cfi: 'x' } }));
+      return events.relocate.mock.lastCall![0];
+    };
+    expect(report('scroll')).toMatchObject({ navigated: true, pagesLeft: null });
+    expect(report('anchor')).toMatchObject({ navigated: false });
+  });
+
+  it('asks for the place when the paginator let a scroll go unreported, and only then', async () => {
+    const { renderer, events } = await setup();
+    renderer.start = 500;
+    renderer.dispatchEvent(new Event('scroll'));
+    expect(events.scrolled).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(renderer.turned.mock.calls).toEqual([['prev', 0]]);
+    renderer.dispatchEvent(new CustomEvent('relocate', { detail: { reason: 'scroll' } }));
+    renderer.dispatchEvent(new Event('scroll'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(renderer.turned).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -131,7 +131,8 @@
   import { downloadAdmission } from './lib/sync/download-admission';
   import { lastReadWhere, loadLastRead, saveLastRead, type LastRead, relocatedLastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
-  import { batteryText, clockText, DEFAULT_PAGE_EXTRAS, loadPageExtras, normalizePageExtras, savePageExtras, type PageExtras } from './lib/page-extras';
+  import { batteryText, clockText, DEFAULT_PAGE_EXTRAS, loadPageExtras, normalizePageExtras, savePageExtras, volumeKeysTurnPages, type PageExtras } from './lib/page-extras';
+  import { followVolumeKeys, shellVolumeKeys, type VolumeKey } from './lib/volume-keys';
   import { chapterPosition, type MapFilter } from './lib/book-map';
   import { keyAction } from './lib/page-keys';
   import { followBackButton } from './lib/back-button';
@@ -150,15 +151,17 @@
     DEFAULT_APPEARANCE, chooseAppearance, cssVariables, loadAppearance, resolveAppearance, saveAppearance, setFollowSystem,
     type AppearanceName, type AppearancePreference,
   } from './lib/appearance';
-  import { DEFAULT_TYPOGRAPHY, loadTypography, saveTypography, normalizeTypography, type Typography } from './lib/typography';
+  import { DEFAULT_TYPOGRAPHY, loadTypography, pageLayout, saveTypography, normalizeTypography, type Typography } from './lib/typography';
   import {
     exportOutcomeMessage,
     exportSnapshot,
     exportToFile,
-    nativeExportAvailable,
+    noteDelivery,
     readNoteFile,
     saveCopy,
+    shareBookNote,
     type ExportOutcome,
+    type NoteDelivery,
   } from './lib/obsidian-export';
 
   /** The one shelf. Written only by the refresh owner's `publish` port. */
@@ -235,7 +238,8 @@
   let exportOutcome = $state<ExportOutcome | null>(null);
   let exportBusy = $state(false);
   let noteInput = $state<HTMLInputElement>();
-  let nativeExport = $state(false);
+  /** Null until the native side has told. */
+  let delivery = $state<NoteDelivery | null>(isTauri() ? null : 'download');
   /** Shared by the export sections of Settings; read each time the page draws them. */
   const exportSettings = new ExportSettings(settings, exportStrings);
   let controls = $state(false);
@@ -267,6 +271,7 @@
   const mapOpen = $derived(panel === 'toc' || panel === 'highlights');
   let bookFraction = $state(0);
   let statusMode = $state<StatusMode>(loadStatusMode());
+  let bookMap = $state<BookMap>();
   let extras = $state<PageExtras>(loadPageExtras());
   let now = $state(new Date());
   let batteryLevel = $state<number | null>(null);
@@ -275,8 +280,6 @@
   const statusLine = $derived(statusText(statusMode, minutes, pagesLeft));
   /** The book map's short form, `12 min left` (bible §6.3). */
   const statusBrief = $derived(statusShort(statusMode, minutes, pagesLeft));
-  /** Value and action, so a screen reader hears what a tap does (bible §11). */
-  const statusName = $derived(statusLabel(statusMode, minutes, pagesLeft));
   let appearancePreference = $state<AppearancePreference>(loadAppearance());
   let systemDark = $state(false);
   /** `prefers-contrast: more` raises muted ink to full ink (bible §4.1). */
@@ -285,6 +288,10 @@
   let reducedMotion = $state(false);
   const appearance = $derived(resolveAppearance(appearancePreference, systemDark));
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
+  /** The layout the open page has; a scrolled chapter has no pages to count (bible §4.5). */
+  const scrolledPage = $derived(pageLayout(appearance, typography) === 'scroll');
+  /** Value and action, so a screen reader hears what a tap does (bible §11). */
+  const statusName = $derived(scrolledPage ? statusLine : statusLabel(statusMode, minutes, pagesLeft));
   let locationVersion = 0;
   let activeAnnotation = $state<string|null>(null);
   /** The highlight a tap or right-click targeted: the Selection bar sits beside it until it is dismissed. */
@@ -295,9 +302,7 @@
   let refusal = $state<string | null>(null);
   /** What the page and the book map show: the saved highlights with the pending change applied. */
   const shownHighlights = $derived(reading ? applyPending(reading.highlights, pending) : []);
-  /** Not offered where a quote could not be delivered: the mobile shells have no share sheet yet (OBS-014). */
-  const canExportQuote = $derived(nativeExport || !isTauri());
-  const quoteActions = $derived<readonly SelectionBarAction[]>(canExportQuote ? ['export-quote'] : []);
+  const quoteActions = $derived<readonly SelectionBarAction[]>(delivery ? ['export-quote'] : []);
   const selectionActions = $derived<readonly SelectionBarAction[]>(['highlight', 'add-note', ...quoteActions]);
   /** The bar beside a highlight offers Edit note when it has a note and Add note when it has none. */
   const highlightActions = $derived<readonly SelectionBarAction[]>([
@@ -705,7 +710,7 @@
       readingFonts = fonts;
       engine?.setFontFaces(fonts.css);
     }).catch(e => console.error('Minima: reading fonts unavailable, using system fonts', e));
-    nativeExportAvailable().then(value => { if (!destroyed) nativeExport = value; }).catch(fail);
+    noteDelivery().then(value => { if (!destroyed) delivery = value; }).catch(fail);
     // The shelf shows from the first list; the metadata fill starts only after it and
     // never delays it. A book under a reader lease is skipped natively, so closing the
     // reader and every library refresh request another fill. A rejected list starts none.
@@ -1153,6 +1158,8 @@
         key: event => { noteKey(document.documentElement, event.key); if (!destroyed && readerSession === session) key(event); },
         // A turn ends the toast and leaves the highlight the bar was beside.
         turned: () => { if (!destroyed && readerSession === session) { barHighlight = null; refusal = null; commitPending(); } },
+        // The bar would stay behind while its highlight moves away; a selection's bar follows its text.
+        scrolled: () => { if (!destroyed && readerSession === session) barHighlight = null; },
         // A failure is reported in the library on return: the reading view shows no toast.
         pastEnd: () => {
           if (destroyed || readerSession !== session) return;
@@ -1808,7 +1815,7 @@
     } finally { await session.close(); }
   }
   /** Exports the open book, or the library book the sheet was opened for. `file` is the note a browser copy is merged into. */
-  async function exportBookTo(destination: 'vault' | 'map' | 'dialog' | 'download', file?: File) {
+  async function exportBookTo(destination: 'vault' | 'map' | 'dialog' | 'share' | 'download', file?: File) {
     const book = exportBook ? metadataOf(exportBook) : current ? $state.snapshot(current) : null;
     if (!book || exportBusy) return;
     if (!exportBook) commitPending(); // the export holds what the reader sees
@@ -1826,6 +1833,7 @@
       if (toMap) exportOutcome = await exportMap(draftMap(draft, source, stored), cover);
       else if (destination === 'vault') exportOutcome = await exportToVault(draft, cover);
       else if (destination === 'dialog') exportOutcome = await exportToFile(draft);
+      else if (destination === 'share') exportOutcome = await shareBookNote(draft);
       else {
         // A refused read (size, encoding) is already an outcome; otherwise merge into the copy.
         const note = file ? await readNoteFile(file) : null;
@@ -1841,7 +1849,7 @@
    * rules of Highlight; a refused merge has said why, and nothing is exported.
    */
   async function exportQuoteTargeted() {
-    if (!current || !canExportQuote || exportBusy) return;
+    if (!current || !delivery || exportBusy) return;
     exportBusy = true; exportOutcome = null; error = '';
     const book = $state.snapshot(current);
     try {
@@ -1852,8 +1860,7 @@
       commitPending(); // the quote holds what the reader sees, and names a highlight that is saved
       dismissBar();
       const [stored, details] = await Promise.all([settings.load(), readBookDetails(books.find(({ id }) => id === book.id) ?? book)]);
-      const outcome = await exportQuote(renderQuoteNote(book, quoted, stored, details, new Date()));
-      exportOutcome = outcome.kind === 'cancelled' ? null : outcome; // a dismissed dialog says nothing (OBS-014)
+      exportOutcome = await exportQuote(renderQuoteNote(book, quoted, stored, details, new Date()), delivery);
     } catch (e) { fail(e); }
     finally { exportBusy = false; }
   }
@@ -2090,11 +2097,29 @@
     return () => clearTimeout(timer);
   });
   function cycleStatus(event: MouseEvent) {
-    changeStatusMode(nextStatusMode(statusMode));
+    // Scrolled, there are no pages to switch to; the choice waits for the Pages layout.
+    if (!scrolledPage) changeStatusMode(nextStatusMode(statusMode));
     // After a tap the focus returns to the page, so Space turns it; a keyboard press stays on the button.
     if (event.detail > 0) focusPage();
   }
   function nav(direction: number) { engine?.navigate(direction).catch(fail); }
+  /** Null where the shell has no volume keys to give: Linux, iOS and the browser preview. */
+  const volumeKeys = shellVolumeKeys(window);
+  /**
+   * The volume keys are held only while a press turns something: a page, or a page of the E-ink book
+   * map (bible §8.2). Under any other layer they are the volume again.
+   */
+  const volumeKeysHeld = $derived(!!current && volumeKeysTurnPages(extras, appearance) && !exportOpen && !noteTarget
+    && !cardActions && (panel === null || (mapOpen && appearance === 'eink')));
+  function turnWithVolume(key: VolumeKey): void {
+    const forward = key === 'down';
+    if (mapOpen) bookMap?.turnPage(forward ? 1 : -1);
+    else nav(forward === (engine?.rtl ?? false) ? -1 : 1);
+  }
+  $effect(() => {
+    if (!volumeKeys || !volumeKeysHeld) return;
+    return untrack(() => followVolumeKeys(volumeKeys, turnWithVolume));
+  });
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; exportOpen = false; controls = false; }).catch(fail); }
   function openView(): void {
     viewOpen = true;
@@ -2255,11 +2280,12 @@
     }
     else {
       // An open panel keeps its keys, so the book map scrolls instead of turning the page behind it.
-      const action = keyAction(event, engine?.rtl ?? false);
+      const action = keyAction(event, engine?.rtl ?? false, scrolledPage);
       const presses = event.key === ' ' || event.key === 'Enter';
       if (!action || panel || exportOpen || target?.closest(presses ? 'button, a, summary' : 'button:not(.status), summary')) return;
       event.preventDefault();
-      if (action !== 'controls') nav(action === 'left' ? -1 : 1);
+      if (action === 'up' || action === 'down') engine?.scrollLines(action === 'down' ? 1 : -1, event.repeat).catch(fail);
+      else if (action !== 'controls') nav(action === 'left' ? -1 : 1);
       else if (!event.repeat) toggle();
     }
   }
@@ -2321,7 +2347,7 @@
   <MapSettings form={exportSettings} strings={exportStrings} />
 {/snippet}
 {#snippet quoteSettings()}
-  <QuoteSettings form={exportSettings} strings={exportStrings} />
+  <QuoteSettings form={exportSettings} strings={exportStrings} shared={delivery === 'share'} />
 {/snippet}
 {#snippet exportNotice()}
   {#if exportView}
@@ -2495,7 +2521,7 @@
         <NoteSheet bind:this={noteSheet} note={target.note} strings={annotationStrings} onsave={note => saveNote(target.id, note)} onclose={closeNote} />
       {/if}
       {#if mapOpen && current && reading}
-        <BookMap title={current.title} author={current.author} {toc} highlights={shownHighlights} {openings} strings={annotationStrings}
+        <BookMap bind:this={bookMap} title={current.title} author={current.author} {toc} highlights={shownHighlights} {openings} strings={annotationStrings}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
           remaining={statusBrief} activeCfi={activeAnnotation} paged={appearance === 'eink'} covered={exportOpen} fadeOut={motion.controlsOut}
           onfilter={showMap} ongo={go} onactions={item => { cardActions = item; }} onclose={closePanel} onexport={() => void openExport(null)} />
@@ -2511,7 +2537,7 @@
             {@render syncStatus()}
         </aside>
       {:else if panel === 'appearance'}
-        <AppearancePanel fadeOut={motion.controlsOut} {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported}
+        <AppearancePanel fadeOut={motion.controlsOut} {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported} volumeKeysSupported={volumeKeys !== null}
           onappearance={name => changeAppearance(chooseAppearance(name))}
           onfollow={on => changeAppearance(setFollowSystem(appearancePreference, on))}
           ontypography={changeTypography} onextras={changeExtras} onstatus={changeStatusMode}
@@ -2521,7 +2547,7 @@
   {/if}
   <!-- Over the book map from its header, or over the library from the book actions (bible §6.3.1). -->
   {#if exportOpen}
-    <ExportSheet strings={exportStrings} native={nativeExport} {vault} {notesFolder} {canvasFolder} busy={exportBusy}
+    <ExportSheet strings={exportStrings} {delivery} {vault} {notesFolder} {canvasFolder} busy={exportBusy}
       onaction={chooseExport} onclose={closeExport} notices={sheetNotices} />
     <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
   {:else}

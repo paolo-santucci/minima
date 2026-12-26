@@ -112,13 +112,21 @@ jobs:
           chmod 0444 "$archive"
 
       - name: Preview on the headless emulator
-        uses: paolo-santucci/common-device-preview/android@11e4974155a4f5e16e47bd1f3248abe106853355
+        uses: paolo-santucci/common-device-preview/android@32cffd1c4b37ff35e59e1cec3e2b8765bedceaab
         with:
           project: minima
           app-id: io.github.paolosantucci.minima
           container-env: MINIMA_FOLIATE_SOURCE=/workspace/.device-preview-out/foliate.tar.gz
+          # The hosted emulator often drops adb while Maestro starts the app.
+          attempts: '6'
           flow: ${{ inputs.flow || '.maestro/preview.yaml' }}
           log-screenshots: ${{ github.event_name == 'pull_request' || inputs.log_screenshots }}
+
+      - name: Say why the flow failed
+        if: failure()
+        run: >-
+          find .device-preview-out -name maestro.log -print
+          -exec grep -E 'ERROR|FAILED|Exception|Caused by' {} \; | cut -c1-400 | tail -n 80
 
   ios:
     name: iOS simulator
@@ -166,8 +174,14 @@ jobs:
           pod --version
 
       - name: Preview on a throwaway simulator
-        uses: paolo-santucci/common-device-preview/ios@11e4974155a4f5e16e47bd1f3248abe106853355
+        uses: paolo-santucci/common-device-preview/ios@32cffd1c4b37ff35e59e1cec3e2b8765bedceaab
         with:
           app-id: io.github.paolosantucci.minima
           flow: ${{ inputs.flow || '.maestro/preview.yaml' }}
           log-screenshots: ${{ github.event_name == 'pull_request' || inputs.log_screenshots }}
+
+      - name: Say why the flow failed
+        if: failure()
+        run: >-
+          find .device-preview-out -name maestro.log -print
+          -exec grep -E 'ERROR|FAILED|Exception|Caused by' {} \; | cut -c1-400 | tail -n 80

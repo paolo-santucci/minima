@@ -5,7 +5,8 @@
 //! [`SecretStore`] is the single port that persists synchronization credentials.
 //! It stores one versioned envelope per [`CredentialAddress`] in the operating
 //! system's credential backend: Secret Service on Linux, the Keychain on Apple
-//! targets, and a fail-closed `Unavailable` backend everywhere else. Each setup
+//! targets, the Keystore on Android, and a fail-closed `Unavailable` backend
+//! everywhere else. Each setup
 //! attempt uses a never-reused address, so a late or timed-out backend call can
 //! only touch the entry it was given. The legacy provider-wide account is
 //! retained for retirement of pre-address credentials, never as a request
@@ -350,7 +351,14 @@ impl SecretStore {
         let backend: Arc<dyn SecretBackend> = Arc::new(linux::SecretServiceBackend);
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let backend: Arc<dyn SecretBackend> = Arc::new(apple::AppleKeychainBackend);
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+        #[cfg(target_os = "android")]
+        let backend: Arc<dyn SecretBackend> = Arc::new(android::AndroidKeystoreBackend);
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android"
+        )))]
         let backend: Arc<dyn SecretBackend> = Arc::new(unavailable::UnavailableBackend);
         Self::with_backend(backend, DEFAULT_WAIT_BOUND)
     }
@@ -899,12 +907,32 @@ mod apple {
         }
 
         fn supports_noninteractive_read(&self) -> bool {
-            // `generic_password` is `SecItemCopyMatching` without an interaction
-            // policy: an access-controlled item may show Keychain UI. This
-            // build has no proven prompt-free read, so noninteractive
-            // acquisition stays disabled (`runtime-unavailable`) and normal
-            // setup keeps using the interactive calls above.
-            false
+            // iOS never asks before an application reads its own item without
+            // access control, and `peek` skips any other item. The macOS login
+            // keychain can ask for its password whatever the query says, so
+            // there acquisition stays disabled (`runtime-unavailable`).
+            cfg!(target_os = "ios")
+        }
+
+        #[cfg(target_os = "ios")]
+        fn peek(&self, account: &str) -> Result<Option<Vec<u8>>, BackendError> {
+            use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
+
+            let found = ItemSearchOptions::new()
+                .class(ItemClass::generic_password())
+                .service(super::KEYRING_SERVICE)
+                .account(account)
+                .load_data(true)
+                .skip_authenticated_items(true)
+                .search();
+            match found {
+                Ok(items) => Ok(items.into_iter().find_map(|item| match item {
+                    SearchResult::Data(secret) => Some(secret),
+                    _ => None,
+                })),
+                Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
+                Err(error) => Err(classify(error)),
+            }
         }
 
         fn probe(&self) -> Result<(), BackendError> {
@@ -919,10 +947,102 @@ mod apple {
     }
 }
 
+/// Android backend: a private preferences file whose values are encrypted with a
+/// key that never leaves the Android Keystore.
+///
+/// The key asks for no user authentication, so no call can show a prompt.
+#[cfg(target_os = "android")]
+mod android {
+    use super::{BackendError, SecretBackend};
+    use android_native_keyring_store::Store;
+    use keyring_core::{api::CredentialStoreApi, Entry, Error};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    pub(super) struct AndroidKeystoreBackend;
+
+    fn classify(error: Error) -> BackendError {
+        match error {
+            Error::NoStorageAccess(_) => BackendError::Denied,
+            _ => BackendError::Failure,
+        }
+    }
+
+    /// Open the store, creating its file and key on first use.
+    ///
+    /// A device backup restores the file but never the Keystore key. Such a
+    /// store can no longer be decrypted by anyone, so it is deleted and started
+    /// again; the provider then reports a missing credential and the user
+    /// reconnects. `Store::delete` refuses a file it cannot identify, which
+    /// keeps any other damage a failure.
+    fn open() -> Result<Arc<Store>, BackendError> {
+        let configuration = HashMap::from([("name", super::KEYRING_SERVICE)]);
+        match Store::new_with_configuration(&configuration) {
+            Err(Error::BadStoreFormat(_)) => {
+                Store::delete(&configuration).map_err(classify)?;
+                Store::new_with_configuration(&configuration).map_err(classify)
+            }
+            opened => opened.map_err(classify),
+        }
+    }
+
+    fn entry(account: &str) -> Result<Entry, BackendError> {
+        open()?
+            .build(super::KEYRING_SERVICE, account, None)
+            .map_err(classify)
+    }
+
+    impl SecretBackend for AndroidKeystoreBackend {
+        fn read(&self, account: &str) -> Result<Option<Vec<u8>>, BackendError> {
+            match entry(account)?.get_secret() {
+                Ok(secret) => Ok(Some(secret)),
+                Err(Error::NoEntry) => Ok(None),
+                // The entry exists but does not decrypt. An empty envelope is
+                // `Malformed` for the port, which asks the user to reconnect.
+                Err(Error::BadDataFormat(..)) => Ok(Some(Vec::new())),
+                Err(error) => Err(classify(error)),
+            }
+        }
+
+        fn write(&self, account: &str, secret: &[u8]) -> Result<(), BackendError> {
+            entry(account)?.set_secret(secret).map_err(classify)
+        }
+
+        fn erase(&self, account: &str) -> Result<(), BackendError> {
+            match entry(account)?.delete_credential() {
+                Ok(()) | Err(Error::NoEntry) => Ok(()),
+                Err(error) => Err(classify(error)),
+            }
+        }
+
+        fn supports_noninteractive_read(&self) -> bool {
+            true
+        }
+
+        fn peek(&self, account: &str) -> Result<Option<Vec<u8>>, BackendError> {
+            self.read(account)
+        }
+
+        fn probe(&self) -> Result<(), BackendError> {
+            // Opening proves both halves, the file and the Keystore key.
+            open().map(|_| ())
+        }
+
+        fn label(&self) -> &'static str {
+            "android-keystore"
+        }
+    }
+}
+
 /// Fail-closed backend for targets without a credential implementation.
 #[cfg(any(
     test,
-    not(any(target_os = "linux", target_os = "macos", target_os = "ios"))
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))
 ))]
 mod unavailable {
     use super::{BackendError, SecretBackend};
@@ -1569,8 +1689,8 @@ mod tests {
         assert!(described.contains("secret-service"));
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         assert!(described.contains("apple-keychain"));
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
-        assert!(described.contains("unavailable"));
+        #[cfg(target_os = "android")]
+        assert!(described.contains("android-keystore"));
     }
 
     #[test]
@@ -1830,8 +1950,6 @@ mod tests {
         }
         assert!(production.contains("#[cfg(any(target_os = \"macos\", target_os = \"ios\"))]"));
         assert!(production.contains("mod apple"));
-        assert!(production.contains(
-            "#[cfg(not(any(target_os = \"linux\", target_os = \"macos\", target_os = \"ios\")))]"
-        ));
+        assert!(production.contains("#[cfg(target_os = \"android\")]\nmod android"));
     }
 }

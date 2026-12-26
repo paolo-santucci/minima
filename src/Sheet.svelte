@@ -2,7 +2,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
-  import { placeCard } from './lib/anchored-card';
+  import { placeCard, type CardAlign, type CardAnchor } from './lib/anchored-card';
 
   /**
    * The sheet of bible §6.3.1: a modal dialog, at the bottom on a phone and at the trailing
@@ -10,9 +10,10 @@
    * restores the focus. The close button and Escape both end in the native `close` event.
    * `compact` fits the height to the content and `lightDismiss` lets a tap on the backdrop close
    * it too (the note sheet, bible §6.4); both default to false, which leaves every other sheet as it was.
-   * With an `anchor`, the sheet is from 600 px a small card under that button (the View card, bible §6.6).
+   * With an `anchor`, the sheet is from 600 px a small card under it (the View card of bible §6.6, the
+   * note and export cards); `align` picks the side edge they share.
    */
-  let { title, bookTitle = false, subtitle = null, closeLabel, compact = false, lightDismiss = false, anchor, onclose, children }: {
+  let { title, bookTitle = false, subtitle = null, closeLabel, compact = false, lightDismiss = false, anchor, align = 'end', onclose, children }: {
     title: string;
     /** The title is a book's, set in the page serif as every book title is (bible §4.3). */
     bookTitle?: boolean;
@@ -21,7 +22,8 @@
     closeLabel: string;
     compact?: boolean;
     lightDismiss?: boolean;
-    anchor?: HTMLElement;
+    anchor?: CardAnchor;
+    align?: CardAlign;
     onclose: () => void;
     children: Snippet;
   } = $props();
@@ -34,12 +36,17 @@
   // Modal, so everything behind is inert and Tab cannot reach it.
   $effect(() => { dialog?.showModal(); });
 
-  /** Hands the card's place to the stylesheet, which uses it from 600 px only. */
-  function place(): void {
+  /**
+   * Hands the card's place to the stylesheet, which uses it from 600 px only. The owner calls it when
+   * the anchor moved in a way the window does not report, as when a book page is laid out again.
+   */
+  export function place(): void {
     if (!dialog || !anchor) return;
-    const placed = placeCard(anchor.getBoundingClientRect(), dialog.scrollHeight + dialog.offsetHeight - dialog.clientHeight, { width: innerWidth, height: innerHeight });
+    const placed = placeCard(anchor.getBoundingClientRect(),
+      { width: dialog.offsetWidth, height: dialog.scrollHeight + dialog.offsetHeight - dialog.clientHeight },
+      { width: innerWidth, height: innerHeight }, align);
     dialog.style.setProperty('--card-top', `${placed.top}px`);
-    dialog.style.setProperty('--card-right', `${placed.right}px`);
+    dialog.style.setProperty('--card-left', `${placed.left}px`);
     dialog.style.setProperty('--card-max-height', `${placed.maxHeight}px`);
   }
   // The library can still scroll behind the card, and a new grouping can move the button.

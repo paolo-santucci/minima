@@ -125,6 +125,7 @@
   import { syncStrings } from './lib/sync/sync-strings';
   import SelectionBar, { type SelectionBarAction } from './SelectionBar.svelte';
   import NoteSheet from './NoteSheet.svelte';
+  import type { CardAnchor } from './lib/anchored-card';
   import type { AnnotationTarget } from './lib/engine';
   import { shelfCounts } from './lib/sync/sync-section';
   import { topLibraryLayer, type LibraryLayers } from './lib/back-stack';
@@ -246,6 +247,7 @@
   /** The open panel; Export is a sheet over the book map (bible §6.3.1), tracked apart so it can be the topmost layer. */
   let panel = $state<'toc'|'highlights'|'appearance'|'sync'|null>(null);
   let exportOpen = $state(false);
+  let exportAnchor = $state.raw<HTMLElement>();
   /** The library book the export sheet acts on; null for the open book. */
   let exportBook = $state.raw<BookMetadata | null>(null);
   /** The vault as the open export sheet knows it; null while it is read. */
@@ -313,7 +315,7 @@
   /** The highlight the note sheet edits and the note it opened with; the sheet owns the draft after that. */
   /** The map card whose actions are open. */
   let cardActions = $state.raw<Highlight | null>(null);
-  let noteTarget = $state.raw<{ id: string; note: string } | null>(null);
+  let noteTarget = $state.raw<{ id: string; note: string; anchor: CardAnchor | undefined } | null>(null);
   let noteSheet = $state<ReturnType<typeof NoteSheet>>();
   let toast = $state<HTMLElement | null>(null);
   /** The toast waits while the pointer or the keyboard is on it, so Undo cannot vanish from under either. */
@@ -996,9 +998,10 @@
   /** The resting focus while reading is the page itself, so Space and Enter act on it (bible §9.3). */
   function focusPage() { readerSurface?.focus({ preventScroll: true }); }
   let libraryButton = $state<HTMLButtonElement | null>(null);
-  /** Opens the export sheet and reads its destinations; one that cannot be read is not offered. `book` is a library book; null is the open one. */
+  /** Opens the export sheet and reads its destinations; one that cannot be read is not offered. `book` is a library book; null is the open one. The card hangs under that book, or under the map's Export button. */
   async function openExport(book: BookMetadata | null) {
     exportBook = book;
+    exportAnchor = book ? libraryRows[book.id] : mapExportButton();
     exportOutcome = null;
     vault = null;
     exportOpen = true;
@@ -1036,7 +1039,10 @@
     const book = exportBook;
     exportBook = null;
     if (book) { void tick().then(() => focusBook(book.id, { preventScroll: true })); return; }
-    void tick().then(() => readerSurface?.querySelector<HTMLElement>('.book-map .trailing')?.focus());
+    void tick().then(() => mapExportButton()?.focus());
+  }
+  function mapExportButton(): HTMLElement | undefined {
+    return readerSurface?.querySelector<HTMLElement>('.book-map .trailing') ?? undefined;
   }
   /** Contents opens the map on everything, Highlights on the highlights (bible §6.3); a second tap closes. */
   function openPanel(id: 'toc' | 'highlights' | 'appearance') {
@@ -1124,6 +1130,7 @@
           chapterLabel = location.tocItem?.label ?? '';
           chapterHref = location.tocItem?.href ?? null;
           relocated = true;
+          noteSheet?.reposition(); // the page was laid out again under an open note
           // The estimate of this location arrives below; until then the card keeps the last one of this chapter.
           lastRead = relocatedLastRead(lastRead, book.id, chapterLabel);
           if (exportView?.success) exportOutcome = null; // a toast ends with the next page turn (bible §6.7)
@@ -1159,7 +1166,7 @@
         // A turn ends the toast and leaves the highlight the bar was beside.
         turned: () => { if (!destroyed && readerSession === session) { barHighlight = null; refusal = null; commitPending(); } },
         // The bar would stay behind while its highlight moves away; a selection's bar follows its text.
-        scrolled: () => { if (!destroyed && readerSession === session) barHighlight = null; },
+        scrolled: () => { if (!destroyed && readerSession === session) { barHighlight = null; noteSheet?.reposition(); } },
         // A failure is reported in the library on return: the reading view shows no toast.
         pastEnd: () => {
           if (destroyed || readerSession !== session) return;
@@ -1947,7 +1954,16 @@
   /** Opens the sheet on a highlight; the bar and any selection are done with. Opening saves nothing. */
   function openNote(item: Highlight) {
     selection?.clear(); selection = null; barHighlight = null;
-    noteTarget = { id: item.id, note: item.note };
+    noteTarget = { id: item.id, note: item.note, anchor: mapOpen ? mapCard(item.id) : passageAnchor(item) };
+  }
+  /** The passage as the note card's anchor. A passage that left the page keeps the card where it last was. */
+  function passageAnchor(item: Highlight): CardAnchor | undefined {
+    let last = engine?.passageRect(item.section, item.cfi);
+    return last ? { getBoundingClientRect: () => (last = engine?.passageRect(item.section, item.cfi) ?? last!) } : undefined;
+  }
+  /** A highlight's card on the book map. */
+  function mapCard(id: string): HTMLElement | undefined {
+    return readerSurface?.querySelector<HTMLElement>('.book-map [data-id="' + CSS.escape(id) + '"] .quote') ?? undefined;
   }
   /**
    * Saves a note from the sheet (spec 4.3 step 4). A pending change that holds the highlight is committed
@@ -2008,7 +2024,7 @@
   /** Focus stays on the surface in front: the map card named by `id` or the map's Close, else the page. */
   function focusFront(id?: string) {
     if (!mapOpen) { focusPage(); return; }
-    const card = id ? readerSurface?.querySelector<HTMLElement>('.book-map [data-id="' + CSS.escape(id) + '"] .quote') : null;
+    const card = id ? mapCard(id) : undefined;
     (card ?? readerSurface?.querySelector<HTMLElement>('.book-map .icon-button'))?.focus();
   }
   function closeCardActions() {
@@ -2518,7 +2534,7 @@
       {/if}
       {#if noteTarget}
         {@const target = noteTarget}
-        <NoteSheet bind:this={noteSheet} note={target.note} strings={annotationStrings} onsave={note => saveNote(target.id, note)} onclose={closeNote} />
+        <NoteSheet bind:this={noteSheet} note={target.note} anchor={target.anchor} strings={annotationStrings} onsave={note => saveNote(target.id, note)} onclose={closeNote} />
       {/if}
       {#if mapOpen && current && reading}
         <BookMap bind:this={bookMap} title={current.title} author={current.author} {toc} highlights={shownHighlights} {openings} strings={annotationStrings}
@@ -2527,7 +2543,7 @@
           onfilter={showMap} ongo={go} onactions={item => { cardActions = item; }} onclose={closePanel} onexport={() => void openExport(null)} />
       {/if}
       {#if cardActions}
-        <HighlightActionsSheet hasNote={cardActions.note.trim() !== ''} strings={annotationStrings}
+        <HighlightActionsSheet hasNote={cardActions.note.trim() !== ''} strings={annotationStrings} anchor={mapCard(cardActions.id)}
           onnote={noteFromCard} ondelete={deleteFromCard} onclose={closeCardActions} />
       {/if}
       {#if panel === 'sync'}
@@ -2548,6 +2564,7 @@
   <!-- Over the book map from its header, or over the library from the book actions (bible §6.3.1). -->
   {#if exportOpen}
     <ExportSheet strings={exportStrings} {delivery} {vault} {notesFolder} {canvasFolder} busy={exportBusy}
+      anchor={exportAnchor} align={exportBook ? 'start' : 'end'}
       onaction={chooseExport} onclose={closeExport} notices={sheetNotices} />
     <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
   {:else}

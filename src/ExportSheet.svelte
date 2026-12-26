@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte';
   import Icon, { type IconName } from './Icon.svelte';
   import Sheet from './Sheet.svelte';
+  import type { CardAlign, CardAnchor } from './lib/anchored-card';
   import type { ExportStrings } from './lib/export-strings';
   import type { NoteDelivery } from './lib/obsidian-export';
   import type { VaultState } from './lib/vault';
@@ -10,10 +11,11 @@
   export type ExportAction = 'vault' | 'map' | 'dialog' | 'share' | 'download' | 'update-copy';
 
   /**
-   * The export sheet over the book map or the library (bible §6.3.1). It lists only the destinations this
+   * The export sheet over the book map or the library (bible §6.3.1), on a wide window a card under what
+   * opened it. It lists only the destinations this
    * platform supports and reports the one chosen; the application exports.
    */
-  let { strings, delivery, vault, notesFolder, canvasFolder, busy, onaction, onclose, notices }: {
+  let { strings, delivery, vault, notesFolder, canvasFolder, busy, anchor, align, onaction, onclose, notices }: {
     strings: ExportStrings;
     /** Where a note goes outside the vault. Null while it is read, like `vault`. */
     delivery: NoteDelivery | null;
@@ -24,6 +26,9 @@
     /** The same for new maps. */
     canvasFolder: string;
     busy: boolean;
+    /** The map's Export button or the library book, and the edge the card shares with it. */
+    anchor?: CardAnchor;
+    align?: CardAlign;
     onaction: (action: ExportAction) => void;
     onclose: () => void;
     /** The application's notices, which the modal sheet would otherwise make inert. */
@@ -50,7 +55,7 @@
   const footer = $derived(vault?.name ? strings.vaultFooter(vault.name) : vault?.supported ? strings.noVaultFooter : '');
 </script>
 
-<Sheet title={strings.sheetTitle} closeLabel={strings.close} {onclose}>
+<Sheet title={strings.sheetTitle} closeLabel={strings.close} compact lightDismiss {anchor} {align} {onclose}>
   <div class="sheet-rows">
     {#each rows as row (row.action)}
       <button class="sheet-row" onclick={() => onaction(row.action)} disabled={busy}>

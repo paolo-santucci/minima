@@ -413,6 +413,31 @@ test.describe('focus around the book map and the export sheet (bible §9.3, §11
     await expect(page.locator('[data-tab="toc"]')).toBeFocused();
   });
 
+  for (const [width, height] of [[390, 844], [900, 700]] as const) {
+    test(`at ${width} px the export sheet is a ${width < 600 ? 'bottom sheet' : 'card under Export'} and a press outside closes it`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openFixture(page);
+      await revealControls(page);
+      await page.locator('[data-tab="toc"]').click();
+      const button = page.getByRole('button', { name: 'Export', exact: true });
+      const opener = (await button.boundingBox())!;
+      await button.click();
+      const sheet = page.getByRole('dialog', { name: 'Export', exact: true });
+      await expect(sheet.getByRole('button', { name: 'Export Markdown' })).toBeVisible();
+      const box = (await sheet.boundingBox())!;
+      if (width < 600) expect([box.x, box.width, Math.round(box.y + box.height)]).toEqual([0, width, height]);
+      else {
+        expect(box.width).toBe(384);
+        expect(Math.round(box.y - opener.y - opener.height)).toBe(8);
+        expect(Math.round(box.x + box.width)).toBe(Math.round(Math.min(opener.x + opener.width, width - 16)));
+        expect(box.height).toBeLessThan(height / 2);
+      }
+      await page.mouse.click(20, height < 800 ? height - 20 : 20);
+      await expect(sheet).toHaveCount(0);
+      await expect(button).toBeFocused();
+    });
+  }
+
   test('the export sheet takes the focus, covers the map and returns the focus to Export when it closes', async ({ page }) => {
     await openFixture(page);
     await revealControls(page);

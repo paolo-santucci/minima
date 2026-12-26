@@ -106,7 +106,9 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7_pro
-          script: bash store-assets/capture/capture_android.sh
+          ram-size: 4096M
+          cores: 4
+          script: bash store-assets/capture/wait_android.sh && bash store-assets/capture/capture_android.sh
       - name: Print the captures
         if: always()
         run: bash store-assets/capture/print_raw.sh

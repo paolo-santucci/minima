@@ -176,6 +176,8 @@ export class ReaderEngine {
   private layout: PageLayout = 'pages';
   /** The scroll offset of the last relocate, to notice a scroll the paginator did not report. */
   private reportedStart = 0;
+  /** Whether the last report found the page somewhere else than the report before it. */
+  private moved = false;
   /** Where the last scroll event left the chapter, and when (`performance.now()`). */
   private lastScroll = { start: 0, at: -Infinity };
   private scrollReport: ReturnType<typeof setTimeout> | undefined;
@@ -251,12 +253,15 @@ export class ReaderEngine {
     // scrollbar is the reader's own move, like a turn, though it does not pass through navigate().
     this.view.renderer.addEventListener?.('relocate', event => {
       if ((event as CustomEvent<{ reason?: string }>).detail?.reason === 'scroll') this.navigated = true;
-      this.reportedStart = this.view.renderer.start ?? 0;
+      const start = this.view.renderer.start ?? 0;
+      this.moved = Math.abs(start - this.reportedStart) > 1;
+      this.reportedStart = start;
     }, { signal: this.abort.signal, capture: true });
     this.view.renderer.addEventListener?.('scroll', () => this.followScroll(), { signal: this.abort.signal });
-    // A swipe turns inside the paginator, without passing through navigate().
+    // A swipe turns inside the paginator, without passing through navigate(). The paginator snaps after
+    // every touch, a tap too, so only a snap that lands on another page is a turn.
     this.view.renderer.addEventListener?.('relocate', event => {
-      if ((event as CustomEvent<{ reason?: string }>).detail?.reason === 'snap') this.events.turned?.();
+      if ((event as CustomEvent<{ reason?: string }>).detail?.reason === 'snap' && this.moved) this.events.turned?.();
     }, { signal: this.abort.signal });
     await this.view.init({ lastLocation: cfi ?? undefined, showTextStart: true });
   }

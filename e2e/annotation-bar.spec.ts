@@ -504,9 +504,8 @@ test.describe('selection bar under the toast, touch', () => {
 // ---------------------------------------------------------------------------------------------
 // The bar, on a coarse touch pointer (390 x 844).
 // ---------------------------------------------------------------------------------------------
-// The taps below use the click path of a touch context (mouse.click with hasTouch). A real
-// page.touchscreen.tap on a highlight shows the bar and dismisses it again within 150 ms; that is
-// reported as an observation (Chromium, App.svelte toggle/turned handlers) and is not asserted here.
+// Most taps below use the click path of a touch context (mouse.click with hasTouch). The tests on a
+// finger's tap use page.touchscreen.tap: only a real touch makes the paginator snap to the page.
 test.describe('selection bar, touch', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -587,6 +586,19 @@ test.describe('selection bar, touch', () => {
     await tapHighlight(page, frame, FIRST);
     await expect(barButton(page, 'Add note')).toBeVisible();
     await expect(barButton(page, 'Remove')).toBeVisible();
+  });
+
+  test('the bar a finger opens on a highlight stays open', async ({ page }) => {
+    await open(page);
+    const frame = await frameOf(page);
+    await selectRange(frame, FIRST);
+    await highlightSelection(page);
+    await settled(page);
+    const { x, y } = await pointOn(frame, FIRST);
+    await page.touchscreen.tap(x, y);
+    await expect(barButton(page, 'Add note')).toBeVisible();
+    await page.waitForTimeout(400); // longer than the paginator's snap, which used to close the bar
+    await expect(barButton(page, 'Add note')).toBeVisible();
   });
 
   test('a tap beside the highlight still turns the page', async ({ page }) => {

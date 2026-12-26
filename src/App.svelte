@@ -134,6 +134,7 @@
   import { lastReadWhere, loadLastRead, saveLastRead, type LastRead, relocatedLastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, DEFAULT_PAGE_EXTRAS, loadPageExtras, normalizePageExtras, savePageExtras, volumeKeysTurnPages, type PageExtras } from './lib/page-extras';
+  import { matchSystemBars } from './lib/system-bars';
   import { followVolumeKeys, shellVolumeKeys, type VolumeKey } from './lib/volume-keys';
   import { chapterPosition, type MapFilter } from './lib/book-map';
   import { keyAction } from './lib/page-keys';
@@ -685,6 +686,7 @@
     for (const [name, value] of entries) root.style.setProperty(name, value);
     return () => { for (const [name] of entries) root.style.removeProperty(name); };
   });
+  $effect(() => matchSystemBars(window, appearance));
   /** A success toast (bible §6.7) goes after 6 s; a page turn dismisses it too (see relocate). */
   $effect(() => {
     if (!exportView?.success) return;

@@ -1026,3 +1026,18 @@ test('the Kotlin of the volume keys shares its names with the page and exposes o
   }
   assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun capture(on: Boolean) ']);
 });
+
+test('the Kotlin of the system bars shares its names with the page and exposes one boolean', () => {
+  const kotlin = readFileSync(join(KOTLIN, 'SystemBars.kt'), 'utf8');
+  const page = readFileSync(fileURLToPath(new URL('../../src/lib/system-bars.ts', import.meta.url)), 'utf8');
+  assert.ok(kotlin.includes('"MinimaSystemBars"') && page.includes("'MinimaSystemBars'"));
+  assert.ok(page.includes('.darkPage('));
+  assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun darkPage(dark: Boolean) ']);
+});
+
+test('the system bars are never left to the system theme, which draws a band behind them', () => {
+  const activity = readFileSync(join(KOTLIN, 'MainActivity.kt'), 'utf8');
+  const bars = readFileSync(join(KOTLIN, 'SystemBars.kt'), 'utf8');
+  assert.doesNotMatch(activity, /enableEdgeToEdge/);
+  assert.doesNotMatch(bars, /enableEdgeToEdge\(\)|SystemBarStyle\.auto\(/);
+});

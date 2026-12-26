@@ -279,6 +279,13 @@ Decisions worth keeping:
 
 Checked with a mocked native layer in Chromium and WebKit, not on a device. Rubric v1 unchanged.
 
+## Increment: Android system bars follow the appearance (2026-12-26)
+
+On a phone in dark mode, Paper had white status icons and a grey band behind the gesture handle. The template's `enableEdgeToEdge()` follows the theme of the phone and leaves `isNavigationBarContrastEnforced` on. `SystemBars.kt` now sets both bars transparent, and the page tells it whether it is dark (`src/lib/system-bars.ts`).
+
+- With three-button navigation the page now shows behind the buttons too, with no band.
+- `.maestro/system-bars.yaml` shows the bars in the three appearances.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

@@ -24,6 +24,10 @@ use.
   (`contentInsetAdjustmentBehavior = .never`, `src-tauri/src/ios_viewport.rs`):
   otherwise the page is shorter than the screen by both insets and an empty
   strip shows below it.
+  On Android the bars take explicit styles (`src-tauri/mobile/kotlin/SystemBars.kt`).
+  The default of `enableEdgeToEdge()` follows the theme of the phone, not the
+  appearance of the app, and lets the system draw a translucent band behind
+  the navigation bar.
 - **Back is the system's.** On Android the back gesture closes the topmost
   temporary thing (panel, controls) before leaving the book; it must never
   exit the book by surprise (spec §4.3, "Exit panel").

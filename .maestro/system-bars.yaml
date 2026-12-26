@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview: the system bars over the page in Paper, Night and E-ink. It
+# imports the smoke EPUB, picks each appearance and saves a screenshot of the
+# book and of the library. Look at the icons of both bars and for a band
+# behind the navigation bar. Android only: `-f target=android`.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+- takeScreenshot: 01-start
+- tapOn: 'Import EPUB'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      notVisible: 'minima-smoke.epub'
+    commands:
+      - tapOn: 'Show roots'
+      - tapOn: 'Downloads'
+- tapOn: 'minima-smoke.epub'
+# An imported book opens by itself.
+- extendedWaitUntil:
+    visible: 'Chapter One'
+    timeout: 60000
+
+# Paper
+- waitForAnimationToEnd
+- tapOn:
+    point: '50%,50%'
+- tapOn: 'Appearance'
+- tapOn: 'Paper'
+- waitForAnimationToEnd
+- takeScreenshot: 02-paper-book
+- tapOn: 'Close'
+- tapOn: 'Library'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: 03-paper-library
+- tapOn:
+    text: '.*Native Smoke.*'
+    below: 'Library.*'
+- extendedWaitUntil:
+    visible: 'Chapter One'
+    timeout: 60000
+
+# Night
+- waitForAnimationToEnd
+- tapOn:
+    point: '50%,50%'
+- tapOn: 'Appearance'
+- tapOn: 'Night'
+- waitForAnimationToEnd
+- takeScreenshot: 04-night-book
+- tapOn: 'Close'
+- tapOn: 'Library'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: 05-night-library
+- tapOn:
+    text: '.*Native Smoke.*'
+    below: 'Library.*'
+- extendedWaitUntil:
+    visible: 'Chapter One'
+    timeout: 60000
+
+# E-ink
+- waitForAnimationToEnd
+- tapOn:
+    point: '50%,50%'
+- tapOn: 'Appearance'
+- tapOn: 'E-ink'
+- waitForAnimationToEnd
+- takeScreenshot: 06-eink-book
+- tapOn: 'Close'
+- tapOn: 'Library'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: 07-eink-library

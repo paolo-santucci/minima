@@ -51,10 +51,14 @@ appId: ${APP_ID}
     visible: '.*(alla fine del capitolo|left in chapter).*'
     timeout: 20000
 - waitForAnimationToEnd
-- tapOn: '«Or bene.*|.*easily forgive.*'
-- extendedWaitUntil:
-    visible: 'Modifica nota|Edit note'
-    timeout: 15000
+- repeat:
+    times: 4
+    while:
+      notVisible: 'Modifica nota|Edit note'
+    commands:
+      - tapOn: '«Or bene.*|.*easily forgive.*'
+      - waitForAnimationToEnd
+- assertVisible: 'Modifica nota|Edit note'
 - waitForAnimationToEnd
 - takeScreenshot: shot_evidenziazione
 
@@ -73,16 +77,31 @@ appId: ${APP_ID}
 - tapOn: 'Chiudi|Close'
 - waitForAnimationToEnd
 
-# 5. The library
-- repeat:
-    times: 5
-    while:
-      notVisible: 'Indice|Contents'
+# 5. The library. On Android the Back key, because the button can lie under the status bar.
+- runFlow:
+    when:
+      platform: Android
     commands:
-      - tapOn:
-          point: '50%,86%'
-      - waitForAnimationToEnd
-- tapOn: 'Libreria|Library'
+      - repeat:
+          times: 4
+          while:
+            notVisible: 'Importa EPUB|Import EPUB'
+          commands:
+            - pressKey: Back
+            - waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - repeat:
+          times: 5
+          while:
+            notVisible: 'Indice|Contents'
+          commands:
+            - tapOn:
+                point: '50%,86%'
+            - waitForAnimationToEnd
+      - tapOn: 'Libreria|Library'
 - extendedWaitUntil:
     visible: 'Importa EPUB|Import EPUB'
     timeout: 30000

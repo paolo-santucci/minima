@@ -186,5 +186,8 @@ appId: ${APP_ID}
     visible: 'Map already up to date.*'
     timeout: 20000
 - tapOn: 'Share note….*'
-- waitForAnimationToEnd
+# Words of the system's sheet, on Android and on iOS.
+- extendedWaitUntil:
+    visible: 'Sharing.*|Quick Share|Copy|Save to Files'
+    timeout: 30000
 - takeScreenshot: 12-share-sheet

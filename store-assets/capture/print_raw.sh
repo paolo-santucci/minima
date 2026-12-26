@@ -9,7 +9,7 @@ find . -name '*.png' \( -not -path './_debug/*' -o -name last.png -o -name 'shot
   openssl base64 -A -in "$file" | fold -w 20000; echo
   echo "-----END STORE PNG ${file#./}-----"
 done
-find . -name logcat.txt | sort | tail -n 1 | while IFS= read -r file; do
-  echo "== $file"
-  grep -iE 'minima|tauri|rust|chromium|AndroidRuntime|DEBUG  ' "$file" | tail -n 120 | cut -c1-300
+find . -name hierarchy.json | sort | while IFS= read -r file; do
+  echo "== $file: the names a flow can select"
+  grep -oE '"(text|accessibilityText|hintText)" *: *"[^"]+"' "$file" | sort -u | cut -c1-200 | head -n 120
 done

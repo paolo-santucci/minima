@@ -37,6 +37,7 @@ for attempt in 1 2; do
   name="$(date +%H%M%S)-$DEVICE_ID-$LOCALE-$attempt"
   mkdir -p "$debug/$name"
   cp -R "$output/." "$debug/$name/"
+  maestro --device "$DEVICE_ID" hierarchy > "$debug/$name/hierarchy.json" || true
   if [[ $DEVICE_ID == emulator-* ]]; then
     adb -s "$DEVICE_ID" logcat -d -t 4000 > "$debug/$name/logcat.txt"
     adb -s "$DEVICE_ID" exec-out screencap -p > "$debug/$name/last.png"

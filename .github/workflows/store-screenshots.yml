@@ -12,8 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: store-screenshots-${{ github.ref }}
-  cancel-in-progress: true
+  group: store-screenshots-${{ github.sha }}
 
 env:
   LOCALES: it-IT en-US
@@ -21,6 +20,7 @@ env:
 
 jobs:
   ios:
+    if: ${{ !contains(github.event.head_commit.message, '[android only]') }}
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -61,6 +61,7 @@ jobs:
         with: { name: raw-ios, path: store-assets/raw, if-no-files-found: warn, retention-days: 7 }
 
   android:
+    if: ${{ !contains(github.event.head_commit.message, '[ios only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:

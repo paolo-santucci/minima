@@ -13,7 +13,7 @@ appId: ${APP_ID}
     commands:
       - tapOn: 'Wait|Attendi'
 - extendedWaitUntil:
-    visible: '(Libreria|Library) · 18.*'
+    visible: 'Importa EPUB|Import EPUB'
     timeout: 90000
 - waitForAnimationToEnd
 
@@ -84,7 +84,7 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
 - tapOn: 'Libreria|Library'
 - extendedWaitUntil:
-    visible: '(Libreria|Library) · 18.*'
+    visible: 'Importa EPUB|Import EPUB'
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: shot_libreria

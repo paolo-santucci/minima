@@ -7,6 +7,8 @@
 # with another state must leave the sign-in waiting; a denial must end it. No
 # credential is stored and nothing is synchronized, so this is not the live
 # provider check of docs/two-device-sync-checklist.md.
+#
+# On iOS it needs a signed simulator build: the Keychain refuses an unsigned one.
 appId: ${APP_ID}
 ---
 - launchApp:

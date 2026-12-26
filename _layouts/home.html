@@ -5,6 +5,8 @@ layout: default
 {%- assign privacy = site.pages | where: "ref", "privacy" | where: "lang", page.lang | first -%}
 <section class="opening">
   <div class="opening-words">
+    <img class="app-icon app-icon-washi" src="{{ '/assets/img/icon.svg' | relative_url }}" width="112" height="112" alt="">
+    <img class="app-icon app-icon-dark" src="{{ '/assets/img/icon-dark.svg' | relative_url }}" width="112" height="112" alt="">
     <h1>{{ t.home.headline }}</h1>
     <p>{{ t.home.intro }}</p>
     {% include get.html t=t %}

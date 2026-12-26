@@ -74,6 +74,13 @@ a:hover { text-decoration-thickness: 2px; }
 .opening { display: grid; gap: 3rem; padding-block: 1.5rem 5rem; }
 .opening-words { max-width: 32rem; }
 .opening h1 { margin: 0; font-size: clamp(2.75rem, 7vw, 5rem); font-weight: 400; line-height: 1.05; letter-spacing: -.02em; }
+/* The icon of the app, dark in Night. Its drawing keeps a small margin, which the offset takes back. */
+.app-icon { display: block; width: 7rem; height: 7rem; margin: 0 0 1.25rem -.2rem; }
+:root:not([data-appearance="night"]) .app-icon-dark, [data-appearance="night"] .app-icon-washi { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance]) .app-icon-dark { display: block; }
+  :root:not([data-appearance]) .app-icon-washi { display: none; }
+}
 .opening-words > p { font-size: 1.25rem; line-height: 1.6; margin-block: 1.75rem; }
 .opening-words > .quiet { font-size: 1.125rem; }
 
@@ -181,7 +188,7 @@ pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(-
 
 @media (min-width: 58rem) {
   .opening { grid-template-columns: minmax(0, 1fr) 25rem; gap: 5rem; padding-block: 3rem 6rem; }
-  .opening-words { padding-top: 4.5rem; }
+  .opening-words { padding-top: 1rem; }
   .passage { grid-template-columns: 15rem minmax(0, 1fr); gap: 5rem; }
   .passage h2 { padding-top: .1rem; }
   .extract { grid-template-columns: 1fr 1fr; gap: 3rem; }

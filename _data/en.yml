@@ -1,0 +1,81 @@
+# Every text of the theme and the home page, in English. it.yml has the same keys.
+language_name: English
+skip: Skip to the text
+site_nav: Site
+home_link: minima, home page
+
+home:
+  title: "minima: ebook reader"
+  description: "A calm EPUB reader: your text, the time left in the chapter, nothing else."
+  headline: Nothing but the book.
+  intro: Open a book in minima and you see the text and the time left in the chapter. The controls appear when you ask for them, then go away again.
+
+sample:
+  label: A page of Pride and Prejudice, as minima shows it
+  book: Pride and Prejudice
+  chapter: Chapter 1
+  position: Chapter 1 of 61
+  time_left: 12 min left in chapter
+  contents: Contents
+  highlights: Highlights
+  appearance: Appearance
+  show_controls: Show the controls
+  hide_controls: Hide the controls
+  hint: Tap the page to call the controls, tap again to send them away.
+  paragraphs:
+    - It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.
+    - However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.
+    - “My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield Park is let at last?”
+    - Mr. Bennet replied that he had not.
+    - “But it is,” returned she; “for Mrs. Long has just been here, and she told me all about it.”
+    - Mr. Bennet made no answer.
+    - “Do you not want to know who has taken it?” cried his wife impatiently.
+    - “<em>You</em> want to tell me, and I have no objection to hearing it.”
+
+notes:
+  title: Keep the lines you love
+  body: Highlight a passage and add a note to it. When you want them elsewhere, export them as Markdown, a plain text format that many other apps can open.
+  in_book: In the book
+  before: However little known the feelings or views of such a man may be on his first entering a neighbourhood,
+  highlighted: this truth is so well fixed in the minds of the surrounding families
+  after: ", that he is considered the rightful property of some one or other of their daughters."
+  in_note: In your note
+  file: Pride and Prejudice - Jane Austen.md
+  chapter: Chapter 1
+  comment: The neighbours have decided for him.
+
+appearance:
+  title: A page for the light you’re in
+  body: Paper for the day, Night for dark rooms, and E-ink, pure black on white, for e-paper screens. Try them on this site.
+  legend: Appearance of this site
+  system: Same as your device
+  paper: Paper
+  night: Night
+  eink: E-ink
+
+yours:
+  title: Your books stay yours
+  body: You bring your own EPUB files, and your highlights aren’t locked inside the app. There’s no minima account to create, no telemetry and no ads.
+  privacy_link: Read the privacy policy
+  source: The code is open source under the MPL-2.0 license, so anyone can read it.
+  source_link: See the code on GitHub
+
+drm:
+  title: Good to know
+  body: minima reads DRM-free EPUB files. It doesn’t open books protected by DRM, so many titles bought from online bookstores won’t work here.
+
+get:
+  title: Settle in. The rest can wait.
+  body: minima is a craft project, made by someone who wanted a better page for their own reading.
+  in_development: minima is still in development. You can follow the work on GitHub.
+  app_store: Get minima on the App Store
+  google_play: Get minima on Google Play
+
+footer:
+  contact: "Questions or problems? Write to"
+  privacy: Privacy
+  source: Source code
+
+page:
+  time_left: "{n} min left on this page"
+  end: End of page

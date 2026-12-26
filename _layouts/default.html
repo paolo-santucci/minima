@@ -1,0 +1,45 @@
+{%- assign t = site.data[page.lang] -%}
+{%- assign title = page.title | default: t.home.title -%}
+{%- assign description = page.description | default: t.home.description -%}
+{%- assign versions = site.pages | where: "ref", page.ref -%}
+<!DOCTYPE html>
+<html lang="{{ page.lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>
+/* Before the first paint, so a chosen appearance never flashes. */
+try { var a = localStorage.getItem('minima-site-appearance'); if (a) document.documentElement.dataset.appearance = a; } catch (e) {}
+</script>
+<title>{{ title }}{% if page.title %} · {{ site.title }}{% endif %}</title>
+<meta name="description" content="{{ description | escape }}">
+<link rel="canonical" href="{{ page.url | absolute_url }}">
+{%- for version in versions %}
+<link rel="alternate" hreflang="{{ version.lang }}" href="{{ version.url | absolute_url }}">
+{%- if version.lang == "en" %}
+<link rel="alternate" hreflang="x-default" href="{{ version.url | absolute_url }}">
+{%- endif %}
+{%- endfor %}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{{ site.title }}">
+<meta property="og:title" content="{{ title | escape }}">
+<meta property="og:description" content="{{ description | escape }}">
+<meta property="og:url" content="{{ page.url | absolute_url }}">
+<meta property="og:image" content="{{ '/assets/img/icon-512.png' | absolute_url }}">
+<link rel="icon" type="image/svg+xml" href="{{ '/assets/img/icon.svg' | relative_url }}">
+<link rel="icon" type="image/png" sizes="192x192" href="{{ '/assets/img/icon-192.png' | relative_url }}">
+<link rel="apple-touch-icon" href="{{ '/assets/img/icon-192.png' | relative_url }}">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="{{ '/assets/fonts/literata-latin-opsz-normal.woff2' | relative_url }}">
+<link rel="stylesheet" href="{{ '/assets/css/minima.css' | relative_url }}">
+<script defer src="{{ '/assets/js/minima.js' | relative_url }}"></script>
+</head>
+<body>
+<a class="skip" href="#text">{{ t.skip }}</a>
+{% include header.html t=t versions=versions %}
+<main id="text">
+{{ content }}
+</main>
+{% include footer.html t=t %}
+</body>
+</html>

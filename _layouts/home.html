@@ -1,0 +1,77 @@
+---
+layout: default
+---
+{%- assign t = site.data[page.lang] -%}
+{%- assign privacy = site.pages | where: "ref", "privacy" | where: "lang", page.lang | first -%}
+<section class="opening">
+  <div class="opening-words">
+    <h1>{{ t.home.headline }}</h1>
+    <p>{{ t.home.intro }}</p>
+    {% include get.html t=t %}
+  </div>
+  {% include sample-page.html t=t %}
+</section>
+
+<section class="passage">
+  <h2>{{ t.notes.title }}</h2>
+  <div>
+    <p>{{ t.notes.body }}</p>
+    <div class="extract">
+      <figure>
+        <figcaption>{{ t.notes.in_book }}</figcaption>
+        <p class="book-text">{{ t.notes.before }} <mark>{{ t.notes.highlighted }}</mark>{{ t.notes.after }}</p>
+      </figure>
+      <figure>
+        <figcaption>{{ t.notes.in_note }}</figcaption>
+<pre tabindex="0" aria-label="{{ t.notes.file }}"><code># {{ t.sample.book }}
+
+## {{ t.notes.chapter }}
+
+&gt; {{ t.notes.highlighted }}
+
+{{ t.notes.comment }}</code></pre>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="passage">
+  <h2>{{ t.appearance.title }}</h2>
+  <div>
+    <p>{{ t.appearance.body }}</p>
+    <fieldset class="appearances" data-appearances disabled>
+      <legend class="unseen">{{ t.appearance.legend }}</legend>
+      {%- assign names = "paper,night,eink" | split: "," -%}
+      {%- for name in names %}
+      <label class="appearance" data-swatch="{{ name }}">
+        <input type="radio" name="appearance" value="{{ name }}">
+        <span class="swatch" aria-hidden="true">A<i>a</i></span>
+        <span>{{ t.appearance[name] }}</span>
+      </label>
+      {%- endfor %}
+      <label class="appearance appearance-system">
+        <input type="radio" name="appearance" value="" checked>
+        <span>{{ t.appearance.system }}</span>
+      </label>
+    </fieldset>
+  </div>
+</section>
+
+<section class="passage">
+  <h2>{{ t.yours.title }}</h2>
+  <div>
+    <p>{{ t.yours.body }} <a href="{{ privacy.url | relative_url }}">{{ t.yours.privacy_link }}</a>.</p>
+    <p>{{ t.yours.source }} <a href="{{ site.repository_url }}">{{ t.yours.source_link }}</a>.</p>
+  </div>
+</section>
+
+<section class="passage">
+  <h2>{{ t.drm.title }}</h2>
+  <div><p>{{ t.drm.body }}</p></div>
+</section>
+
+<section class="closing">
+  <h2>{{ t.get.title }}</h2>
+  <p>{{ t.get.body }}</p>
+  {% include get.html t=t stores_only=true %}
+</section>

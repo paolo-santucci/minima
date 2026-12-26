@@ -1,0 +1,15 @@
+{%- comment -%} Store links once their addresses are in _config.yml; until then, where the work is. {%- endcomment -%}
+{%- assign app_store = site.app_store_url | default: "" -%}
+{%- assign google_play = site.google_play_url | default: "" -%}
+{%- if app_store != "" or google_play != "" -%}
+<ul class="stores">
+  {%- if app_store != "" %}
+  <li><a class="filled" href="{{ app_store }}">{{ include.t.get.app_store }}</a></li>
+  {%- endif %}
+  {%- if google_play != "" %}
+  <li><a class="filled" href="{{ google_play }}">{{ include.t.get.google_play }}</a></li>
+  {%- endif %}
+</ul>
+{%- elsif include.stores_only != true -%}
+<p class="quiet"><a href="{{ site.repository_url }}">{{ include.t.get.in_development }}</a></p>
+{%- endif -%}

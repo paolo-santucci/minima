@@ -1,0 +1,28 @@
+{%- comment -%} A reading page that works like the app: a tap calls the controls and sends them away. {%- endcomment -%}
+{%- assign s = include.t.sample -%}
+<figure class="sample">
+  <div class="reader" data-reader>
+    <div class="reader-text" role="group" aria-label="{{ s.label }}">
+      <p class="reader-chapter">{{ s.chapter }}</p>
+      {%- for paragraph in s.paragraphs %}
+      <p>{{ paragraph }}</p>
+      {%- endfor %}
+    </div>
+    <p class="reader-status">{{ s.time_left }}</p>
+    <div class="reader-top" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24"><path d="M5 4v16M9 4v16M13 5.5l3.5-1 3.5 15-3.5 1zM3 20h18"/></svg>
+      <p><b>{{ s.book }}</b><br>{{ s.chapter }}</p>
+    </div>
+    <div class="reader-bottom" aria-hidden="true">
+      <div class="reader-track"></div>
+      <p class="reader-position"><span>{{ s.position }}</span><span>{{ s.time_left }}</span></p>
+      <ul>
+        <li><span class="glyph">§</span>{{ s.contents }}</li>
+        <li><span class="glyph glyph-quotes">“”</span>{{ s.highlights }}</li>
+        <li><span class="glyph">A<i>a</i></span>{{ s.appearance }}</li>
+      </ul>
+    </div>
+    <button type="button" class="reader-tap" data-reader-tap data-show="{{ s.show_controls }}" data-hide="{{ s.hide_controls }}" aria-label="{{ s.show_controls }}" hidden></button>
+  </div>
+  <figcaption data-reader-hint hidden>{{ s.hint }}</figcaption>
+</figure>

@@ -1,0 +1,30 @@
+# The minima website
+
+The site of [minima](https://github.com/paolo-santucci/minima), in English and Italian. This branch holds only the site and shares no history with `main`: do not merge one into the other.
+
+## Publish
+
+In the repository, open Settings → Pages, choose **Deploy from a branch**, then the branch `minima-website` and the folder `/ (root)`. Every push to this branch then updates the site.
+
+| Page | English | Italian |
+| --- | --- | --- |
+| Home | <https://paolo-santucci.github.io/minima/> | <https://paolo-santucci.github.io/minima/it/> |
+| Privacy | <https://paolo-santucci.github.io/minima/privacy/> | <https://paolo-santucci.github.io/minima/it/privacy/> |
+
+## Change
+
+- **Texts of the home page:** `_data/en.yml` and `_data/it.yml`, with the same keys in both.
+- **Privacy policy:** `privacy.md` and `it/privacy.md`. Update both, with their date, whenever the app changes what it stores or sends.
+- **Store links, address, contact email:** `_config.yml`. The store links appear once their addresses are set.
+- **Theme:** `_layouts/`, `_includes/` and `assets/`. Colours and type follow `docs/canon/ui-design-bible.md` on `main`.
+
+## Preview
+
+    bundle install
+    bundle exec jekyll serve      # http://127.0.0.1:4000/minima/
+
+    bundle exec jekyll build && bundle exec ruby test/site_test.rb
+
+## License
+
+[MPL-2.0](LICENSE). The Literata typeface is under the SIL Open Font License 1.1 (`assets/fonts/Literata-OFL.txt`).

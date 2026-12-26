@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MPL-2.0
+# The site of minima, built by GitHub Pages from the root of this branch.
+title: minima
+url: https://paolo-santucci.github.io
+baseurl: /minima
+
+email: apps@paolosantucci.com
+repository_url: https://github.com/paolo-santucci/minima
+
+# Paste the store pages here when they are public. Each link appears on the
+# home page, in both languages, as soon as its address is set.
+app_store_url: ""
+google_play_url: ""
+
+languages: [en, it]
+
+# No gem theme: the theme is the one in this branch.
+theme: null
+
+markdown: kramdown
+kramdown:
+  smart_quotes: ["rsquo", "rsquo", "ldquo", "rdquo"]
+
+defaults:
+  - scope: { path: "" }
+    values: { lang: en }
+  - scope: { path: "it" }
+    values: { lang: it }
+
+exclude: [README.md, LICENSE, Gemfile, Gemfile.lock, vendor, test]

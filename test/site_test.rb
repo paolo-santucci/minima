@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MPL-2.0
+# Checks the built site: bundle exec jekyll build && bundle exec ruby test/site_test.rb
+require "minitest/autorun"
+require "nokogiri"
+require "yaml"
+
+class SiteTest < Minitest::Test
+  ROOT = File.expand_path("..", __dir__)
+  CONFIG = YAML.load_file("#{ROOT}/_config.yml")
+  PAGES = Dir["#{ROOT}/_site/**/*.html"].to_h { |path| [path.delete_prefix("#{ROOT}/_site"), Nokogiri::HTML5(File.read(path))] }
+
+  def test_both_languages_have_the_same_texts
+    english, italian = %w[en it].map { |lang| keys(YAML.load_file("#{ROOT}/_data/#{lang}.yml")) }
+    assert_equal english, italian
+  end
+
+  def test_every_page_links_to_its_other_language
+    { "/index.html" => "/minima/it/", "/it/index.html" => "/minima/",
+      "/privacy/index.html" => "/minima/it/privacy/", "/it/privacy/index.html" => "/minima/privacy/" }.each do |page, other|
+      assert_equal [other], PAGES.fetch(page).css(".site-header nav a").map { |a| a["href"] }, page
+    end
+  end
+
+  def test_internal_links_lead_somewhere
+    PAGES.each do |page, html|
+      html.css("[href], [src]").filter_map { |node| node["href"] || node["src"] }.each do |address|
+        path = address.delete_prefix(CONFIG["url"])
+        next if path.match?(/\A(https?:|mailto:|#)/)
+
+        assert path.start_with?("#{CONFIG["baseurl"]}/"), "#{page}: #{address} ignores the base path"
+        file = "#{ROOT}/_site#{path.delete_prefix(CONFIG["baseurl"])}"
+        file += "index.html" if file.end_with?("/")
+        assert File.file?(file), "#{page}: #{address} is missing"
+      end
+    end
+  end
+
+  def test_every_page_gives_the_contact_address
+    PAGES.each { |page, html| assert html.at_css("a[href='mailto:#{CONFIG["email"]}']"), page }
+  end
+
+  private
+
+  def keys(node, path = "")
+    node.is_a?(Hash) ? node.flat_map { |key, value| keys(value, "#{path}/#{key}") } : [path]
+  end
+end

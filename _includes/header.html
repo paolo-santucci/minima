@@ -1,0 +1,10 @@
+<header class="site-header">
+  <a class="wordmark" href="{% if page.lang == 'en' %}{{ '/' | relative_url }}{% else %}{{ page.lang | prepend: '/' | append: '/' | relative_url }}{% endif %}" aria-label="{{ include.t.home_link }}">minima</a>
+  <nav aria-label="{{ include.t.site_nav }}">
+    <ul>
+      {%- for version in include.versions %}{% if version.lang != page.lang %}
+      <li><a href="{{ version.url | relative_url }}" lang="{{ version.lang }}" hreflang="{{ version.lang }}">{{ site.data[version.lang].language_name }}</a></li>
+      {%- endif %}{% endfor %}
+    </ul>
+  </nav>
+</header>

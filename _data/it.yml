@@ -1,0 +1,74 @@
+# Tutti i testi del tema e della home, in italiano. en.yml ha le stesse chiavi.
+language_name: Italiano
+skip: Vai al testo
+site_nav: Sito
+home_link: minima, pagina iniziale
+
+home:
+  title: "minima: lettore di ebook"
+  description: "Un lettore EPUB tranquillo: il testo, il tempo che manca e nient’altro."
+  headline: Nient’altro che il libro.
+  intro: Apri un libro in minima e vedi il testo e il tempo che manca alla fine del capitolo. I comandi compaiono quando li chiami e poi se ne vanno.
+
+sample:
+  label: Una pagina dei Promessi sposi, come la mostra minima
+  book: I promessi sposi
+  chapter: Capitolo 1
+  position: Capitolo 1 di 38
+  time_left: 12 min alla fine del capitolo
+  contents: Indice
+  highlights: Evidenziazioni
+  appearance: Aspetto
+  show_controls: Mostra i comandi
+  hide_controls: Nascondi i comandi
+  hint: Tocca la pagina per chiamare i comandi, toccala di nuovo per mandarli via.
+  paragraphs:
+    - Quel ramo del lago di Como, che volge a mezzogiorno, tra due catene non interrotte di monti, tutto a seni e a golfi, a seconda dello sporgere e del rientrare di quelli, vien, quasi a un tratto, a ristringersi, e a prender corso e figura di fiume, tra un promontorio a destra, e un’ampia costiera dall’altra parte; e il ponte, che ivi congiunge le due rive, par che renda ancor più sensibile all’occhio questa trasformazione, e segni il punto in cui il lago cessa, e l’Adda rincomincia, per ripigliar poi nome di lago dove le rive, allontanandosi di nuovo, lascian l’acqua distendersi e rallentarsi in nuovi golfi e in nuovi seni.
+
+notes:
+  title: Conserva le righe che ami
+  body: Evidenzia un passaggio e aggiungi una nota. Quando ti servono altrove, esporta tutto in Markdown, un formato di testo semplice che molte altre app sanno aprire.
+  in_book: Nel libro
+  before: e il ponte, che ivi congiunge le due rive, par che renda ancor più sensibile all’occhio questa trasformazione,
+  highlighted: e segni il punto in cui il lago cessa, e l’Adda rincomincia
+  after: ", per ripigliar poi nome di lago dove le rive, allontanandosi di nuovo, lascian l’acqua distendersi e rallentarsi in nuovi golfi e in nuovi seni."
+  in_note: Nella tua nota
+  file: I promessi sposi - Alessandro Manzoni.md
+  chapter: Capitolo 1
+  comment: Il ponte come segno di confine.
+
+appearance:
+  title: Una pagina per ogni luce
+  body: Carta per il giorno, Notte per le stanze buie ed E-ink, nero puro su bianco, per gli schermi di carta elettronica. Provali su questo sito.
+  legend: Aspetto di questo sito
+  system: Come il dispositivo
+  paper: Carta
+  night: Notte
+  eink: E-ink
+
+yours:
+  title: I tuoi libri restano tuoi
+  body: I file EPUB li porti tu, e le evidenziazioni non restano chiuse dentro l’app. Non ci sono account minima da creare, telemetria o pubblicità.
+  privacy_link: Leggi l’informativa sulla privacy
+  source: Il codice è open source con licenza MPL-2.0, quindi chiunque può leggerlo.
+  source_link: Guarda il codice su GitHub
+
+drm:
+  title: Buono a sapersi
+  body: minima legge file EPUB senza DRM. Non apre i libri protetti da DRM, quindi molti titoli comprati nelle librerie online qui non funzionano.
+
+get:
+  title: Prenditi il tuo tempo. Il resto può aspettare.
+  body: minima è un progetto artigianale, nato dal desiderio di avere una pagina migliore per le proprie letture.
+  in_development: minima è ancora in sviluppo. Puoi seguire il lavoro su GitHub.
+  app_store: Scarica minima dall’App Store
+  google_play: Scarica minima da Google Play
+
+footer:
+  contact: "Domande o problemi? Scrivi a"
+  privacy: Privacy
+  source: Codice sorgente
+
+page:
+  time_left: "{n} min alla fine della pagina"
+  end: Fine della pagina

@@ -126,3 +126,18 @@ test('semantic chapter spans spine sections; typography survives reopening', asy
   await page.getByRole('button',{name:'Chapter 2',exact:true}).click();
   await expect(status).toHaveText('1 min left in chapter');
 });
+
+test('the time left in a chapter nested in a part leaves out the rest of the part', async ({page}) => {
+  const data = unzipSync(fixture());
+  const html = (body: string) => '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head><body>' + body + '</body></html>';
+  data['nav.xhtml'] = strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Part 1</a><ol><li><a href="one.xhtml#first">1</a></li><li><a href="two.xhtml">2</a></li></ol></li></ol></nav></body></html>');
+  data['one.xhtml'] = strToU8(html('<h1>Part 1</h1><h2 id="first">First</h2><p>A short chapter.</p>'));
+  data['two.xhtml'] = strToU8(html('<h2>Second</h2><p>' + 'word '.repeat(2250) + '</p>'));
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles({ name:'parts.epub', mimeType:'application/epub+zip', buffer: Buffer.from(zipSync(data)) });
+  const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
+  await publicationFrame(page, 'First');
+  // The section alone gives the first estimate; the contents are read just after it.
+  await page.waitForTimeout(1000);
+  await expect(status).toHaveText('1 min left in chapter');
+});

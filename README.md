@@ -6,10 +6,12 @@ The site of [minima](https://github.com/paolo-santucci/minima), in English and I
 
 In the repository, open Settings → Pages, choose **Deploy from a branch**, then the branch `minima-website` and the folder `/ (root)`. Every push to this branch then updates the site.
 
+The domain is in `CNAME`, which GitHub writes from Settings → Pages. If it changes, change `url` in `_config.yml` too; without a custom domain the site lives under `/minima`, so set `baseurl: /minima` as well.
+
 | Page | English | Italian |
 | --- | --- | --- |
-| Home | <https://paolo-santucci.github.io/minima/> | <https://paolo-santucci.github.io/minima/it/> |
-| Privacy | <https://paolo-santucci.github.io/minima/privacy/> | <https://paolo-santucci.github.io/minima/it/privacy/> |
+| Home | <https://minima.paolosantucci.com/> | <https://minima.paolosantucci.com/it/> |
+| Privacy | <https://minima.paolosantucci.com/privacy/> | <https://minima.paolosantucci.com/it/privacy/> |
 
 ## Change
 
@@ -21,7 +23,7 @@ In the repository, open Settings → Pages, choose **Deploy from a branch**, the
 ## Preview
 
     bundle install
-    bundle exec jekyll serve      # http://127.0.0.1:4000/minima/
+    bundle exec jekyll serve      # http://127.0.0.1:4000/
 
     bundle exec jekyll build && bundle exec ruby test/site_test.rb
 

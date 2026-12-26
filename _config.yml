@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # The site of minima, built by GitHub Pages from the root of this branch.
 title: minima
-url: https://paolo-santucci.github.io
-baseurl: /minima
+# The custom domain in CNAME, which serves the site from its root: no base path.
+url: https://minima.paolosantucci.com
+baseurl: ""
 
 email: apps@paolosantucci.com
 repository_url: https://github.com/paolo-santucci/minima

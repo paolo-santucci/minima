@@ -9,14 +9,19 @@ class SiteTest < Minitest::Test
   CONFIG = YAML.load_file("#{ROOT}/_config.yml")
   PAGES = Dir["#{ROOT}/_site/**/*.html"].to_h { |path| [path.delete_prefix("#{ROOT}/_site"), Nokogiri::HTML5(File.read(path))] }
 
+  def test_the_site_is_built_for_its_own_domain
+    assert_equal "https://#{File.read("#{ROOT}/CNAME").strip}", CONFIG["url"]
+    assert_equal "", CONFIG["baseurl"], "a custom domain serves the site from its root"
+  end
+
   def test_both_languages_have_the_same_texts
     english, italian = %w[en it].map { |lang| keys(YAML.load_file("#{ROOT}/_data/#{lang}.yml")) }
     assert_equal english, italian
   end
 
   def test_every_page_links_to_its_other_language
-    { "/index.html" => "/minima/it/", "/it/index.html" => "/minima/",
-      "/privacy/index.html" => "/minima/it/privacy/", "/it/privacy/index.html" => "/minima/privacy/" }.each do |page, other|
+    { "/index.html" => "/it/", "/it/index.html" => "/",
+      "/privacy/index.html" => "/it/privacy/", "/it/privacy/index.html" => "/privacy/" }.each do |page, other|
       assert_equal [other], PAGES.fetch(page).css(".site-header nav a").map { |a| a["href"] }, page
     end
   end

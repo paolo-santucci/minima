@@ -51,7 +51,7 @@ interface View extends HTMLElement {
     atEnd?: boolean; scrolled?: boolean; viewSize?: number; size?: number; start?: number; end?: number;
     next?: (distance?: number) => Promise<unknown>; prev?: (distance?: number) => Promise<unknown>;
     snap?: (vx: number, vy: number) => void;
-    getContents(): { doc: Document; index?: number; overlayer?: { hitTest(event: MouseEvent): unknown[] } }[];
+    getContents(): { doc: Document; index?: number; overlayer?: { hitTest(point: { x: number; y: number }): unknown[] } }[];
   };
 }
 export function metadataText(value: unknown): string {
@@ -148,6 +148,8 @@ const TURN_OVERLAP_LINES = 2;
 const ARROW_LINES = 3;
 /** Longer than the paginator's own 250 ms wait before it reports where a scroll ended. */
 const SCROLL_REPORT_DELAY = 400;
+
+interface HighlightHit { cfi: string; range: Range | undefined }
 
 export class ReaderEngine {
   private view: View;
@@ -410,18 +412,33 @@ export class ReaderEngine {
       await (edges.start ? renderer.next?.(Number.MIN_VALUE) : renderer.prev?.(0));
     } finally { this.navigated = false; this.navigating = false; }
   }
+  private highlightAt(doc: Document, point: { x: number; y: number }): HighlightHit | null {
+    const overlayer = this.view.renderer.getContents?.().find(c => c.doc === doc)?.overlayer;
+    const [cfi, range] = overlayer?.hitTest(point) ?? [];
+    return typeof cfi === 'string' ? { cfi, range: range as Range | undefined } : null;
+  }
+  /**
+   * The highlight that has a line both above and below `point`. A highlight covers its lines and not the
+   * space between them, about a tenth of the text's height, where a finger lands as easily as elsewhere.
+   */
+  private highlightAround(doc: Document, { x, y }: { x: number; y: number }): HighlightHit | null {
+    const reach = this.lineHeight() / 2;
+    const above = this.highlightAt(doc, { x, y: y - reach });
+    return above && above.cfi === this.highlightAt(doc, { x, y: y + reach })?.cfi ? above : null;
+  }
+  private reportHighlight(doc: Document, { cfi, range }: HighlightHit, { clientX, clientY }: MouseEvent) {
+    this.events.annotation({ cfi, rect: this.windowRect(range, doc) ?? this.pointRect(doc, clientX, clientY) });
+  }
   private bindDocument(doc: Document, section: number) {
     if (this.documents.get(section) === doc) return;
     this.documents.set(section, doc);
     const options = { signal: this.abort.signal };
     doc.addEventListener('selectionchange', () => this.reportSelection(doc, section), options);
     doc.addEventListener('contextmenu', e => {
-      const [cfi, range] = this.view.renderer.getContents?.().find(c => c.doc === doc)?.overlayer?.hitTest(e) ?? [];
-      if (typeof cfi !== 'string') return;
+      const hit = this.highlightAt(doc, e) ?? this.highlightAround(doc, e);
+      if (!hit) return;
       e.preventDefault();
-      const rect = this.windowRect(range as Range | undefined, doc)
-        ?? this.pointRect(doc, e.clientX, e.clientY);
-      this.events.annotation({ cfi, rect });
+      this.reportHighlight(doc, hit, e);
     }, options);
     doc.addEventListener('pointerdown', () => this.notePress(), options);
     doc.addEventListener('keydown', e => this.events.key?.(e), options);
@@ -429,7 +446,10 @@ export class ReaderEngine {
     doc.addEventListener('click', e => {
       if (doc.getSelection()?.toString().trim() || (e.target as Element | null)?.closest?.('a')) return;
       // A tap on a highlight belongs to the highlight and never turns a page.
-      if (this.view.renderer.getContents?.().find(c => c.doc === doc)?.overlayer?.hitTest(e)[0]) return;
+      // The view reports one that lands on a line; the space between two lines is left to us.
+      if (this.highlightAt(doc, e)) return;
+      const around = this.highlightAround(doc, e);
+      if (around) { this.reportHighlight(doc, around, e); return; }
       // The paginator makes the frame as wide as the whole section and scrolls it, so the
       // event's coordinates only become a place on the visible page once offset by the frame.
       const page = this.host.getBoundingClientRect();

@@ -175,6 +175,8 @@ export class ReaderEngine {
   private layout: PageLayout = 'pages';
   /** The scroll offset of the last relocate, to notice a scroll the paginator did not report. */
   private reportedStart = 0;
+  /** Where the last scroll event left the chapter, and when (`performance.now()`). */
+  private lastScroll = { start: 0, at: -Infinity };
   private scrollReport: ReturnType<typeof setTimeout> | undefined;
   constructor(private host: HTMLElement, readonly book: Publication, highlights: Highlight[], private events: EngineEvents) {
     this.annotations = [...highlights];
@@ -293,6 +295,15 @@ export class ReaderEngine {
     const { scrolled, start = 0, end = 0, viewSize = 0 } = this.view.renderer;
     return { start: !!scrolled && start <= 2, end: !!scrolled && viewSize - end <= 2 };
   }
+  /**
+   * The ends that were on screen before a wheel event of time `at`. The browser may scroll first and
+   * tell the page of the wheel after, so an end that this very event reached is already on screen.
+   */
+  private edgesBefore(at: number): ScrollEdges {
+    const { start = 0 } = this.view.renderer;
+    const movedSince = this.lastScroll.at >= at || Math.abs(start - this.lastScroll.start) > 1;
+    return movedSince ? { start: false, end: false } : this.scrollEdges();
+  }
   private atEdge(direction: ScrollDirection): boolean {
     const edges = this.scrollEdges();
     return direction > 0 ? edges.end : edges.start;
@@ -328,6 +339,7 @@ export class ReaderEngine {
   }
   /** Keeps a selection's anchor on its text while the page scrolls, and sees that the place is reported. */
   private followScroll() {
+    this.lastScroll = { start: this.view.renderer.start ?? 0, at: performance.now() };
     if (this.disposed || !this.view.renderer.scrolled) return;
     this.events.scrolled?.();
     if (this.reported) {
@@ -493,12 +505,14 @@ export class ReaderEngine {
   /** Scrolling on at a chapter's end goes to the next chapter, by finger or wheel (Scroll layout only). */
   private bindEdgeScroll(doc: Document) {
     const options = { signal: this.abort.signal, passive: true };
-    const edges = new EdgeScroll(() => this.scrollEdges(), direction => { this.crossChapter(direction).catch(this.events.error); });
+    const edges = new EdgeScroll(at => at === undefined ? this.scrollEdges() : this.edgesBefore(at), direction => { this.crossChapter(direction).catch(this.events.error); });
     const selecting = () => !!doc.getSelection()?.toString().trim();
+    // Each document counts time from its own start; the event's age is the same on every clock.
+    const heardAt = (e: Event) => performance.now() - ((doc.defaultView?.performance ?? performance).now() - e.timeStamp);
     doc.addEventListener('wheel', e => {
       if (!this.view.renderer.scrolled || e.ctrlKey || selecting()) return;
       // Lines and pages, which some mice report, are far more than the distance that counts.
-      edges.wheel(e.deltaMode === 0 ? e.deltaY : e.deltaY * EDGE_WHEEL_LINE, e.timeStamp);
+      edges.wheel(e.deltaMode === 0 ? e.deltaY : e.deltaY * EDGE_WHEEL_LINE, heardAt(e));
     }, options);
     doc.addEventListener('touchstart', e => {
       const touch = e.changedTouches[0];

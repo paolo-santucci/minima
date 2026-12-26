@@ -83,12 +83,14 @@ appId: ${APP_ID}
     element: '.*a quote opens the share sheet.*'
     direction: DOWN
 - takeScreenshot: 07-settings-quotes
-# The access to the folder must outlive the app: start it again, state kept.
-- launchApp:
-    stopApp: true
+- scrollUntilVisible:
+    element: 'Back'
+    direction: UP
+    timeout: 40000
+- tapOn: 'Back'
 - extendedWaitUntil:
     visible: 'Import EPUB'
-    timeout: 60000
+    timeout: 20000
 
 # The book
 - tapOn: 'Import EPUB'
@@ -134,7 +136,9 @@ appId: ${APP_ID}
           commands:
             - tapOn:
                 point: '17%,27%'
-# An imported book opens by itself; start the app again to be in the library.
+# An imported book opens by itself. Starting the app again leads to the library, and
+# shows that the access to the folder outlives the app. Only once: the emulator's adb
+# often drops when a debuggable app is stopped.
 - extendedWaitUntil:
     visible: 'Chapter One'
     timeout: 60000

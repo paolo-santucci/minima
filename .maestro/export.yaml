@@ -84,7 +84,7 @@ appId: ${APP_ID}
     commands:
       - takeScreenshot: 06-settings-completion
       - tapOn:
-          point: '18%,21%'
+          point: '18%,34%'
       - tapOn: 'Done'
 - takeScreenshot: 06-settings-completed
 - scrollUntilVisible:

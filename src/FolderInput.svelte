@@ -29,9 +29,9 @@
     if (opens) await clearKeyboard();
   }
 
-  /** On Android the on-screen keyboard lies over the page without resizing it: the field goes to the top, so that its list shows. */
+  /** On Android the on-screen keyboard lies over the page without resizing it: the field goes to the top, so that its list shows. iOS scrolls by itself. */
   async function clearKeyboard() {
-    if (!matchMedia('(pointer: coarse)').matches) return;
+    if (!/Android/.test(navigator.userAgent)) return;
     await tick();
     field?.scrollIntoView({ block: 'start' });
   }

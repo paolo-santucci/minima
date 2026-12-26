@@ -318,6 +318,8 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 main[data-appearance="eink"] .folder-input ul { border: var(--page-edge); }
 main[data-appearance="eink"] .folder-input li[aria-selected="true"], main[data-appearance="eink"] .folder-input li:active { background: var(--page-ink); color: var(--page-sheet); }
 .settings-template { font: .875rem/1.5 ui-monospace, monospace; resize: vertical; }
+/* iOS zooms the page into a field whose text is under 16 px, and leaves it zoomed. */
+@supports (-webkit-touch-callout: none) { .settings-template { font-size: max(16px, .875rem); } }
 .settings-help summary { min-height: var(--minima-touch-target); align-content: center; cursor: pointer; }
 .settings-help dl { margin: 0; font-size: .875rem; }
 .settings-help dl > div { padding-block: .25rem; }

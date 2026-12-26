@@ -142,8 +142,8 @@ test('the suggestions work from the keyboard, and Escape closes only them', asyn
   await expect(suggestions(page)).toHaveCount(0);
 });
 
-test.describe('on a touch screen', () => {
-  test.use({ hasTouch: true, isMobile: true, viewport: { width: 412, height: 915 } });
+test.describe('on Android', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 412, height: 915 }, userAgent: 'Mozilla/5.0 (Linux; Android 16; wv) Chrome/140.0.0.0 Mobile' });
 
   test('the suggestions show above the on-screen keyboard, which covers the lower half', async ({ page }) => {
     await start(page, { vault: READING, folders: FOLDERS });
@@ -154,6 +154,20 @@ test.describe('on a touch screen', () => {
     await expect(settingsPage(page).getByText(EXPORT.notesFolder, { exact: true })).toBeInViewport();
     await suggestions(page).filter({ hasText: 'Attachments' }).tap();
     await expect(field(page, EXPORT.notesFolder)).toHaveValue('Attachments');
+  });
+});
+
+test.describe('on iPhone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 393, height: 852 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile' });
+
+  test('the page stays in place when the suggestions open, because the system scrolls it', async ({ page }) => {
+    await start(page, { vault: READING, folders: FOLDERS });
+    const notes = field(page, EXPORT.notesFolder);
+    const top = () => notes.evaluate(input => input.getBoundingClientRect().top);
+    const before = await top();
+    await notes.tap();
+    await expect(suggestions(page)).toHaveCount(3);
+    expect(await top()).toBe(before);
   });
 });
 

@@ -9,8 +9,9 @@ export interface ChapterPublication {
   resolveHref?: (href: string) => { index: number; anchor: (doc: Document) => Node | number | null } | null;
 }
 
-function primaryTargets(items: TocItem[]): string[] {
-  return items.flatMap(item => item.href ? [item.href] : primaryTargets(item.subitems ?? []));
+/** Every contents entry starts a chapter, at any depth, as in the book map: a part's chapters each end on their own. */
+function chapterTargets(items: TocItem[]): string[] {
+  return items.flatMap(item => [...(item.href ? [item.href] : []), ...chapterTargets(item.subitems ?? [])]);
 }
 function compare(a: ChapterBoundary, b: ChapterBoundary): number {
   return a.section - b.section || a.word - b.word;
@@ -66,7 +67,7 @@ export class ChapterIndex {
 
   private async build(): Promise<ChapterBoundary[]> {
     const targets = new Map<number, ((doc: Document) => Node | number | null)[]>();
-    for (const href of primaryTargets(this.book.toc ?? [])) {
+    for (const href of chapterTargets(this.book.toc ?? [])) {
       let target;
       try { target = this.book.resolveHref?.(href); } catch { continue; }
       if (!target || !this.book.sections[target.index] || this.book.sections[target.index].linear === 'no') continue;

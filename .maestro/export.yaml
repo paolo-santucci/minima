@@ -6,7 +6,8 @@
 # the share sheet. The files come from device-preview/<platform>.sh.
 #
 # The system pickers are not ours: their steps are best guesses for the images
-# of the workflow, each with a screenshot.
+# of the workflow. The job's log holds eight screenshots, so only the export has them;
+# a step that fails adds its own.
 appId: ${APP_ID}
 ---
 - launchApp:
@@ -25,10 +26,8 @@ appId: ${APP_ID}
 - scrollUntilVisible:
     element: 'Choose: Vault folder'
     direction: DOWN
-- takeScreenshot: 03-settings-no-vault
 - tapOn: 'Choose: Vault folder'
 - waitForAnimationToEnd
-- takeScreenshot: 04-vault-picker
 - runFlow:
     when:
       platform: Android
@@ -38,12 +37,10 @@ appId: ${APP_ID}
             notVisible: 'Documents'
           commands:
             - tapOn: 'Show roots'
-            - takeScreenshot: 04-vault-picker-roots
             - tapOn: '.*(sdk|Android|phone).*'
       - tapOn: 'Documents'
       - tapOn: 'Reading'
       - tapOn: '(?i)use this folder'
-      - takeScreenshot: 05-vault-consent
       - tapOn: '(?i)allow'
 - runFlow:
     when:
@@ -67,14 +64,11 @@ appId: ${APP_ID}
             - tapOn:
                 point: '50%,28%'
       - waitForAnimationToEnd
-      - takeScreenshot: 05-vault-folder
       - tapOn: 'Open'
 - waitForAnimationToEnd
-- takeScreenshot: 06-settings-vault
 # A folder field completes from the folders of the vault.
 - tapOn: 'Notes folder'
 - waitForAnimationToEnd
-- takeScreenshot: 06-settings-completion
 - runFlow:
     when:
       platform: Android
@@ -106,7 +100,6 @@ appId: ${APP_ID}
 # The book
 - tapOn: 'Import EPUB'
 - waitForAnimationToEnd
-- takeScreenshot: 01-import-picker
 - runFlow:
     when:
       platform: Android
@@ -128,7 +121,6 @@ appId: ${APP_ID}
           commands:
             - tapOn: 'Choose File.*'
       - waitForAnimationToEnd
-      - takeScreenshot: 01-import-picker-files
       - runFlow:
           when:
             notVisible: 'minima-smoke.*'
@@ -153,7 +145,6 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: 'Chapter One'
     timeout: 60000
-- takeScreenshot: 02-imported
 - launchApp:
     stopApp: true
 - extendedWaitUntil:

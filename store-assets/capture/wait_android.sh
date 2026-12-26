@@ -5,7 +5,7 @@
 set -uo pipefail
 stable=0
 last=''
-for _ in $(seq 90); do
+for _ in $(seq 45); do
   pid="$(adb shell pidof system_server 2>/dev/null | tr -d '\r')"
   if [[ -n $pid && $pid == "$last" ]] && adb shell service check package | grep -q ': found' \
     && adb shell service check uimode | grep -q ': found'; then

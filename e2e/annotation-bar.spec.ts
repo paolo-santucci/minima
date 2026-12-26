@@ -601,6 +601,19 @@ test.describe('selection bar, touch', () => {
     await expect(barButton(page, 'Add note')).toBeVisible();
   });
 
+  test('a tap between two lines of a highlight opens its bar', async ({ page }) => {
+    await open(page);
+    const frame = await frameOf(page);
+    await selectRange(frame, { paragraph: 0, start: 0, end: 200 });
+    await highlightSelection(page);
+    await settled(page);
+    const first = await textBox(frame, 0, 5);
+    const pitch = await frame.evaluate(() => parseFloat(getComputedStyle(document.querySelector('p')!).lineHeight));
+    // Halfway between the bottom of the first line and the top of the second.
+    await page.touchscreen.tap(first.x + 60, first.y + (first.height + pitch) / 2);
+    await expect(barButton(page, 'Add note')).toBeVisible();
+  });
+
   test('a tap beside the highlight still turns the page', async ({ page }) => {
     await open(page);
     const frame = await frameOf(page);

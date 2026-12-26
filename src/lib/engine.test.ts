@@ -1226,6 +1226,35 @@ describe('ReaderEngine selection and annotation geometry', () => {
     expect(events.annotation).toHaveBeenCalledWith({ cfi: 'epubcfi(/6/2!/4,/1:0,/1:3)', rect: { left: 110, top: 70, right: 160, bottom: 90 } });
   });
 
+  /** Two highlighted lines, from 0 to 20 and from 24 to 44, and the highlight each belongs to. */
+  const twoLines = (range: unknown, first: string, second: string) => (event: unknown): unknown[] => {
+    const { y } = event as { y: number };
+    if (y >= 0 && y < 20) return [first, range];
+    return y >= 24 && y < 44 ? [second, range] : [];
+  };
+  const clickAt = (y: number) => Object.assign(new Event('click'), { x: 12, y, clientX: 12, clientY: y });
+
+  it('takes a tap between two lines of a highlight for a tap on the highlight', () => {
+    const { doc, hitTest, events, range, state } = setup();
+    state.text = '';
+    state.rects = [rect(10, 0, 60, 44)];
+    hitTest.mockImplementation(twoLines(range, 'epubcfi(/6/2!/4)', 'epubcfi(/6/2!/4)'));
+    doc.dispatchEvent(clickAt(22));
+    expect(events.annotation).toHaveBeenCalledWith({ cfi: 'epubcfi(/6/2!/4)', rect: { left: 110, top: 50, right: 160, bottom: 94 } });
+    expect(events.toggle).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['between two different highlights', 22, 'epubcfi(/6/2!/6)'],
+    ['below the last line of a highlight', 46, 'epubcfi(/6/2!/4)'],
+  ])('leaves a tap %s to the page', (_name, y, second) => {
+    const { doc, hitTest, events, range, state } = setup();
+    state.text = '';
+    hitTest.mockImplementation(twoLines(range, 'epubcfi(/6/2!/4)', second));
+    doc.dispatchEvent(clickAt(y));
+    expect(events.annotation).not.toHaveBeenCalled();
+  });
+
   it.each([[[]], [undefined]])('leaves a right-click that misses every highlight alone (%j)', hit => {
     const { doc, hitTest, events } = setup();
     hitTest.mockReturnValue(hit as unknown[]);
@@ -1436,5 +1465,77 @@ describe('ReaderEngine measureSpans, unionRange and replaceMarks', () => {
       expect(view.addAnnotation.mock.calls.map(c => c[0].value)).toContain('cfi-fox');
       expect(view.addAnnotation.mock.calls.map(c => c[0].value).filter(v => v === 'cfi-quick')).toHaveLength(0);
     });
+  });
+});
+
+describe('ReaderEngine settling the page after a touch', () => {
+  class FakeRenderer extends EventTarget {
+    start = 400;
+    dir = 'ltr';
+    snapped = vi.fn();
+    snap = (vx: number, vy: number) => { this.snapped(vx, vy); };
+    setAttribute = vi.fn();
+    getAttribute = () => this.dir;
+    setStyles = vi.fn();
+    getContents = () => [];
+    rest(start: number) { this.start = start; this.dispatchEvent(new Event('relocate')); }
+    drag(...stops: number[]) { for (const start of stops) { this.start = start; this.dispatchEvent(new Event('scroll')); } }
+  }
+  class FakeView extends EventTarget {
+    style = { cssText: '' };
+    renderer = new FakeRenderer();
+    open = vi.fn(async () => undefined);
+    init = vi.fn(async () => undefined);
+    close = vi.fn();
+    goLeft = vi.fn(async () => undefined);
+    goRight = vi.fn(async () => undefined);
+  }
+  async function setup() {
+    const view = new FakeView();
+    vi.stubGlobal('document', { createElement: () => view });
+    const engine = new ReaderEngine({ replaceChildren: vi.fn() } as unknown as HTMLElement, { sections: [] } as Publication, [], {
+      relocate: vi.fn(), select: vi.fn(), toggle: vi.fn(), error: vi.fn(), annotation: vi.fn(),
+    });
+    await engine.start(null);
+    view.renderer.rest(400);
+    return { view, renderer: view.renderer, engine };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('drops the snap of a tap, which moved nothing, even off a whole pixel', async () => {
+    const { renderer } = await setup();
+    renderer.start = 400.4;
+    renderer.snap(0, 0);
+    expect(renderer.snapped).not.toHaveBeenCalled();
+  });
+
+  it('turns after a swipe whose last sample went one pixel back', async () => {
+    const { renderer } = await setup();
+    renderer.drag(500, 601, 600);
+    renderer.snap(-0.06, 0);
+    expect(renderer.snapped.mock.calls).toEqual([[1, 1]]);
+  });
+
+  it('follows the finger the other way in a right-to-left chapter', async () => {
+    const { renderer } = await setup();
+    renderer.dir = 'rtl';
+    renderer.drag(601, 600);
+    renderer.snap(0.06, 0);
+    expect(renderer.snapped.mock.calls).toEqual([[-1, -1]]);
+  });
+
+  it('never snaps against a running turn, and settles a page dragged meanwhile once it ends', async () => {
+    const { view, renderer, engine } = await setup();
+    let finish = () => {};
+    view.goRight.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+    const turning = engine.navigate(1);
+    renderer.drag(500);
+    renderer.snap(0, 0);
+    expect(renderer.snapped).not.toHaveBeenCalled();
+    renderer.rest(800);
+    renderer.drag(820);
+    finish();
+    await turning;
+    expect(renderer.snapped).toHaveBeenCalledTimes(1);
   });
 });

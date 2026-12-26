@@ -23,7 +23,7 @@ test('only a manual dispatch from main can publish', () => {
   assert.doesNotMatch(code, /^ {2}(?:push|schedule|pull_request_target|workflow_run):/m);
   assert.match(code, /^ {2}PUBLISHING: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}$/m);
   assert.equal((code.match(/github\.ref == 'refs\/heads\/main' && inputs\.target/g) ?? []).length, 2);
-  for (const store of ['upload-play-bundle.mjs', 'altool --upload-app']) {
+  for (const store of ['upload-play-bundle.mjs', 'altool --use-old-altool --upload-app']) {
     const uploads = steps.filter((step) => step.includes(store));
     assert.equal(uploads.length, 1, store);
     assert.match(uploads[0], /^ {8}if: env\.PUBLISHING == 'true' && inputs\.upload$/m);

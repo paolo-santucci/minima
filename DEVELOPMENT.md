@@ -60,6 +60,12 @@ Follow-ups:
 - Checked in Chromium and by unit tests. No physical device, touch momentum or e-ink panel has been tried.
 - The browser can scroll before the page hears of the wheel event that did it. `engine.ts` therefore judges a wheel gesture by the ends that were on screen before the event (`edgesBefore`); reading them at the event opened the next chapter with the notch that reached the end.
 
+## Page turns that came back on Android (2026-12-26)
+
+- The paginator snaps to the nearest page after every touch, a tap too. Where a CSS pixel is not a whole number of screen pixels (many Android phones), a page never rests exactly on the offset it snaps to, so a tap started a second slide towards the page it had just left, and that one could end last. `settleTouches` in `engine.ts` drops a snap with nothing to settle and holds one asked for during a turn.
+- The paginator also decided a swipe by the speed of its last touch sample alone, so one pixel backwards at the lift undid the turn. `swipe-release.ts` decides by distance (bible §9.2).
+- An emulated `deviceScaleFactor` keeps whole CSS pixels and hides the first fault. `e2e/page-turn-touch.spec.ts` starts Chromium with `--force-device-scale-factor` instead. Not tried on a physical device yet.
+
 ## Owner decision (2026-12-18) — library cover thumbnails
 
 - Covers are a device-local cache (LIB-003): table `cover_thumbnails` (fingerprint, MIME, ≤ 256 KiB bytes) applied by `CoverStore::open` with `CREATE TABLE IF NOT EXISTS`, no migration version and no sync trigger. Commands `read_cover_thumbnail` / `write_cover_thumbnail` (base64 `{ mime, encoded }`, JPEG/PNG/WebP checked by magic bytes, visible catalog books only).

@@ -10,6 +10,7 @@ import { tapAction, type TapPreset } from './tap-zones';
 import { pageGeometry } from './page-geometry';
 import { EdgeScroll, type ScrollDirection, type ScrollEdges } from './edge-scroll';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
+import { lastVisibleLines } from './passage-anchor';
 import type { AnchorRect } from './selection-bar-placement';
 import { HIGHLIGHT_LIMITS, type TextSpan, type UnionRange } from './highlight-merge';
 
@@ -436,13 +437,17 @@ export class ReaderEngine {
    * become window places once offset by the frame, as in `tap`.
    */
   private windowRect(range: Range | undefined, doc: Document | undefined): AnchorRect | null {
-    const rects = Array.from(range?.getClientRects?.() ?? []);
+    const rects = this.windowRects(range, doc);
     if (!rects.length) return null;
-    const { left, top } = this.frameOrigin(doc);
     return {
-      left: left + Math.min(...rects.map(r => r.left)), top: top + Math.min(...rects.map(r => r.top)),
-      right: left + Math.max(...rects.map(r => r.right)), bottom: top + Math.max(...rects.map(r => r.bottom)),
+      left: Math.min(...rects.map(r => r.left)), top: Math.min(...rects.map(r => r.top)),
+      right: Math.max(...rects.map(r => r.right)), bottom: Math.max(...rects.map(r => r.bottom)),
     };
+  }
+  /** A range's client rects in window coordinates, in reading order. */
+  private windowRects(range: Range | undefined, doc: Document | undefined): AnchorRect[] {
+    const { left, top } = this.frameOrigin(doc);
+    return Array.from(range?.getClientRects?.() ?? [], r => ({ left: left + r.left, top: top + r.top, right: left + r.right, bottom: top + r.bottom }));
   }
   /** A point in `doc` as an empty rect in window coordinates. */
   private pointRect(doc: Document, x: number, y: number): AnchorRect {
@@ -614,6 +619,15 @@ export class ReaderEngine {
       } catch { /* An unresolvable CFI is not a merge candidate (EC-04); the caller leaves it alone. */ }
     }
     return spans;
+  }
+  /**
+   * Where the page shows the end of a passage now, in window coordinates: its last lines, in one
+   * column. Null when none is in view or the CFI does not resolve in a loaded section.
+   */
+  passageRect(section: number, cfi: string): AnchorRect | null {
+    let range: Range;
+    try { range = this.rangeOf(section, cfi); } catch { return null; }
+    return lastVisibleLines(this.windowRects(range, this.documents.get(section)), this.host.getBoundingClientRect());
   }
   /**
    * The range from the earliest start to the latest end of the given CFIs in a loaded section,

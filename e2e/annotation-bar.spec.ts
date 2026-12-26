@@ -675,12 +675,64 @@ test.describe('note sheet', () => {
     await expect.poll(() => savedNotes(page)).toEqual(['']);
   });
 
-  test('on desktop it is the side sheet and a strip of the page stays visible', async ({ page }) => {
+  test('on desktop it is a card under the passage, aligned with its start', async ({ page }) => {
     await open(page);
+    const passage = await textBox(await frameOf(page), FIRST.start, FIRST.end);
     await addNote(page);
     const box = (await sheet(page).boundingBox())!;
-    expect(box.x).toBeGreaterThan(0);
-    expect(Math.round(box.x + box.width)).toBe(1280);
+    expect(Math.abs(box.y - (passage.y + passage.height) - 8)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.x - passage.x)).toBeLessThanOrEqual(1);
+    expect(box.width).toBe(384);
+    expect(box.y + box.height).toBeLessThan(800);
+  });
+
+  test('opened from the book map it hangs under the highlight', async ({ page }) => {
+    await open(page);
+    await addNote(page);
+    await done(page).click();
+    await page.locator('button.reveal').nth(1).press('Enter');
+    await page.locator('[data-tab="highlights"]').click();
+    const card = page.locator('.book-map .quote');
+    await card.click({ button: 'right' });
+    await page.getByRole('dialog', { name: 'Highlight' }).getByRole('button', { name: 'Add note' }).click();
+    await expect(noteField(page)).toBeFocused();
+    const [quote, box] = [(await card.boundingBox())!, (await sheet(page).boundingBox())!];
+    expect(Math.round(box.y - quote.y - quote.height)).toBe(8);
+    expect(Math.round(box.x)).toBe(Math.round(quote.x));
+  });
+
+  test('it follows the passage when the window is resized', async ({ page }) => {
+    await open(page);
+    await addNote(page);
+    await page.setViewportSize({ width: 800, height: 800 });
+    const frame = await frameOf(page);
+    await expect.poll(async () => {
+      const passage = await textBox(frame, FIRST.start, FIRST.end);
+      const box = (await sheet(page).boundingBox())!;
+      return Math.max(Math.abs(box.y - (passage.y + passage.height) - 8), Math.abs(box.x - passage.x));
+    }).toBeLessThanOrEqual(1);
+  });
+
+  test('at the foot of the page it goes over the passage instead of covering it', async ({ page }) => {
+    await open(page);
+    const frame = await frameOf(page);
+    const paragraph = await frame.evaluate(() => {
+      const shown = Array.from(document.querySelectorAll('p'), p => {
+        const range = document.createRange();
+        range.setStart(p.firstChild!, 0); range.setEnd(p.firstChild!, 10);
+        return range.getBoundingClientRect();
+      });
+      const first = shown[0]!;
+      const column = shown.filter(rect => Math.abs(rect.left - first.left) < 5);
+      return column.length - 1;
+    });
+    const passage = await textBox(frame, 0, 10, paragraph);
+    expect(passage.y).toBeGreaterThan(560);
+    await selectRange(frame, { paragraph, start: 0, end: 10 });
+    await barButton(page, 'Add note').click();
+    await expect(sheet(page)).toBeVisible();
+    const box = (await sheet(page).boundingBox())!;
+    expect(Math.abs(passage.y - (box.y + box.height) - 8)).toBeLessThanOrEqual(1);
   });
 
   test('the dialog has a title and the page behind it is inert', async ({ page }) => {

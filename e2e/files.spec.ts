@@ -311,6 +311,16 @@ async function readDownload(download: Download) {
   return readFile(path, 'utf8');
 }
 
+test('from the library the export sheet is a card under the book', async ({ page }) => {
+  await installNativeMock(page, nativeExportOptions({}));
+  const card = await openLibraryExport(page);
+  const sheet = page.getByRole('dialog', { name: 'Export', exact: true });
+  await expect(saveToVault(page)).toBeVisible();
+  const [book, box] = [(await card.boundingBox())!, (await sheet.boundingBox())!];
+  expect(Math.round(box.y - book.y - book.height)).toBe(8);
+  expect(Math.round(box.x)).toBe(Math.round(Math.max(book.x, 16)));
+});
+
 test.describe('export outcomes', () => {
   test('cancelled shows non-success text and never "Saved"', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({ selections: [null] }));

@@ -29,28 +29,33 @@ computer (it needs `gh`, Node.js, `openssl` and a JDK):
 
 ```sh
 scripts/store-keys.sh environment
-scripts/store-keys.sh apple ~/Downloads/AuthKey_XXXXXXXXXX.p8 <issuer-id> <team-id>
+scripts/store-keys.sh apple ~/Downloads/AuthKey_XXXXXXXXXX.p8 <issuer-id>
+scripts/store-keys.sh apple-signing <certificate.p12> <profile.mobileprovision>
 scripts/store-keys.sh android
 scripts/store-keys.sh play ~/Downloads/<service-account>.json
 ```
 
 | Secret | Where it comes from |
 | --- | --- |
-| `APP_STORE_CONNECT_KEY` | App Store Connect, Users and Access, Integrations: a team key with the **Admin** role, which cloud signing needs. The `.p8` file downloads only once |
+| `APP_STORE_CONNECT_KEY` | App Store Connect, Users and Access, Integrations: a team key with the **App Manager** role. It only uploads. The `.p8` file downloads only once |
 | `APP_STORE_CONNECT_KEY_ID` | The key's id, also in the file name |
 | `APP_STORE_CONNECT_ISSUER_ID` | Above the list of keys on the same page |
-| `APPLE_TEAM_ID` | developer.apple.com, Membership details |
+| `IOS_P12_BASE64` | The team's Apple Distribution certificate with its private key, exported from Keychain Access as `.p12`. The same one signs every app of the team |
+| `IOS_P12_PASSWORD` | The password chosen for that export; the script asks for it |
+| `IOS_PROFILE_BASE64` | developer.apple.com, Profiles: a new profile of type App Store Connect for the application id, with that certificate |
 | `ANDROID_UPLOAD_KEYSTORE` | Created by the script; Google keeps the app signing key (Play App Signing) |
 | `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | Created by the script |
 | `PLAY_SERVICE_ACCOUNT` | JSON key of a Google Cloud service account, in a project with the Google Play Android Developer API enabled, invited in Play Console, Users and permissions, with the right to release to testing tracks |
 | `MINIMA_DROPBOX_APP_KEY` | Already a repository secret, shared with the Flatpak build |
 
-The `apple` command stores nothing until `scripts/check-apple-keys.mjs` has asked
-Apple whether the values belong together, the key is an Admin key and the App ID
-and the app record exist. The workflow repeats the check before it builds.
+Both `apple` commands store nothing until `scripts/check-apple-keys.mjs` accepts
+the values: it asks App Store Connect about the key and the app record, and
+reads the profile's app, type and expiry. The workflow repeats the check before
+it builds. It does not compare the certificate with the profile; Xcode does.
 
-No Mac, certificate or provisioning profile is needed: with the API key, Xcode
-on the runner uses a distribution certificate that Apple keeps.
+The certificate and the profile expire after a year. Create both again, then run
+`apple-signing` again. Cloud signing would avoid them, but Apple allows it only
+to a key with the Admin role.
 
 ## First run
 

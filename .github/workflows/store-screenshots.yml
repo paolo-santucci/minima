@@ -66,17 +66,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Android 17: the page learns the size of the system bars only from a recent WebView. Its display
-        # service aborts with the runner's default graphics (hasReadColorBufferDma), so these are candidates.
-        include:
-          - { id: lavapipe, gpu: '-gpu lavapipe' }
-          - { id: swangle, gpu: '-gpu swangle' }
-          - { id: no-vulkan, gpu: '-gpu swiftshader_indirect -feature -Vulkan' }
-          - { id: no-shared-slots, gpu: '-gpu swiftshader_indirect -feature -HasSharedSlotsHostMemoryAllocator' }
+        # One job per device and language: the only graphics mode that keeps Android 17 up is slow.
+        device: [phone, tablet-7, tablet-10]
+        locale: [it-IT, en-US]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      TARGETS: phone tablet-7 tablet-10
+      TARGETS: ${{ matrix.device }}
+      LOCALES: ${{ matrix.locale }}
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -114,7 +111,9 @@ jobs:
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
         with:
           api-level: '37.0'
-          emulator-options: -no-window ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim
+          # Android 17: the page learns the size of the system bars only from a recent WebView. With the
+          # runner's default graphics its display service aborts (hasReadColorBufferDma).
+          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim
           target: google_apis
           arch: x86_64
           profile: pixel_7_pro
@@ -127,4 +126,4 @@ jobs:
         run: bash store-assets/capture/print_raw.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'raw-android-${{ matrix.id }}', path: store-assets/raw, if-no-files-found: warn, retention-days: 7 }
+        with: { name: 'raw-android-${{ matrix.device }}-${{ matrix.locale }}', path: store-assets/raw, if-no-files-found: warn, retention-days: 7 }

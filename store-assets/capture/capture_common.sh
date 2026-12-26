@@ -4,7 +4,7 @@ run_capture() {
   local dest="$1" tmp n=0 f
   tmp="$(mktemp -d)"
   if [ -n "${CAPTURE_CMD:-}" ]; then
-    env DEVICE_ID="$DEVICE_ID" LOCALE="$LOCALE" SHOTS_DIR="$tmp" APP_ID="$APP_ID" bash -c "$CAPTURE_CMD"
+    env DEVICE_ID="$DEVICE_ID" LOCALE="$LOCALE" SHOTS_DIR="$tmp" APP_ID="$APP_ID" bash -c "$CAPTURE_CMD" || return 1
   else
     local flow; flow="$(cd "$(dirname "$FLOW")" && pwd)/$(basename "$FLOW")"
     # Le versioni di Maestro salvano in posti diversi: cartella corrente oppure --test-output-dir.

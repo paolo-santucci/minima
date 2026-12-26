@@ -43,6 +43,7 @@ sys.exit("Nessun simulatore adatto tra: " + ", ".join(names))
 PY
 }
 
+failed=0
 for target in $TARGETS; do
   names="$(candidates "$target")"
   UDID="$(create_sim "$names")"
@@ -58,7 +59,8 @@ for target in $TARGETS; do
     xcrun simctl uninstall "$UDID" "$APP_ID" 2>/dev/null || true
     xcrun simctl install "$UDID" "$APP_PATH"
     source "$(dirname "$0")/capture_common.sh"
-    DEVICE_ID="$UDID" LOCALE="$locale" run_capture "$OUT/$target/$locale"
+    DEVICE_ID="$UDID" LOCALE="$locale" run_capture "$OUT/$target/$locale" || failed=1
   done
   cleanup; UDID=""
 done
+exit "$failed"

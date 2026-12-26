@@ -73,6 +73,12 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
 - tapOn: 'Indice|Contents'
 - waitForAnimationToEnd
+# The map opens at the reader's place, which can be below its title.
+- scrollUntilVisible:
+    element: 'Chiudi|Close'
+    direction: UP
+    speed: 80
+- waitForAnimationToEnd
 - takeScreenshot: shot_mappa
 - tapOn: 'Chiudi|Close'
 - waitForAnimationToEnd

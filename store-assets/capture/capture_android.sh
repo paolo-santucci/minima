@@ -34,18 +34,22 @@ screen() {
 ADB wait-for-device
 ADB shell cmd overlay enable com.android.internal.systemui.navbar.gestural >/dev/null 2>&1 || true
 ADB shell cmd uimode night "$([ "${APPEARANCE:-light}" = dark ] && echo yes || echo no)" >/dev/null
+settle() { bash "$(dirname "$0")/wait_android.sh"; }
+settle
+failed=0
 for target in $TARGETS; do
   geometry="$(screen "$target")"
   read -r size density <<<"$geometry"
-  ADB shell wm size "$size"; ADB shell wm density "$density"; sleep 4
+  ADB shell wm size "$size"; ADB shell wm density "$density"; sleep 4; settle
   for locale in $LOCALES; do
     ADB uninstall "$APP_ID" >/dev/null 2>&1 || true
-    ADB install -r -g "$APP_PATH" >/dev/null
+    ADB install -r -g "$APP_PATH" >/dev/null || { settle; ADB install -r -g "$APP_PATH" >/dev/null; }
     ADB shell cmd locale set-app-locales "$APP_ID" --user 0 --locales "$locale"   # richiede API 33 o successiva
     ADB shell settings put global sysui_demo_allowed 1
     demo enter; demo clock -e hhmm 0941; demo battery -e level 100 -e plugged false
     demo network -e wifi show -e level 4 -e fully true; demo network -e mobile hide; demo notifications -e visible false
     source "$(dirname "$0")/capture_common.sh"
-    LOCALE="$locale" run_capture "$OUT/$target/$locale"
+    LOCALE="$locale" run_capture "$OUT/$target/$locale" || failed=1
   done
 done
+exit "$failed"

@@ -138,9 +138,10 @@ appId: ${APP_ID}
       - tapOn:
           point: '50%,86%'
       - waitForAnimationToEnd
-- tapOn: 'Aspetto|Appearance'
+# On Android the name starts with the letters of the icon: "A a Appearance".
+- tapOn: '(.* )?(Aspetto|Appearance)'
 - waitForAnimationToEnd
-- tapOn: 'Notte|Night'
+- tapOn: '(.* )?(Notte|Night)'
 - waitForAnimationToEnd
 - tapOn: 'Chiudi|Close'
 - waitForAnimationToEnd

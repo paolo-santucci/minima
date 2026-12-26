@@ -37,6 +37,8 @@ ADB shell cmd overlay enable com.android.internal.systemui.navbar.gestural >/dev
 # bar only when the display has a cutout, and without it the page draws under the clock.
 ADB shell cmd overlay enable com.android.internal.display.cutout.emulation.hole || true
 ADB shell cmd overlay list | grep cutout || true
+# The slow emulator's launcher can stop responding, and its dialog would cover the application.
+ADB shell settings put global hide_error_dialogs 1
 ADB shell cmd uimode night "$([ "${APPEARANCE:-light}" = dark ] && echo yes || echo no)" >/dev/null
 settle() { bash "$(dirname "$0")/wait_android.sh"; }
 settle

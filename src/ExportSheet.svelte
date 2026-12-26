@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte';
   import Icon, { type IconName } from './Icon.svelte';
   import Sheet from './Sheet.svelte';
+  import { sectionToSetUp } from './lib/export-setup';
   import type { ExportStrings } from './lib/export-strings';
   import type { NoteDelivery } from './lib/obsidian-export';
   import type { VaultState } from './lib/vault';
@@ -11,7 +12,8 @@
 
   /**
    * The export sheet over the book map or the library (bible §6.3.1). It lists only the destinations this
-   * platform supports and reports the one chosen; the application exports.
+   * platform supports and reports the one chosen; the application exports, or opens Settings when the
+   * destination still has to be set up, which its row says.
    */
   let { strings, delivery, vault, notesFolder, canvasFolder, busy, onaction, onclose, notices }: {
     strings: ExportStrings;
@@ -21,7 +23,7 @@
     vault: VaultState | null;
     /** Vault-relative folder new notes go to; empty is the vault itself. */
     notesFolder: string;
-    /** The same for new maps. */
+    /** The same for new maps; empty is not set up yet. */
     canvasFolder: string;
     busy: boolean;
     onaction: (action: ExportAction) => void;
@@ -34,9 +36,11 @@
   const rows = $derived.by((): Row[] => {
     if (!vault || !delivery) return [];
     const share: Row = { action: 'share', icon: 'export', label: strings.shareNote, detail: strings.shareNoteDetail };
-    if (vault.name !== null) return [
-      { action: 'vault', icon: 'obsidian', label: strings.saveToVault, detail: notesFolder || vault.name },
-      { action: 'map', icon: 'obsidian', label: strings.exportMap, detail: strings.canvasIn(canvasFolder || vault.name) },
+    if (vault.supported) return [
+      { action: 'vault', icon: 'obsidian', label: strings.saveToVault,
+        detail: sectionToSetUp('vault', vault, canvasFolder) ? strings.setUpInSettings : notesFolder || (vault.name ?? '') },
+      { action: 'map', icon: 'obsidian', label: strings.exportMap,
+        detail: sectionToSetUp('map', vault, canvasFolder) ? strings.setUpInSettings : strings.canvasIn(canvasFolder) },
       delivery === 'share' ? share : { action: 'dialog', icon: 'export', label: strings.exportMarkdownTo, detail: strings.chooseDestination },
     ];
     if (delivery === 'share') return [share];
@@ -47,7 +51,7 @@
       { action: 'update-copy', icon: 'export', label: strings.updateMarkdown, detail: strings.updateMarkdownDetail },
     ];
   });
-  const footer = $derived(vault?.name ? strings.vaultFooter(vault.name) : vault?.supported ? strings.noVaultFooter : '');
+  const footer = $derived(vault?.name ? strings.vaultFooter(vault.name) : '');
 </script>
 
 <Sheet title={strings.sheetTitle} closeLabel={strings.close} {onclose}>

@@ -119,6 +119,7 @@
   import type { LibraryView } from './lib/library-view';
   import ViewSheet from './ViewSheet.svelte';
   import SeriesFolder from './SeriesFolder.svelte';
+  import { sectionToSetUp, type ExportSection } from './lib/export-setup';
   import { exportStrings } from './lib/export-strings';
   import { strings, settingsStrings, annotationStrings } from './lib/strings';
   import { readerStrings } from './lib/reader-strings';
@@ -484,9 +485,15 @@
   let syncSnapshotReady = $state(false);
   /** The last settings read failed; the Settings page says so instead of drawing rows. */
   let syncUnreadable = $state(false);
-  /** The Settings page (bible §6.8) is open over the library. */
+  /** The Settings page (bible §6.8) is open, over the library or the open book. */
   let settingsOpen = $state(false);
   let settingsPage = $state<ReturnType<typeof SettingsPage>>();
+  /** The section Settings opens at, until it is shown; null opens the page at its top. */
+  let settingsSection: ExportSection | null = null;
+  /** Settings was opened by an export: closing it goes back to the export sheet. */
+  let exportAfterSettings = false;
+  let obsidianSection = $state<ReturnType<typeof ObsidianSettings>>();
+  let mapSection = $state<ReturnType<typeof MapSettings>>();
   let gearButton = $state<HTMLButtonElement>();
   /** The browser preview has no provider: computed once, it never changes while the page lives. */
   const settingsPreview = syncAvailability().status === 'unavailable';
@@ -1793,7 +1800,16 @@
     try { saveTypography($state.snapshot(typography)); engine?.setAppearance(appearance, $state.snapshot(typography), moreContrast); } catch (e) { fail(e); }
   }
   function chooseExport(action: ExportAction) {
-    if (action === 'update-copy') noteInput?.click(); else void exportBookTo(action);
+    if (action === 'update-copy') { noteInput?.click(); return; }
+    const section = vault && (action === 'vault' || action === 'map') ? sectionToSetUp(action, vault, canvasFolder) : null;
+    if (section) setUpExport(section); else void exportBookTo(action);
+  }
+  /** Settings takes the place of the export sheet, which keeps its book and comes back when Settings closes. */
+  function setUpExport(section: ExportSection) {
+    exportOpen = false;
+    openSettings();
+    settingsSection = section;
+    exportAfterSettings = true;
   }
   /**
    * What an export needs from a library book: the highlights and, when asked, the contents and the cover,
@@ -2109,7 +2125,7 @@
    * The volume keys are held only while a press turns something: a page, or a page of the E-ink book
    * map (bible §8.2). Under any other layer they are the volume again.
    */
-  const volumeKeysHeld = $derived(!!current && volumeKeysTurnPages(extras, appearance) && !exportOpen && !noteTarget
+  const volumeKeysHeld = $derived(!!current && volumeKeysTurnPages(extras, appearance) && !exportOpen && !settingsOpen && !noteTarget
     && !cardActions && (panel === null || (mapOpen && appearance === 'eink')));
   function turnWithVolume(key: VolumeKey): void {
     const forward = key === 'down';
@@ -2199,20 +2215,31 @@
     if (!event.target.closest('.sync-panel, .sync-line, .library > header, dialog')) dismissSyncPanel();
   }
   /**
-   * Opens Settings over the library. The sync details close first so two panels never stack, and a
+   * Opens Settings over the library or the open book. The sync details close first so two panels never stack, and a
    * native page opened before the first snapshot read finished asks for it once.
    */
   function openSettings(): void {
     remoteCatalog?.cancelDialogs();
     syncPanelOpen = false;
+    settingsSection = null;
+    exportAfterSettings = false;
     settingsOpen = true;
     if (isTauri() && !syncSnapshotReady) void refreshForegroundSettings();
   }
   async function closeSettings(): Promise<void> {
     if (!settingsOpen) return;
     settingsOpen = false;
+    if (exportAfterSettings) { await openExport(exportBook); return; }
     await tick();
     gearButton?.focus();
+  }
+  /** Runs once the export sections are drawn in full: before that, what loads above would push the section away. */
+  async function showSettingsSection(): Promise<void> {
+    const section = settingsSection;
+    settingsSection = null;
+    if (!section) return;
+    await tick();
+    (section === 'map' ? mapSection : obsidianSection)?.arrive();
   }
   /** Android Back closes the topmost layer and never more than one (bible §2). */
   function goBack(): void {
@@ -2230,7 +2257,8 @@
       }
       return;
     }
-    if (noteTarget) { noteSheet?.flush(); closeNote(); }
+    if (settingsOpen) { if (!settingsPage?.back()) void closeSettings(); }
+    else if (noteTarget) { noteSheet?.flush(); closeNote(); }
     else if (cardActions) closeCardActions();
     else if (selection || barHighlight) dismissBar();
     else if (exportOpen) closeExport();
@@ -2255,6 +2283,7 @@
       if (topLibraryLayer(libraryLayers) === 'sync-panel') { event.preventDefault(); void closeSyncPanel(); }
       return;
     }
+    if (settingsOpen) return; // a page of its own: no key of it turns the book behind
     const target = event.target as HTMLElement | null;
     // Text entry keeps its own keys; Escape must still work from buttons (FR-27). The status
     // button keeps page turns live, but Space and Enter press it like any button.
@@ -2341,10 +2370,10 @@
 {/snippet}
 
 {#snippet obsidianSettings()}
-  <ObsidianSettings form={exportSettings} strings={exportStrings} />
+  <ObsidianSettings bind:this={obsidianSection} form={exportSettings} strings={exportStrings} onloaded={showSettingsSection} />
 {/snippet}
 {#snippet mapSettings()}
-  <MapSettings form={exportSettings} strings={exportStrings} />
+  <MapSettings bind:this={mapSection} form={exportSettings} strings={exportStrings} />
 {/snippet}
 {#snippet quoteSettings()}
   <QuoteSettings form={exportSettings} strings={exportStrings} shared={delivery === 'share'} />
@@ -2383,15 +2412,6 @@
       <p class="sync-line" id="sync-line" aria-live="polite">
         {#if syncLine}<button aria-label={syncLine.replace(/\.$/, '') + '. ' + syncStrings.showStatus} aria-expanded={syncPanelOpen} bind:this={syncLineButton} onclick={() => void (syncPanelOpen ? closeSyncPanel() : openSyncPanel())}><span>{syncLine}</span><Icon name="forward" /></button>{/if}
       </p>
-      <!-- Opened by the header's gear; a modal page of its own (bible §6.8), above the library and its sync details. -->
-      {#if settingsOpen}
-        <SettingsPage bind:this={settingsPage} strings={settingsStrings} preview={settingsPreview}
-          ready={syncSnapshotReady} unreadable={syncUnreadable} snapshot={syncSnapshot}
-          lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
-          foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
-          removed={removedRows} onrestore={restoreRemoved}
-          onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} bookMap={mapSettings} quotes={quoteSettings} />
-      {/if}
       <!-- The sync details (bible §6.6): status only, no setup and no second sync action. It is never unmounted, so the
            Synchronized books list keeps its state while the panel is closed; `hidden` hides it. It floats over the
            shelf, which never moves; the invisible layer behind it takes the press that closes it. -->
@@ -2552,6 +2572,15 @@
     <input type="file" accept=".md,text/markdown" bind:this={noteInput} onchange={updateExisting} hidden />
   {:else}
     {@render exportNotice()}
+  {/if}
+  <!-- Opened by the library's gear, or by an export that is not set up yet; a modal page of its own (bible §6.8), above the library or the book. -->
+  {#if settingsOpen}
+    <SettingsPage bind:this={settingsPage} strings={settingsStrings} preview={settingsPreview}
+      ready={syncSnapshotReady} unreadable={syncUnreadable} snapshot={syncSnapshot}
+      lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
+      foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
+      removed={removedRows} onrestore={restoreRemoved}
+      onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} bookMap={mapSettings} quotes={quoteSettings} />
   {/if}
   <!-- Rendered once: inside the View sheet while it is open. -->
   {#if !viewOpen && !openFolder && !settingsOpen && !exportOpen}{@render appNotices()}{/if}

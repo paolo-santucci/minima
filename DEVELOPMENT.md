@@ -254,6 +254,20 @@ Owner request: the folder fields suggest the folders of the vault while a path i
 - Suggestions are a help only: when the vault cannot be read there are none, and the field works as before.
 - On Android the on-screen keyboard lies over the page and does not resize it, so there the field scrolls to the top when its list opens. iOS scrolls by itself, and a second scroll took the field out of view. The Android preview showed the list hidden behind the keyboard; `obsidian-settings.spec.ts` checks the place of the list, not a real keyboard.
 
+## Increment: exports that are not set up open Settings (2026-12-26)
+
+Each export depends on its own settings only (`src/lib/export-setup.ts`): the note needs a vault, the map a vault and a canvas folder. A row that is not set up says so and opens Settings at its section; closing Settings returns to the export sheet.
+
+Decisions worth keeping:
+
+- An empty canvas folder is "not set up" for `Export map`, no longer the vault itself. The rule is the frontend's: the native side would still write at the top of the vault. The notes folder keeps its rule, empty means the vault.
+- `Save to vault` no longer opens the save dialog without a vault. The dialog is `Export Markdown…`, offered with and without one.
+- Settings can open over a book, so `App.svelte` draws it outside the library. The book is not closed and gets no keys, volume keys included.
+- The section is brought into view only after the export settings are read, because what loads above it would push it away.
+- A quote without a vault still opens the save dialog, or the share sheet on a phone (OBS-014).
+
+Checked with a mocked native layer in Chromium and WebKit, not on a device. Rubric v1 unchanged.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

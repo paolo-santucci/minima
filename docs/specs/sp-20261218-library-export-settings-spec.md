@@ -200,7 +200,7 @@ Every destination (notes, note covers, canvases, map covers, quotes) is a **rela
 
 **OBS-007 (amended).** Writes go only inside the granted vault, using the existing guarded write: a no-clobber create for new files, and for updates a bounded read, a final comparison and a same-directory temporary file. The JavaScript side names a destination by its setting key and a sanitized file name, never by an absolute path.
 
-**OBS-008 (amended).** Without a vault grant, the existing behaviour is the fallback: the desktop save dialog, and on mobile the share sheet with the file.
+**OBS-008 (amended).** Without a vault grant, the existing behaviour is the fallback: the desktop save dialog, and on mobile the share sheet with the file. (Amended 2026-12-26: the dialog and the share sheet are rows of their own. `Save to vault` and `Export map` without what they need open Settings at the section that holds it; the map also needs a canvas folder, the note does not.)
 
 ### 4.2 Templates and placeholders
 

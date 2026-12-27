@@ -200,6 +200,29 @@ export async function settingsProviderRow(page: Page): Promise<Locator> {
   return syncSettingsRow(page);
 }
 
+/** Opens the technical details at the foot of the Synchronization menu and returns them. */
+export async function openTechnicalDetails(page: Page): Promise<Locator> {
+  await openSyncMenu(page);
+  const details = settingsDialog(page).locator('details.sync-technical');
+  if (await details.getAttribute('open') === null) await details.locator('summary').click();
+  return details;
+}
+
+/** The way from the sync details to the Synchronization menu. */
+export function manageSync(page: Page): Locator {
+  return cloudPanel(page).locator('.sync-manage');
+}
+
+/** The one step the sync details offer for the state, when it has one. */
+export function syncPanelAction(page: Page): Locator {
+  return cloudPanel(page).locator('.sync-action');
+}
+
+/** One waiting choice of the sync details, or all of them. */
+export function choiceRows(page: Page): Locator {
+  return cloudPanel(page).locator('button[data-choice]');
+}
+
 /** Disconnects the cloud in use from its own page and confirms it in the dialog. */
 export async function confirmDisconnect(page: Page): Promise<void> {
   await openService(page);

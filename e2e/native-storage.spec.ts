@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { closeSettings, openRemovedBooks, openSettings, openSyncPanel, settingsPage, syncPanel } from './support/sync-ui';
-import { EXPORT, REMOVED_BOOKS_ROW, SETTINGS } from './support/names';
+import { closeSettings, openSettings, openSyncPanel, settingsPage, syncPanel } from './support/sync-ui';
+import { EXPORT } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -223,19 +223,16 @@ test('browser preview shows the gear and the preview sentence, and invokes no na
   await openSettings(page);
   await expect(settingsPage(page)).toContainText('Synchronization is available in the minima app, not in this preview.');
   await expect(settingsPage(page).getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
-  // The preview draws no provider row; the Removed books row needs no provider and is the one row left.
-  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(1);
-  await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
+  // The Synchronization row is a sentence there: it opens nothing.
+  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(0);
   await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.section })).toBeVisible();
   await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.mapSection })).toBeVisible();
   await expect(syncPanel(page)).toHaveCount(0);
-  await openRemovedBooks(page);
-  await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
   await closeSettings(page);
 
   await openSyncPanel(page);
   await expect(page.locator('div.sync-panel').locator('[data-sync-state="disabled"]')).toBeVisible();
   await expect(page.locator('div.sync-panel').getByRole('textbox')).toHaveCount(0);
-  await expect(page.locator('div.sync-panel').getByRole('button', { name: /Connect|Reauthorize|Disconnect/ })).toHaveCount(0);
+  await expect(page.locator('div.sync-panel').getByRole('button', { name: /Connect|Sign in|Disconnect|Manage/ })).toHaveCount(0);
   expect(await invokes()).toEqual([]);
 });

@@ -59,6 +59,7 @@ on:
       - 'scripts/check-apple-keys.mjs'
       - 'scripts/opaque-png.mjs'
       - 'src-tauri/mobile/**'
+      - 'src-tauri/Info.ios.plist'
 
 permissions:
   contents: read
@@ -277,6 +278,18 @@ jobs:
           node scripts/opaque-png.mjs "$icons"/ios/*.png
           cp "$icons"/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
 
+      # Info.ios.plist declares to Apple that the app uses only the encryption of iOS.
+      - name: Check that iOS gets no cipher library
+        run: |
+          set -euo pipefail
+          crates=$(cargo tree --manifest-path src-tauri/Cargo.toml --locked \
+            --target aarch64-apple-ios --edges normal --prefix none)
+          grep -q '^native-tls ' <<< "$crates"
+          if grep -E '^(rustls|ring|aws-lc[a-z-]*|openssl[a-z-]*|boring[a-z-]*|aes[a-z-]*|chacha20[a-z0-9]*) ' <<< "$crates"; then
+            echo '::error::A cipher library reaches iOS: see "Encryption declaration" in docs/store-release.md'
+            exit 1
+          fi
+
       - name: Build the unsigned package
         if: env.PUBLISHING != 'true'
         run: |
@@ -315,6 +328,7 @@ jobs:
           done | tee "$RUNNER_TEMP/facts"
           grep -qx "CFBundleIdentifier=$APP_ID" "$RUNNER_TEMP/facts"
           grep -qx "CFBundleVersion=$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/facts"
+          test "$(plutil -extract ITSAppUsesNonExemptEncryption raw -o - "$app/Info.plist")" = false
           echo 'System calls Apple asks a reason for (src-tauri/mobile/PrivacyInfo.xcprivacy):'
           nm -u "$app/$(plutil -extract CFBundleExecutable raw -o - "$app/Info.plist")" |
             grep -E '^ *_(f?l?stat(at|fs|vfs)?|fstatfs|getattrlist(bulk|at)?|fgetattrlist|mach_absolute_time)$' || true

@@ -585,7 +585,7 @@ test.describe('the page', () => {
 
   test('opening Settings sends no call but the export reads when the snapshot is ready', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Local 0', exact: true })).toBeVisible();
     await quiet(page);
     const before = (await callsBeyondExport(page)).length;
 
@@ -598,7 +598,7 @@ test.describe('the page', () => {
 
   test('the Synchronization menu and the pages under it read this device only: no request leaves it', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('webdav') });
-    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Local 0', exact: true })).toBeVisible();
     await quiet(page);
     const before = (await calls(page)).length;
 
@@ -614,7 +614,7 @@ test.describe('the page', () => {
   test('a failed startup read is read once more on opening, shown as unreadable and never retried by itself', async ({ page }) => {
     await page.clock.install();
     await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'fail' });
-    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Local 0', exact: true })).toBeVisible();
     await quiet(page);
     const reads = async () => (await names(page)).filter(name => name === 'read_sync_settings').length;
     const atStartup = await reads();
@@ -1242,7 +1242,7 @@ test.describe('Back and Escape, one layer at a time', () => {
     test(way + ' step from the sign-in page to the cloud, the menu, the page and the library, each time on what opened it', async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 600 });
       await start(page, { snapshot: snapshotOf('dropbox'), localBooks: 40 });
-      await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Local 0', exact: true })).toBeVisible();
       await page.evaluate(() => window.scrollTo(0, 150));
       const scrolled = await page.evaluate(() => window.scrollY);
       await openSignIn(page);
@@ -1311,7 +1311,7 @@ test.describe('Back and Escape, one layer at a time', () => {
 
   test('Escape with nothing open over the library does nothing', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Local 0', exact: true })).toBeVisible();
     await quiet(page);
     const before = (await calls(page)).length;
 
@@ -1669,7 +1669,7 @@ test.describe('the Removed books level', () => {
 
   test('opening the level and stepping back reads this device only (NFR-01)', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
-    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Local 0', exact: true })).toBeVisible();
     await quiet(page);
     const before = (await calls(page)).length;
 
@@ -1965,7 +1965,7 @@ test.describe('the Export section', () => {
 
   test('reads only the export settings and the vault when the page opens (NFR-01)', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Local 0', exact: true })).toBeVisible();
     await quiet(page);
     const before = (await calls(page)).length;
 

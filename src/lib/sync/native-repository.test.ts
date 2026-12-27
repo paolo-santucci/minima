@@ -588,3 +588,21 @@ describe('native highlight clear adapter', () => {
     await expect(clear()).rejects.toMatchObject({ code: 'stale-session', message: messageFor('stale-session') });
   });
 });
+
+describe('native library replacement adapter', () => {
+  const request = { revision: 7, document: '{"version":1}', keep: [BOOK], source: 'device' as const };
+  const replace = () => nativeJournalRepository()!.replaceLibrary(request);
+
+  it('sends exactly the contract arguments and decodes both answers', async () => {
+    host.invoke.mockResolvedValueOnce({ outcome: 'applied', revision: 8 });
+    expect(await replace()).toEqual({ outcome: 'applied', revision: 8 });
+    expect(host.invoke).toHaveBeenLastCalledWith('replace_sync_library', { input: request });
+    host.invoke.mockResolvedValueOnce({ outcome: 'deferred', reason: 'reader-busy' });
+    expect(await replace()).toEqual({ outcome: 'deferred', reason: 'reader-busy' });
+  });
+
+  it.each([null, { outcome: 'applied' }, { outcome: 'deferred', reason: SENTINEL }])('rejects the malformed reply %#', async reply => {
+    host.invoke.mockResolvedValueOnce(reply);
+    await expect(replace()).rejects.toMatchObject({ code: 'storage-error' });
+  });
+});

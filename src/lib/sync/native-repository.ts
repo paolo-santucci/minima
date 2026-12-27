@@ -48,6 +48,7 @@ import { MAX_PUBLICATION_BYTES } from './publications';
 import {
   PersistentJournalRepository,
   type HighlightClearReply,
+  type LibraryReplacementReply,
   type PendingSnapshot,
   type StorageSnapshot,
 } from './persistent';
@@ -109,6 +110,20 @@ function decodeClearReply(value: unknown): HighlightClearReply | null {
   return reason === 'stale-revision' || reason === 'local-divergence' || reason === 'contention'
     ? { outcome, reason }
     : null;
+}
+
+const REPLACEMENT_DEFERRALS = ['stale-revision','pending-capture','local-divergence','reader-busy','contention'] as const;
+
+function decodeReplacementReply(value: unknown): LibraryReplacementReply | null {
+  if (!isRecord(value)) return null;
+  const { outcome, revision } = value;
+  if (outcome === 'applied') {
+    return typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0
+      ? { outcome, revision }
+      : null;
+  }
+  const reason = REPLACEMENT_DEFERRALS.find(known => known === value.reason);
+  return outcome === 'deferred' && reason ? { outcome, reason } : null;
 }
 
 /**
@@ -296,6 +311,9 @@ export function nativeJournalRepository(): PersistentJournalRepository | undefin
     clearHighlights: ({leaseId,bookId,revision,expected,document,tombstones}) => storeCommand('clear_book_highlights',{
       input:{leaseId,bookId,revision,expected,document,tombstones},
     },decodeClearReply),
+    replaceLibrary: ({revision,document,keep,source}) => storeCommand('replace_sync_library',{
+      input:{revision,document,keep:[...keep],source},
+    },decodeReplacementReply),
     read: includePending => storeCommand('read_sync_snapshot',{includePending},decodeSnapshot),
     commit: (revision,document,acknowledge) => storeCommand('commit_sync_snapshot',{
       revision,document,acknowledge:acknowledge ?? null,

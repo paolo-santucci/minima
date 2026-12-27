@@ -80,7 +80,7 @@ use crate::sync_secret::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION},
+    header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE},
     Client, Method, Url,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
@@ -990,10 +990,10 @@ pub(crate) enum ReadBody {
     Detail(Vec<u8>),
 }
 
-/// The reply to a cover write: its status and the small error body (at most 64 KiB)
-/// that tells a Dropbox path conflict from another 409.
+/// The reply to a cover write or an object deletion: its status and the small error body
+/// (at most 64 KiB) that tells one Dropbox 409 from another.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CoverWriteReply {
+pub(crate) struct ObjectReply {
     pub(crate) status: u16,
     pub(crate) detail: Vec<u8>,
 }
@@ -1466,7 +1466,7 @@ where
         book_id: &str,
         mime: &str,
         bytes: &[u8],
-    ) -> Result<CoverWriteReply, SyncError> {
+    ) -> Result<ObjectReply, SyncError> {
         let request = cover_write_request(kind, destination, book_id, mime, bytes)?;
         let prepared = self
             .prepare(kind, session, destination, &request, ObjectClass::Cover)
@@ -1477,7 +1477,41 @@ where
         let detail = STANDARD
             .decode(reply.encoded)
             .map_err(|_| SyncError::new(SyncErrorCode::ProviderRequestFailed))?;
-        Ok(CoverWriteReply {
+        Ok(ObjectReply {
+            status: reply.status,
+            detail,
+        })
+    }
+
+    /// Delete the EPUB or cover object of `book_id`. The request is built here and is
+    /// outside the caller policy: [`validate_for`] still refuses every DELETE, so no
+    /// provider-scoped command can ask for one. An object that is not there is a
+    /// *reply* (WebDAV 404, Dropbox 409), left to the caller to read.
+    ///
+    /// # Errors
+    ///
+    /// The gate codes, `InvalidRequest` for the journal or a malformed id, the
+    /// credential codes, `StaleSession` after the transport await,
+    /// `ReauthorizationRequired` for a 401 or 403 and the transport codes.
+    pub(crate) async fn object_delete(
+        &self,
+        kind: ProviderKind,
+        session: u64,
+        destination: &str,
+        class: ObjectClass,
+        book_id: &str,
+    ) -> Result<ObjectReply, SyncError> {
+        let (row, stored) = self.gate(kind, session, destination)?;
+        let mut prepared = object_delete_request(kind, &stored, class, book_id)?;
+        let authorization = self.authorization_for(kind, &row, session).await?;
+        prepared.headers.insert(AUTHORIZATION, authorization);
+        let result = self.client.send_binary(prepared).await;
+        self.ensure_current(session)?;
+        let reply = result?;
+        let detail = STANDARD
+            .decode(reply.encoded)
+            .map_err(|_| SyncError::new(SyncErrorCode::ProviderRequestFailed))?;
+        Ok(ObjectReply {
             status: reply.status,
             detail,
         })
@@ -2174,6 +2208,40 @@ fn cover_write_request(
                 url: format!("{DROPBOX_HOST}upload"),
                 headers,
                 body,
+            })
+        }
+    }
+}
+
+/// The deletion of one book object, without its authorization. The journal is no book
+/// object and is refused: minima only ever replaces it.
+fn object_delete_request(
+    kind: ProviderKind,
+    destination: &str,
+    class: ObjectClass,
+    book_id: &str,
+) -> Result<PreparedRequest, SyncError> {
+    let object = match class {
+        ObjectClass::Book => format!("minima-book-v1-{book_id}.epub"),
+        ObjectClass::Cover => format!("{COVER_PREFIX}{book_id}"),
+        ObjectClass::Journal => return Err(invalid_request()),
+    };
+    object_name(&object, class, false)?;
+    match kind {
+        ProviderKind::Webdav => Ok(PreparedRequest {
+            method: Method::DELETE,
+            url: webdav_url(destination, &object)?,
+            headers: HeaderMap::new(),
+            body: None,
+        }),
+        ProviderKind::Dropbox => {
+            let arg = serde_json::json!({"path": dropbox_path(destination, &object)?});
+            let json = HeaderValue::from_static("application/json");
+            Ok(PreparedRequest {
+                method: Method::POST,
+                url: secure_url(DROPBOX_API_DELETE)?,
+                headers: HeaderMap::from_iter([(CONTENT_TYPE, json)]),
+                body: Some(arg.to_string().into_bytes()),
             })
         }
     }
@@ -4958,7 +5026,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             written,
-            CoverWriteReply {
+            ObjectReply {
                 status: 201,
                 detail: Vec::new()
             }
@@ -5023,6 +5091,57 @@ mod tests {
             .code,
             SyncErrorCode::Offline
         );
+    }
+
+    #[test]
+    fn a_deletion_names_one_book_object_and_never_the_journal() {
+        let id = "e".repeat(64);
+        let dav = object_delete_request(ProviderKind::Webdav, DAV, ObjectClass::Book, &id).unwrap();
+        assert_eq!(dav.method, Method::DELETE);
+        assert_eq!(dav.url.as_str(), format!("{DAV}/minima-book-v1-{id}.epub"));
+        assert!(dav.body.is_none());
+        let dropbox =
+            object_delete_request(ProviderKind::Dropbox, DROPBOX, ObjectClass::Cover, &id).unwrap();
+        assert_eq!(dropbox.url.as_str(), DROPBOX_API_DELETE);
+        let arg: serde_json::Value = serde_json::from_slice(&dropbox.body.unwrap()).unwrap();
+        assert_eq!(
+            arg,
+            serde_json::json!({"path": format!("{DROPBOX}/{COVER_PREFIX}{id}")})
+        );
+        for (class, book) in [
+            (ObjectClass::Journal, id.as_str()),
+            (ObjectClass::Book, "../x"),
+            (ObjectClass::Cover, ""),
+        ] {
+            assert!(object_delete_request(ProviderKind::Webdav, DAV, class, book).is_err());
+        }
+    }
+
+    #[test]
+    fn a_deletion_runs_through_the_gates() {
+        let id = "e".repeat(64);
+        let harness = dav_harness();
+        let delete = |session, destination| {
+            block_on(harness.state.object_delete(
+                ProviderKind::Webdav,
+                session,
+                destination,
+                ObjectClass::Book,
+                &id,
+            ))
+        };
+        let refused = |result: Result<ObjectReply, SyncError>| result.unwrap_err().code;
+        assert_eq!(refused(delete(0, DAV)), SyncErrorCode::StaleSession);
+        assert_eq!(
+            refused(delete(1, "https://dav.example.test/other")),
+            SyncErrorCode::DestinationMismatch
+        );
+        assert_eq!(harness.backend.reads(), 0, "no credential was loaded");
+        harness.state.script_binary(Ok(BinaryResponse {
+            status: 204,
+            encoded: String::new(),
+        }));
+        assert_eq!(delete(1, DAV).unwrap().status, 204);
     }
 
     #[test]

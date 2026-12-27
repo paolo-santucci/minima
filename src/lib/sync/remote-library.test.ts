@@ -10,7 +10,7 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: () => host.tauri, Channel: host.Channel }));
 
-import { nativeCoverObjects, nativeRemoteLibrary, type RemoteLibraryPort, type TransferProgress } from './remote-library';
+import { nativeCloudDeletion, nativeCoverObjects, nativeRemoteLibrary, type RemoteLibraryPort, type TransferProgress } from './remote-library';
 import type { ProviderSession } from './provider-session';
 import { encodeBinary } from './native-http';
 
@@ -190,5 +190,20 @@ describe('cover object adapter', () => {
     expect(await covers().downloadCover(BOOK)).toEqual({ ok: false, code: 'reauthorization-required' });
     host.invoke.mockRejectedValueOnce(new Error('text'));
     await expect(covers().uploadCover(BOOK)).rejects.toMatchObject({ code: 'provider-request-failed' });
+  });
+});
+
+describe('cloud deletion adapter', () => {
+  it('names one book of the approved session and decodes only the documented answers', async () => {
+    const remove = nativeCloudDeletion(session)!;
+    host.invoke.mockResolvedValue({ status: 'deleted' });
+    expect(await remove(SHA)).toEqual({ ok: true, value: 'deleted' });
+    expect(lastCall()).toEqual({ command: 'delete_cloud_book', args: { ...triple, bookId: SHA } });
+    host.invoke.mockResolvedValue({ status: 'missing' });
+    expect(await remove(SHA)).toEqual({ ok: true, value: 'missing' });
+    host.invoke.mockResolvedValue({ status: 'later' });
+    await expect(remove(SHA)).rejects.toMatchObject({ code: 'provider-request-failed' });
+    host.invoke.mockRejectedValueOnce({ code: 'stale-session', message: 'x' });
+    expect(await remove(SHA)).toEqual({ ok: false, code: 'stale-session' });
   });
 });

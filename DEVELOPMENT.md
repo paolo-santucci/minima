@@ -499,3 +499,13 @@ Reported from an Android e-ink device, build 31: a tap on a cloud book sometimes
 ### Increment: merging the copies of a book (2026-12-26)
 
 Reported from two devices: a device with books of its own was connected, and two books then showed twice. The identity is already the SHA-256 of the file, so the files differed; the owner thinks their metadata did. `Merge with the other copy` in the book actions folds the other copies into the one on this device (LIB-017). No new native command, journal format or provider request. A cloud copy is never downloaded for it: its highlights come from the journal. Removed copies leave their EPUB object in the sync folder, as every removal does (OD-3). Unit tests cover the matching, the text search, the journal read and the order of the merge; `e2e/merge-copies.spec.ts` covers the real EPUB reading over a mocked native layer. Not run on a device or with a live provider. Known limit, not new: `Remove from library` is missing from the sheet while a local edit awaits capture; the merge captures first and is not affected.
+
+### Increment: cleaning up the cloud (2026-12-27)
+
+The owner asked for a way to clean up "when the worst happens" and chose both a list by title and a restart, which amends OD-3: a confirmed cleanup may delete remote objects. The folder is still never listed (D18).
+
+- `Cloud content` in Settings lists the books of the cloud by title and deletes the files of removed ones for good (LIB-018).
+- `Start over from this device` rebuilds the cloud from the books held here (LIB-019). The danger is the other devices: they would merge their old history back. A restarted journal therefore carries an `epoch`. Older apps refuse the unknown key, and newer ones stop until the reader chooses what to keep.
+- Cleanups are cycles of the foreground session, so admission, cancellation and status stay in one place. See [Cleaning up the cloud](docs/sync.md#cleaning-up-the-cloud).
+
+Checked with unit tests over two simulated devices, Rust tests with a fake provider and Chromium with a fake native layer. Not run against Dropbox or a WebDAV server, nor on a device. Rubric v1 unchanged.

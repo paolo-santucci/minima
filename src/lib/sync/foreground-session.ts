@@ -150,7 +150,7 @@ export type ForegroundObserver = (snapshot: ForegroundStateSnapshot) => void;
 
 /** Application contract exposed to the library surface (`FR-01`, `FR-07`). */
 export interface ForegroundSession {
-  start(): Promise<ForegroundOutcome>;
+  start(cycle?: ForegroundCycleFactory): Promise<ForegroundOutcome>;
   cancel(): void;
   dispose(): Promise<void>;
 }
@@ -214,13 +214,22 @@ export class ForegroundSessionOwner implements ForegroundSession {
   private phase: ForegroundPhase = 'idle';
   private token = 0;
   private disposed = false;
+  private cycle: ForegroundCycleFactory;
 
-  constructor(private readonly ports: ForegroundSessionPorts) {}
+  constructor(private readonly ports: ForegroundSessionPorts) {
+    this.cycle = ports.cycle;
+  }
 
-  /** Admits one run or coalesces onto the in-flight one. A disposed owner rejects. */
-  start(): Promise<ForegroundOutcome> {
-    if (this.runPromise !== null) return this.runPromise;
+  /**
+   * Admits one run or coalesces onto the in-flight one. A disposed owner rejects. A run with a
+   * cycle of its own (a cleanup) rejects instead of coalescing: another run would not do its work.
+   */
+  start(cycle?: ForegroundCycleFactory): Promise<ForegroundOutcome> {
+    if (this.runPromise !== null) {
+      return cycle ? Promise.reject(new Error('Foreground session is busy')) : this.runPromise;
+    }
     if (this.disposed) return Promise.reject(new Error('Foreground session is disposed'));
+    this.cycle = cycle ?? this.ports.cycle;
     const started = this.execute();
     this.runPromise = started;
     void started.then(
@@ -426,7 +435,7 @@ export class ForegroundSessionOwner implements ForegroundSession {
 
   private async runCycle(ticket: AcquiredRun): Promise<ForegroundOutcome> {
     try {
-      const cycle = this.ports.cycle(ticket.provider);
+      const cycle = this.cycle(ticket.provider);
       const result = await cycle.run(this.control);
       // Cancellation requested before finalization wins over a completion dispatch.
       this.checkpoint();

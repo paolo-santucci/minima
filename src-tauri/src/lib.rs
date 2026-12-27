@@ -4,6 +4,7 @@ mod book_details;
 mod bounded_xml;
 mod catalog_backfill;
 mod catalog_schema;
+mod cloud_objects;
 mod content_store;
 mod cover_object_store;
 mod cover_objects;
@@ -18,6 +19,7 @@ mod ios_sheets;
 #[cfg(target_os = "ios")]
 mod ios_viewport;
 mod ipc_support;
+mod library_replacement;
 mod library_store;
 mod local_import;
 mod materialization_commands;
@@ -52,10 +54,12 @@ mod vault_ios;
 mod vault_port;
 use book_details::read_book_details;
 use catalog_backfill::{backfill_catalog_metadata, CatalogBackfill};
+use cloud_objects::delete_cloud_book;
 use cover_object_store::CoverObjectStore;
 use cover_objects::{download_cover_object, upload_cover_object};
 use cover_thumbnails::{read_cover_thumbnail, write_cover_thumbnail, CoverStore};
 use highlight_clear::{clear_book_highlights, HighlightClearStore};
+use library_replacement::{replace_sync_library, LibraryReplacementStore};
 use library_store::{list_library, read_publication, read_publication_v2, LibraryStore};
 use local_import::import_local_publication;
 use materialization_commands::{
@@ -207,6 +211,7 @@ where
     app.manage(Mutex::new(ReadingStore::open(db)?));
     app.manage(Mutex::new(ReadingMarksStore::open(db)?));
     app.manage(Mutex::new(HighlightClearStore::open(db)?));
+    app.manage(Mutex::new(LibraryReplacementStore::open(db)?));
     app.manage(Mutex::new(LibraryStore::open(db)?));
     app.manage(Mutex::new(SettingsStore::open(db)?));
     app.manage(Mutex::new(CatalogBackfill::open(db)?));
@@ -331,6 +336,8 @@ pub fn run() {
             cancel_remote_download,
             upload_cover_object,
             download_cover_object,
+            delete_cloud_book,
+            replace_sync_library,
             read_vault,
             choose_vault_folder,
             choose_vault_subfolder,
@@ -619,8 +626,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 60);
-        assert_eq!(handlers.len(), 60);
+        assert_eq!(manifest.len(), 62);
+        assert_eq!(handlers.len(), 62);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

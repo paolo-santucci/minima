@@ -183,6 +183,8 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
         'The provider is unreachable; check the connection and retry, and offline reading remains available.',
       'journal-contention':
         'The remote journal changed during synchronization; review the conflict and retry.',
+      'cloud-restarted':
+        'This cloud has a different history from this device, for example because another device started it over. Choose what to keep in Settings → Synchronization → Cloud content.',
       cancelled: 'The previous synchronization was cancelled; local work remains available.',
     },
     statusReasonUnknown: 'The synchronization status is unavailable; retry the action.',
@@ -383,6 +385,8 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
         'Il servizio non è raggiungibile. Controlla la connessione e riprova. Puoi continuare a leggere offline.',
       'journal-contention':
         'Il registro remoto è cambiato durante la sincronizzazione. Esamina il conflitto e riprova.',
+      'cloud-restarted':
+        'Questo cloud ha una storia diversa da quella di questo dispositivo, per esempio perché un altro dispositivo ha ricominciato da capo. Scegli che cosa tenere in Impostazioni → Sincronizzazione → Contenuto del cloud.',
       cancelled: 'La sincronizzazione precedente è stata annullata. Il lavoro locale resta disponibile.',
     },
     statusReasonUnknown: 'Lo stato della sincronizzazione non è disponibile. Riprova.',

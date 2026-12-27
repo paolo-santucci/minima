@@ -4,26 +4,30 @@
   import Icon from './Icon.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import RemovedBooks from './RemovedBooks.svelte';
+  import CloudContent from './CloudContent.svelte';
   import SyncSettings from './SyncSettings.svelte';
   import { settingsBack } from './lib/back-stack';
   import { lastSynchronized, providerRow, type ShelfCounts } from './lib/sync/sync-section';
   import type { SettingsStrings } from './lib/strings';
+  import type { CloudCleanup } from './lib/sync/cloud-cleanup';
+  import type { CloudContents } from './lib/sync/cloud-contents';
   import type { RemovedBookRow } from './lib/sync/removed-books';
   import { syncSettings, type SyncSettingsSnapshot } from './lib/sync/provider-session';
   import type { JournalSuccessView, StatusReason } from './lib/sync/foreground-status';
 
   /**
    * The Settings page (bible §6.8): one full-screen modal in the Folder screen pattern (§6.6)
-   * with three local levels, the page, the setup sub-page and Removed books, never two nested
+   * with four local levels, the page, the setup sub-page, Removed books and Cloud content, never two nested
    * dialogs. It opens when mounted; its owner removes it in `onclose` and then restores the
    * focus to the gear. It owns Disconnect (behind a Dialog, §6.7) and the in-flight Restore of
-   * a removed book (which holds Back); the snapshot, the lifecycle hooks, the transition flag
-   * and the Restore itself belong to the application. The Obsidian, Book map and Quote export
+   * a removed book or cleanup of the cloud (which hold Back); the snapshot, the lifecycle hooks, the transition flag
+   * and the Restore and cleanups themselves belong to the application. The Obsidian, Book map and Quote export
    * sections are the application's snippets, which own their settings.
    */
   let {
     strings, preview, ready, unreadable = false, snapshot, lastSuccess, counts, now, transition,
     foregroundReason, onbeforechange, onchanged, onclose, notices, obsidian, bookMap, quotes, removed, onrestore,
+    cloud, cloudRestarted, oncloudopen, oncleanup, oncleanupcancel,
   }: {
     strings: SettingsStrings;
     /** Browser preview: the section shows the preview sentence only; no row, no Disconnect, no setup, no call. */
@@ -60,6 +64,15 @@
      * announce, a status when applied and an alert when not. The list is already refreshed when it resolves.
      */
     onrestore: (row: RemovedBookRow) => Promise<{ applied: boolean; message: string }>;
+    /** The books of the sync folder, from the journal the application loaded. */
+    cloud: CloudContents;
+    /** The last synchronization found a cloud with another history. */
+    cloudRestarted: boolean;
+    /** Rereads what `cloud` is built from; local. */
+    oncloudopen: () => void;
+    /** Runs one confirmed cleanup, with the answer of `onrestore`. */
+    oncleanup: (cleanup: CloudCleanup) => Promise<{ applied: boolean; message: string }>;
+    oncleanupcancel: () => void;
   } = $props();
 
   const titleId = $props.id();
@@ -70,10 +83,16 @@
   let disconnectButton = $state<HTMLButtonElement>();
   let removedButton = $state<HTMLButtonElement>();
   let setup = $state<ReturnType<typeof SyncSettings>>();
+  let cloudButton = $state<HTMLButtonElement>();
+  let cloudLevel = $state<ReturnType<typeof CloudContent>>();
   let removedLevel = $state<ReturnType<typeof RemovedBooks>>();
 
-  let level = $state<'page' | 'sync-setup' | 'removed-books'>('page');
-  let confirming = $state<'disconnect' | null>(null);
+  let level = $state<'page' | 'sync-setup' | 'removed-books' | 'cloud-content'>('page');
+  let confirming = $state<'disconnect' | 'cleanup' | null>(null);
+  /** The cleanup being confirmed, and the control that asked for it. */
+  let cleanup = $state.raw<{ action: CloudCleanup; trigger: EventTarget | null } | null>(null);
+  let cleaning = $state(false);
+  let cleanupNotice = $state<{ kind: 'status' | 'alert'; text: string } | null>(null);
   let disconnecting = $state(false);
   let failure = $state('');
   /** The book whose Restore is in flight; any value holds Back and Escape. */
@@ -101,15 +120,15 @@
    * false when the step is leaving the page, which the caller does by closing the dialog.
    */
   export function back(): boolean {
-    const step = settingsBack({ level, confirming, transition: transition || disconnecting, restoring: restoringId !== null });
+    const step = settingsBack({ level, confirming, transition: transition || disconnecting, restoring: restoringId !== null || cleaning });
     if (step === 'leave') return false;
     if (step === 'hold') return true;
     if (step === 'close-confirmation') {
       closeConfirmation();
       return true;
     }
-    if (step === 'removed-books') {
-      void toPage('removed');
+    if (step === 'removed-books' || step === 'cloud-content') {
+      void toPage(step === 'removed-books' ? 'removed' : 'cloud');
       return true;
     }
     if (!setup?.escapeInner()) void toPage('provider');
@@ -131,22 +150,81 @@
     removedLevel?.focusBack();
   }
 
+  async function toCloud() {
+    cleanupNotice = null;
+    level = 'cloud-content';
+    oncloudopen();
+    await tick();
+    cloudLevel?.focusBack();
+  }
+
+  function askCleanup(action: CloudCleanup, trigger: EventTarget | null) {
+    if (cleaning) return;
+    cleanup = { action, trigger };
+    confirming = 'cleanup';
+  }
+
+  /** What the Dialog says for the cleanup it confirms. */
+  const question = $derived.by(() => {
+    if (!cleanup) return null;
+    const { action } = cleanup;
+    switch (action.kind) {
+      case 'purge': {
+        const title = cloud.removed.find(({ row }) => row.bookId === action.bookIds[0])?.row.title ?? '';
+        const count = action.bookIds.length;
+        return { title: strings.cloudDeleteTitle(count, title), body: strings.cloudDeleteBody(count), confirm: strings.cloudDelete, tone: 'danger' as const };
+      }
+      case 'restart': {
+        const body = strings.cloudRestartBody(cloud.books.filter(({ onDevice }) => !onDevice).length, cloud.removed.length);
+        return { title: strings.cloudRestartTitle, body, confirm: strings.cloudRestartConfirm, tone: 'danger' as const };
+      }
+      case 'rejoin': return action.keep === 'cloud'
+        ? { title: strings.cloudRejoinCloudTitle, body: strings.cloudRejoinCloudBody, confirm: strings.cloudRejoinCloudConfirm, tone: 'danger' as const }
+        : { title: strings.cloudRejoinDeviceTitle, body: strings.cloudRejoinDeviceBody, confirm: strings.cloudRejoinDeviceConfirm, tone: 'primary' as const };
+    }
+  });
+
+  /** Runs the confirmed cleanup. The controls may have gone with it, so the focus goes to Back. */
+  async function runCleanup() {
+    const action = cleanup?.action;
+    confirming = null;
+    cleanup = null;
+    if (!action || cleaning) return;
+    cleanupNotice = null;
+    cleaning = true;
+    let result: { applied: boolean; message: string };
+    try {
+      result = await oncleanup(action);
+    } catch {
+      result = { applied: false, message: strings.cloudFailed(null) };
+    } finally {
+      cleaning = false;
+    }
+    cleanupNotice = { kind: result.applied ? 'status' : 'alert', text: result.message };
+    await tick();
+    cloudLevel?.focusBack();
+  }
+
   /**
    * Back to the page, with the focus on the Row that opened the level just left. The Row is named,
    * not passed as a reference: while a sub-level is open the page is unmounted and its bound
    * buttons are undefined, so they are read only after the page has been mounted again.
    */
-  async function toPage(opener: 'provider' | 'removed') {
+  async function toPage(opener: 'provider' | 'removed' | 'cloud') {
     restoreNotice = null;
     level = 'page';
     await tick();
-    (opener === 'provider' ? providerButton : removedButton)?.focus();
+    ({ provider: providerButton, removed: removedButton, cloud: cloudButton })[opener]?.focus();
   }
 
   async function closeConfirmation() {
+    // The Dialog also closes when it is confirmed; the action has the focus then.
+    if (confirming === null) return;
+    const trigger = confirming === 'cleanup' ? cleanup?.trigger : disconnectButton;
     confirming = null;
+    cleanup = null;
     await tick();
-    disconnectButton?.focus();
+    if (trigger instanceof HTMLElement) trigger.focus();
   }
 
   /**
@@ -271,6 +349,13 @@
           </span>
           <Icon name="forward" />
         </button>
+        <!-- Only a connected provider has a cloud to look into. -->
+        {#if row?.state === 'connected'}
+          <button class="settings-row" bind:this={cloudButton} onclick={toCloud}>
+            <span class="settings-row-text"><span>{strings.cloudContent}</span></span>
+            <Icon name="forward" />
+          </button>
+        {/if}
         {#if row}
           {#if canDisconnect}
             <button class="settings-danger" bind:this={disconnectButton} disabled={disconnecting} onclick={() => { confirming = 'disconnect'; }}>{strings.disconnect}</button>
@@ -295,6 +380,9 @@
     {:else if level === 'removed-books'}
       <RemovedBooks bind:this={removedLevel} {strings} {titleId} rows={removed} {restoringId} notice={restoreNotice}
         onrestore={restore} onback={onback} />
+    {:else if level === 'cloud-content'}
+      <CloudContent bind:this={cloudLevel} {strings} {titleId} contents={cloud} restarted={cloudRestarted} running={cleaning}
+        notice={cleanupNotice} onask={askCleanup} oncancel={oncleanupcancel} onback={onback} />
     {/if}
   </div>
   {@render notices()}
@@ -303,4 +391,7 @@
 {#if confirming === 'disconnect'}
   <ConfirmDialog title={strings.disconnectTitle(providerName)} body={strings.disconnectBody}
     cancelLabel={strings.cancel} confirmLabel={strings.disconnect} oncancel={closeConfirmation} onconfirm={disconnect} />
+{:else if confirming === 'cleanup' && question}
+  <ConfirmDialog title={question.title} body={question.body} tone={question.tone}
+    cancelLabel={strings.cancel} confirmLabel={question.confirm} oncancel={closeConfirmation} onconfirm={runCleanup} />
 {/if}

@@ -29,6 +29,9 @@
     type JournalRemovedBook,
     type RemovedBookRow,
   } from './lib/sync/removed-books';
+  import type { CloudCleanup } from './lib/sync/cloud-cleanup';
+  import { cloudContents } from './lib/sync/cloud-contents';
+  import { remoteCatalog as journalCatalog, type RemoteCatalogEntry } from './lib/sync/remote-catalog';
   import SyncStatus from './SyncStatus.svelte';
   import { openPublication, ReaderEngine, FoliateLocatorValidator, metadataText, type Selection } from './lib/engine';
   import { nativeLibrary } from './lib/native-library';
@@ -71,13 +74,14 @@
     ForegroundSessionOwner,
     type ForegroundStateSnapshot,
   } from './lib/sync/foreground-session';
-  import { nativeCloudDownloadParts, nativeCoverPass, nativeForegroundPorts } from './lib/sync/native-coordinator';
+  import { cleanupScope, nativeCloudCleanup, nativeCloudDownloadParts, nativeCoverPass, nativeForegroundPorts } from './lib/sync/native-coordinator';
   import { CloudDownloads, type CloudCardState, type CloudDownloadPorts, type CloudNotice } from './lib/sync/cloud-download';
   import { REASON_MESSAGES } from './lib/sync/materialization-contract';
   import { projectForeground, projectReceived, type ForegroundProjectionPorts, type LendBook, type ProjectionControl } from './lib/sync/foreground-projection';
   import { changedMarks, withReceived, type ReceivedHighlights } from './lib/received-highlights';
   import {
     currentJournalSuccess,
+    foregroundReasonMessage,
     mapForegroundStatus,
     type ForegroundProviderView,
     type ForegroundRunView,
@@ -545,6 +549,12 @@
   let journalCapturePending = false;
   /** The Removed books list: retained native rows of the loaded catalog plus journal-only tombstones. */
   const removedRows = $derived(buildRemovedBooks({ entries: shelvedCatalog?.entries ?? null, journalRemoved: removedJournal }));
+  /** The book entities of the journal and the removed books without files in the cloud, read with the catalog. */
+  let cloudEntries = $state.raw<RemoteCatalogEntry[]>([]);
+  let purgedBooks = $state.raw<ReadonlySet<string>>(new Set());
+  const cloudView = $derived(cloudContents({
+    entries: cloudEntries, held: new Set(books.map(({ id }) => id)), removed: removedRows, purged: purgedBooks,
+  }));
   let readerSurface = $state<HTMLElement>();
   /** The library rows, so the focus can move to the row that survived a refresh. */
   const libraryRows: Record<string, HTMLElement | undefined> = {};
@@ -854,6 +864,33 @@
       // the session was disposed, so the surface keeps its last snapshot.
       console.error('Minima:', reason);
     });
+  }
+
+  /**
+   * One cleanup of the cloud the reader confirmed in Settings (LIB-018, LIB-019): a run of the
+   * foreground session with a cycle of its own. No book may be open, because its place on the
+   * shelf can go. The library is reread whatever the end was: a run that stopped halfway may
+   * have changed it.
+   */
+  async function cleanCloud(cleanup: CloudCleanup): Promise<{ applied: boolean; message: string }> {
+    if (current || openingReader) return { applied: false, message: settingsStrings.cloudBookOpen };
+    const owner = foregroundOwner;
+    if (!owner || foregroundState?.phase === 'admitted' || lifecycleBusy || lifecyclePlan || syncTransition) {
+      return { applied: false, message: settingsStrings.cloudBusy };
+    }
+    lifecycleReport = null;
+    const outcome = await owner.start(session => nativeCloudCleanup(session, cleanup));
+    try {
+      await refreshLibrary();
+    } catch (reason) {
+      console.error('Minima:', reason);
+      lifecycleMessage = MATERIALIZATION_REFRESH_MESSAGE;
+    }
+    if (outcome.terminal !== 'reconciled') {
+      return { applied: false, message: settingsStrings.cloudFailed(foregroundReasonMessage(outcome.reason)) };
+    }
+    const done = { purge: settingsStrings.cloudPurged, restart: settingsStrings.cloudRestarted, rejoin: settingsStrings.cloudRejoined };
+    return { applied: true, message: done[cleanup.kind] };
   }
 
   /**
@@ -1281,6 +1318,9 @@
     const local = await journal.loadObserved();
     annotationConflicts = conflictedHighlights(local.journal);
     removedJournal = journalRemovedBooks(local.journal);
+    cloudEntries = journalCatalog(local.journal, local.observed);
+    const provider = syncSnapshot?.provider;
+    purgedBooks = provider ? await journal.purgedBooks(cleanupScope(provider)) : new Set();
     journalCapturePending = local.pending;
     return (await nativeCatalogAvailability()) ?? null;
   }
@@ -2735,6 +2775,8 @@
       lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
       foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
       removed={removedRows} onrestore={restoreRemoved}
+      cloud={cloudView} cloudRestarted={foregroundState?.outcome?.reason === 'cloud-restarted'}
+      oncloudopen={() => { void refreshCatalog(); }} oncleanup={cleanCloud} oncleanupcancel={cancelForegroundSync}
       onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} bookMap={mapSettings} quotes={quoteSettings} />
   {/if}
   <!-- Rendered once: inside the View sheet while it is open. -->

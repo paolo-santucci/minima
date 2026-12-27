@@ -298,6 +298,33 @@ export function decodeJournal(source: string): Journal {
   return mergeJournals({ version: 2, operations: parsed.operations.map(upgradeV1Operation) as Operation[] });
 }
 
+/**
+ * The journal object of the sync folder. `epoch` names the history: null for a cloud that was
+ * never started over, a new id each time one is (LIB-019). A device never merges two histories.
+ */
+export interface RemoteJournal { journal: Journal; epoch: string | null }
+
+export function isEpoch(value: unknown): value is string { return isUuid(value); }
+
+/** Without an epoch the bytes are those of {@link encodeJournal}. An app that does not know the key refuses the object, and so never overwrites it. */
+export function encodeRemoteJournal({ journal, epoch }: RemoteJournal): string {
+  const encoded = encodeJournal(journal);
+  if (epoch === null) return encoded;
+  if (!isEpoch(epoch)) throw new Error('Invalid sync epoch');
+  const result = canonical({ ...JSON.parse(encoded), epoch });
+  if (new TextEncoder().encode(result).length > MAX_JOURNAL_BYTES) throw new Error('Sync journal byte limit exceeded');
+  return result;
+}
+
+export function decodeRemoteJournal(source: string): RemoteJournal {
+  if (new TextEncoder().encode(source).length > MAX_JOURNAL_BYTES) throw new Error('Sync journal byte limit exceeded');
+  const parsed: unknown = JSON.parse(source);
+  if (!object(parsed) || !Object.hasOwn(parsed, 'epoch')) return { journal: decodeJournal(source), epoch: null };
+  const { epoch, ...journal } = parsed;
+  if (!isEpoch(epoch) || journal.version !== 2) throw new Error('Unsupported sync journal format');
+  return { journal: decodeJournal(JSON.stringify(journal)), epoch };
+}
+
 export function heads(journal: Journal): Map<string,Operation[]> {
   const superseded = new Set(journal.operations.flatMap(op => op.parents));
   const result = new Map<string,Operation[]>();

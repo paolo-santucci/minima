@@ -24,7 +24,7 @@ use crate::cover_thumbnails::sniff_mime;
 use crate::ipc_support::{require_trusted, storage};
 use crate::object_download::dropbox_path_not_found;
 use crate::sync_http::{
-    CoverWriteReply, ReadBody, ReadReply, SyncError, SyncErrorCode, SyncRequestState,
+    ObjectReply, ReadBody, ReadReply, SyncError, SyncErrorCode, SyncRequestState,
 };
 use crate::sync_provider::ProviderKind;
 use serde::Serialize;
@@ -71,7 +71,7 @@ pub(crate) trait CoverPort {
         book_id: &str,
         mime: &str,
         bytes: &[u8],
-    ) -> impl Future<Output = Result<CoverWriteReply, SyncError>> + Send;
+    ) -> impl Future<Output = Result<ObjectReply, SyncError>> + Send;
 
     /// Read the object of `book_id`, at most 256 KiB.
     fn read_object(
@@ -280,7 +280,7 @@ impl<R: tauri::Runtime> CoverPort for NativePort<R> {
         book_id: &str,
         mime: &str,
         bytes: &[u8],
-    ) -> Result<CoverWriteReply, SyncError> {
+    ) -> Result<ObjectReply, SyncError> {
         self.app
             .state::<SyncRequestState>()
             .cover_write(
@@ -385,7 +385,7 @@ mod tests {
 
     /// A port that answers from a script and records what it was asked.
     struct Scripted {
-        write: Mutex<Option<Result<CoverWriteReply, SyncError>>>,
+        write: Mutex<Option<Result<ObjectReply, SyncError>>>,
         read: Mutex<Option<Result<ReadReply, SyncError>>>,
         calls: Calls,
     }
@@ -401,7 +401,7 @@ mod tests {
 
         fn writing(status: u16, detail: &str) -> Self {
             let port = Self::silent();
-            *port.write.lock().unwrap() = Some(Ok(CoverWriteReply {
+            *port.write.lock().unwrap() = Some(Ok(ObjectReply {
                 status,
                 detail: detail.as_bytes().to_vec(),
             }));
@@ -432,7 +432,7 @@ mod tests {
             book_id: &str,
             mime: &str,
             bytes: &[u8],
-        ) -> Result<CoverWriteReply, SyncError> {
+        ) -> Result<ObjectReply, SyncError> {
             self.calls
                 .lock()
                 .unwrap()
@@ -889,7 +889,7 @@ mod tests {
                 _: &str,
                 _: &str,
                 _: &[u8],
-            ) -> Result<CoverWriteReply, SyncError> {
+            ) -> Result<ObjectReply, SyncError> {
                 unreachable!("a download never writes")
             }
             async fn read_object(&self, book_id: &str) -> Result<ReadReply, SyncError> {

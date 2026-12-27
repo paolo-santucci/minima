@@ -358,7 +358,7 @@ pub(crate) fn next_revision(revision: i64) -> Option<i64> {
     (revision < MAX_SAFE_REVISION).then_some(revision + 1)
 }
 
-fn book_key(book_id: &str) -> String {
+pub(crate) fn book_key(book_id: &str) -> String {
     format!("{book_id}/book")
 }
 

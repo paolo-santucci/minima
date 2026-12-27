@@ -15,7 +15,8 @@ import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { finishedOf, storedFraction } from '../reading-marks';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { appendChange, decodeJournal, describedBook, emptyJournal, encodeJournal, entityKey, heads, isDescribed, mergeJournals, normalizeChange, withBookDefaults, type BookDescription, type Change, type Journal, type Operation } from './journal';
+import { appendChange, decodeJournal, describedBook, emptyJournal, encodeJournal, entityKey, heads, isDescribed, isEpoch, mergeJournals, normalizeChange, withBookDefaults, type BookDescription, type Change, type Journal, type Operation, type RemoteJournal } from './journal';
+import { journalRemovedBooks } from './removed-books';
 
 export interface PendingSnapshot {
   sequence: number;
@@ -85,12 +86,36 @@ export interface SyncStorage {
   /** Atomically compare and commit metadata, reading state and observations. */
   applyPublication?(request: PublicationStorageRequest): Promise<PublicationCommitResult>;
   clearHighlights?(request: HighlightClearRequest): Promise<HighlightClearReply>;
+  replaceLibrary?(request: LibraryReplacement): Promise<LibraryReplacementReply>;
+}
+/** `replace_sync_library` request (LIB-019): this device keeps only `keep`, described by `document`.
+ * `cloud` means the document came from the folder and wins over the kept rows. */
+export interface LibraryReplacement {
+  readonly revision: number;
+  readonly document: string;
+  readonly keep: readonly string[];
+  readonly source: 'device' | 'cloud';
+}
+/** Closed reply; a deferred replacement wrote nothing. */
+export type LibraryReplacementReply =
+  | { outcome: 'applied'; revision: number }
+  | { outcome: 'deferred'; reason: 'stale-revision' | 'pending-capture' | 'local-divergence' | 'reader-busy' | 'contention' };
+/** The history this device will publish, and the replacement that makes it the local one. */
+export interface ReplacementPlan {
+  readonly journal: Journal;
+  /** Books of the local journal that the replacement forgets. */
+  readonly dropped: readonly string[];
+  readonly request: LibraryReplacement;
 }
 interface Document {
   version: 1;
   deviceId: string;
   journal: Journal;
   observed: Record<string,string>;
+  /** The history of a folder that was started over; absent before any restart. */
+  epoch?: string;
+  /** Books whose files were deleted from the folder `scope`, each with the heads it was removed at. */
+  purged?: { scope: string; heads: Record<string,string> };
 }
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const fingerprint = /^[a-f0-9]{64}$/;
@@ -101,7 +126,7 @@ function decode(raw: string | null, createId: () => string): Document {
   if (raw === null) return {version:1,deviceId:createId(),journal:emptyJournal(),observed:{}};
   const doc = JSON.parse(raw) as Document;
   if (doc.version !== 1 || typeof doc.deviceId !== 'string' || !uuid.test(doc.deviceId) ||
-      !doc.observed || typeof doc.observed !== 'object' || Array.isArray(doc.observed)) throw new Error('Invalid local sync document');
+      !doc.observed || typeof doc.observed !== 'object' || Array.isArray(doc.observed) || (doc.epoch !== undefined && !isEpoch(doc.epoch))) throw new Error('Invalid local sync document');
   doc.journal = decodeJournal(JSON.stringify(doc.journal));
   const ops = new Map(doc.journal.operations.map(op => [op.id,op]));
   for (const [key,id] of Object.entries(doc.observed)) {
@@ -249,6 +274,97 @@ export class PersistentJournalRepository implements JournalRepository {
       if (content === snapshot.document || await this.storage.commit(snapshot.revision,content)) return next.journal;
     }
     throw new Error('Local sync contention; changes retained');
+  }
+
+  async epoch(): Promise<string | null> {
+    return decode((await this.storage.read(false)).document,this.createId).epoch ?? null;
+  }
+
+  /** Join another history while this device has none of its own. False writes nothing: the local
+   * journal holds operations, and what happens to them is the reader's choice. */
+  async adoptEpoch(epoch: string | null): Promise<boolean> {
+    for (let attempt=0;attempt<8;attempt++) {
+      const snapshot = await this.storage.read(false);
+      const doc = decode(snapshot.document,this.createId);
+      if (doc.journal.operations.length) return false;
+      if (await this.storage.commit(snapshot.revision,encode({...doc,epoch:epoch ?? undefined}))) return true;
+    }
+    throw new Error('Local sync contention; changes retained');
+  }
+
+  /** Note that the files of a removed book are gone from the folder `scope` (LIB-018). A note
+   * counts only for the removal it was made for: a book restored and removed again has files. */
+  async recordPurged(scope: string, bookId: string): Promise<void> {
+    for (let attempt=0;attempt<8;attempt++) {
+      const snapshot = await this.storage.read(false);
+      const doc = decode(snapshot.document,this.createId);
+      const removed = journalRemovedBooks(doc.journal).get(bookId);
+      if (!removed) return;
+      const known = doc.purged?.scope === scope ? doc.purged.heads : {};
+      const purged = {scope,heads:{...known,[bookId]:removed.heads.join()}};
+      if (await this.storage.commit(snapshot.revision,encode({...doc,purged}))) return;
+    }
+    throw new Error('Local sync contention; changes retained');
+  }
+
+  /** The removed books whose files are gone from the folder `scope`. */
+  async purgedBooks(scope: string): Promise<ReadonlySet<string>> {
+    const {journal,purged} = decode((await this.storage.read(false)).document,this.createId);
+    if (purged?.scope !== scope) return new Set();
+    const removed = journalRemovedBooks(journal);
+    return new Set(Object.keys(purged.heads).filter(id => removed.get(id)?.heads.join() === purged.heads[id]));
+  }
+
+  /** Plan a history of only the books this device holds, under `epoch` (LIB-019). Their
+   * operations keep their ids and ancestry. A held book without a live version gets one: the
+   * device is what the new history is made from. `also` keeps the history of books already
+   * published under this epoch. Null while an edit awaits capture. Writes nothing. */
+  async planFromDevice(held: readonly BookMetadata[], epoch: string | null, also: ReadonlySet<string> = new Set()): Promise<ReplacementPlan | null> {
+    const snapshot = await this.storage.read(true);
+    if (snapshot.pending) return null;
+    const doc = decode(snapshot.document,this.createId);
+    const keep = new Set(held.map(({id}) => id));
+    const kept = (bookId: string) => keep.has(bookId) || also.has(bookId);
+    let journal: Journal = {version:2,operations:doc.journal.operations.filter(op => kept(op.bookId))};
+    const observed = Object.fromEntries(Object.entries(doc.observed).filter(([key]) => kept(key.slice(0,key.indexOf('/')))));
+    const current = heads(journal);
+    for (const {id:bookId,title,author,filename} of held) {
+      const key = bookId+'/book';
+      const versions = current.get(key) ?? [];
+      if (observed[key] && versions.some(op => op.value !== null)) continue;
+      const id = this.createId();
+      journal = appendChange(journal,{kind:'book',bookId,value:{title,author,filename}},id,versions.map(op => op.id));
+      observed[key] = id;
+    }
+    journal = mergeJournals(journal);
+    const dropped = [...new Set(doc.journal.operations.map(op => op.bookId))].filter(id => !kept(id));
+    const document = encode({version:1,deviceId:doc.deviceId,journal,observed,...(epoch !== null && {epoch})});
+    return {journal,dropped,request:{revision:snapshot.revision,document,keep:[...keep],source:'device'}};
+  }
+
+  /** Plan to follow the folder's history instead of this device's: only held books that are live
+   * there stay. Nothing they hold is observed but the book and this device's own position, so the
+   * projection brings in every highlight. Writes nothing. */
+  async planFromCloud({journal,epoch}: RemoteJournal, held: readonly BookMetadata[]): Promise<LibraryReplacement> {
+    const snapshot = await this.storage.read(false);
+    const {deviceId} = decode(snapshot.document,this.createId);
+    const current = heads(journal);
+    const observed: Record<string,string> = {};
+    const keep = held.map(({id}) => id).filter(bookId => {
+      const versions = current.get(bookId+'/book') ?? [];
+      if (versions.length !== 1 || versions[0].value === null) return false;
+      observed[bookId+'/book'] = versions[0].id;
+      const position = current.get(bookId+'/progress/'+deviceId);
+      if (position?.length === 1) observed[bookId+'/progress/'+deviceId] = position[0].id;
+      return true;
+    });
+    const document = encode({version:1,deviceId,journal,observed,...(epoch !== null && {epoch})});
+    return {revision:snapshot.revision,document,keep,source:'cloud'};
+  }
+
+  async replaceLibrary(request: LibraryReplacement): Promise<LibraryReplacementReply> {
+    if (!this.storage.replaceLibrary) throw new Error('Library replacement unavailable');
+    return this.storage.replaceLibrary(request);
   }
 
   /** Author the book's `finished` entity; capture never does. Finishing supersedes every

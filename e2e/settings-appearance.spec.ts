@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { closeSettings, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, settingsPage } from './support/sync-ui';
-import { EXPORT, REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './support/names';
+import { closeSettings, cloudRow, openConnect, openRemovedBooks, openService, openSettings, openSyncMenu, openSyncPanel, settingsPage } from './support/sync-ui';
+import { EXPORT, SETTINGS, SETTINGS_SECTIONS } from './support/names';
 
 /**
  * Appearance, accessibility, size and timing checks of the surfaces the Settings page
- * adds: the page, its synchronization sub-page, the Disconnect dialog and the cloud
- * status panel, in Paper, Night and E-ink at phone width (spec FR-35, NFR-02, NFR-03,
+ * adds: the page, the Synchronization menu and the pages under it, the Disconnect dialog and the
+ * sync details, in Paper, Night and E-ink at phone width (spec FR-35, NFR-02, NFR-03,
  * NFR-04, NFR-07, EC-27, EC-28, EC-30).
  *
  * Scope: Chromium and WebKit on the Linux CI host, native layer mocked. Not a device
@@ -45,7 +45,7 @@ const CATEGORIES = ['library-metadata', 'highlights-and-notes', 'per-device-prog
 
 /**
  * The native mock: a verified, consented WebDAV connection with a completed run, so the
- * page shows the provider row, the "Last synchronized" row and Disconnect. Any command
+ * menu shows the cloud in use, and its page the last synchronization and Disconnect. Any command
  * the library does not need throws, so a new caller fails here instead of passing silently.
  */
 async function installConnectedMock(page: Page, appearance: AppearanceName) {
@@ -170,18 +170,20 @@ async function undersizedControls(surface: Locator, minimum = 48): Promise<Findi
   }, minimum);
 }
 
-const SURFACES = ['settings page', 'sync sub-page', 'removed books level', 'disconnect dialog', 'cloud panel'] as const;
+const SURFACES = ['settings page', 'sync menu', 'service page', 'connect page', 'removed books level', 'disconnect dialog', 'cloud panel'] as const;
 type Surface = typeof SURFACES[number];
 const slug = (surface: Surface) => surface.replace(/[ -]/g, '_');
 
-/** Opens one of the four surfaces and returns the locator that holds it. */
+/** Opens one of the surfaces and returns the locator that holds it. */
 async function openSurface(page: Page, surface: Surface): Promise<Locator> {
   if (surface === 'settings page') { await openSettings(page); return settingsPage(page); }
-  if (surface === 'sync sub-page') { await openSyncSetup(page); return settingsPage(page); }
+  if (surface === 'sync menu') { await openSyncMenu(page); return settingsPage(page); }
+  if (surface === 'service page') { await openService(page); return settingsPage(page); }
+  if (surface === 'connect page') { await openConnect(page, 'webdav'); return settingsPage(page); }
   if (surface === 'removed books level') { await openRemovedBooks(page); return settingsPage(page); }
   if (surface === 'cloud panel') { await openSyncPanel(page); return page.locator('div.sync-panel'); }
-  await openSettings(page);
-  await settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await openService(page);
+  await settingsPage(page).locator('[data-opener="disconnect"]').click();
   const dialog = page.locator('dialog.confirm-dialog');
   await expect(dialog).toBeVisible();
   return dialog;
@@ -242,10 +244,10 @@ for (const appearance of APPEARANCES) {
       });
     }
 
-    test('should_draw_the_removed_books_row_in_page_ink_with_a_muted_count_and_chevron_in_' + appearance, async ({ page }) => {
+    test('should_draw_the_row_of_the_books_in_page_ink_with_a_muted_count_and_chevron_in_' + appearance, async ({ page }) => {
       await openLibrary(page, appearance);
-      await openSettings(page);
-      const row = settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW });
+      await openSyncMenu(page);
+      const row = cloudRow(page);
       const [ink, muted] = [await tokenColour(settingsPage(page), '--page-ink'), await tokenColour(settingsPage(page), '--page-ink-muted')];
 
       const painted = await row.evaluate(element => {
@@ -260,11 +262,11 @@ for (const appearance of APPEARANCES) {
         };
       });
 
-      expect(painted).toMatchObject({ title: ink, count: muted, countSize: '14px', countText: SETTINGS.removedBookCount(REMOVED.length), chevron: muted });
+      expect(painted).toMatchObject({ title: ink, count: muted, countSize: '14px', countText: SETTINGS.shelfCounts(0, 0), chevron: muted });
       expect(painted.minHeight).toBeGreaterThanOrEqual(47.5);
     });
 
-    test('should_draw_the_export_section_with_a_muted_uppercase_label_and_a_rule_in_' + appearance, async ({ page }) => {
+    test('should_draw_the_export_section_with_a_muted_label_and_a_rule_in_' + appearance, async ({ page }) => {
       await openLibrary(page, appearance);
       await openSettings(page);
       const [muted, rule] = [await tokenColour(settingsPage(page), '--page-ink-muted'), await tokenColour(settingsPage(page), '--page-rule')];
@@ -280,7 +282,7 @@ for (const appearance of APPEARANCES) {
 
       expect(sections).toEqual([{
         heading: EXPORT.section,
-        label: { color: muted, transform: 'uppercase', weight: '600', size: '14px' },
+        label: { color: muted, transform: 'none', weight: '600', size: '14px' },
         rule,
       }]);
     });
@@ -332,24 +334,26 @@ for (const appearance of APPEARANCES) {
 
     test('should_colour_Disconnect_as_the_appearance_specifies_in_' + appearance, async ({ page }) => {
       await openLibrary(page, appearance);
-      await openSettings(page);
-      const style = await settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true })
+      await openService(page);
+      const style = await settingsPage(page).locator('[data-opener="disconnect"]')
         .evaluate(el => ({ color: getComputedStyle(el).color, weight: Number(getComputedStyle(el).fontWeight) }));
       expect(style.color).toBe(DISCONNECT[appearance].color);
       expect(style.weight).toBeGreaterThanOrEqual(DISCONNECT[appearance].minWeight);
     });
 
-    test('should_run_no_animation_on_the_page_sub_page_and_dialog_under_reduced_motion_in_' + appearance, async ({ page }) => {
+    test('should_run_no_animation_on_the_pages_and_dialog_under_reduced_motion_in_' + appearance, async ({ page }) => {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await openLibrary(page, appearance);
       const running = (root: Locator) => root.evaluate(el => el.getAnimations({ subtree: true }).length);
       await openSettings(page);
       expect(await running(settingsPage(page)), 'settings page').toBe(0);
-      await openSyncSetup(page);
-      expect(await running(settingsPage(page)), 'sub-page').toBe(0);
+      await openSyncMenu(page);
+      expect(await running(settingsPage(page)), 'menu').toBe(0);
+      await openConnect(page, 'webdav');
+      expect(await running(settingsPage(page)), 'connect page').toBe(0);
       await closeSettings(page);
-      await openSettings(page);
-      await settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
+      await openService(page);
+      await settingsPage(page).locator('[data-opener="disconnect"]').click();
       await expect(page.locator('dialog.confirm-dialog')).toBeVisible();
       expect(await running(page.locator('dialog.confirm-dialog')), 'disconnect dialog').toBe(0);
     });
@@ -378,20 +382,22 @@ test.describe('E-ink only black and white, no shadows, 1.9 px strokes (FR-35)', 
     expect(result.shadows).toEqual([]);
   });
 
-  test('should_paint_the_sync_sub_page_in_black_and_white_with_no_shadow', async ({ page }) => {
-    await openLibrary(page, 'eink');
-    await openSurface(page, 'sync sub-page');
-    const result = await painted(page);
-    expect(result.colours.filter(value => !allowed.includes(value))).toEqual([]);
-    expect(result.shadows).toEqual([]);
-  });
+  for (const surface of ['sync menu', 'service page', 'connect page'] as const) {
+    test('should_paint_the_' + slug(surface) + '_in_black_and_white_with_no_shadow', async ({ page }) => {
+      await openLibrary(page, 'eink');
+      await openSurface(page, surface);
+      const result = await painted(page);
+      expect(result.colours.filter(value => !allowed.includes(value))).toEqual([]);
+      expect(result.shadows).toEqual([]);
+    });
+  }
 
   test('should_draw_the_gear_and_the_row_chevron_at_a_1_9_px_stroke', async ({ page }) => {
     await openLibrary(page, 'eink');
     const gear = await page.getByRole('button', { name: 'Settings', exact: true }).locator('svg').evaluate(svg => getComputedStyle(svg).strokeWidth);
-    await openSettings(page);
-    // The provider, Removed books and Cloud content rows each end with a chevron.
-    const chevrons = await settingsPage(page).locator('button.settings-row > svg').evaluateAll(svgs => svgs.map(svg => getComputedStyle(svg).strokeWidth));
+    await openSyncMenu(page);
+    // The books and the two clouds each end with a chevron.
+    const chevrons = await settingsPage(page).locator('button.settings-row > svg:last-child').evaluateAll(svgs => svgs.map(svg => getComputedStyle(svg).strokeWidth));
     expect([gear, ...chevrons]).toEqual(['1.9px', '1.9px', '1.9px', '1.9px']);
   });
 });
@@ -438,7 +444,7 @@ test.describe('rows follow radius.control in Paper and Night (FR-35)', () => {
   for (const appearance of ['paper', 'night'] as const) {
     test('should_round_the_settings_rows_with_radius_control_in_' + appearance, async ({ page }) => {
       await openLibrary(page, appearance);
-      await openSettings(page);
+      await openSyncMenu(page);
       const radii = await settingsPage(page).evaluate(root => {
         const probe = document.createElement('i');
         probe.style.borderTopLeftRadius = 'var(--radius-control)';
@@ -448,27 +454,27 @@ test.describe('rows follow radius.control in Paper and Night (FR-35)', () => {
         return { token, rows: Array.from(root.querySelectorAll('button.settings-row')).map(row => getComputedStyle(row).borderTopLeftRadius) };
       });
       expect(radii.token).not.toBe('0px');
-      // The provider, Removed books and Cloud content rows.
+      // The books and the two clouds.
       expect(radii.rows).toEqual([radii.token, radii.token, radii.token]);
     });
   }
 });
 
 test.describe('200% root text size (NFR-03)', () => {
-  for (const width of [360, 390]) {
-    test('should_keep_rows_apart_with_a_trailing_centred_chevron_and_no_clipped_label_at_' + width + '_px', async ({ page }) => {
+  for (const [width, surface] of [360, 390].flatMap(width => (['settings page', 'sync menu', 'service page'] as const).map(surface => [width, surface] as const))) {
+    test('should_keep_rows_apart_with_a_trailing_centred_chevron_and_no_clipped_label_on_the_' + slug(surface) + '_at_' + width + '_px', async ({ page }) => {
       await openLibrary(page, 'paper', width);
       await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
-      await openSettings(page);
+      await openSurface(page, surface);
       const layout = await settingsPage(page).evaluate(root => {
         const rect = (el: Element) => el.getBoundingClientRect();
         const rows = Array.from(root.querySelectorAll('.settings-row')).map(rect);
         const overlaps = rows.flatMap((a, i) => rows.slice(i + 1).filter(b => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5).map(() => i));
         const row = root.querySelector('button.settings-row')!;
         const text = rect(row.querySelector('.settings-row-text')!);
-        const chevron = rect(row.querySelector(':scope > svg')!);
+        const chevron = rect(row.querySelector(':scope > svg:last-child')!);
         const box = rect(row);
-        const labels = Array.from(root.querySelectorAll('.settings-row-text, .settings-row-text > *, .settings-danger, h2, h3'));
+        const labels = Array.from(root.querySelectorAll('.settings-row-text, .settings-row-text > *, .settings-danger, .sync-title, .sync-text, dt, dd, h2, h3'));
         // Width only: a heading's line box is a rounded fraction of a pixel shorter than its glyphs and is not a clip.
         return {
           overlaps,
@@ -497,7 +503,7 @@ test.describe('200% root text size, Removed books and the inert sections (NFR-03
       const range = document.createRange();
       range.selectNodeContents(button);
       const label = range.getBoundingClientRect();
-      const title = rect(row.querySelector('.settings-row-text')!);
+      const title = rect(row.querySelector('.settings-row-text > span')!);
       const touches = label.left < title.right - 0.5 && label.right > title.left + 0.5 && label.top < title.bottom - 0.5 && label.bottom > title.top + 0.5;
       return touches || label.left < -0.5 || label.right > window.innerWidth + 0.5 ? [button.textContent] : [];
     });
@@ -524,7 +530,7 @@ test.describe('200% root text size, Removed books and the inert sections (NFR-03
       await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
       await openSettings(page);
 
-      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: SETTINGS_SECTIONS.length, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
+      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: SETTINGS_SECTIONS.length + 1, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
     });
   }
 });

@@ -34,9 +34,9 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     mergeNotRemoved: 'The highlights are in this copy, but another copy is still in the library. Try again.',
     bookStateOnDevice: 'On this device',
     bookStateNotOnDevice: 'Not on this device',
-    removeBody: 'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
+    removeBody: 'Your highlights and notes stay. You can restore it in Settings → Synchronization.',
     removeConfirm: 'Remove',
-    removedSuccess: 'Book removed. You can restore it in Settings → Synchronization → Removed books.',
+    removedSuccess: 'Book removed. You can restore it in Settings → Synchronization.',
     removedLabel: 'Removed',
     resolved: 'Resolved',
     lifecycleDownloadTitle: 'Download this book?',
@@ -71,7 +71,6 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     annotationDeletionNote: 'This alternative deletes the highlight.',
     thisDevice: 'This device',
     anotherDevice: 'Another device',
-    conflictMessage: 'Two versions of a book need your choice. Choose in Synchronized books.',
     reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
     importEpub: 'Import EPUB', emptyLibrary: 'Nothing but the book. Import an EPUB to begin.',
     continueReading: 'Continue reading', library: 'Library', openingBook: 'Opening book…', dismiss: 'Dismiss',
@@ -105,9 +104,9 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     mergeNotRemoved: 'Le evidenziazioni sono in questa copia, ma un’altra copia è ancora nella libreria. Riprova.',
     bookStateOnDevice: 'Su questo dispositivo',
     bookStateNotOnDevice: 'Non su questo dispositivo',
-    removeBody: 'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    removeBody: 'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione.',
     removeConfirm: 'Rimuovi',
-    removedSuccess: 'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    removedSuccess: 'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione.',
     removedLabel: 'Rimosso',
     resolved: 'Risolto',
     lifecycleDownloadTitle: 'Scaricare questo libro?',
@@ -142,7 +141,6 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     annotationDeletionNote: 'Questa alternativa elimina l’evidenziazione.',
     thisDevice: 'Questo dispositivo',
     anotherDevice: 'Un altro dispositivo',
-    conflictMessage: 'Due versioni di un libro richiedono una scelta. Scegli in Libri sincronizzati.',
     reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
     importEpub: 'Importa EPUB', emptyLibrary: 'Nient’altro che il libro. Importa un EPUB per iniziare.',
     continueReading: 'Continua a leggere', library: 'Libreria', openingBook: 'Apertura del libro…', dismiss: 'Ignora',
@@ -177,7 +175,10 @@ describe('settings string catalog', () => {
   const textOf = (catalog: SettingsStrings): string[] => [
     ...Object.values(catalog).filter((v): v is string => typeof v === 'string'),
     catalog.providerName('dropbox'), catalog.providerName('webdav'),
-    catalog.connectedWebdav('https://dav.example/x'), catalog.inactiveDetail('Dropbox'),
+    catalog.syncRow('Dropbox', 'today at 9:30'), catalog.syncRow('Dropbox', null), catalog.syncedWith('Today at 9:30', 'Dropbox'),
+    catalog.serviceInUse('dav.example/x'), catalog.connectTitle('Dropbox'), catalog.signInTitle('Dropbox'), catalog.disconnect('Dropbox'),
+    catalog.cloudAsOf(null), catalog.cloudAsOf('today at 9:30'), catalog.cloudOnly(1), catalog.cloudOnDevice(2), catalog.cloudRemoved(3),
+    ...Object.values(catalog.service).flatMap((texts) => Object.values(texts).filter((v): v is string => v !== null)),
     catalog.syncedToday('09:30'), catalog.syncedOn('3 Dec, 09:30'),
     catalog.shelfCounts(9, 2), catalog.disconnectTitle('Dropbox'), catalog.disconnectTitle('WebDAV'),
     catalog.removedBookCount(1), catalog.removedBookCount(2),
@@ -202,11 +203,10 @@ describe('settings string catalog', () => {
 
   it('keeps the approved English sentences verbatim', () => {
     expect(en.deviceLocal).toBe('These settings stay on this device.');
-    expect(en.connectedDropbox).toBe('Connected · its own folder in Dropbox (Apps)');
+    expect(en.inviteText).toBe('Books, highlights and reading positions pass through a space of yours. No minima account is needed.');
+    expect(en.oneAtATime).toBe('One at a time. If you change it, your books stay on this device.');
     expect(en.notConnected).toBe('Not connected');
-    expect(en.notYetSynchronized).toBe('Not yet synchronized');
     expect(en.previewUnavailable).toBe('Synchronization is available in the minima app, not in this preview.');
-    expect(en.inactiveDetail('Dropbox')).toBe('Dropbox · connect again to synchronize');
     expect(en.back).toBe('Back');
     expect(en.removedBooks).toBe('Removed books');
     expect(en.removedBooksEmpty).toBe('No removed books.');
@@ -249,18 +249,12 @@ describe('settings string catalog', () => {
 
   it.each(['en', 'it'] as const)('includes the argument verbatim in %s', (language) => {
     const catalog = SETTINGS_CATALOG[language];
-    expect(catalog.connectedWebdav('https://dav.example/minima')).toContain('https://dav.example/minima');
+    expect(catalog.serviceInUse('dav.example/minima')).toContain('dav.example/minima');
+    expect(catalog.syncRow('Dropbox', 'today at 9:30')).toMatch(/Dropbox.*today at 9:30/);
+    expect(catalog.syncedWith('Today at 9:30', 'Dropbox')).toMatch(/Today at 9:30.*Dropbox/);
+    for (const title of [catalog.connectTitle, catalog.signInTitle, catalog.disconnect]) expect(title('WebDAV')).toContain('WebDAV');
     expect(catalog.disconnectTitle('Dropbox')).toContain('Dropbox');
     expect(catalog.disconnectTitle('WebDAV')).toContain('WebDAV');
-  });
-
-  it.each(['en', 'it'] as const)('names a connected state only for connected providers in %s', (language) => {
-    const catalog = SETTINGS_CATALOG[language];
-    const others = [
-      catalog.notConnected, catalog.inactiveDetail('Dropbox'), catalog.stateUnverified, catalog.stateFailed,
-      catalog.stateNeedsAuthorization, catalog.stateNeedsApproval, catalog.stateSecureStorageUnavailable,
-    ];
-    for (const text of others) expect(text).not.toMatch(/Connected|Connesso/);
   });
 
   it('translates every Italian sentence, leaving only brand names alike', () => {
@@ -330,20 +324,17 @@ describe('string catalog', () => {
 
   it('keeps the approved English sentences verbatim', () => {
     expect(CATALOG.en.removedSuccess).toBe(
-      'Book removed. You can restore it in Settings → Synchronization → Removed books.',
+      'Book removed. You can restore it in Settings → Synchronization.',
     );
     expect(CATALOG.en.removeTitle('Emma')).toBe(
       'Remove “Emma” from the library on all devices?',
     );
     expect(CATALOG.en.removeBody).toBe(
-      'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
+      'Your highlights and notes stay. You can restore it in Settings → Synchronization.',
     );
     expect(CATALOG.en.removeConfirm).toBe('Remove');
     expect(CATALOG.en.removedLabel).toBe('Removed');
     expect(CATALOG.en.resolved).toBe('Resolved');
-    expect(CATALOG.en.conflictMessage).toBe(
-      'Two versions of a book need your choice. Choose in Synchronized books.',
-    );
     expect(CATALOG.en.reasonRemoved).toBe(
       'This book was removed from the library. Restore it in Settings.',
     );
@@ -394,7 +385,7 @@ describe('string catalog', () => {
       'cancel', 'positionSaved', 'reviewLoading', 'reviewFailed', 'resumeChoosePrompt',
       'resumeChecking', 'resumeAdoptFailed', 'annotationChoosePrompt', 'annotationResolving',
       'annotationDelete', 'annotationDeletionNote', 'thisDevice', 'anotherDevice',
-      'conflictMessage', 'reasonRemoved',
+      'reasonRemoved',
     ] as const;
     for (const key of libraryKeys) {
       expect(typeof CATALOG.en[key], key).toBe('string');

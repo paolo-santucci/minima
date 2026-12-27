@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { bookActionsSheet, closeSyncPanel, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openSyncPanel, sheetRow, syncDetails, syncNow } from './support/sync-ui';
+import { bookActionsSheet, choiceRows, closeSyncPanel, confirmButton, confirmDialog, confirmDisconnect, loadCatalog, openBookActions, openSyncPanel, sheetRow, syncDetails, syncNow } from './support/sync-ui';
 import { BOOK_ACTIONS, REVIEWS } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
@@ -353,15 +353,11 @@ const actionsToggle = (page: Page, index: number) => shelf(page).locator('.book-
 /** Opening a book is observable as the first command of the open flow. */
 const opened = (page: Page) => page.evaluate(() => window.__mock.commands.filter(name => name === 'read_reading_state_v2' || name === 'acquire_book_lease').length);
 
-/** The row actions come from the remote catalog, which loads when it is opened. */
+/** The row actions come from the local catalog, which is read again when the sync details open. */
 async function openLibrary(page: Page) {
   await page.goto('/');
   await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
-  await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-  await expect(page.locator('[data-catalog-row]')).toHaveCount(BOOKS.length);
-  // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
-  await syncDetails(page).click();
+  await loadCatalog(page);
   await expect(shelf(page).locator('.book-actions')).toHaveCount(BOOKS.length);
 }
 
@@ -770,9 +766,7 @@ test.describe('library refresh', () => {
     await openLibrary(page);
     await cover(page, 0).click();
     await closeReader(page);
-    await openSyncPanel(page);
-    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-    await closeSyncPanel(page);
+    await loadCatalog(page);
     for (const remaining of [BOOKS.length - 1, BOOKS.length - 2]) {
       await removeBook(page, 1);
       await expect(shelf(page).locator('.book')).toHaveCount(remaining);
@@ -791,10 +785,8 @@ test.describe('library refresh', () => {
     await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }, BOOKS[1], BOOKS[2]], held: ['backfill_catalog_metadata'] });
     await page.goto('/');
     await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
-    await openSyncPanel(page);
-    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
+    await loadCatalog(page);
     await expect(shelf(page).locator('.book-actions')).toHaveCount(3);
-    await closeSyncPanel(page);
     await hold(page, 'list_library');
     await unhold(page, 'backfill_catalog_metadata');
     await release(page, 'backfill_catalog_metadata');
@@ -814,10 +806,8 @@ test.describe('library refresh', () => {
     await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }, BOOKS[1], BOOKS[2]], held: ['backfill_catalog_metadata'] });
     await page.goto('/');
     await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
-    await openSyncPanel(page);
-    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
+    await loadCatalog(page);
     await expect(shelf(page).locator('.book-actions')).toHaveCount(3);
-    await closeSyncPanel(page);
     await hold(page, 'list_library');
     await removeBook(page, 1);
     await expect.poll(() => pending(page, 'list_library')).toBe(1);
@@ -855,9 +845,9 @@ test.describe('library refresh', () => {
     await page.goto('/');
     await expect(shelf(page).locator('.book')).toHaveCount(BOOKS.length);
     await openSyncPanel(page);
-    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
     const before = await count(page, 'list_library');
-    await page.getByRole('button', { name: 'Review this version' }).click();
+    await choiceRows(page).click();
+    await page.getByRole('dialog', { name: REVIEWS.chooseVersionHeading }).getByRole('radio', { name: /Reviewed title/ }).check();
     await page.getByRole('button', { name: REVIEWS.useThisVersion, exact: true }).click();
     await expect(title(page, 'Reviewed title')).toHaveAttribute('lang', 'en');
     // One listing by the resolver for its own comparison, one for the shelf.
@@ -1431,11 +1421,7 @@ test.describe('series folder', () => {
     const books = [...SERIES, row(9, 'Zadig', 'Voltaire', '1747')];
     await installNativeMock(page, { books });
     await page.goto('/');
-    await openSyncPanel(page);
-    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-    await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
-    // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
-    await syncDetails(page).click();
+    await loadCatalog(page);
     await folderCard(page).click();
     await folder(page).locator('.book').first().click({ button: 'right' });
     await expect(actionRows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, BOOK_ACTIONS.remove]);
@@ -1446,12 +1432,14 @@ test.describe('series folder', () => {
     await expect(folder(page).locator('.book').first()).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    // A confirmation raised from the synchronized list holds the sheet back: no gesture opens one under it.
-    await syncDetails(page).click();
-    await page.locator('[data-catalog-row]').first().getByRole('button', { name: 'Remove from synchronized library' }).click();
+    // A confirmation raised from a sheet holds the other sheets back: no gesture opens one under it.
+    await folderCard(page).click();
+    await folder(page).locator('.book').first().click({ button: 'right' });
+    await sheetRow(page, BOOK_ACTIONS.remove).click();
     await expect(confirmDialog(page)).toBeVisible();
     await shelf(page).getByRole('button', { name: /^Zadig/ }).dispatchEvent('contextmenu');
-    await expect(actionsSheet(page)).toHaveCount(0);
+    await expect(actionsSheet(page)).toHaveCount(1);
+    await expect(actionsSheet(page)).not.toContainText('Zadig');
     await expect(confirmDialog(page)).toHaveCount(1);
   });
 
@@ -1493,11 +1481,7 @@ test.describe('flows over a series folder', () => {
   async function enterFolder(page: Page, { books = SERIES, sync = false, name = 'Little Women, 7 books', ...options }: MockOptions & { sync?: boolean; name?: string } = {}) {
     await installNativeMock(page, { books, ...options });
     await page.goto('/');
-    await openSyncPanel(page);
-    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-    await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
-    // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
-    await syncDetails(page).click();
+    await loadCatalog(page);
     if (sync) {
       await syncButton(page).click();
       await expect(syncButton(page)).toHaveAttribute('aria-expanded', 'true');
@@ -1670,15 +1654,11 @@ test.describe('focus restore', () => {
   const importButton = (page: Page) => page.getByRole('button', { name: 'Import EPUB', exact: true });
   const continueButton = (page: Page) => page.getByRole('button', { name: 'Continue reading', exact: true });
 
-  /** The row actions come from the remote catalog, which loads when it is opened. */
+  /** The row actions come from the local catalog, which is read again when the sync details open. */
   async function start(page: Page, books: Book[], options: MockOptions = {}) {
     await installNativeMock(page, { ...options, books });
     await page.goto('/');
-    await openSyncPanel(page);
-    await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-    await expect(page.locator('[data-catalog-row]')).toHaveCount(books.length);
-  // The rows stay in the document; the panel is closed so the shelf is as the reader has it.
-  await syncDetails(page).click();
+    await loadCatalog(page);
   }
 
   /** Chooses a row of the target's sheet; the removal asks its named question, the eviction asks nothing. */

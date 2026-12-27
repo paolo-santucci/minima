@@ -518,6 +518,17 @@ Owner request. The file input accepts several files (`multiple`), and an import 
 
 Owner request, which changes OBS-012: `Export map` puts every entry of the contents on the canvas, with highlights or not. A chapter without highlights weighs as much as one highlight in the radial layout, so it has a sector of its own. Consequences for OBS-013: deleting the last highlight of a chapter no longer removes the chapter's card, and an update of an older map adds the missing chapters without moving a card, so they can land out of order around the old ones; deleting the canvas and exporting again gives the clean layout. Looked at in a drawing of the JSON, not in Obsidian.
 
+### Increment: a Synchronization page and clearer sync details (2026-12-27)
+
+Owner request: the cloud settings and the sync pop-up were confusing. The owner approved the second round of mockups (`docs/references/mockups/sync-*`).
+
+- Settings has one `Synchronization` row that opens a page: state, books, services, technical details (bible §6.8). `Books in the cloud` joins the former `Removed books` and `Cloud content` levels. There is no `Synchronize now` in it, by owner decision.
+- The clouds are a list (`sync-services.ts`), so that another one is a kind, its texts and its fields in `SyncConnect.svelte`. Only Dropbox and WebDAV exist; the native side still needs its own adapter for a new one.
+- The sync details say the state in plain words, one action and the facts (`sync-overview.ts`), and list the choices that wait (`sync-choices.ts`). The former `Synchronized books` list is gone: evicting and removing are in the book actions sheet, verifying a remote copy is in the technical details.
+- Changing cloud asks once: the connect page names what is replaced and what is sent, and `Connect` switches. The disclosure is unchanged, version 4.
+
+No native command, journal format or provider request changed. Unit tests and Playwright over a mocked native layer; not run on a device or with a live provider. Rubric v1 unchanged.
+
 ### Increment: a menu for each export (2026-12-27)
 
 Owner request. Settings keeps the vault folder on its first page and gives `Book note`, `Book map` and `Quotes` a menu each, in the levels the Synchronization menu introduced. The menus that write to the vault are disabled until one is chosen; on Android and iOS quotes are shared, so theirs always opens. The export settings are now read once when Settings opens, not each time its first page is drawn, so an edit is still there on the way back. Consequence on a computer without a vault: the templates of `Export Markdown…` cannot be edited until a vault is chosen. Checked with unit tests and in Chromium with a fake native layer; the Maestro export flow was adapted and not run.

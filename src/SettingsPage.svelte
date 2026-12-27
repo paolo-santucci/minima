@@ -42,7 +42,7 @@
   let {
     strings, entry = 'page', preview, ready, unreadable = false, snapshot, state: syncState, mark, overview, lastSuccess, now, transition,
     onbeforechange, onchanged, onclose, notices, exports, exportForm, exportTitles, technical, onrestore,
-    cloud, covers, cloudRestarted, onsyncopen, oncleanup, oncleanupcancel,
+    cloud, cloudUnread, covers, cloudRestarted, onsyncopen, oncleanup, oncleanupcancel,
   }: {
     strings: SettingsStrings;
     entry?: SettingsEntry;
@@ -82,6 +82,8 @@
     onrestore: (row: RemovedBookRow) => Promise<{ applied: boolean; message: string }>;
     /** The books of the sync folder and the removed ones, from the journal the application loaded. */
     cloud: CloudContents;
+    /** The last local read of those lists failed. */
+    cloudUnread: boolean;
     /** Cover images by book, where the shelf has one. */
     covers: Readonly<Record<string, string | null>>;
     /** The last synchronization found a cloud with another history. */
@@ -135,7 +137,7 @@
     ? { ...overview, text: strings.syncedWith(when[0].toLocaleUpperCase() + when.slice(1), providerName) } : overview);
   const services = $derived(setup === null ? null
     : serviceRows(inUse, overview.action ? overview.title[0].toLocaleLowerCase() + overview.title.slice(1) : null, strings));
-  const cloudCounts = $derived(strings.shelfCounts(cloud.books.length, cloud.books.filter(({ onDevice }) => !onDevice).length));
+  const cloudCounts = $derived(cloudUnread ? strings.unreadable : strings.shelfCounts(cloud.books.length, cloud.books.filter(({ onDevice }) => !onDevice).length));
   const heading = $derived(level.id === 'page' ? strings.pageTitle : level.id === 'export' ? exportTitles[level.kind] : level.id === 'sync' ? strings.syncSection
     : level.id === 'connect' ? (level.mode === 'connect' ? strings.connectTitle : strings.signInTitle)(strings.providerName(level.kind))
     : providerName);
@@ -378,7 +380,7 @@
 <dialog class="settings-page" bind:this={dialog} aria-labelledby={titleId} {onclose} {oncancel}>
   <div class="folder-page">
     {#if level.id === 'cloud'}
-      <CloudContent bind:this={cloudLevel} {strings} {titleId} contents={cloud} {covers} connected={inUse !== null} cleanable={setup === 'connected'} {when}
+      <CloudContent bind:this={cloudLevel} {strings} {titleId} contents={cloud} unread={cloudUnread} {covers} connected={inUse !== null} cleanable={setup === 'connected'} {when}
         restarted={cloudRestarted} running={cleaning} {restoringId} notice={cloudNotice}
         onask={askCleanup} onrestore={restore} oncancel={oncleanupcancel} {onback} />
     {:else}

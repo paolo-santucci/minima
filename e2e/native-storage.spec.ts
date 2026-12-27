@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { closeSettings, openRemovedBooks, openSettings, openSyncPanel, settingsPage, syncPanel } from './support/sync-ui';
-import { EXPORT, REMOVED_BOOKS_ROW, SETTINGS } from './support/names';
+import { closeSettings, openSettings, openSyncPanel, settingsPage, syncPanel } from './support/sync-ui';
+import { EXPORT } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -155,10 +155,9 @@ test('native run never opens IndexedDB', async ({ page }) => {
     (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length;
   const readsBefore = await catalogReads();
   await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-  const journalRow = page.locator('[data-catalog-row]').filter({ hasText: JOURNAL_ONLY.title });
-  await expect(journalRow).toContainText('Not downloaded');
-  await expect(page.getByText('Possible legacy copy')).toHaveCount(0);
+  await expect.poll(catalogReads).toBeGreaterThan(readsBefore);
+  const cloudCard = page.locator('.library-row .book').filter({ hasText: JOURNAL_ONLY.title });
+  await expect(cloudCard).toBeVisible();
   // One catalog load composes the native availability once.
   expect((await catalogReads()) - readsBefore).toBe(1);
 
@@ -223,19 +222,16 @@ test('browser preview shows the gear and the preview sentence, and invokes no na
   await openSettings(page);
   await expect(settingsPage(page)).toContainText('Synchronization is available in the minima app, not in this preview.');
   await expect(settingsPage(page).getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
-  // The preview draws no provider row; Removed books and the three exports need no provider.
-  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(4);
-  await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
+  // The Synchronization row is a sentence there: it opens nothing. The three exports need no provider.
+  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(3);
   await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.section })).toBeVisible();
   await expect(settingsPage(page).getByRole('button', { name: EXPORT.mapSection })).toBeEnabled();
   await expect(syncPanel(page)).toHaveCount(0);
-  await openRemovedBooks(page);
-  await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
   await closeSettings(page);
 
   await openSyncPanel(page);
   await expect(page.locator('div.sync-panel').locator('[data-sync-state="disabled"]')).toBeVisible();
   await expect(page.locator('div.sync-panel').getByRole('textbox')).toHaveCount(0);
-  await expect(page.locator('div.sync-panel').getByRole('button', { name: /Connect|Reauthorize|Disconnect/ })).toHaveCount(0);
+  await expect(page.locator('div.sync-panel').getByRole('button', { name: /Connect|Sign in|Disconnect|Manage/ })).toHaveCount(0);
   expect(await invokes()).toEqual([]);
 });

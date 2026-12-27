@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { EXPORT_CATALOG } from '../../src/lib/export-strings';
 import { CATALOG, SETTINGS_CATALOG } from '../../src/lib/strings';
+import { SYNC_CATALOG } from '../../src/lib/sync/sync-strings';
 
 /**
  * The accessible names and sentences the specs assert, read from the English catalogs the app renders from
@@ -15,11 +16,10 @@ export const SETTINGS = SETTINGS_CATALOG.en;
 export const LIBRARY = CATALOG.en;
 export const EXPORT = EXPORT_CATALOG.en;
 
-/** Every section heading of the Settings page, in order. */
-export const SETTINGS_SECTIONS = [SETTINGS.syncSection, EXPORT.section] as const;
+export const SYNC = SYNC_CATALOG.en;
 
-/** The row that opens the Removed books level; its accessible name starts with the row title and may add a count. */
-export const REMOVED_BOOKS_ROW = new RegExp('^' + SETTINGS.removedBooks);
+/** Every section heading of the first Settings page, in order; synchronization is a row of its own. */
+export const SETTINGS_SECTIONS = [EXPORT.section] as const;
 
 /** The book-actions sheet: its name, the row labels and the named confirmations. */
 export const BOOK_ACTIONS = {

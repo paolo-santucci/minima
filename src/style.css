@@ -330,7 +330,7 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .sync-technical summary:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
 .sync-technical-label { margin: 1rem 0 0; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); }
 /* A book in a list: a small cover, the title and the author (bible §6.8). */
-.cloud-row { justify-content: flex-start; align-items: flex-start; gap: .875rem; padding-block: .5rem; }
+.settings-row.cloud-row { justify-content: flex-start; align-items: flex-start; gap: .875rem; padding-block: .5rem; }
 .cloud-row > .settings-row-text { align-self: center; }
 .cloud-cover { flex: none; display: grid; place-items: center; width: 2.25rem; height: 3.375rem; overflow: hidden; border: 1px solid var(--page-ink-muted); border-radius: .25rem; font: 600 1rem/1 var(--page-serif); color: var(--page-accent); }
 .cloud-cover:has(img) { border: 0; }

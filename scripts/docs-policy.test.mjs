@@ -881,20 +881,20 @@ test('the UI design bible lists the milestone S English and Italian strings', ()
   const copy = bibleSection(read(BIBLE), '## 10. Copy and localization');
 
   for (const token of [
-    'Book removed. You can restore it in Settings → Synchronization → Removed books.',
-    'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    'Book removed. You can restore it in Settings → Synchronization.',
+    'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione.',
     'Book restored. It will appear on all devices after the next synchronization.',
     'Libro ripristinato. Comparirà su tutti i dispositivi dopo la prossima sincronizzazione.',
     'Couldn’t restore. Nothing was changed.',
     'Impossibile ripristinare. Non è stato modificato nulla.',
     'No removed books.',
     'Nessun libro rimosso.',
-    'Two versions of a book need your choice. Choose in Synchronized books.',
-    'Due versioni di un libro richiedono una scelta. Scegli in Libri sincronizzati.',
+    'Two choices waiting',
+    'Due scelte in attesa',
     'This book was removed from the library. Restore it in Settings.',
     'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
-    'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
-    'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+    'Your highlights and notes stay. You can restore it in Settings → Synchronization.',
+    'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione.',
     'Remove “<title>” from the library on all devices?',
     'Rimuovere “<title>” dalla libreria su tutti i dispositivi?',
     'Resume reading',
@@ -1020,7 +1020,7 @@ test('the two-device checklist describes the current base and states a filled ch
   assert.match(four, /single|one remote position/i, 'case 4 covers the single remote offer');
   assert.match(four, /never adopted automatically|no auto-adopt|not adopted automatically/i, 'case 4 states no auto-adopt');
   const six = section(6);
-  assert.match(six, /Settings → (?:Synchronization → )?Removed books/, 'case 6 uses Settings → Removed books');
+  assert.match(six, /Settings → Synchronization → Books in the cloud/, 'case 6 uses Settings → Synchronization → Books in the cloud');
   assert.match(six, /Restore/, 'case 6 covers Restore');
   assert.match(six, /minima-cover-v1-/, 'case 6 checks the cover object is present');
   assert.match(six, /minima-book-v1-/, 'case 6 checks the book object is present');
@@ -1116,7 +1116,7 @@ test('the live documents carry no stale S-era phrase and describe the wired shee
   assert.match(increment, /\breview dialogs?\b/i, 'the S increment names the review dialogs');
 
   const architecture = read('docs/architecture.md');
-  for (const component of ['BookActionsSheet.svelte', 'ReviewDialog.svelte', 'RemovedBooks.svelte']) {
+  for (const component of ['BookActionsSheet.svelte', 'ReviewDialog.svelte', 'CloudContent.svelte']) {
     assert.ok(architecture.includes(component), `docs/architecture.md does not map ${component}`);
   }
   assert.match(architecture, /\bBookCard\.svelte\b[^.\n]*\bowns no menu\b/i, 'BookCard is the card, not the menu');

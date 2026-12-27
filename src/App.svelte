@@ -538,6 +538,8 @@
   // catalog surface raises a request, the confirmation is consumed here, and the
   // committed result is reported to the synchronization status.
   let catalog = $state<CatalogAvailability | null>(null);
+  /** The last local read of the catalog failed: what is shown of it is older, or nothing. */
+  let catalogUnread = $state(false);
   let lifecyclePlan = $state<LifecycleConfirmationPlan | null>(null);
   let lifecycleBookId = $state('');
   let lifecycleTrigger = $state<HTMLElement | null>(null);
@@ -1393,14 +1395,15 @@
 
   /**
    * Refreshes the catalog the library rows offer their actions from. A failed read
-   * keeps the last known snapshot: the catalog surface reports the failure with its
-   * own fixed sentence, and the library never claims a state it cannot read.
+   * keeps the last known snapshot: the books in the cloud report the failure with
+   * their own fixed sentence, and the library never claims a state it cannot read.
    */
   async function refreshCatalog(): Promise<void> {
     if (!isTauri()) return;
     try {
       catalog = await loadCatalog();
-    } catch { /* The catalog remains advisory until the next successful local read. */ }
+      catalogUnread = false;
+    } catch { catalogUnread = true; /* The catalog remains advisory until the next successful local read. */ }
   }
 
   /**
@@ -2859,7 +2862,7 @@
       ready={syncSnapshotReady} unreadable={syncUnreadable} snapshot={syncSnapshot}
       state={syncStatusView.state} mark={syncIconMark} {overview} lastSuccess={currentSuccess} {now} transition={syncTransition}
       onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange} onrestore={restoreRemoved}
-      cloud={cloudView} covers={coverUrls} cloudRestarted={foregroundState?.outcome?.reason === 'cloud-restarted'}
+      cloud={cloudView} cloudUnread={catalogUnread} covers={coverUrls} cloudRestarted={foregroundState?.outcome?.reason === 'cloud-restarted'}
       onsyncopen={() => { void refreshCatalog(); }} oncleanup={cleanCloud} oncleanupcancel={cancelForegroundSync}
       onclose={closeSettings} notices={appNotices} exports={exportRows} {exportForm} {exportTitles} technical={syncTechnical} />
   {/if}

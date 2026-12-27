@@ -1,13 +1,14 @@
 # Approved mockups
 
-The screens the owner approved on 2026-12-17 and 2026-12-18, as images of the
+The screens the owner approved on 2026-12-17, 2026-12-18 and 2026-12-27, as images of the
 mockup canvas (390 × 844 phone frames, rendered at 2×). They are the visual
 reference for the UI design bible (`docs/canon/ui-design-bible.md`):
 where the bible's words and a mockup disagree, the mockup shows what was
 approved and the bible is corrected to match it. Sample text is from public
 domain books.
 
-Every screen exists in the three appearances: Paper, Night and E-ink.
+Every screen exists in the three appearances: Paper, Night and E-ink, except
+where the synchronization table below lists Paper only.
 
 The series folder images end with a footnote about series order, cloud marks and
 finished checks. It is not part of the screen (bible §6.6, 2026-12-19).
@@ -30,6 +31,28 @@ finished checks. It is not part of the screen (bible §6.6, 2026-12-19).
 | Confirm clearing highlights and notes | [confirm-clear-paper](confirm-clear-paper.png) | [confirm-clear-night](confirm-clear-night.png) | [confirm-clear-eink](confirm-clear-eink.png) | §6.6 |
 
 The rows from "Library, grouped" down were added on 2026-12-18 for the remote library, export and settings specification; the owner approved the series folders and chose the View, Highlight, Add note and Export quote icons (V1, H2, Q1, E1) the same day; the owner approved all of these screens later that day, with the export placement and the library book actions. [book-map-canvas-export.png](book-map-canvas-export.png) illustrates what Export map writes into the vault (a JSON Canvas mind map, OBS-012), opened in Obsidian; it is not an app screen.
+
+## Synchronization (2026-12-27)
+
+In Italian, approved by the owner on 2026-12-27. For synchronization they replace the first section of the
+older `settings-*` images.
+
+| Screen | Paper | Night | E-ink | Bible |
+|---|---|---|---|---|
+| Synchronization page | [sync-menu-paper](sync-menu-paper.png) | [sync-menu-night](sync-menu-night.png) | [sync-menu-eink](sync-menu-eink.png) | §6.8 |
+| Page of the service in use | [sync-service-paper](sync-service-paper.png) | [sync-service-night](sync-service-night.png) | [sync-service-eink](sync-service-eink.png) | §6.8 |
+| Sync details in the library | [sync-details-paper](sync-details-paper.png) | [sync-details-night](sync-details-night.png) | [sync-details-eink](sync-details-eink.png) | §6.6 |
+| Synchronization page before a cloud is set up | [sync-menu-off-paper](sync-menu-off-paper.png) | — | — | §6.8 |
+| Connect Dropbox | [sync-connect-dropbox-paper](sync-connect-dropbox-paper.png) | — | — | §6.8 |
+| Connect WebDAV | [sync-connect-webdav-paper](sync-connect-webdav-paper.png) | — | — | §6.8 |
+| Waiting for the sign-in | [sync-waiting-paper](sync-waiting-paper.png) | — | — | §6.8 |
+| Books in the cloud | [sync-books-paper](sync-books-paper.png) | — | — | §6.8 |
+| Sync details with choices | [sync-details-choices-paper](sync-details-choices-paper.png) | — | — | §6.6 |
+| Sync details, sign in again | [sync-details-sign-in-paper](sync-details-sign-in-paper.png) | — | — | §6.6 |
+| Sync details during a run | [sync-details-running-paper](sync-details-running-paper.png) | — | — | §6.6 |
+| Sync details on a wide window | [sync-details-desktop-paper](sync-details-desktop-paper.png) | — | — | §6.6 |
+
+## Icons and notes
 
 [icons.png](icons.png) shows the approved icon family D (fine line + typographic) in
 all three appearances (bible §5).

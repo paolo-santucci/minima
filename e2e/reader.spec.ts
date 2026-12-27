@@ -3,6 +3,7 @@ import { test, expect, type Page, type Frame } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { zipSync, unzipSync, strToU8 } from 'fflate';
 import { highlightSelection } from './support/annotation';
+import { importAndOpen } from './support/import';
 const fixture = () => Buffer.from(zipSync({
   mimetype: [strToU8('application/epub+zip'), { level: 0 }],
   'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
@@ -38,7 +39,7 @@ test('import, highlight, export, navigate and restore', async ({page}) => {
     return route.abort();
   });
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name:'fixture.epub', mimeType:'application/epub+zip', buffer:fixture() });
+  await importAndOpen(page, 'fixture.epub', fixture());
   const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
   await expect.poll(async () => {
     const alert = page.getByRole('alert');
@@ -108,7 +109,7 @@ test('semantic chapter spans spine sections; typography survives reopening', asy
   data['two.xhtml'] = strToU8(html('<p>' + 'continuation '.repeat(400) + '</p><h1 id="next">Next chapter</h1><p>Finish.</p>'));
   const buffer = Buffer.from(zipSync(data));
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name:'chapters.epub', mimeType:'application/epub+zip', buffer });
+  await importAndOpen(page, 'chapters.epub', buffer);
   const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
   await expect(status).toHaveText('3 min left in chapter', {timeout: 20000});
   let frame = await publicationFrame(page, 'Beginning');
@@ -134,7 +135,7 @@ test('the time left in a chapter nested in a part leaves out the rest of the par
   data['one.xhtml'] = strToU8(html('<h1>Part 1</h1><h2 id="first">First</h2><p>A short chapter.</p>'));
   data['two.xhtml'] = strToU8(html('<h2>Second</h2><p>' + 'word '.repeat(2250) + '</p>'));
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name:'parts.epub', mimeType:'application/epub+zip', buffer: Buffer.from(zipSync(data)) });
+  await importAndOpen(page, 'parts.epub', Buffer.from(zipSync(data)));
   const status = page.getByRole('button',{ name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
   await publicationFrame(page, 'First');
   // The section alone gives the first estimate; the contents are read just after it.

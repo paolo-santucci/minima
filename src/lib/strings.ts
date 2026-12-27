@@ -116,9 +116,17 @@ export interface LibraryStrings {
   /** Accessible name of the shelf. */
   library: string;
   openingBook: string; dismiss: string;
-  /** Why an import added nothing. */
+  /** The file being imported, by its position in the selection. */
+  importing(position: number, total: number): string;
+  booksAdded(count: number): string;
+  booksAlreadyHeld(count: number): string;
+  /** Introduces the list of the files that were not imported. */
+  filesNotImported(count: number): string;
+  /** Why a file was not imported. */
   importRefused: Readonly<Record<ImportRefusal, string>>;
   importUnavailable: string;
+  /** Follows the reason when the only file chosen was not imported. */
+  nothingAdded: string;
   /** The catalog metadata could not be filled in at start. */
   detailsNotRead: string;
 }
@@ -129,6 +137,8 @@ const englishHighlights = counter('en', 'highlight', 'highlights');
 const italianHighlights = counter('it', 'evidenziazione', 'evidenziazioni');
 const englishNotes = counter('en', 'note', 'notes');
 const italianNotes = counter('it', 'nota', 'note');
+const englishFiles = counter('en', 'file was', 'files were');
+const italianFiles = counter('it', 'file non è stato', 'file non sono stati');
 const englishRules = new Intl.PluralRules('en');
 const italianRules = new Intl.PluralRules('it');
 const englishPosition = new Intl.NumberFormat('en');
@@ -247,20 +257,26 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     importEpub: 'Import EPUB', emptyLibrary: 'Nothing but the book. Import an EPUB to begin.',
     continueReading: 'Continue reading', library: 'Library',
     openingBook: 'Opening book…', dismiss: 'Dismiss',
+    importing: (position, total) => total === 1 ? 'Importing book…'
+      : `Importing book ${englishPosition.format(position)} of ${englishPosition.format(total)}…`,
+    booksAdded: (count) => `${englishBooks(count)} added to the library.`,
+    booksAlreadyHeld: (count) => `${englishBooks(count)} ${count === 1 ? 'was' : 'were'} already in the library.`,
+    filesNotImported: (count) => `${englishFiles(count)} not imported:`,
     importRefused: {
-      'too-large': 'This EPUB is too large to import. Nothing was added to the library.',
-      protected: 'This EPUB is protected and cannot be imported. Nothing was added to the library.',
-      'unsafe-path': 'This EPUB contains unsafe file paths. Nothing was added to the library.',
-      removed: 'This book was removed from the synchronized library and was not imported again.',
-      'invalid-encoding': 'This file is not a readable EPUB. Nothing was added to the library.',
-      'invalid-metadata': 'This EPUB has invalid metadata. Nothing was added to the library.',
-      'identity-mismatch': 'This EPUB could not be verified. Nothing was added to the library.',
-      malformed: 'This EPUB is damaged or malformed. Nothing was added to the library.',
-      limits: 'This EPUB exceeds the supported limits. Nothing was added to the library.',
-      'not-epub': 'This file is not an EPUB. Nothing was added to the library.',
-      'unreadable-epub': 'This file could not be opened as an EPUB. Nothing was added to the library.',
+      'too-large': 'This EPUB is too large to import.',
+      protected: 'This EPUB is protected and cannot be imported.',
+      'unsafe-path': 'This EPUB contains unsafe file paths.',
+      removed: 'This book was removed from the synchronized library.',
+      'invalid-encoding': 'This file is not a readable EPUB.',
+      'invalid-metadata': 'This EPUB has invalid metadata.',
+      'identity-mismatch': 'This EPUB could not be verified.',
+      malformed: 'This EPUB is damaged or malformed.',
+      limits: 'This EPUB exceeds the supported limits.',
+      'not-epub': 'This file is not an EPUB.',
+      'unreadable-epub': 'This file could not be opened as an EPUB.',
     },
-    importUnavailable: 'The selected file could not be read. Nothing was added to the library.',
+    importUnavailable: 'The selected file could not be read.',
+    nothingAdded: 'Nothing was added to the library.',
     detailsNotRead: 'Book details could not be read; the library still works.',
   },
   it: {
@@ -378,20 +394,26 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     importEpub: 'Importa EPUB', emptyLibrary: 'Nient’altro che il libro. Importa un EPUB per iniziare.',
     continueReading: 'Continua a leggere', library: 'Libreria',
     openingBook: 'Apertura del libro…', dismiss: 'Ignora',
+    importing: (position, total) => total === 1 ? 'Importazione del libro…'
+      : `Importazione del libro ${italianPosition.format(position)} di ${italianPosition.format(total)}…`,
+    booksAdded: (count) => `${italianBooks(count)} ${count === 1 ? 'aggiunto' : 'aggiunti'} alla libreria.`,
+    booksAlreadyHeld: (count) => `${italianBooks(count)} ${count === 1 ? 'era' : 'erano'} già nella libreria.`,
+    filesNotImported: (count) => `${italianFiles(count)} importat${count === 1 ? 'o' : 'i'}:`,
     importRefused: {
-      'too-large': 'Questo EPUB è troppo grande da importare. Non è stato aggiunto nulla alla libreria.',
-      protected: 'Questo EPUB è protetto e non si può importare. Non è stato aggiunto nulla alla libreria.',
-      'unsafe-path': 'Questo EPUB contiene percorsi di file non sicuri. Non è stato aggiunto nulla alla libreria.',
-      removed: 'Questo libro è stato rimosso dalla libreria sincronizzata e non è stato importato di nuovo.',
-      'invalid-encoding': 'Questo file non è un EPUB leggibile. Non è stato aggiunto nulla alla libreria.',
-      'invalid-metadata': 'Questo EPUB ha metadati non validi. Non è stato aggiunto nulla alla libreria.',
-      'identity-mismatch': 'Non è stato possibile verificare questo EPUB. Non è stato aggiunto nulla alla libreria.',
-      malformed: 'Questo EPUB è danneggiato o malformato. Non è stato aggiunto nulla alla libreria.',
-      limits: 'Questo EPUB supera i limiti supportati. Non è stato aggiunto nulla alla libreria.',
-      'not-epub': 'Questo file non è un EPUB. Non è stato aggiunto nulla alla libreria.',
-      'unreadable-epub': 'Non è stato possibile aprire questo file come EPUB. Non è stato aggiunto nulla alla libreria.',
+      'too-large': 'Questo EPUB è troppo grande da importare.',
+      protected: 'Questo EPUB è protetto e non si può importare.',
+      'unsafe-path': 'Questo EPUB contiene percorsi di file non sicuri.',
+      removed: 'Questo libro è stato rimosso dalla libreria sincronizzata.',
+      'invalid-encoding': 'Questo file non è un EPUB leggibile.',
+      'invalid-metadata': 'Questo EPUB ha metadati non validi.',
+      'identity-mismatch': 'Non è stato possibile verificare questo EPUB.',
+      malformed: 'Questo EPUB è danneggiato o malformato.',
+      limits: 'Questo EPUB supera i limiti supportati.',
+      'not-epub': 'Questo file non è un EPUB.',
+      'unreadable-epub': 'Non è stato possibile aprire questo file come EPUB.',
     },
-    importUnavailable: 'Non è stato possibile leggere il file scelto. Non è stato aggiunto nulla alla libreria.',
+    importUnavailable: 'Non è stato possibile leggere il file scelto.',
+    nothingAdded: 'Non è stato aggiunto nulla alla libreria.',
     detailsNotRead: 'Non è stato possibile leggere i dettagli dei libri. La libreria funziona comunque.',
   },
 };

@@ -180,8 +180,7 @@ The library is the entry point when no publication is open. The primary navigati
 stateDiagram-v2
     [*] --> Library
     Library --> Importing: Select publication
-    Importing --> Reading: Valid import and open
-    Importing --> Library: Cancel or recoverable failure
+    Importing --> Library: Imported, cancelled or refused
     Library --> Reading: Open book
     Reading --> Controls: Central tap / status tap / keyboard
     Controls --> Reading: Dismiss or navigate
@@ -208,7 +207,7 @@ This diagram describes target states. The current implementation keeps much of t
 | --- | --- | --- | --- |
 | UX-001 | Library, empty | Product identity and a clear import action; no account setup barrier. | A |
 | UX-002 | Library, populated | A Continue reading card for the book last read on this device (device-local, descriptive only), then the grouped grid of covers with title and author (LIB-010), series folders (LIB-011) and availability signifiers (LIB-012); book actions (LIB-013) open on a long press, right-click, the keyboard menu key or a focus-only Actions button. A book without a stored cover image gets a typographic cover drawn from the appearance tokens. Open an entry without loading all EPUB BLOBs into UI state. | A (native catalog query), I (native IPC) |
-| UX-003 | Opening | Show concise progress or busy state; prevent conflicting open/import commands. | I |
+| UX-003 | Opening and importing | Show concise progress or busy state; prevent conflicting open/import commands. | I |
 | UX-004 | Reading | Publication plus a status line showing the time or the pages left in the chapter; a tap on the status line switches between the two and the choice persists on the device. No permanent toolbar. | A |
 | UX-005 | Temporary controls | A top bar with Library, the book title and the chapter; a position row; and three items: Contents, Highlights and Appearance (typography and theme). Export is a book-level action and lives in the book map header and the library book actions (owner decision, 2026-12-18; §9.5.4, LIB-013). No previous/next buttons. Dismiss without changing position. | A |
 | UX-006 | Contents | One full-screen book map: the nested TOC in publication order, read, current and unread chapters, the highlights under their chapters, and filters Everything, Chapters and Highlights; navigate to the correct location. In E-ink the map is paged, each page ending on a whole entry. | A |
@@ -279,13 +278,16 @@ This diagram describes target states. The current implementation keeps much of t
 
 ### 5.1 Import workflow
 
-1. The user explicitly opens the import action and selects an EPUB through the OS or browser file picker.
+1. The user explicitly opens the import action and selects one or more EPUBs through the OS or browser file picker. The steps below run for each file, one file at a time.
 2. The application reads the selected file without trusting the extension or external metadata alone.
 3. Structural archive preflight and DRM/protection checks run before rendering.
 4. SHA-256 is calculated over the exact original bytes; metadata is extracted through the publication engine.
 5. The native repository verifies identity again and saves an immutable publication record, atomically where possible.
 6. If an identical fingerprint exists, retain its existing record and reading state rather than add a duplicate.
-7. Open the canonical stored record; on failure, surface a recoverable error and return to a usable library state.
+7. Make the book's library thumbnail (LIB-003).
+8. Stay in the library, list the new books and say what happened; on failure, surface a recoverable error and leave the library usable.
+
+**LIB-017 (new, owner decision 2026-12-27) — Import stays in the library.** An import never opens a book, whether one file or several were chosen. While it runs, a notice names the file by its position (`Importing book 2 of 5…`) and the other library operations wait. A file that is refused, unreadable or not stored does not stop the files after it. At the end a toast counts the books added and those already in the library; if any file failed, a notice that stays until dismissed lists each one by file name with its reason (LIB-005).
 
 **LIB-001 (amended, owner decisions 2026-12-18 and D18 2026-12-21).** Books enter the library in one way: **import** on a device. The EPUB is validated and stored locally. When sync is enabled, the next cycle uploads it as `minima-book-v1-<sha256>.epub` (§10.8) and its cover as `minima-cover-v1-<sha256>` (LIB-016). Other devices learn of the book from the journal. The sync folder is minima's own storage: minima never lists it and never reads a file it did not write there (D18). Discovery of files the user places in the folder (former LIB-008) is withdrawn.
 
@@ -293,7 +295,7 @@ The browser input supports `.epub`; mobile Files/SAF and Open With integrations 
 
 **LIB-002 (amended 2026-12-21) — Identity.** Exact-byte SHA-256 is the publication identity, computed at import. Two imports of the same bytes are one book. A revised edition is a distinct publication; automatic annotation migration across editions is out of MVP unless separately approved. The provisional identity of discovered files (path, revision, size) and their linking (2026-12-18) are withdrawn with discovery (D18).
 
-**LIB-003 (amended 2026-12-18).** Store title, author, original filename, fingerprint and immutable bytes. If title is unavailable, use a reasonable filename-derived title. Display extracted metadata as plain text, never raw HTML. Cover images are kept as **device-local thumbnails** (owner decision, 2026-12-18): the first time a book is opened on a device, the WebView draws the EPUB's declared cover at most 240 × 360 px as JPEG and the native store keeps it in its own `cover_thumbnails` table (browser preview: the `covers` IndexedDB store), at most 256 KiB, keyed by fingerprint and only for a visible catalog book. Thumbnails are a cache: they are never exported or read by catalog queries, and a missing or failed thumbnail leaves the typographic cover (UX-002). Since 2026-12-21 a copy of the thumbnail is also uploaded as the book's cover object (LIB-016).
+**LIB-003 (amended 2026-12-18).** Store title, author, original filename, fingerprint and immutable bytes. If title is unavailable, use a reasonable filename-derived title. Display extracted metadata as plain text, never raw HTML. Cover images are kept as **device-local thumbnails** (owner decision, 2026-12-18): when a book is imported, or first opened on a device that has no thumbnail of it, the WebView draws the EPUB's declared cover at most 240 × 360 px as JPEG and the native store keeps it in its own `cover_thumbnails` table (browser preview: the `covers` IndexedDB store), at most 256 KiB, keyed by fingerprint and only for a visible catalog book. Thumbnails are a cache: they are never exported or read by catalog queries, and a missing or failed thumbnail leaves the typographic cover (UX-002). Since 2026-12-21 a copy of the thumbnail is also uploaded as the book's cover object (LIB-016).
 
 In addition to title, author, original filename and fingerprint, the catalog stores:
 
@@ -355,7 +357,7 @@ The two destructive actions come last, set apart and in the danger colour. Remov
 - No percentage, streak, count or goal is displayed (product vision NG1). The Continue reading card is unchanged. Series folders show no progress.
 - The availability signifier (LIB-012) keeps the trailing bottom corner, so the two never overlap.
 
-**LIB-017 (new, 2026-12-26) — Copies of one book.** The identity of a book is the SHA-256 of its file (LIB-003), so the same book saved twice, for example with another cover or edited metadata, is two books. Books on the shelf with the same title and authors, ignoring case, accents, punctuation and the order of names, and not two volumes of one series, are offered as copies. On a copy that is on this device the book actions offer `Merge with the other copy`. After confirmation the highlights and notes of the other copies move to the kept one, which also takes the finished mark and, only when it has no reading position, the last one of the others; then the other copies are removed as with `Remove from library`. A highlight is placed by its locator when that still names its text, otherwise by its text. If one has no place in the kept copy, or has two unresolved versions, nothing is changed. Nothing is merged without the reader's confirmation, because two editions can share a title.
+**LIB-020 (new, 2026-12-26) — Copies of one book.** The identity of a book is the SHA-256 of its file (LIB-003), so the same book saved twice, for example with another cover or edited metadata, is two books. Books on the shelf with the same title and authors, ignoring case, accents, punctuation and the order of names, and not two volumes of one series, are offered as copies. On a copy that is on this device the book actions offer `Merge with the other copy`. After confirmation the highlights and notes of the other copies move to the kept one, which also takes the finished mark and, only when it has no reading position, the last one of the others; then the other copies are removed as with `Remove from library`. A highlight is placed by its locator when that still names its text, otherwise by its text. If one has no place in the kept copy, or has two unresolved versions, nothing is changed. Nothing is merged without the reader's confirmation, because two editions can share a title.
 
 **LIB-018 (new, owner decision 2026-12-27, amends OD-3) — Cloud content.** Settings → Synchronization → `Cloud content` lists the books of the sync folder by title, with whether each is on this device, and the removed books. It is built from the journal, never from a listing (D18). `Delete forever`, for one removed book or all, deletes the files of the book from the folder after a confirmation. A book that another device restored meanwhile is kept. These cleanups are the only actions that delete remote objects.
 

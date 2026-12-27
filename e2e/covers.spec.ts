@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
+import { chooseFiles } from './support/import';
 
 /**
- * Library covers (LIB-003, bible §6.6) in browser preview: the first open of a
+ * Library covers (LIB-003, bible §6.6) in browser preview: the import of a
  * book makes a device-local thumbnail from its EPUB cover, and the library grid
- * shows it from then on. A book without a cover keeps its typographic cover.
+ * shows it at once, before the book is ever opened. A book without a cover keeps its typographic cover.
  */
 
 // A 2 × 3 opaque PNG: small enough to inline, real enough for the canvas to decode.
@@ -23,27 +24,11 @@ function epub(title: string, cover: boolean): Buffer {
   }));
 }
 
-async function importAndReturn(page: Page, name: string, buffer: Buffer) {
-  await page.locator('.library input[type=file]').setInputFiles({ name, mimeType: 'application/epub+zip', buffer });
-  const controls = page.getByRole('button', { name: 'Reading controls', exact: true });
-  await expect(controls).toBeAttached({ timeout: 15000 });
-  // The thumbnail is made once the publication is open and rendering.
-  await expect.poll(async () => {
-    for (const frame of page.frames()) {
-      if (frame === page.mainFrame()) continue;
-      try { if (await frame.getByText('A quiet page.', { exact: true }).isVisible()) return true; } catch { /* replaced frame */ }
-    }
-    return false;
-  }, { timeout: 15000 }).toBe(true);
-  await controls.press('Enter');
-  await page.getByRole('button', { name: 'Library', exact: true }).click();
-}
-
 const shelfBook = (page: Page, title: string) => page.locator('.shelf .book').filter({ hasText: title });
 
-test('the first open makes a thumbnail that the library keeps showing after a reload', async ({ page }) => {
+test('an import makes a thumbnail that the library keeps showing after a reload', async ({ page }) => {
   await page.goto('/');
-  await importAndReturn(page, 'covered.epub', epub('Covered Book', true));
+  await chooseFiles(page, { name: 'covered.epub', buffer: epub('Covered Book', true) });
   const cover = shelfBook(page, 'Covered Book').locator('img');
   await expect(cover).toBeVisible();
   await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(2);
@@ -54,7 +39,7 @@ test('the first open makes a thumbnail that the library keeps showing after a re
 
 test('a book without a cover keeps its typographic cover', async ({ page }) => {
   await page.goto('/');
-  await importAndReturn(page, 'plain.epub', epub('Plain Book', false));
+  await chooseFiles(page, { name: 'plain.epub', buffer: epub('Plain Book', false) });
   const book = shelfBook(page, 'Plain Book');
   await expect(book.locator('.typographic')).toBeVisible();
   await expect(book.locator('img')).toHaveCount(0);

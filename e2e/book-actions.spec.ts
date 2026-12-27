@@ -4,6 +4,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { PAGE_TOKENS, contrastRatio } from '../src/lib/appearance';
 import { BOOK_ACTIONS } from './support/names';
 import { bookActionsSheet, confirmDialog, openBookActions, sheetRow } from './support/sync-ui';
+import { importAndOpen } from './support/import';
 
 /**
  * The book-actions sheet (bible §6.3.1, §6.6), its confirmations (§6.7) and the mark made by turning past
@@ -586,7 +587,7 @@ test.describe('clearing in the browser preview', () => {
 
   test('the local dialog text, no removal rows, and the clear survives a reload', async ({ page }) => {
     await page.goto('/');
-    await page.locator('input[type=file]').first().setInputFiles({ name: 'alpha.epub', mimeType: 'application/epub+zip', buffer: FIXTURE });
+    await importAndOpen(page, 'alpha.epub', FIXTURE);
     await expect(page.locator('section.reader')).toBeVisible();
     await page.waitForTimeout(700);
     // The reader is closed by the reload; its stored state then gets two highlights.
@@ -635,7 +636,7 @@ test.describe('turning past the last page', () => {
 
   async function importBook(page: Page) {
     await page.goto('/');
-    await page.locator('input[type=file]').first().setInputFiles({ name: 'alpha.epub', mimeType: 'application/epub+zip', buffer: FIXTURE });
+    await importAndOpen(page, 'alpha.epub', FIXTURE);
     await expect(reader(page)).toBeVisible();
     await expect.poll(() => page.frames().length).toBeGreaterThan(1);
     await settle(page);
@@ -752,7 +753,7 @@ test.describe('the browser preview in every appearance', () => {
       });
       await page.addInitScript(name => localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: name, followSystem: false })), appearance);
       await page.goto('/');
-      await page.locator('input[type=file]').first().setInputFiles({ name: 'alpha.epub', mimeType: 'application/epub+zip', buffer: FIXTURE });
+      await importAndOpen(page, 'alpha.epub', FIXTURE);
       await expect(page.locator('section.reader')).toBeVisible();
       await page.waitForTimeout(700);
       await page.goto('/');

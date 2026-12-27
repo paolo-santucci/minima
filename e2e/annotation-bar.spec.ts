@@ -13,6 +13,7 @@ import { test, expect, type Page, type Frame, type Locator } from '@playwright/t
 import { zipSync, strToU8 } from 'fflate';
 import { annotationStrings } from '../src/lib/strings';
 import { awaitCommitted, cardNotes, highlightSelection, pointOn, readNote, rightClickHighlight, selectionBar, selectRange, tapHighlight, trackCommits } from './support/annotation';
+import { importAndOpen } from './support/import';
 
 const sentence = 'The quiet reader turns another page and finds the story waiting exactly where it was left. ';
 const fixture = () => Buffer.from(zipSync({
@@ -63,7 +64,7 @@ async function open(page: Page) {
   await recordStateWrites(page);
   await trackCommits(page);
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name: 'bar.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+  await importAndOpen(page, 'bar.epub', fixture());
   await frameOf(page);
   await expect(page.getByRole('button', { name: /min left in chapter/ })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);

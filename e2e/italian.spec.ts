@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { importAndOpen } from './support/import';
 
 /**
  * The interface on an Italian device, at the narrowest phone width (bible §10, §11): it follows the
@@ -39,9 +40,7 @@ test('the library, the reader and Settings speak Italian and fit a 320 px screen
   await expect(page.getByText('Nient’altro che il libro. Importa un EPUB per iniziare.')).toBeVisible();
   await expectFits(page, 'empty library');
 
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'fixture.epub', mimeType: 'application/epub+zip', buffer: await readFile('tests/fixtures/native-smoke/minima-smoke.epub'),
-  });
+  await importAndOpen(page, 'fixture.epub', await readFile('tests/fixtures/native-smoke/minima-smoke.epub'));
   await expect(page.locator('.reader > button.status')).toHaveText(/alla fine del capitolo|Fine del capitolo/, { timeout: 15000 });
   await expectFits(page, 'reading page');
 

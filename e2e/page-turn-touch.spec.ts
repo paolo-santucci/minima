@@ -6,6 +6,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
+import { importAndOpen } from './support/import';
 
 const sentence = 'The quiet reader turns another page and finds the story waiting exactly where it was left. ';
 const LONG = Buffer.from(zipSync({
@@ -32,7 +33,7 @@ test('taps and swipes keep the page they turned to', async ({ playwright, browse
     const context = await browser.newContext({ baseURL, viewport: null, deviceScaleFactor: undefined, isMobile: undefined, hasTouch: true, reducedMotion: 'no-preference' });
     const page = await context.newPage();
     await page.goto('/');
-    await page.locator('input[type=file]').setInputFiles({ name: 'long.epub', mimeType: 'application/epub+zip', buffer: LONG });
+    await importAndOpen(page, 'long.epub', LONG);
     await expect(page.getByRole('button', { name: /min left in chapter/ })).toBeVisible({ timeout: 20000 });
     await page.evaluate(() => document.fonts.ready);
     // The first layout is still settling when the estimate appears.

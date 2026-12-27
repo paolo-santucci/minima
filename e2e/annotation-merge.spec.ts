@@ -11,6 +11,7 @@ import { test, expect, type Page, type Frame } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { annotationStrings } from '../src/lib/strings';
 import { awaitCommitted, highlightSelection, selectionBar, tapHighlight, trackCommits, type TextRange } from './support/annotation';
+import { importAndOpen } from './support/import';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -96,7 +97,7 @@ async function open(page: Page) {
   await recordWrites(page);
   await trackCommits(page);
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name: 'merge.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+  await importAndOpen(page, 'merge.epub', fixture());
   await frameOf(page);
   await expect(page.getByRole('button', { name: /min left in chapter|End of chapter|Chapter time unavailable/ })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -518,7 +519,7 @@ test.describe('refusals', () => {
     }));
     await recordWrites(page);
     await page.goto('/');
-    await page.locator('input[type=file]').setInputFiles({ name: 'big.epub', mimeType: 'application/epub+zip', buffer: big });
+    await importAndOpen(page, 'big.epub', big);
     await frameOf(page);
     await mark(page, { paragraph: 0, start: 0, end: 100500 });
     const before = await writes(page);

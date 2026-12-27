@@ -75,7 +75,7 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
     importEpub: 'Import EPUB', emptyLibrary: 'Nothing but the book. Import an EPUB to begin.',
     continueReading: 'Continue reading', library: 'Library', openingBook: 'Opening book…', dismiss: 'Dismiss',
-    importUnavailable: 'The selected file could not be read. Nothing was added to the library.',
+    importUnavailable: 'The selected file could not be read.', nothingAdded: 'Nothing was added to the library.',
     detailsNotRead: 'Book details could not be read; the library still works.',
   },
   it: {
@@ -146,7 +146,7 @@ const plain: Record<'en' | 'it', Record<string, string>> = {
     reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
     importEpub: 'Importa EPUB', emptyLibrary: 'Nient’altro che il libro. Importa un EPUB per iniziare.',
     continueReading: 'Continua a leggere', library: 'Libreria', openingBook: 'Apertura del libro…', dismiss: 'Ignora',
-    importUnavailable: 'Non è stato possibile leggere il file scelto. Non è stato aggiunto nulla alla libreria.',
+    importUnavailable: 'Non è stato possibile leggere il file scelto.', nothingAdded: 'Non è stato aggiunto nulla alla libreria.',
     detailsNotRead: 'Non è stato possibile leggere i dettagli dei libri. La libreria funziona comunque.',
   },
 };
@@ -155,6 +155,7 @@ const formatters = [
   'markRead', 'clearTitle', 'clearBody', 'clearBodyLocal', 'actionBusy', 'actionChanged', 'annotationCount',
   'stateDownloading', 'downloadPercent',
   'removeTitle', 'bookMenuMerge', 'mergeTitle', 'mergeBody', 'merged', 'mergeUnplaced', 'positionThroughBook', 'annotationKeepVersion', 'deviceNumbered', 'readAt',
+  'importing', 'booksAdded', 'booksAlreadyHeld', 'filesNotImported',
 ] as const;
 const counts = (format: (count: number) => string) => [0, 1, 2].map(format);
 

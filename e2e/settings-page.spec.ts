@@ -561,14 +561,14 @@ test.describe('the gear', () => {
   });
 });
 
-/** The calls but the two local reads of the Obsidian section, which it makes each time the page is drawn. */
+/** The calls but the two local reads of the Export section, which are made each time Settings opens. */
 const callsBeyondExport = async (page: Page) => (await names(page)).filter(name => name !== 'settings_load' && name !== 'read_vault');
 
 /** What the pages of Settings may read again when they open: the settings of the device and the local catalog. */
 const LOCAL_READS = ['settings_load', 'read_vault', 'read_sync_settings', 'read_sync_snapshot', 'list_materialization_catalog', 'list_library', 'list_reading_marks'];
 
 test.describe('the page', () => {
-  test('opens one modal page with Back, the title, the device-local sentence, the Synchronization row and the three export sections', async ({ page }) => {
+  test('opens one modal page with Back, the title, the device-local sentence, the Synchronization row and the Export section', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
 
     await openSettings(page);
@@ -647,7 +647,8 @@ test.describe('the page', () => {
     await syncRow(page).click();
     await expectNoService(page);
     await expect(settingsPage(page).getByText(SETTINGS.notConnected)).toHaveCount(0);
-    expect(await page.evaluate(() => window.__inserted)).toEqual([SETTINGS.syncSection]);
+    const exports: string[] = [EXPORT.noteSection, EXPORT.mapSection, EXPORT.quoteSection];
+    expect((await page.evaluate(() => window.__inserted)).filter(name => !exports.includes(name))).toEqual([SETTINGS.syncSection]);
 
     await page.evaluate(() => window.__mock.releaseReads());
 
@@ -1932,22 +1933,22 @@ test.describe('Back, Escape and Android Back from the books in the cloud', () =>
   });
 });
 
-test.describe('the export sections', () => {
-  test('are Obsidian, Book map and Quote export', async ({ page }) => {
+test.describe('the Export section', () => {
+  test('follows Synchronization', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
   });
 
-  test('add only their resets to the buttons: Back, the Synchronization row and the three template resets only', async ({ page }) => {
+  test('adds one row for each export to the buttons: Back, the Synchronization row and the three menus', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
     await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(5);
   });
 
-  test('are drawn with no provider, in the same order, with only Back, the Synchronization row and the three template resets to focus', async ({ page }) => {
+  test('is drawn with no provider, with only Back, the Synchronization row and the three menus to focus', async ({ page }) => {
     await start(page, { snapshot: NONE });
     await openSettings(page);
 
@@ -1955,27 +1956,27 @@ test.describe('the export sections', () => {
     await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(5);
   });
 
-  test('are drawn before the settings read has finished', async ({ page }) => {
+  test('is drawn before the settings read has finished', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'hold' });
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
   });
 
-  test('read only the export settings and the vault when the page opens (NFR-01)', async ({ page }) => {
+  test('reads only the export settings and the vault when the page opens (NFR-01)', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
     await quiet(page);
     const before = (await calls(page)).length;
 
     await openSettings(page);
-    await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.quoteSection })).toBeVisible();
+    await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.section })).toBeVisible();
 
-    await expect(settingsPage(page).getByRole('textbox')).toHaveCount(5);
+    await expect(settingsPage(page).getByRole('button', { name: EXPORT.quoteSection })).toBeVisible();
     expect((await names(page)).slice(before).sort()).toEqual(['read_vault', 'settings_load']);
   });
 
-  test('store no setting through the Synchronization menu and its pages', async ({ page }) => {
+  test('stores no setting through the Synchronization menu and its pages', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
     await quiet(page);
     const before = (await calls(page)).length;

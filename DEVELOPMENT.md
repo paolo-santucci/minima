@@ -528,3 +528,7 @@ Owner request: the cloud settings and the sync pop-up were confusing. The owner 
 - Changing cloud asks once: the connect page names what is replaced and what is sent, and `Connect` switches. The disclosure is unchanged, version 4.
 
 No native command, journal format or provider request changed. Unit tests and Playwright over a mocked native layer; not run on a device or with a live provider. Rubric v1 unchanged.
+
+### Increment: a menu for each export (2026-12-27)
+
+Owner request. Settings keeps the vault folder on its first page and gives `Book note`, `Book map` and `Quotes` a menu each, in the levels the Synchronization menu introduced. The menus that write to the vault are disabled until one is chosen; on Android and iOS quotes are shared, so theirs always opens. The export settings are now read once when Settings opens, not each time its first page is drawn, so an edit is still there on the way back. Consequence on a computer without a vault: the templates of `Export Markdown…` cannot be edited until a vault is chosen. Checked with unit tests and in Chromium with a fake native layer; the Maestro export flow was adapted and not run.

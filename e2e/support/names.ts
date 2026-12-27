@@ -19,7 +19,7 @@ export const EXPORT = EXPORT_CATALOG.en;
 export const SYNC = SYNC_CATALOG.en;
 
 /** Every section heading of the first Settings page, in order; synchronization is a row of its own. */
-export const SETTINGS_SECTIONS = [EXPORT.section, EXPORT.mapSection, EXPORT.quoteSection] as const;
+export const SETTINGS_SECTIONS = [EXPORT.section] as const;
 
 /** The book-actions sheet: its name, the row labels and the named confirmations. */
 export const BOOK_ACTIONS = {

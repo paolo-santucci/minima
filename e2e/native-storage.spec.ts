@@ -222,10 +222,10 @@ test('browser preview shows the gear and the preview sentence, and invokes no na
   await openSettings(page);
   await expect(settingsPage(page)).toContainText('Synchronization is available in the minima app, not in this preview.');
   await expect(settingsPage(page).getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
-  // The Synchronization row is a sentence there: it opens nothing.
-  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(0);
+  // The Synchronization row is a sentence there: it opens nothing. The three exports need no provider.
+  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(3);
   await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.section })).toBeVisible();
-  await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.mapSection })).toBeVisible();
+  await expect(settingsPage(page).getByRole('button', { name: EXPORT.mapSection })).toBeEnabled();
   await expect(syncPanel(page)).toHaveCount(0);
   await closeSettings(page);
 

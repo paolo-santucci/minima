@@ -302,9 +302,8 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-page .settings-title h2 { min-width: 0; margin: 0; }
 .settings-page .folder-subtitle { margin-bottom: 1rem; }
 .settings-section { border-top: var(--page-rule-width) solid var(--page-rule); }
-.settings-section-label { scroll-margin-top: calc(var(--inset-top) + 1rem); margin: 1rem 0 .5rem; font-size: .875rem; font-weight: 600; text-transform: uppercase; color: var(--page-ink-muted); }
 /* The labels of the Synchronization pages, as drawn in their mockups: sentence case, closer to their rows. */
-.settings-label { margin: 1.25rem 0 .25rem; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); overflow-wrap: anywhere; }
+.settings-label { scroll-margin-top: calc(var(--inset-top) + 1rem); margin: 1.25rem 0 .25rem; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); overflow-wrap: anywhere; }
 .settings-entry { padding-block: 1rem; }
 .settings-entry .settings-row > svg:first-child { color: var(--page-ink); width: 1.75rem; height: 1.75rem; }
 .settings-row > svg:first-child + .settings-row-text, .service-mark + .settings-row-text, .cloud-cover + .settings-row-text { flex: 1; }
@@ -356,6 +355,7 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-failure { color: var(--page-danger); }
 /* E-ink: the pressed row inverts as every button does, and Disconnect is bold black. */
 /* Fields of the export settings (bible §6.8, settings mockups): label, control, hint, error. */
+.settings-form { padding-top: 1rem; }
 .settings-field { margin-bottom: 1rem; }
 .settings-field > input, .settings-control { margin-top: .5rem; }
 .settings-field input, .settings-template { width: 100%; padding: .5rem .75rem; }

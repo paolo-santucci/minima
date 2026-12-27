@@ -25,6 +25,15 @@ export interface ExportStrings {
   vaultFooter(name: string): string;
 
   section: string;
+  noteSection: string;
+  /** Row detail of an export whose menu waits for the vault. */
+  vaultFirst: string;
+  /** Row detail of the map without its folder. */
+  folderNeeded: string;
+  /** Row detail of quotes that are shared, not saved. */
+  shareSheet: string;
+  /** Row detail of an export with a value that was refused. */
+  needsCorrection: string;
   vaultFolder: string; notChosen: string; vaultHint: string;
   vaultUnreachable: string; vaultUnavailable: string; vaultFailed: string;
   notesFolder: string; notesHint: string;
@@ -97,11 +106,13 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     updateMarkdown: 'Update Markdown copy', updateMarkdownDetail: 'Choose a note and download it updated',
     vaultFooter: (name) => `Vault: ${name}. Folders and templates are in Settings.`,
 
-    section: 'Obsidian',
+    section: 'Export', noteSection: 'Book note',
+    vaultFirst: 'Choose the vault folder first', folderNeeded: 'Needs a folder',
+    shareSheet: 'Opens the share sheet', needsCorrection: 'A value needs correcting',
     vaultFolder: 'Vault folder', notChosen: 'Not chosen',
-    vaultHint: 'The vault on this device. The folders below are inside it.',
+    vaultHint: 'The Obsidian vault on this device. Every export below has its folders inside it.',
     vaultUnreachable: 'This folder can’t be reached. Choose it again.',
-    vaultUnavailable: 'A vault folder can’t be chosen here. The templates below still apply to the notes you export.',
+    vaultUnavailable: 'A vault folder can’t be chosen here. The templates still apply to the notes you export.',
     vaultFailed: 'This folder can’t be used. Nothing was changed.',
     notesFolder: 'Notes folder', notesHint: 'Leave empty to use the vault folder itself.',
     coversFolder: 'Covers folder', coversHint: 'Leave empty to export no covers.',
@@ -112,7 +123,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     canvasFolder: 'Canvas folder', canvasHint: 'Export map saves here, and needs a folder.',
     mapCoversHint: 'Leave empty for a map without a cover.',
     canvasTitleTemplate: 'Canvas title template',
-    quoteSection: 'Quote export',
+    quoteSection: 'Quotes',
     quotesFolder: 'Quotes folder', quotesHint: 'Leave empty to use the notes folder.',
     quotesShared: 'On iPhone, iPad and Android a quote opens the share sheet.',
     quoteTitleTemplate: 'Quote title template', quoteTemplate: 'Quote template',
@@ -191,11 +202,13 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     updateMarkdown: 'Aggiorna copia Markdown', updateMarkdownDetail: 'Scegli una nota e scaricala aggiornata',
     vaultFooter: (name) => `Vault: ${name}. Cartelle e modelli sono nelle Impostazioni.`,
 
-    section: 'Obsidian',
+    section: 'Esportazione', noteSection: 'Nota del libro',
+    vaultFirst: 'Scegli prima la cartella del vault', folderNeeded: 'Serve una cartella',
+    shareSheet: 'Apre il foglio di condivisione', needsCorrection: 'Un valore è da correggere',
     vaultFolder: 'Cartella del vault', notChosen: 'Non scelta',
-    vaultHint: 'Il vault su questo dispositivo. Le cartelle qui sotto sono al suo interno.',
+    vaultHint: 'Il vault di Obsidian su questo dispositivo. Le cartelle di ogni esportazione sono al suo interno.',
     vaultUnreachable: 'Questa cartella non è raggiungibile. Sceglila di nuovo.',
-    vaultUnavailable: 'Qui non si può scegliere una cartella vault. I modelli qui sotto valgono comunque per le note che esporti.',
+    vaultUnavailable: 'Qui non si può scegliere una cartella vault. I modelli valgono comunque per le note che esporti.',
     vaultFailed: 'Questa cartella non si può usare. Non è stato modificato nulla.',
     notesFolder: 'Cartella delle note', notesHint: 'Lascia vuoto per usare la cartella del vault.',
     coversFolder: 'Cartella delle copertine', coversHint: 'Lascia vuoto per non esportare le copertine.',
@@ -206,7 +219,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     canvasFolder: 'Cartella dei canvas', canvasHint: 'Esporta mappa salva qui: la cartella è necessaria.',
     mapCoversHint: 'Lascia vuoto per una mappa senza copertina.',
     canvasTitleTemplate: 'Modello del titolo del canvas',
-    quoteSection: 'Esportazione citazioni',
+    quoteSection: 'Citazioni',
     quotesFolder: 'Cartella delle citazioni', quotesHint: 'Lascia vuoto per usare la cartella delle note.',
     quotesShared: 'Su iPhone, iPad e Android una citazione apre il foglio di condivisione.',
     quoteTitleTemplate: 'Modello del titolo della citazione', quoteTemplate: 'Modello della citazione',

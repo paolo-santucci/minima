@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script module lang="ts">
+  import type { ExportKind } from './lib/export-setup';
   import type { OverviewAction } from './lib/sync/sync-overview';
 
-  /** Where Settings opens: its first page, the Synchronization page, or the step that answers its state. */
-  export type SettingsEntry = 'page' | 'sync' | OverviewAction;
+  /** Where Settings opens: its first page, the menu of an export, the Synchronization page, or the step that answers its state. */
+  export type SettingsEntry = 'page' | ExportKind | 'sync' | OverviewAction;
 </script>
 
 <script lang="ts">
@@ -15,6 +16,7 @@
   import SyncMenu from './SyncMenu.svelte';
   import SyncService from './SyncService.svelte';
   import { settingsBack } from './lib/back-stack';
+  import { EXPORT_KINDS } from './lib/export-setup';
   import type { SettingsStrings } from './lib/strings';
   import type { CloudCleanup } from './lib/sync/cloud-cleanup';
   import type { CloudContents } from './lib/sync/cloud-contents';
@@ -30,16 +32,16 @@
   /**
    * The Settings page (bible §6.8): one full-screen modal in the Folder screen pattern (§6.6) with
    * local levels, never two nested dialogs. The first page has one row for synchronization, which
-   * opens the Synchronization page; the books in the cloud and the page of each service open from there.
+   * opens the Synchronization page; the books in the cloud and the page of each service open from there. Each export has one too.
    * It opens when mounted; its owner removes it in `onclose` and then restores the
    * focus to what opened it. It owns Disconnect (behind a Dialog, §6.7) and the in-flight Restore of
    * a removed book or cleanup of the cloud (which hold Back); the snapshot, the lifecycle hooks, the transition flag
-   * and the Restore and cleanups themselves belong to the application. The Obsidian, Book map and Quote export
-   * sections are the application's snippets, which own their settings.
+   * and the Restore and cleanups themselves belong to the application. The Export section and
+   * the form of each export are the application's snippets, which own their settings.
    */
   let {
     strings, entry = 'page', preview, ready, unreadable = false, snapshot, state: syncState, mark, overview, lastSuccess, now, transition,
-    onbeforechange, onchanged, onclose, notices, obsidian, bookMap, quotes, technical, onrestore,
+    onbeforechange, onchanged, onclose, notices, exports, exportForm, exportTitles, technical, onrestore,
     cloud, cloudUnread, covers, cloudRestarted, onsyncopen, oncleanup, oncleanupcancel,
   }: {
     strings: SettingsStrings;
@@ -66,12 +68,11 @@
     onclose: () => void;
     /** The application's notices, which the modal would otherwise make inert. */
     notices: Snippet;
-    /** The Obsidian section, after the Synchronization row. */
-    obsidian: Snippet;
-    /** The Book map section, after Obsidian. */
-    bookMap: Snippet;
-    /** The Quote export section, the last one. */
-    quotes: Snippet;
+    /** The Export section, after the Synchronization row: it opens the menu of an export, and its Rows carry the export as `data-opener`. */
+    exports: Snippet<[(kind: ExportKind) => void]>;
+    /** What the menu of an export holds under its title. */
+    exportForm: Snippet<[ExportKind]>;
+    exportTitles: Readonly<Record<ExportKind, string>>;
     /** The technical details, at the foot of the Synchronization page. */
     technical: Snippet;
     /**
@@ -97,6 +98,7 @@
   /** One level, and the control that opened it: `data-opener` finds it again once its page is drawn. */
   type Level =
     | { id: 'page' | 'sync' | 'service' | 'cloud'; opener: string }
+    | { id: 'export'; opener: string; kind: ExportKind }
     | { id: 'connect'; opener: string; kind: ProviderKind; mode: 'connect' | 'sign-in' };
 
   const titleId = $props.id();
@@ -136,15 +138,22 @@
   const services = $derived(setup === null ? null
     : serviceRows(inUse, overview.action ? overview.title[0].toLocaleLowerCase() + overview.title.slice(1) : null, strings));
   const cloudCounts = $derived(cloudUnread ? strings.unreadable : strings.shelfCounts(cloud.books.length, cloud.books.filter(({ onDevice }) => !onDevice).length));
-  const heading = $derived(level.id === 'page' ? strings.pageTitle : level.id === 'sync' ? strings.syncSection
+  const heading = $derived(level.id === 'page' ? strings.pageTitle : level.id === 'export' ? exportTitles[level.kind] : level.id === 'sync' ? strings.syncSection
     : level.id === 'connect' ? (level.mode === 'connect' ? strings.connectTitle : strings.signInTitle)(strings.providerName(level.kind))
     : providerName);
 
   function openedAt(): readonly Level[] {
-    if (entry === 'page') return [{ id: 'page', opener: '' }];
+    const page: Level = { id: 'page', opener: '' };
+    if (entry === 'page') return [page];
+    const kind = EXPORT_KINDS.find(kind => kind === entry);
+    if (kind) return [page, exportLevel(kind)];
     const menu: Level = { id: 'sync', opener: '' };
     const step = levelOf(entry);
     return step ? [menu, step] : [menu];
+  }
+
+  function exportLevel(kind: ExportKind): Level {
+    return { id: 'export', opener: kind, kind };
   }
 
   /** The level that answers a state; null when the Synchronization page itself does. */
@@ -391,9 +400,9 @@
             </button>
           {/if}
         </section>
-        {@render obsidian()}
-        {@render bookMap()}
-        {@render quotes()}
+        {@render exports(kind => open(exportLevel(kind)))}
+      {:else if level.id === 'export'}
+        <div class="settings-section settings-form">{@render exportForm(level.kind)}</div>
       {:else if level.id === 'sync'}
         <SyncMenu {strings} {titleId} state={syncState} {mark} overview={setup !== null || unreadable ? menuOverview : null}
           invite={setup === 'none' || setup === 'inactive'} {services} {failure} {technical}

@@ -6,7 +6,7 @@
   import type { ExportStrings } from './lib/export-strings';
   import type { SettingKey, SettingsModel } from './lib/settings';
 
-  /** A folder inside the vault, typed or chosen; it waits for a vault (bible §6.8). */
+  /** A folder inside the vault, typed or chosen (bible §6.8). Its menu opens only once there is a vault. */
   let { form, values, strings, key, label, hint }: {
     form: ExportSettings; values: SettingsModel; strings: ExportStrings; key: SettingKey; label: string; hint: string;
   } = $props();
@@ -16,7 +16,7 @@
 <div class="settings-field">
   <label for={id}>{label}</label>
   <div class="settings-control">
-    <FolderInput {id} value={values[key]} label={strings.vaultFolders} disabled={form.vault.name === null}
+    <FolderInput {id} value={values[key]} label={strings.vaultFolders}
       invalid={!!form.errors[key]} onchange={value => form.change(key, value)} />
     {#if form.vault.folderPicker}
       <button class="text-button" aria-label={strings.chooseFor(label)} onclick={() => form.chooseFolder(key)}>{strings.choose}</button>

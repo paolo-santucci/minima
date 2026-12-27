@@ -862,18 +862,19 @@ test('the UI design bible documents the dialog, review and Removed books anatomy
     'Removed books',
     'Restore',
     'No removed books.',
-    'Obsidian',
+    'Vault folder',
+    'Book note',
     'Book map',
-    'Quote export',
+    'Quotes',
     'Undo reset',
     'OQ-19',
   ]) {
     assert.ok(settings.includes(token), `the bible §6.8 does not name ${token}`);
   }
 
-  const placeholders = settings.indexOf('Obsidian');
+  const placeholders = settings.indexOf('Book note');
   const bookMap = settings.indexOf('Book map');
-  const quoteExport = settings.indexOf('Quote export');
+  const quoteExport = settings.indexOf('Quotes');
   assert.ok(placeholders < bookMap && bookMap < quoteExport, 'the bible §6.8 keeps the placeholder sections in order');
 });
 

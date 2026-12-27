@@ -304,7 +304,7 @@ describe('shared dialog source policy: real tree', () => {
 /** The levels open from one another in one dialog, and Back takes one at a time through `settingsBack` (bible §6.8). */
 const checkSettingsLevels: Checker = (source) => {
   const problems: string[] = [];
-  for (const level of ['page', 'sync', 'cloud', 'connect']) {
+  for (const level of ['page', 'export', 'sync', 'cloud', 'connect']) {
     if (!source.includes(`if level.id === '${level}'}`)) problems.push(`no explicit branch for the ${level} level`);
   }
   if (!/let trail = \$state\.raw<readonly Level\[\]>/.test(source)) problems.push('the open levels are not one typed trail');
@@ -317,10 +317,10 @@ const checkSettingsLevels: Checker = (source) => {
   return problems;
 };
 
-/** Synchronization is one Row that opens its own page; Obsidian, Book map and Quote export follow it, in that order. */
+/** Synchronization is one Row that opens its own page; the Export section follows it, and each menu shows the application's form. */
 const checkPageSections: Checker = (source) => {
   const problems: string[] = [];
-  const places = ['data-opener="sync"', '{@render obsidian()}', '{@render bookMap()}', '{@render quotes()}'].map(part => source.indexOf(part));
+  const places = ['data-opener="sync"', '{@render exports(kind => open(exportLevel(kind)))}', '{@render exportForm(level.kind)}'].map(part => source.indexOf(part));
   if (places.includes(-1)) problems.push('a section is missing');
   if (places.some((place, index) => index > 0 && place < places[index - 1])) problems.push('the sections are out of order');
   if (/lib\/settings['"]/.test(source)) problems.push('the page imports lib/settings');
@@ -371,9 +371,8 @@ const SETTINGS_FIXTURE = [
   "{#if level.id === 'cloud'}<CloudContent />{:else}",
   "{#if level.id === 'page'}",
   '  <button class="settings-row" data-opener="sync"></button>',
-  '  {@render obsidian()}',
-  '  {@render bookMap()}',
-  '  {@render quotes()}',
+  '  {@render exports(kind => open(exportLevel(kind)))}',
+  "{:else if level.id === 'export'}{@render exportForm(level.kind)}",
   "{:else if level.id === 'sync'}<SyncMenu />",
   "{:else if level.id === 'connect'}<SyncConnect />",
   '{:else if inUse}<SyncService />{/if}{/if}',
@@ -406,9 +405,10 @@ describe('settings levels source policy: checkers fail on a seeded violation', (
     ['a level without a branch', checkSettingsLevels, SETTINGS_FIXTURE.replace("{:else if level.id === 'sync'}", '{:else}')],
     ['a boolean confirming', checkSettingsLevels, SETTINGS_FIXTURE.replace("$state<'disconnect' | 'cleanup' | null>(null)", '$state(false)')],
     ['no restore state for settingsBack', checkSettingsLevels, SETTINGS_FIXTURE.replace('restoring: restoringId !== null', 'x: 1')],
-    ['Quote export before Book map', checkPageSections, SETTINGS_FIXTURE.replace('{@render quotes()}', '').replace('{@render obsidian()}', '{@render obsidian()}{@render quotes()}')],
+    ['the exports before Synchronization', checkPageSections, SETTINGS_FIXTURE.replace('data-opener="sync"', '').replace("{:else if level.id === 'sync'}", '<b data-opener="sync"></b>')],
     ['no Synchronization Row', checkPageSections, SETTINGS_FIXTURE.replace('data-opener="sync"', '')],
-    ['no Book map section', checkPageSections, SETTINGS_FIXTURE.replace('{@render bookMap()}', '')],
+    ['no Export section', checkPageSections, SETTINGS_FIXTURE.replace('{@render exports(kind => open(exportLevel(kind)))}', '')],
+    ['no export form', checkPageSections, SETTINGS_FIXTURE.replace('{@render exportForm(level.kind)}', '')],
     ['a settings import', checkPageSections, "import { x } from './lib/settings';\n" + SETTINGS_FIXTURE],
     ['a settings command', checkPageSections, "invoke('settings_load');\n" + SETTINGS_FIXTURE],
     ['a run started from the menu', checkSyncMenu, MENU_FIXTURE + '<button>{syncStrings.synchronizeNow}</button>'],

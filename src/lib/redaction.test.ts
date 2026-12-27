@@ -116,10 +116,11 @@ describe('import failures', () => {
 
   function portsStoring(store: ImportPorts['store']): ImportPorts {
     return {
-      open: async () => ({ title: 'Title', author: 'Author', destroy: () => {} }),
+      open: async () => ({ title: 'Title', author: 'Author', cover: async () => null, destroy: () => {} }),
       read: async () => new ArrayBuffer(1),
       fingerprint: async () => BOOK.id,
       store,
+      keepCover: async () => {},
     };
   }
 

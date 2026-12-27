@@ -136,6 +136,9 @@ textarea { display: block; width: 100%; min-height: 4rem; margin: .5rem 0; paddi
 .reader-top, .reader-tools, .panel, .book-map { animation: chrome-fade-in var(--motion-controls-in, 0ms) ease-out; }
 .notice { animation: chrome-fade-in var(--motion-toast, 0ms) ease-out; }
 .error { border-color: var(--page-danger); display: flex; justify-content: space-between; gap: 1rem; }
+/* An import can fail for several files: one line each, scrolled when they are many, beside a Dismiss that stays in view. */
+.error-text { min-width: 0; max-height: 50dvh; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.error > .text-button { flex: none; }
 .reader-notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 /* The first notice is one target high plus its padding, border and top offset. */
 /* Containers that take the focus programmatically (the page, the map) draw no ring: the ring belongs to controls. */

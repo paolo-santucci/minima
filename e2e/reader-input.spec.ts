@@ -3,6 +3,7 @@ import { test, expect, type Page, type Frame } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { annotationStrings } from '../src/lib/strings';
 import { cardNotes, deleteCard, highlightSelection, rightClickHighlight, selectionBar, selectRange, tapHighlight, writeCardNote } from './support/annotation';
+import { importAndOpen } from './support/import';
 
 const sentence = 'The quiet reader turns another page and finds the story waiting exactly where it was left. ';
 const fixture = () => Buffer.from(zipSync({
@@ -61,7 +62,7 @@ const controls = (page: Page) => page.getByRole('navigation', { name: 'Reading c
 
 async function open(page: Page) {
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name: 'input.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+  await importAndOpen(page, 'input.epub', fixture());
   await frameOf(page);
   // The estimate appears once the book is laid out and takes page turns.
   await expect(page.getByRole('button', { name: /min left in chapter/ })).toBeVisible();

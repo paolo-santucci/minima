@@ -6,6 +6,7 @@
 // nothing here says anything about installed-device, Flatpak or live-provider behaviour.
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
+import { importAndOpen } from './support/import';
 
 /** Proposed (OQ-20), not a requirement: maximum movement of the section fraction. */
 const FRACTION_TOLERANCE = 0.02;
@@ -99,7 +100,7 @@ async function visibleFraction(page: Page): Promise<number> {
 const status = (page: Page) => page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
 async function importFixture(page: Page) {
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name: 'lifecycle.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+  await importAndOpen(page, 'lifecycle.epub', fixture());
   await expect(status(page)).toBeVisible({ timeout: 20000 });
 }
 async function openControls(page: Page) { await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter'); }

@@ -2,6 +2,7 @@
 import { test, expect, type Page, type Frame, type Locator } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { cardNotes, deleteCard, highlightSelection, writeCardNote } from './support/annotation';
+import { importAndOpen } from './support/import';
 
 /**
  * Keyboard-only accessibility walkthrough of the Linux browser preview.
@@ -196,7 +197,7 @@ async function openFixture(page: Page) {
   expect(importFocus?.name).toBe('Import EPUB');
   expect(violationsOf(importFocus!)).toEqual([]);
   // The operating-system file chooser cannot be driven by Playwright keys; the selection is injected.
-  await page.locator('input[type=file]').setInputFiles({ name: 'a11y.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+  await importAndOpen(page, 'a11y.epub', fixture());
   const status = page.getByRole('button', { name: STATUS });
   await expect(status).toContainText('min left in chapter', { timeout: 20000 });
   await publicationFrame(page, 'Reading is the quiet beginning.');
@@ -713,8 +714,8 @@ test.describe('reader layout around a wrapped toolbar', () => {
     expect(await boxOf(publication)).toEqual(hidden);
   });
 
-  test('on a short screen the toolbar scrolls and the book does not grow', async ({ page }) => {
-    for (const [width, height] of [[640, 320], [568, 320]]) {
+  for (const [width, height] of [[640, 320], [568, 320]]) {
+    test('on a short screen (' + width + 'x' + height + ') the toolbar scrolls and the book does not grow', async ({ page }) => {
       await page.setViewportSize({ width, height });
       await openFixture(page);
       const publication = page.locator('.publication');
@@ -730,8 +731,8 @@ test.describe('reader layout around a wrapped toolbar', () => {
       // Whatever the cap cuts off stays reachable by scrolling.
       await expect(tools).toHaveCSS('overflow-y', 'auto');
       await expectPanelBetween(page, 'Appearance at ' + width + 'x' + height);
-    }
-  });
+    });
+  }
 });
 
 test.describe('book map (bible §6.3)', () => {
@@ -764,7 +765,7 @@ test.describe('book map (bible §6.3)', () => {
     await page.setViewportSize({ width: 360, height: 640 });
     await page.goto('/');
     const toc = Array.from({ length: 40 }, (_, n) => 'Chapter ' + (n + 1));
-    await page.locator('input[type=file]').setInputFiles({ name: 'long.epub', mimeType: 'application/epub+zip', buffer: chaptersFixture(toc) });
+    await importAndOpen(page, 'long.epub', chaptersFixture(toc));
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
     await revealControls(page);
     await page.getByRole('button', { name: 'Appearance', exact: true }).click();
@@ -802,7 +803,7 @@ test.describe('library (bible §6.6)', () => {
     });
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Continue reading' })).toHaveCount(0);
-    await page.locator('input[type=file]').setInputFiles({ name: 'a11y.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+    await importAndOpen(page, 'a11y.epub', fixture());
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
     // The card keeps the estimate the status line showed (bible §6.6), so wait until there is one.
     await expect(page.getByRole('button', { name: /(min left in chapter|End of chapter)/ })).toBeVisible();
@@ -840,7 +841,7 @@ test.describe('library (bible §6.6)', () => {
 test.describe('page extras and tap zones (bible §6.5 and §9.1)', () => {
   test('the chapter title and clock appear only when chosen, and Forward anywhere turns the page from the centre', async ({ page }) => {
     await page.goto('/');
-    await page.locator('input[type=file]').setInputFiles({ name: 'long.epub', mimeType: 'application/epub+zip', buffer: chaptersFixture(['Chapter 1', 'Chapter 2', 'Chapter 3']) });
+    await importAndOpen(page, 'long.epub', chaptersFixture(['Chapter 1', 'Chapter 2', 'Chapter 3']));
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
     await expect(page.locator('.running-head, .page-extra')).toHaveCount(0);
 
@@ -918,7 +919,7 @@ test.describe('system gesture inset (bible §9.2)', () => {
   test('a touch that starts in the inset neither drags nor turns the page; one from the middle drags it', async ({ page }) => {
     // Two sections, so the first page has a next page to be dragged towards.
     await page.goto('/');
-    await page.locator('input[type=file]').setInputFiles({ name: 'two.epub', mimeType: 'application/epub+zip', buffer: chaptersFixture(['Chapter 1', 'Chapter 2']) });
+    await importAndOpen(page, 'two.epub', chaptersFixture(['Chapter 1', 'Chapter 2']));
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
     const frame = await publicationFrame(page, 'Chapter 1');
     const start = () => page.evaluate(() => (document.querySelector('foliate-view') as unknown as { renderer: { start: number } }).renderer.start);
@@ -1046,7 +1047,7 @@ test.describe('text scale and component specs (bible §2, §5, §6)', () => {
 
   test('the running head has a line of its own: the text starts below it and never moves with the controls', async ({ page }) => {
     await page.goto('/');
-    await page.locator('input[type=file]').setInputFiles({ name: 'long.epub', mimeType: 'application/epub+zip', buffer: chaptersFixture(['Chapter 1', 'Chapter 2']) });
+    await importAndOpen(page, 'long.epub', chaptersFixture(['Chapter 1', 'Chapter 2']));
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
     const publication = page.locator('.publication');
     const plain = await boxOf(publication);

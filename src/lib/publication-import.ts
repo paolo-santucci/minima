@@ -25,14 +25,27 @@ export class PublicationImportFailure extends Error {
   }
 }
 
+/** Why one file of a selection was not added. `failed` is an unexpected failure, such as the store's. */
+export type ImportFailureCause =
+  | Extract<ImportOutcome, { kind: 'refused' | 'unavailable' }>
+  | { kind: 'failed'; error: unknown };
+export interface ImportFailure { filename: string; cause: ImportFailureCause }
+
+/** What became of a selection. `duplicates` counts the files the library already held. */
+export interface ImportReport { added: number; duplicates: number; failures: ImportFailure[] }
+
+type CoverSource = () => Promise<Blob | null>;
+
 export interface ImportPorts {
   /** Parses the file; rejection means `unreadable-epub`. The caller owns `destroy()`. */
-  open(file: File): Promise<{ title: string; author: string; destroy(): void }>;
+  open(file: File): Promise<{ title: string; author: string; cover: CoverSource; destroy(): void }>;
   /** `NotReadableError` or `NotFoundError` means `file-unreadable`. */
   read(file: File): Promise<ArrayBuffer>;
   fingerprint(bytes: ArrayBuffer): Promise<string>;
   /** `LibraryService.importLocal`. */
   store(record: BookRecord): Promise<'imported' | 'duplicate'>;
+  /** Makes the library thumbnail of a stored book that has none. Never rejects: a book needs no cover. */
+  keepCover(id: string, cover: CoverSource): Promise<void>;
 }
 
 const UNREADABLE_FILE_ERRORS = new Set(['NotReadableError', 'NotFoundError']);
@@ -74,6 +87,7 @@ export async function importSelection(
       filename: selection.name,
     };
     const status = await ports.store({ ...book, data });
+    await ports.keepCover(book.id, publication.cover);
     return { kind: status, book };
   } catch (error) {
     if (error instanceof PublicationImportFailure) {
@@ -83,4 +97,33 @@ export async function importSelection(
   } finally {
     publication.destroy();
   }
+}
+
+/** The outcome of one file, with an unexpected failure as a value, so it cannot stop the files after it. */
+async function settledImport(file: File, ports: ImportPorts): Promise<ImportOutcome | { kind: 'failed'; error: unknown }> {
+  try { return await importSelection(file, ports); }
+  catch (error) { return { kind: 'failed', error }; }
+}
+
+/**
+ * Imports the selected files one at a time, so only one book is ever in memory.
+ * `progress` gets the 1-based position of the file about to be read. Never rejects.
+ */
+export async function importFiles(
+  files: readonly File[],
+  ports: ImportPorts,
+  progress: (position: number, total: number) => void,
+): Promise<ImportReport> {
+  const report: ImportReport = { added: 0, duplicates: 0, failures: [] };
+  for (const [index, file] of files.entries()) {
+    progress(index + 1, files.length);
+    const outcome = await settledImport(file, ports);
+    switch (outcome.kind) {
+      case 'imported': report.added += 1; break;
+      case 'duplicate': report.duplicates += 1; break;
+      case 'cancelled': break;
+      default: report.failures.push({ filename: file.name, cause: outcome });
+    }
+  }
+  return report;
 }

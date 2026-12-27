@@ -20,7 +20,7 @@ Adoption changes only the CFI. Local pace is preserved, as are highlights and jo
 
 ## Reader files and recovery
 
-Opening a local EPUB resolves to a typed `ImportOutcome` (imported, duplicate, cancelled, refused with a code, or unavailable); expected refusals are not exceptions. A reading position that fails to save is a retained failed save with a retry: the newest position stays queued and the notice remains visible until it succeeds. When the saved locator cannot be resolved or verified against the local bytes, the locator fallback opens at the start of the book but preserves the original locator until the first deliberate navigation, so the engine's automatic start position cannot overwrite it. Native import also refuses an entry whose declared size disagrees with its data.
+Importing a local EPUB resolves to a typed `ImportOutcome` (imported, duplicate, cancelled, refused with a code, or unavailable); expected refusals are not exceptions. A reading position that fails to save is a retained failed save with a retry: the newest position stays queued and the notice remains visible until it succeeds. When the saved locator cannot be resolved or verified against the local bytes, the locator fallback opens at the start of the book but preserves the original locator until the first deliberate navigation, so the engine's automatic start position cannot overwrite it. Native import also refuses an entry whose declared size disagrees with its data.
 
 ## Typography
 

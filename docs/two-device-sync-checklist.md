@@ -19,7 +19,7 @@ The only files that should ever appear in the folder are `minima-journal-v2.json
 ## Case 1: connect with consent version 4
 
 1. On device A, open the sync settings and connect the test folder. Read the disclosure before you confirm.
-2. If device A was connected under an earlier build, tap the line under the library header first and note whether the sync cloud is available or the details give a reason. Then choose "Disconnect", then "Switch provider or destination", enter the folder or app key and credentials again, and read the confirmation.
+2. If device A was connected under an earlier build, tap the line under the library header first and note whether the sync cloud is available or the details give a reason. Then open Settings → Synchronization, tap the service in use and choose "Disconnect"; back on the page, tap the service, enter the folder or app key and credentials again, read what minima sends and tap "Connect".
 3. Do the same on device B.
 
 Expected: the disclosure lists five kinds of content, in this order: library metadata, highlights and notes, per-device progress, referenced EPUB files, cover images of your books. It says nothing about listing the folder or about a file that disappears. A connection recorded under version 3 or earlier offers no synchronization and sends nothing until you reconnect. After confirming, nothing is uploaded until you synchronize.
@@ -75,7 +75,7 @@ Result:
 3. On device B, synchronize.
 
 Expected: the book leaves A's library and, after B synchronizes, B's library too. Its `minima-book-v1-<sha256>.epub` object is still in the folder: removal publishes a tombstone in the journal and deletes no remote object (owner decision OD-3). 
-4. On device A or B, open Settings → Synchronization → Removed books, choose Restore for that book and synchronize both devices.
+4. On device A or B, open Settings → Synchronization → Books in the cloud, choose Restore for that book and synchronize both devices.
 
 After step 4 the book returns with its highlights and notes on both devices. Restore works from the journal alone: the `minima-book-v1-<sha256>.epub` and `minima-cover-v1-<sha256>` objects are still in the folder, and nothing is uploaded or deleted for it.
 

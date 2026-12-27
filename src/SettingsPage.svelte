@@ -1,161 +1,224 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
+<script module lang="ts">
+  import type { OverviewAction } from './lib/sync/sync-overview';
+
+  /** Where Settings opens: its first page, the Synchronization page, or the step that answers its state. */
+  export type SettingsEntry = 'page' | 'sync' | OverviewAction;
+</script>
+
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
-  import Icon from './Icon.svelte';
-  import ConfirmDialog from './ConfirmDialog.svelte';
-  import RemovedBooks from './RemovedBooks.svelte';
   import CloudContent from './CloudContent.svelte';
-  import SyncSettings from './SyncSettings.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import Icon from './Icon.svelte';
+  import SyncConnect from './SyncConnect.svelte';
+  import SyncMenu from './SyncMenu.svelte';
+  import SyncService from './SyncService.svelte';
   import { settingsBack } from './lib/back-stack';
-  import { lastSynchronized, providerRow, type ShelfCounts } from './lib/sync/sync-section';
   import type { SettingsStrings } from './lib/strings';
   import type { CloudCleanup } from './lib/sync/cloud-cleanup';
   import type { CloudContents } from './lib/sync/cloud-contents';
+  import type { JournalSuccessView, SyncDisplayState } from './lib/sync/foreground-status';
+  import { syncSettings, type ProviderKind, type SyncSettingsSnapshot } from './lib/sync/provider-session';
   import type { RemovedBookRow } from './lib/sync/removed-books';
-  import { syncSettings, type SyncSettingsSnapshot } from './lib/sync/provider-session';
-  import type { JournalSuccessView, StatusReason } from './lib/sync/foreground-status';
+  import type { SyncMark } from './lib/sync/sync-line';
+  import { lastTime, type SyncOverview } from './lib/sync/sync-overview';
+  import { setupState } from './lib/sync/sync-section';
+  import { serviceInUse, servicePlace, serviceRows, type ServiceRow } from './lib/sync/sync-services';
+  import { syncStrings } from './lib/sync/sync-strings';
 
   /**
-   * The Settings page (bible §6.8): one full-screen modal in the Folder screen pattern (§6.6)
-   * with four local levels, the page, the setup sub-page, Removed books and Cloud content, never two nested
-   * dialogs. It opens when mounted; its owner removes it in `onclose` and then restores the
-   * focus to the gear. It owns Disconnect (behind a Dialog, §6.7) and the in-flight Restore of
+   * The Settings page (bible §6.8): one full-screen modal in the Folder screen pattern (§6.6) with
+   * local levels, never two nested dialogs. The first page has one row for synchronization, which
+   * opens the Synchronization page; the books in the cloud and the page of each service open from there.
+   * It opens when mounted; its owner removes it in `onclose` and then restores the
+   * focus to what opened it. It owns Disconnect (behind a Dialog, §6.7) and the in-flight Restore of
    * a removed book or cleanup of the cloud (which hold Back); the snapshot, the lifecycle hooks, the transition flag
    * and the Restore and cleanups themselves belong to the application. The Obsidian, Book map and Quote export
    * sections are the application's snippets, which own their settings.
    */
   let {
-    strings, preview, ready, unreadable = false, snapshot, lastSuccess, counts, now, transition,
-    foregroundReason, onbeforechange, onchanged, onclose, notices, obsidian, bookMap, quotes, removed, onrestore,
-    cloud, cloudRestarted, oncloudopen, oncleanup, oncleanupcancel,
+    strings, entry = 'page', preview, ready, unreadable = false, snapshot, state: syncState, mark, overview, lastSuccess, now, transition,
+    onbeforechange, onchanged, onclose, notices, obsidian, bookMap, quotes, technical, onrestore,
+    cloud, covers, cloudRestarted, onsyncopen, oncleanup, oncleanupcancel,
   }: {
     strings: SettingsStrings;
-    /** Browser preview: the section shows the preview sentence only; no row, no Disconnect, no setup, no call. */
+    entry?: SettingsEntry;
+    /** Browser preview: the row says so and opens nothing; no setup, no call. */
     preview: boolean;
-    /** The application's snapshot has been read. False: no row is drawn, so `Not connected` never flashes first. */
+    /** The application's snapshot has been read. False: no service is drawn, so `Not connected` never flashes first. */
     ready: boolean;
-    /** The last read failed: the section says so instead of showing rows. Only meaningful while not ready. */
+    /** The last read failed: the Synchronization page says so. Only meaningful while not ready. */
     unreadable?: boolean;
     snapshot: SyncSettingsSnapshot | null;
+    /** The state of synchronization, its mark and its words, as the library shows them. */
+    state: SyncDisplayState;
+    mark: SyncMark;
+    overview: SyncOverview;
     /** The last success, already scoped to the current configuration. */
     lastSuccess: JournalSuccessView | null;
-    counts: ShelfCounts;
     now: Date;
     /** A connect, switch or disconnect is in flight: Back and Escape hold. */
     transition: boolean;
-    /** Passed through to the setup form, unchanged. */
-    foregroundReason: StatusReason | null;
     onbeforechange: () => void | Promise<void>;
     onchanged: () => void | Promise<void>;
-    /** The native dialog closed (Back at page level, Escape, or the owner closing it). */
+    /** The native dialog closed (Back at the first level, Escape, or the owner closing it). */
     onclose: () => void;
     /** The application's notices, which the modal would otherwise make inert. */
     notices: Snippet;
-    /** The Obsidian section, after Synchronization. */
+    /** The Obsidian section, after the Synchronization row. */
     obsidian: Snippet;
     /** The Book map section, after Obsidian. */
     bookMap: Snippet;
     /** The Quote export section, the last one. */
     quotes: Snippet;
-    /** The removed books, built by the application from the catalog and journal it already loaded. */
-    removed: readonly RemovedBookRow[];
+    /** The technical details, at the foot of the Synchronization page. */
+    technical: Snippet;
     /**
      * Restores one row. `applied` says whether the row left the list; `message` is the sentence to
      * announce, a status when applied and an alert when not. The list is already refreshed when it resolves.
      */
     onrestore: (row: RemovedBookRow) => Promise<{ applied: boolean; message: string }>;
-    /** The books of the sync folder, from the journal the application loaded. */
+    /** The books of the sync folder and the removed ones, from the journal the application loaded. */
     cloud: CloudContents;
+    /** Cover images by book, where the shelf has one. */
+    covers: Readonly<Record<string, string | null>>;
     /** The last synchronization found a cloud with another history. */
     cloudRestarted: boolean;
-    /** Rereads what `cloud` is built from; local. */
-    oncloudopen: () => void;
+    /** The Synchronization page or the books in the cloud open: rereads what they show; local. */
+    onsyncopen: () => void;
     /** Runs one confirmed cleanup, with the answer of `onrestore`. */
     oncleanup: (cleanup: CloudCleanup) => Promise<{ applied: boolean; message: string }>;
     oncleanupcancel: () => void;
   } = $props();
 
+  /** One level, and the control that opened it: `data-opener` finds it again once its page is drawn. */
+  type Level =
+    | { id: 'page' | 'sync' | 'service' | 'cloud'; opener: string }
+    | { id: 'connect'; opener: string; kind: ProviderKind; mode: 'connect' | 'sign-in' };
+
   const titleId = $props.id();
   let dialog = $state<HTMLDialogElement>();
   let backButton = $state<HTMLButtonElement>();
-  let subBackButton = $state<HTMLButtonElement>();
-  let providerButton = $state<HTMLButtonElement>();
-  let disconnectButton = $state<HTMLButtonElement>();
-  let removedButton = $state<HTMLButtonElement>();
-  let setup = $state<ReturnType<typeof SyncSettings>>();
-  let cloudButton = $state<HTMLButtonElement>();
   let cloudLevel = $state<ReturnType<typeof CloudContent>>();
-  let removedLevel = $state<ReturnType<typeof RemovedBooks>>();
 
-  let level = $state<'page' | 'sync-setup' | 'removed-books' | 'cloud-content'>('page');
+  /** The levels from the one Settings was opened at; the last one is on screen. */
+  let trail = $state.raw<readonly Level[]>(openedAt());
+  const level = $derived(trail[trail.length - 1]);
   let confirming = $state<'disconnect' | 'cleanup' | null>(null);
   /** The cleanup being confirmed, and the control that asked for it. */
   let cleanup = $state.raw<{ action: CloudCleanup; trigger: EventTarget | null } | null>(null);
   let cleaning = $state(false);
-  let cleanupNotice = $state<{ kind: 'status' | 'alert'; text: string } | null>(null);
   let disconnecting = $state(false);
   let failure = $state('');
   /** The book whose Restore is in flight; any value holds Back and Escape. */
   let restoringId = $state<string | null>(null);
-  let restoreNotice = $state<{ kind: 'status' | 'alert'; text: string } | null>(null);
+  /** How the last Restore or cleanup ended. */
+  let cloudNotice = $state<{ kind: 'status' | 'alert'; text: string } | null>(null);
 
   // Modal, so the library behind is inert and Tab cannot reach it.
   $effect(() => { dialog?.showModal(); });
 
-  const row = $derived(ready && snapshot !== null ? providerRow(snapshot, strings) : null);
-  /** Only a provider that is set up can be disconnected; recovery of the others goes through the row. */
-  const canDisconnect = $derived(
-    row !== null && (row.state === 'connected' || row.state === 'needs-authorization' || row.state === 'needs-approval'),
-  );
+  const setup = $derived(ready && snapshot !== null ? setupState(snapshot) : null);
+  const inUse = $derived(setup !== null && snapshot?.provider && serviceInUse(setup, snapshot.provider) ? snapshot.provider : null);
   const providerName = $derived(snapshot?.provider ? strings.providerName(snapshot.provider.kind) : '');
-  const removedCount = $derived(strings.removedBookCount(removed.length));
+  const when = $derived(lastTime(lastSuccess, now, undefined));
+  /** The state says no more than when the last run was, so the lines may name it. */
+  const settled = $derived(overview.action === null && (syncState === 'idle' || syncState === 'pending'));
+  const rowDetail = $derived(preview ? strings.previewUnavailable
+    : setup === null ? (unreadable ? strings.unreadable : '')
+    : setup === 'none' || setup === 'inactive' ? strings.notConnected
+    : settled ? strings.syncRow(providerName, when) : overview.title);
+  const menuOverview = $derived(settled && overview.text === null && when !== null
+    ? { ...overview, text: strings.syncedWith(when[0].toLocaleUpperCase() + when.slice(1), providerName) } : overview);
+  const services = $derived(setup === null ? null
+    : serviceRows(inUse, overview.action ? overview.title[0].toLocaleLowerCase() + overview.title.slice(1) : null, strings));
+  const cloudCounts = $derived(strings.shelfCounts(cloud.books.length, cloud.books.filter(({ onDevice }) => !onDevice).length));
+  const heading = $derived(level.id === 'page' ? strings.pageTitle : level.id === 'sync' ? strings.syncSection
+    : level.id === 'connect' ? (level.mode === 'connect' ? strings.connectTitle : strings.signInTitle)(strings.providerName(level.kind))
+    : providerName);
 
-  // A failed re-read replaces the form by the unreadable sentence: the focus must not be left on nothing.
+  function openedAt(): readonly Level[] {
+    if (entry === 'page') return [{ id: 'page', opener: '' }];
+    const menu: Level = { id: 'sync', opener: '' };
+    const step = levelOf(entry);
+    return step ? [menu, step] : [menu];
+  }
+
+  /** The level that answers a state; null when the Synchronization page itself does. */
+  function levelOf(action: SettingsEntry): Level | null {
+    const kind = snapshot?.provider?.kind;
+    if (action === 'rejoin') return { id: 'cloud', opener: 'action' };
+    if (kind && (action === 'sign-in' || action === 'approve')) {
+      return { id: 'connect', opener: 'action', kind, mode: action === 'approve' ? 'connect' : 'sign-in' };
+    }
+    return null;
+  }
+
+  // A failed re-read replaces the page of a service by the unreadable sentence: the focus must not be left on nothing.
   $effect(() => {
-    if (level === 'sync-setup' && !ready) void tick().then(() => subBackButton?.focus());
+    if ((level.id === 'service' || level.id === 'connect') && !ready) void tick().then(() => backButton?.focus());
   });
 
   /**
    * The one step Back or Escape takes (spec 4.4). Returns true when it closed or held something,
-   * false when the step is leaving the page, which the caller does by closing the dialog.
+   * false when the step is leaving Settings, which the caller does by closing the dialog.
    */
   export function back(): boolean {
-    const step = settingsBack({ level, confirming, transition: transition || disconnecting, restoring: restoringId !== null || cleaning });
-    if (step === 'leave') return false;
-    if (step === 'hold') return true;
-    if (step === 'close-confirmation') {
-      closeConfirmation();
-      return true;
+    const step = settingsBack({ nested: trail.length > 1, confirming, transition: transition || disconnecting, restoring: restoringId !== null || cleaning });
+    switch (step) {
+      case 'leave': return false;
+      case 'hold': return true;
+      case 'close-confirmation': void closeConfirmation(); return true;
+      case 'up': void up(); return true;
     }
-    if (step === 'removed-books' || step === 'cloud-content') {
-      void toPage(step === 'removed-books' ? 'removed' : 'cloud');
-      return true;
-    }
-    if (!setup?.escapeInner()) void toPage('provider');
-    return true;
   }
 
-  async function toSetup() {
-    // A failure line belongs to the page it was drawn on; it must not wait under a later row.
+  async function open(next: Level) {
+    // A line about the last action belongs to the page it was drawn on; it must not wait under a later one.
     failure = '';
-    level = 'sync-setup';
+    cloudNotice = null;
+    trail = [...trail, next];
+    if (next.id === 'sync' || next.id === 'cloud') onsyncopen();
+    dialog?.scrollTo(0, 0);
     await tick();
-    subBackButton?.focus();
+    focusBack();
   }
 
-  async function toRemoved() {
-    restoreNotice = null;
-    level = 'removed-books';
-    await tick();
-    removedLevel?.focusBack();
+  function focusBack() {
+    if (level.id === 'cloud') cloudLevel?.focusBack();
+    else backButton?.focus();
   }
 
-  async function toCloud() {
-    cleanupNotice = null;
-    level = 'cloud-content';
-    oncloudopen();
+  /** Closes the level on screen, with the focus on the control that had opened it. */
+  async function up() {
+    const { opener } = level;
+    failure = '';
+    trail = trail.slice(0, -1);
+    await focusOpener(opener);
+  }
+
+  /** Back to the Synchronization page after a service was connected or disconnected, on its row. */
+  async function toService(kind: ProviderKind) {
+    trail = trail.slice(0, trail.findIndex(({ id }) => id === 'sync') + 1);
+    await focusOpener('service-' + kind);
+  }
+
+  async function focusOpener(opener: string) {
     await tick();
-    cloudLevel?.focusBack();
+    const control = dialog?.querySelector<HTMLElement>(`[data-opener="${opener}"]`);
+    if (control) control.focus();
+    else focusBack();
+  }
+
+  function answer(action: OverviewAction) {
+    const step = levelOf(action);
+    if (step) void open(step);
+  }
+
+  function chooseService(row: ServiceRow) {
+    const opener = 'service-' + row.kind;
+    void open(row.inUse ? { id: 'service', opener } : { id: 'connect', opener, kind: row.kind, mode: 'connect' });
   }
 
   function askCleanup(action: CloudCleanup, trigger: EventTarget | null) {
@@ -190,7 +253,7 @@
     confirming = null;
     cleanup = null;
     if (!action || cleaning) return;
-    cleanupNotice = null;
+    cloudNotice = null;
     cleaning = true;
     let result: { applied: boolean; message: string };
     try {
@@ -200,29 +263,18 @@
     } finally {
       cleaning = false;
     }
-    cleanupNotice = { kind: result.applied ? 'status' : 'alert', text: result.message };
+    cloudNotice = { kind: result.applied ? 'status' : 'alert', text: result.message };
     await tick();
     cloudLevel?.focusBack();
-  }
-
-  /**
-   * Back to the page, with the focus on the Row that opened the level just left. The Row is named,
-   * not passed as a reference: while a sub-level is open the page is unmounted and its bound
-   * buttons are undefined, so they are read only after the page has been mounted again.
-   */
-  async function toPage(opener: 'provider' | 'removed' | 'cloud') {
-    restoreNotice = null;
-    level = 'page';
-    await tick();
-    ({ provider: providerButton, removed: removedButton, cloud: cloudButton })[opener]?.focus();
   }
 
   async function closeConfirmation() {
     // The Dialog also closes when it is confirmed; the action has the focus then.
     if (confirming === null) return;
-    const trigger = confirming === 'cleanup' ? cleanup?.trigger : disconnectButton;
+    const trigger = confirming === 'cleanup' ? cleanup?.trigger : null;
     confirming = null;
     cleanup = null;
+    if (!trigger) { await focusOpener('disconnect'); return; }
     await tick();
     if (trigger instanceof HTMLElement) trigger.focus();
   }
@@ -276,10 +328,8 @@
       await onchanged();
       disconnecting = false;
     }
-    await tick();
-    if (!disconnected) disconnectButton?.focus();
-    else if (ready) providerButton?.focus();
-    else backButton?.focus();
+    if (disconnected) await toService(kind);
+    else await focusOpener('disconnect');
   }
 
   /**
@@ -290,8 +340,8 @@
    */
   async function restore(row: RemovedBookRow) {
     if (restoringId !== null) return;
-    const index = removed.findIndex((candidate) => candidate.bookId === row.bookId);
-    restoreNotice = null;
+    const index = cloud.removed.findIndex((candidate) => candidate.row.bookId === row.bookId);
+    cloudNotice = null;
     restoringId = row.bookId;
     let result: { applied: boolean; message: string };
     try {
@@ -301,88 +351,65 @@
     } finally {
       restoringId = null;
     }
-    restoreNotice = { kind: result.applied ? 'status' : 'alert', text: result.message };
+    cloudNotice = { kind: result.applied ? 'status' : 'alert', text: result.message };
     await tick();
-    if (!result.applied) removedLevel?.focusRestoreOf(row.bookId);
-    else if (!removedLevel?.focusRestoreAt(index)) removedLevel?.focusBack();
+    // A row that stayed keeps its place, so one index finds it or the row after it.
+    if (!cloudLevel?.focusRestoreAt(index)) cloudLevel?.focusBack();
   }
 </script>
 
 <svelte:document {onkeydown} />
 
+{#snippet syncRow()}
+  <Icon name="sync" mark={preview ? 'none' : mark} />
+  <span class="settings-row-text"><span>{strings.syncSection}</span>{#if rowDetail}<span class="settings-detail">{rowDetail}</span>{/if}</span>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog class="settings-page" bind:this={dialog} aria-labelledby={titleId} {onclose} {oncancel}>
   <div class="folder-page">
-    {#if level === 'page'}
+    {#if level.id === 'cloud'}
+      <CloudContent bind:this={cloudLevel} {strings} {titleId} contents={cloud} {covers} connected={inUse !== null} cleanable={setup === 'connected'} {when}
+        restarted={cloudRestarted} running={cleaning} {restoringId} notice={cloudNotice}
+        onask={askCleanup} onrestore={restore} oncancel={oncleanupcancel} {onback} />
+    {:else}
       <header class="settings-title">
         <button class="icon-button folder-back" bind:this={backButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
-        <h2 id={titleId}>{strings.pageTitle}</h2>
+        <h2 id={titleId}>{heading}</h2>
       </header>
-      <p class="folder-subtitle">{strings.deviceLocal}</p>
-      <section class="settings-section" aria-labelledby="{titleId}-sync">
-        <h3 class="settings-section-label" id="{titleId}-sync">{strings.syncSection}</h3>
-        {#if preview}
-          <p class="settings-note">{strings.previewUnavailable}</p>
-        {:else if row}
-          <button class="settings-row" bind:this={providerButton} data-provider-state={row.state} onclick={toSetup}>
-            <span class="settings-row-text">
-              <span>{row.title}</span>
-              {#if row.detail}<span class="settings-detail">{row.detail}</span>{/if}
-            </span>
-            <Icon name="forward" />
-          </button>
-          <div class="settings-row" data-last-synchronized>
-            <span class="settings-row-text">
-              <span>{strings.lastSynchronizedTitle}</span>
-              <span class="settings-detail">{lastSynchronized(lastSuccess, counts, now, strings, undefined)}</span>
-            </span>
-          </div>
-        {:else if unreadable}
-          <p class="settings-note">{strings.unreadable}</p>
-        {/if}
-        <!-- Removed books needs no provider and no snapshot: it is drawn in the preview, before the
-             settings are read and after a failed read (bible §6.8). -->
-        <button class="settings-row" bind:this={removedButton} onclick={toRemoved}>
-          <span class="settings-row-text">
-            <span>{strings.removedBooks}</span>
-            {#if removedCount}<span class="settings-detail">{removedCount}</span>{/if}
-          </span>
-          <Icon name="forward" />
-        </button>
-        <!-- Only a connected provider has a cloud to look into. -->
-        {#if row?.state === 'connected'}
-          <button class="settings-row" bind:this={cloudButton} onclick={toCloud}>
-            <span class="settings-row-text"><span>{strings.cloudContent}</span></span>
-            <Icon name="forward" />
-          </button>
-        {/if}
-        {#if row}
-          {#if canDisconnect}
-            <button class="settings-danger" bind:this={disconnectButton} disabled={disconnecting} onclick={() => { confirming = 'disconnect'; }}>{strings.disconnect}</button>
+      {#if level.id === 'page'}
+        <p class="folder-subtitle">{strings.deviceLocal}</p>
+        <section class="settings-section settings-entry">
+          {#if preview}
+            <div class="settings-row">{@render syncRow()}</div>
+          {:else}
+            <button class="settings-row" data-opener="sync" data-provider-state={setup} onclick={() => open({ id: 'sync', opener: 'sync' })}>
+              {@render syncRow()}
+              <Icon name="forward" />
+            </button>
           {/if}
-          <!-- The failure line sits under Disconnect (bible §6.8): muted-danger text, no box. -->
-          {#if failure}<p class="settings-failure" role="alert">{failure}</p>{/if}
-        {/if}
-      </section>
-      {@render obsidian()}
-      {@render bookMap()}
-      {@render quotes()}
-    {:else if level === 'sync-setup'}
-      <header class="settings-title">
-        <button class="icon-button folder-back" bind:this={subBackButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
-        <h2 id={titleId}>{strings.syncTitle}</h2>
-      </header>
-      {#if ready}
-        <SyncSettings bind:this={setup} {snapshot} {foregroundReason} {onbeforechange} {onchanged} />
-      {:else if unreadable}
-        <p class="settings-note">{strings.unreadable}</p>
+        </section>
+        {@render obsidian()}
+        {@render bookMap()}
+        {@render quotes()}
+      {:else if level.id === 'sync'}
+        <SyncMenu {strings} {titleId} state={syncState} {mark} overview={setup !== null || unreadable ? menuOverview : null}
+          invite={setup === 'none' || setup === 'inactive'} {services} {failure} {technical}
+          books={inUse ? cloudCounts : null} removed={strings.removedBookCount(cloud.removed.length) || null}
+          onaction={answer} onservice={chooseService} oncloud={() => open({ id: 'cloud', opener: 'cloud' })} />
+      {:else if !ready}
+        {#if unreadable}<p class="settings-note">{strings.unreadable}</p>{/if}
+      {:else if level.id === 'connect'}
+        {@const { kind, mode } = level}
+        <SyncConnect {strings} {kind} {mode} provider={snapshot?.provider ?? null} {onbeforechange} {onchanged} ondone={() => toService(kind)} />
+      {:else if inUse}
+        {@const { kind } = inUse}
+        <SyncService {strings} {titleId} {kind} place={kind === 'dropbox' ? strings.dropboxFolderFact : servicePlace(inUse, strings)}
+          when={when ?? syncStrings.facts.never} {disconnecting} {failure}
+          onsignin={() => open({ id: 'connect', opener: 'sign-in', kind, mode: 'sign-in' })}
+          onfolder={() => open({ id: 'connect', opener: 'folder', kind, mode: 'connect' })}
+          ondisconnect={() => { confirming = 'disconnect'; }} />
       {/if}
-    {:else if level === 'removed-books'}
-      <RemovedBooks bind:this={removedLevel} {strings} {titleId} rows={removed} {restoringId} notice={restoreNotice}
-        onrestore={restore} onback={onback} />
-    {:else if level === 'cloud-content'}
-      <CloudContent bind:this={cloudLevel} {strings} {titleId} contents={cloud} restarted={cloudRestarted} running={cleaning}
-        notice={cleanupNotice} onask={askCleanup} oncancel={oncleanupcancel} onback={onback} />
     {/if}
   </div>
   {@render notices()}
@@ -390,7 +417,7 @@
 
 {#if confirming === 'disconnect'}
   <ConfirmDialog title={strings.disconnectTitle(providerName)} body={strings.disconnectBody}
-    cancelLabel={strings.cancel} confirmLabel={strings.disconnect} oncancel={closeConfirmation} onconfirm={disconnect} />
+    cancelLabel={strings.cancel} confirmLabel={strings.disconnectConfirm} oncancel={closeConfirmation} onconfirm={disconnect} />
 {:else if confirming === 'cleanup' && question}
   <ConfirmDialog title={question.title} body={question.body} tone={question.tone}
     cancelLabel={strings.cancel} confirmLabel={question.confirm} oncancel={closeConfirmation} onconfirm={runCleanup} />

@@ -7,12 +7,13 @@
  */
 import type { OutcomeReason } from './materialization-contract';
 import type { StatusReason, SyncDisplayState } from './foreground-status';
+import type { OverviewAction } from './sync-overview';
 import type { DisclosureCategories, SyncErrorCode } from './provider-session';
 import { counter, UI_LANGUAGE, type UiLanguage } from '../ui-language';
 
 export interface SyncStrings {
-  /** One label per displayed state; `conflict` is the library catalog's `conflictMessage`. */
-  state: Readonly<Record<Exclude<SyncDisplayState, 'conflict'>, string>>;
+  /** One label per displayed state. */
+  state: Readonly<Record<SyncDisplayState, string>>;
   /** The quiet lines of the library header and of the reader's top bar. */
   syncOff: string; syncing: string; notSyncedYet: string; synced: string;
   syncedWith(provider: string, ago: string): string;
@@ -33,9 +34,41 @@ export interface SyncStrings {
   statusReasonUnknown: string;
   cancelPending: string; cancelled: string;
 
-  /** Status panel. */
+  /** The plain words of the state, on the Synchronization page and in the sync details (bible §6.6, §6.8). */
+  overview: {
+    allSynced: string; ready: string; readyText: string;
+    waiting: string; waitingText: string;
+    syncing: string; syncingText: string;
+    offline(provider: string): string; offlineText: string;
+    signIn: string;
+    /** The provider refused the saved sign-in, and no sign-in is saved. */
+    signInRejected(provider: string): string; signInMissing(provider: string): string;
+    approve: string; approveText: string;
+    choices(count: number): string; choicesText: string; choicesInLibrary: string;
+    changed: string; changedText: string;
+    restarted: string; restartedText: string;
+    failed: string; setupFailed(provider: string): string; setupFailedText: string;
+    off: string; offText: string; unavailable: string; unreadable: string;
+    actions: Readonly<Record<OverviewAction, string>>;
+  };
+  /** The label and value lines of the sync details. */
+  facts: {
+    last: string; previous: string; never: string; service: string; done: string; missing: string;
+    unsent: string; unsentNone: string; unsentWaiting: string;
+  };
+  manage: string;
+  choices: {
+    /** The sync line while choices wait. */
+    line(count: number): string;
+    book(versions: number): string; highlight: string;
+    /** No version of the book names it. */
+    untitled: string;
+    /** Introduces the versions of a book, in its review. */
+    prompt: string;
+  };
+
+  /** Status panel and technical details. */
   statusRegion: string;
-  synchronizingChanges(changes: number): string;
   cancelSynchronization: string;
   retention: string;
   lastJournal(where: string, when: string | null): string;
@@ -61,18 +94,13 @@ export interface SyncStrings {
   actionIncomplete: string;
   annotationResolved: string;
 
-  /** Synchronized books list. */
-  books: string; booksIntro: string; refreshList: string; closeList: string; updatingList: string;
-  listUnavailable: string; listPending: string; listUnreadable: string;
+  /** The choice between versions of a book. */
   conflictResolved: string; bookBusy: string; reviewOutdated: string; resolutionUnknown: string;
   version(number: number): string;
-  reviewVersion: string;
-  keepVersionQuestion: string; keepsLocalBytes: string; staysUndownloaded: string;
-  reviewAnnotation: string;
-  removeFromLibrary: string; verifyCopy: string;
-  noBooks: string;
-  bookRemoved: string; bookInConflict: string; bookPending: string; bookRemovedElsewhere: string; bookSynchronized: string;
-  onDevice: string; notDownloaded: string; availabilityUnknown: string;
+  keepsLocalBytes: string; staysUndownloaded: string;
+
+  /** The copies in the cloud that were never checked, in the technical details. */
+  copiesToVerify: string; verifyCopy: string;
 
   /** Technical details of the reviews: a label, then an identifier or a timestamp. */
   technicalDetails: string;
@@ -82,19 +110,18 @@ export interface SyncStrings {
     | 'bookHeads' | 'highlightHeads' | 'device' | 'position' | 'snapshotTime' | 'headOperations' | 'localPosition', string>>;
   provenance: string;
 
-  /** Setup form. */
-  setupRegion: string; setupIntro: string;
-  connecting: string; reauthorizing: string; switching: string; switchPending: string;
-  dropboxAppKey: string; webdavFolder: string; webdavAuthentication: string;
-  basic: string; bearer: string;
+  /** The connect and sign-in pages of a service. */
+  setupRegion: string;
+  dropboxAppKey: string;
+  webdavFolder: string; webdavFolderHint: string;
   webdavUser: string; webdavPassword: string; webdavToken: string;
+  useToken: string; usePassword: string;
   disclosureTitle: string;
-  /** The sentence around the destination, which is drawn between the two parts. */
-  disclosureBefore: string; disclosureAfter: string;
-  disclosureNoFolder: string;
   categories: Readonly<Record<DisclosureCategories[number], string>>;
-  approveTitle: string; approveNote: string; confirmSwitch: string; keepSetup: string;
-  connect: string; reauthorize: string; switchProvider: string; cancel: string;
+  replaces(provider: string): string; replacesFolder: string;
+  connect: string; signIn: string; cancel: string;
+  /** Nothing is sent before the reader asks. */
+  nothingYet: string;
 }
 
 const englishChanges = counter('en', 'change', 'changes');
@@ -114,6 +141,7 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
       synchronizing: 'Synchronizing',
       offline: 'Provider unreachable',
       'needs authorization': 'Authorization required',
+      conflict: 'The cloud changed meanwhile. Synchronize again.',
       error: 'Synchronization failed',
     },
     syncOff: 'Sync off', syncing: 'Syncing…', notSyncedYet: 'Not synced yet', synced: 'Synced',
@@ -184,15 +212,46 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
       'journal-contention':
         'The remote journal changed during synchronization; review the conflict and retry.',
       'cloud-restarted':
-        'This cloud has a different history from this device, for example because another device started it over. Choose what to keep in Settings → Synchronization → Cloud content.',
+        'This cloud has a different history from this device, for example because another device started it over. Choose what to keep in Settings → Synchronization.',
       cancelled: 'The previous synchronization was cancelled; local work remains available.',
     },
     statusReasonUnknown: 'The synchronization status is unavailable; retry the action.',
     cancelPending: 'Cancellation requested; the current operation will settle before synchronization stops.',
     cancelled: 'Synchronization ended cancelled; settled work is preserved and no later stage started.',
 
+    overview: {
+      allSynced: 'Everything is synchronized', ready: 'Ready to synchronize', readyText: 'Tap the cloud in the library to start.',
+      waiting: 'Changes to send', waitingText: 'Tap the cloud in the library to send them.',
+      syncing: 'Synchronizing', syncingText: 'You can keep reading.',
+      offline: (provider) => `${provider} can’t be reached`, offlineText: 'Changes stay here and go with the next synchronization.',
+      signIn: 'Sign in again',
+      signInRejected: (provider) => `${provider} no longer accepts the saved sign-in. Books and notes stay on this device.`,
+      signInMissing: (provider) => `The sign-in to ${provider} isn’t saved here any more. Books and notes stay on this device.`,
+      approve: 'Your approval is needed', approveText: 'See what minima sends, then connect again.',
+      choices: (count) => count === 1 ? 'One choice for you' : count === 2 ? 'Two choices for you' : `${count} choices for you`,
+      choicesText: 'Every version is kept until you choose.',
+      choicesInLibrary: 'You find them in the library, under minima.',
+      changed: 'The cloud changed meanwhile', changedText: 'Another device was synchronizing. Synchronize again.',
+      restarted: 'The cloud was started over', restartedText: 'It has a different history from this device. Choose what to keep.',
+      failed: 'Synchronization didn’t work', setupFailed: (provider) => `${provider} isn’t connected`,
+      setupFailedText: 'The connection couldn’t be checked. Connect again to retry.',
+      off: 'Synchronization is off', offText: 'Your books are only on this device.',
+      unavailable: 'Synchronization isn’t available', unreadable: 'The settings couldn’t be read. Reopen minima to try again.',
+      actions: { connect: 'Connect a cloud', 'sign-in': 'Sign in again', approve: 'Review and connect', rejoin: 'Choose what to keep' },
+    },
+    facts: {
+      last: 'Last time', previous: 'Time before', never: 'never', service: 'Service', done: 'Changes processed',
+      missing: 'Not on this device', unsent: 'Changes to send', unsentNone: 'none', unsentWaiting: 'waiting',
+    },
+    manage: 'Manage synchronization',
+    choices: {
+      line: (count) => count === 1 ? 'One choice waiting' : count === 2 ? 'Two choices waiting' : `${count} choices waiting`,
+      book: (versions) => versions === 2 ? 'Two versions of the book' : `${versions} versions of the book`,
+      highlight: 'Two versions of a highlight', untitled: 'Untitled book',
+      prompt: 'Choose the title and author to keep. The choice goes to all your devices.',
+    },
+
     statusRegion: 'Synchronization status',
-    synchronizingChanges: (changes) => `Synchronizing ${englishChanges(changes)}.`,
     cancelSynchronization: 'Cancel synchronization',
     retention:
       'Local books, reading state and notes stay on this device, and edits made during a run remain staged for a later synchronization; remote content is outside this status.',
@@ -247,31 +306,14 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
     actionIncomplete: 'The action did not complete. Review the catalog and start a fresh action.',
     annotationResolved: 'Annotation conflict resolved on this device.',
 
-    books: 'Synchronized books',
-    booksIntro:
-      'The books as of the last synchronization. Where two versions differ you can choose one. Nothing is downloaded or removed until you confirm.',
-    refreshList: 'Refresh list', closeList: 'Close list', updatingList: 'Updating the list…',
-    listUnavailable: 'The list is not available on this device.',
-    listPending: 'Local changes are pending. Refresh after synchronization.',
-    listUnreadable: 'The list could not be read. Refresh to try again.',
     conflictResolved: 'Conflict resolved on this device.',
     bookBusy: 'Book is busy. Review again when available.',
     reviewOutdated: 'This review is out of date. Review the refreshed list.',
     resolutionUnknown: 'Could not confirm the resolution result. Refresh and review before retrying.',
     version: (number) => `Version ${number}`,
-    reviewVersion: 'Review this version',
-    keepVersionQuestion: 'Keep this version and resolve all displayed competing versions?',
     keepsLocalBytes: 'Local EPUB bytes will be kept.',
     staysUndownloaded: 'The book will remain undownloaded.',
-    reviewAnnotation: 'Review annotation conflict',
-    removeFromLibrary: 'Remove from synchronized library', verifyCopy: 'Verify remote copy',
-    noBooks: 'No synchronized books.',
-    bookRemoved: 'Removed from the library on all devices',
-    bookInConflict: 'Two versions: choose one',
-    bookPending: 'Changes waiting to synchronize',
-    bookRemovedElsewhere: 'Removed on another device',
-    bookSynchronized: 'Synchronized',
-    onDevice: 'On this device', notDownloaded: 'Not downloaded', availabilityUnknown: 'Availability unknown',
+    copiesToVerify: 'Copies in the cloud not checked yet', verifyCopy: 'Verify remote copy',
 
     technicalDetails: 'Technical details',
     none: 'none', noneDeletion: 'none (deletion)',
@@ -286,15 +328,11 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
       'Declared metadata: operation ID, declared creation time and causal parents; never orders, ranks or selects an alternative.',
 
     setupRegion: 'Synchronization settings',
-    setupIntro: 'Approve one provider for this device. The native application keeps the credential; this page never stores it.',
-    connecting: 'Connecting to the provider…', reauthorizing: 'Reauthorizing the provider…', switching: 'Switching the provider…',
-    switchPending: 'The new destination needs your approval before the switch continues.',
-    dropboxAppKey: 'Dropbox app key', webdavFolder: 'WebDAV folder', webdavAuthentication: 'WebDAV authentication',
-    basic: 'Basic', bearer: 'Bearer',
-    webdavUser: 'WebDAV user name', webdavPassword: 'WebDAV password', webdavToken: 'WebDAV bearer token',
-    disclosureTitle: 'What the next synchronization may send',
-    disclosureBefore: 'The next synchronization to', disclosureAfter: 'may send:',
-    disclosureNoFolder: 'The next synchronization may send, once a valid folder is entered:',
+    dropboxAppKey: 'Dropbox app key',
+    webdavFolder: 'Folder address', webdavFolderHint: 'A folder you use only for minima.',
+    webdavUser: 'User name', webdavPassword: 'Password', webdavToken: 'Token',
+    useToken: 'Use a token instead of the password', usePassword: 'Use user name and password',
+    disclosureTitle: 'What minima sends',
     categories: {
       'library-metadata': 'Library metadata',
       'highlights-and-notes': 'Highlights and notes',
@@ -302,10 +340,9 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
       'referenced-epub-files': 'Referenced EPUB files',
       'book-covers': 'Cover images of your books',
     },
-    approveTitle: 'Approve the new destination',
-    approveNote: 'The former setup is disconnected first, and nothing is sent before you confirm.',
-    confirmSwitch: 'Confirm switch', keepSetup: 'Keep current setup',
-    connect: 'Connect', reauthorize: 'Reauthorize', switchProvider: 'Switch provider or destination', cancel: 'Cancel',
+    replaces: (provider) => `Takes the place of ${provider} when you tap Connect. Your books stay on this device.`,
+    replacesFolder: 'Takes the place of the current folder when you tap Connect. Your books stay on this device.',
+    connect: 'Connect', signIn: 'Sign in', cancel: 'Cancel', nothingYet: 'Nothing is sent until you tap Connect.',
   },
   it: {
     state: {
@@ -316,6 +353,7 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
       synchronizing: 'Sincronizzazione in corso',
       offline: 'Servizio non raggiungibile',
       'needs authorization': 'Serve un’autorizzazione',
+      conflict: 'Il cloud è cambiato nel frattempo. Sincronizza di nuovo.',
       error: 'Sincronizzazione non riuscita',
     },
     syncOff: 'Sync disattivata', syncing: 'Sincronizzazione…', notSyncedYet: 'Mai sincronizzato', synced: 'Sincronizzato',
@@ -386,15 +424,46 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
       'journal-contention':
         'Il registro remoto è cambiato durante la sincronizzazione. Esamina il conflitto e riprova.',
       'cloud-restarted':
-        'Questo cloud ha una storia diversa da quella di questo dispositivo, per esempio perché un altro dispositivo ha ricominciato da capo. Scegli che cosa tenere in Impostazioni → Sincronizzazione → Contenuto del cloud.',
+        'Questo cloud ha una storia diversa da quella di questo dispositivo, per esempio perché un altro dispositivo ha ricominciato da capo. Scegli che cosa tenere in Impostazioni → Sincronizzazione.',
       cancelled: 'La sincronizzazione precedente è stata annullata. Il lavoro locale resta disponibile.',
     },
     statusReasonUnknown: 'Lo stato della sincronizzazione non è disponibile. Riprova.',
     cancelPending: 'Annullamento richiesto. L’operazione in corso finisce prima che la sincronizzazione si fermi.',
     cancelled: 'La sincronizzazione è stata annullata. Il lavoro già completato resta e non è iniziata nessun’altra fase.',
 
+    overview: {
+      allSynced: 'Tutto sincronizzato', ready: 'Pronto per sincronizzare', readyText: 'Tocca la nuvola nella libreria per iniziare.',
+      waiting: 'Modifiche da inviare', waitingText: 'Tocca la nuvola nella libreria per inviarle.',
+      syncing: 'Sincronizzazione in corso', syncingText: 'Puoi continuare a leggere.',
+      offline: (provider) => `${provider} non è raggiungibile`, offlineText: 'Le modifiche restano qui e partono alla prossima sincronizzazione.',
+      signIn: 'Serve di nuovo l’accesso',
+      signInRejected: (provider) => `${provider} non accetta più l’accesso salvato. Libri e note restano su questo dispositivo.`,
+      signInMissing: (provider) => `L’accesso a ${provider} non è più salvato qui. Libri e note restano su questo dispositivo.`,
+      approve: 'Serve la tua approvazione', approveText: 'Guarda che cosa invia minima, poi connetti di nuovo.',
+      choices: (count) => count === 1 ? 'Una scelta per te' : count === 2 ? 'Due scelte per te' : `${count} scelte per te`,
+      choicesText: 'Le versioni restano tutte finché non scegli.',
+      choicesInLibrary: 'Le trovi nella libreria, sotto minima.',
+      changed: 'Il cloud è cambiato nel frattempo', changedText: 'Un altro dispositivo stava sincronizzando. Sincronizza di nuovo.',
+      restarted: 'Il cloud è ricominciato da capo', restartedText: 'Ha una storia diversa da questo dispositivo. Scegli che cosa tenere.',
+      failed: 'La sincronizzazione non è riuscita', setupFailed: (provider) => `${provider} non è connesso`,
+      setupFailedText: 'Non è stato possibile controllare la connessione. Connetti di nuovo per riprovare.',
+      off: 'Sincronizzazione disattivata', offText: 'I tuoi libri sono solo su questo dispositivo.',
+      unavailable: 'Sincronizzazione non disponibile', unreadable: 'Impossibile leggere le impostazioni. Riapri minima per riprovare.',
+      actions: { connect: 'Collega un cloud', 'sign-in': 'Accedi di nuovo', approve: 'Controlla e connetti', rejoin: 'Scegli che cosa tenere' },
+    },
+    facts: {
+      last: 'Ultima volta', previous: 'Volta precedente', never: 'mai', service: 'Servizio', done: 'Modifiche elaborate',
+      missing: 'Non su questo dispositivo', unsent: 'Modifiche da inviare', unsentNone: 'nessuna', unsentWaiting: 'in attesa',
+    },
+    manage: 'Gestisci sincronizzazione',
+    choices: {
+      line: (count) => count === 1 ? 'Una scelta in attesa' : count === 2 ? 'Due scelte in attesa' : `${count} scelte in attesa`,
+      book: (versions) => versions === 2 ? 'Due versioni del libro' : `${versions} versioni del libro`,
+      highlight: 'Due versioni di un’evidenziazione', untitled: 'Libro senza titolo',
+      prompt: 'Scegli il titolo e l’autore da tenere. La scelta vale su tutti i tuoi dispositivi.',
+    },
+
     statusRegion: 'Stato della sincronizzazione',
-    synchronizingChanges: (changes) => `Sincronizzazione di ${italianChanges(changes)} in corso.`,
     cancelSynchronization: 'Annulla sincronizzazione',
     retention:
       'I libri locali, lo stato di lettura e le note restano su questo dispositivo. Le modifiche fatte durante una sincronizzazione restano in attesa della successiva. Questo stato non riguarda i contenuti remoti.',
@@ -449,31 +518,14 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
     actionIncomplete: 'L’azione non è stata completata. Controlla l’elenco e ripeti l’azione.',
     annotationResolved: 'Conflitto dell’evidenziazione risolto su questo dispositivo.',
 
-    books: 'Libri sincronizzati',
-    booksIntro:
-      'I libri come risultano dall’ultima sincronizzazione. Dove due versioni sono diverse puoi sceglierne una. Nulla viene scaricato o rimosso finché non confermi.',
-    refreshList: 'Aggiorna elenco', closeList: 'Chiudi elenco', updatingList: 'Aggiornamento dell’elenco…',
-    listUnavailable: 'L’elenco non è disponibile su questo dispositivo.',
-    listPending: 'Ci sono modifiche locali in attesa. Aggiorna dopo la sincronizzazione.',
-    listUnreadable: 'Impossibile leggere l’elenco. Aggiorna per riprovare.',
     conflictResolved: 'Conflitto risolto su questo dispositivo.',
     bookBusy: 'Il libro è occupato. Ripeti la revisione quando è disponibile.',
     reviewOutdated: 'Questa revisione non è aggiornata. Controlla l’elenco aggiornato.',
     resolutionUnknown: 'Impossibile confermare l’esito della scelta. Aggiorna e controlla prima di riprovare.',
     version: (number) => `Versione ${number}`,
-    reviewVersion: 'Esamina questa versione',
-    keepVersionQuestion: 'Mantenere questa versione e risolvere tutte le versioni in conflitto mostrate?',
     keepsLocalBytes: 'Il file EPUB locale viene conservato.',
     staysUndownloaded: 'Il libro resta non scaricato.',
-    reviewAnnotation: 'Esamina il conflitto dell’evidenziazione',
-    removeFromLibrary: 'Rimuovi dalla libreria sincronizzata', verifyCopy: 'Verifica la copia remota',
-    noBooks: 'Nessun libro sincronizzato.',
-    bookRemoved: 'Rimosso dalla libreria su tutti i dispositivi',
-    bookInConflict: 'Due versioni: scegline una',
-    bookPending: 'Modifiche in attesa di sincronizzazione',
-    bookRemovedElsewhere: 'Rimosso su un altro dispositivo',
-    bookSynchronized: 'Sincronizzato',
-    onDevice: 'Su questo dispositivo', notDownloaded: 'Non scaricato', availabilityUnknown: 'Disponibilità sconosciuta',
+    copiesToVerify: 'Copie nel cloud non ancora controllate', verifyCopy: 'Verifica la copia remota',
 
     technicalDetails: 'Dettagli tecnici',
     none: 'nessuno', noneDeletion: 'nessuna (eliminazione)',
@@ -488,15 +540,11 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
       'Metadati dichiarati: ID dell’operazione, data di creazione dichiarata e origini causali. Non ordinano, classificano o scelgono mai un’alternativa.',
 
     setupRegion: 'Impostazioni di sincronizzazione',
-    setupIntro: 'Approva un servizio per questo dispositivo. I dati di accesso li conserva l’app nativa; questa pagina non li salva mai.',
-    connecting: 'Connessione al servizio in corso…', reauthorizing: 'Nuova autorizzazione del servizio in corso…', switching: 'Cambio del servizio in corso…',
-    switchPending: 'La nuova destinazione richiede la tua approvazione prima di procedere con il cambio.',
-    dropboxAppKey: 'Chiave dell’app Dropbox', webdavFolder: 'Cartella WebDAV', webdavAuthentication: 'Autenticazione WebDAV',
-    basic: 'Basic', bearer: 'Bearer',
-    webdavUser: 'Nome utente WebDAV', webdavPassword: 'Password WebDAV', webdavToken: 'Token bearer WebDAV',
-    disclosureTitle: 'Che cosa può inviare la prossima sincronizzazione',
-    disclosureBefore: 'La prossima sincronizzazione verso', disclosureAfter: 'può inviare:',
-    disclosureNoFolder: 'Quando avrai inserito una cartella valida, la prossima sincronizzazione può inviare:',
+    dropboxAppKey: 'Chiave dell’app Dropbox',
+    webdavFolder: 'Indirizzo della cartella', webdavFolderHint: 'Una cartella che usi solo per minima.',
+    webdavUser: 'Nome utente', webdavPassword: 'Password', webdavToken: 'Token',
+    useToken: 'Usa un token al posto della password', usePassword: 'Usa nome utente e password',
+    disclosureTitle: 'Che cosa invia minima',
     categories: {
       'library-metadata': 'I metadati della libreria',
       'highlights-and-notes': 'Le evidenziazioni e le note',
@@ -504,10 +552,9 @@ export const SYNC_CATALOG: Record<UiLanguage, SyncStrings> = {
       'referenced-epub-files': 'I file EPUB collegati',
       'book-covers': 'Le copertine dei tuoi libri',
     },
-    approveTitle: 'Approva la nuova destinazione',
-    approveNote: 'La configurazione precedente viene prima disconnessa e nulla viene inviato finché non confermi.',
-    confirmSwitch: 'Conferma il cambio', keepSetup: 'Mantieni la configurazione attuale',
-    connect: 'Connetti', reauthorize: 'Autorizza di nuovo', switchProvider: 'Cambia servizio o destinazione', cancel: 'Annulla',
+    replaces: (provider) => `Prende il posto di ${provider} quando tocchi Connetti. I libri restano su questo dispositivo.`,
+    replacesFolder: 'Prende il posto della cartella attuale quando tocchi Connetti. I libri restano su questo dispositivo.',
+    connect: 'Connetti', signIn: 'Accedi', cancel: 'Annulla', nothingYet: 'Niente parte finché non tocchi Connetti.',
   },
 };
 

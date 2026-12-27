@@ -382,7 +382,7 @@ test.describe('a downloaded book', () => {
     await openMenu(page, 'Alpha');
     await item(page, BOOK_ACTIONS.remove).click();
     await expect(dialog(page)).toHaveAccessibleName('Remove “Alpha” from the library on all devices?');
-    await expect(dialog(page)).toHaveAccessibleDescription('Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.');
+    await expect(dialog(page)).toHaveAccessibleDescription('Your highlights and notes stay. You can restore it in Settings → Synchronization.');
     await expect(dialog(page).getByRole('button')).toHaveText([BOOK_ACTIONS.cancel, BOOK_ACTIONS.removeConfirm]);
     await expect(button(page, BOOK_ACTIONS.cancel)).toBeFocused();
     await expect(sheet(page)).toBeVisible();

@@ -475,9 +475,9 @@ export interface SettingsStrings {
   disconnectFailed: string;
   /** The provider is disconnected; only the stored credential could not be deleted. */
   disconnectCredentialKept: string;
-  /** Back from a sub-page or the Removed books level to the Settings page. */
+  /** Back, one level at a time. */
   back: string;
-  /** Row title and the Removed books level heading; the detail carries the count. */
+  /** Row title and heading of the books in the cloud while no cloud is in use; the detail carries the count. */
   removedBooks: string;
   /** Detail line: empty at zero, pluralized when there are removed books. */
   removedBookCount(count: number): string;
@@ -491,6 +491,8 @@ export interface SettingsStrings {
   cloudAsOf(when: string | null): string;
   cloudBooks: string;
   cloudBooksEmpty: string;
+  /** The lists of this device could not be read. */
+  cloudUnread: string;
   /** Section labels, with how many books each holds. */
   cloudOnly(count: number): string;
   cloudOnDevice(count: number): string;
@@ -592,6 +594,7 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     cloudAsOf: (when) => when === null ? 'As of the last synchronization.' : `As of the last synchronization, ${when}.`,
     cloudBooks: 'Books in the cloud',
     cloudBooksEmpty: 'No books in the cloud.',
+    cloudUnread: 'The list couldn’t be read. Open this page again to retry.',
     cloudOnly: (count) => `Not on this device · ${count}`,
     cloudOnDevice: (count) => `Also on this device · ${count}`,
     cloudRemoved: (count) => `Removed from the library · ${count}`,
@@ -689,6 +692,7 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     cloudAsOf: (when) => when === null ? 'Aggiornato all’ultima sincronizzazione.' : `Aggiornato all’ultima sincronizzazione, ${when}.`,
     cloudBooks: 'Libri nel cloud',
     cloudBooksEmpty: 'Nessun libro nel cloud.',
+    cloudUnread: 'Impossibile leggere l’elenco. Riapri questa pagina per riprovare.',
     cloudOnly: (count) => `Non su questo dispositivo · ${count}`,
     cloudOnDevice: (count) => `Anche su questo dispositivo · ${count}`,
     cloudRemoved: (count) => `Rimossi dalla libreria · ${count}`,

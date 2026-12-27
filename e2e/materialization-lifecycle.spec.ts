@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import {
-  bookActionsSheet, closeSyncPanel, confirmButton, confirmDialog, confirmDisconnect, openBookActions, openRemovedBooks, openSyncPanel,
-  removedBookRows, settingsPage, sheetRow, syncDetails,
+  bookActionsSheet, choiceRows, closeSettings, closeSyncPanel, confirmButton, confirmDialog, confirmDisconnect, loadCatalog, openBookActions,
+  openRemovedBooks, openSyncPanel, openTechnicalDetails, removedBookRows, serviceRow, settingsPage, sheetRow,
 } from './support/sync-ui';
-import { BOOK_ACTIONS, LIBRARY, SETTINGS } from './support/names';
+import { BOOK_ACTIONS, LIBRARY, SETTINGS, SYNC } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -390,12 +390,6 @@ async function commandCount(page: Page, command: string): Promise<number> {
   return (await nativeCommands(page)).filter(name => name === command).length;
 }
 
-async function openCatalog(page: Page): Promise<void> {
-  await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-  await expect(page.locator('[data-catalog-row]').first()).toBeVisible();
-}
-
 async function publicationFrame(page: Page, text: string): Promise<Frame> {
   let found: Frame | undefined;
   await expect
@@ -427,27 +421,20 @@ test('a remote-only publication shows its own availability label and leaves its 
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
   });
   await page.goto('/');
-  await openCatalog(page);
-
-  const row = page.locator('[data-catalog-row]');
-  await expect(row).toHaveCount(1);
-  // The availability label is independent of the causal status label.
-  await expect(row.getByText('Not downloaded')).toBeVisible();
-  await expect(row.getByText('Synchronized')).toBeVisible();
-  // Its shelf card is the one way to download it (FR-23).
-  await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
-  // A remote-only publication is not openable and offers no opening control.
-  await expect(row.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0);
+  await openSheet(page);
+  await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · Not on this device');
+  // Its shelf card is the one way to download it (FR-23), and nothing offers to open it.
+  await expect(transfers(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
   // Its shelf card says it is not here; with synchronization off, activating it opens and transfers nothing.
   await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
-  await closeSyncPanel(page);
   await libraryRow(page).click();
   await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
   for (const command of ['acquire_book_lease', 'read_publication_v2', 'download_remote_object', 'sync_provider_binary', 'install_sync_content']) {
     expect(await commandCount(page, command)).toBe(0);
   }
-  // The lifecycle control is a sibling of the row, never nested in another control.
-  expect(await row.locator('button button').count()).toBe(0);
+  // No control is nested in another one.
+  expect(await page.locator('.library button button').count()).toBe(0);
   expect(external).toEqual([]);
 });
 
@@ -485,10 +472,9 @@ test('a committed download still opens, with no database text, when the catalog 
   expect(await commandCount(page, 'install_sync_content')).toBe(1);
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Library', exact: true }).click();
-  // The catalog cannot be read, so it has no row to wait for.
-  await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-  await expect(page.getByText('The list could not be read. Refresh to try again.')).toBeVisible();
+  await openRemovedBooks(page);
+  await expect(settingsPage(page).getByRole('alert')).toHaveText(SETTINGS.cloudUnread);
+  await expect(settingsPage(page).getByText(SETTINGS.cloudBooksEmpty, { exact: true })).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(SENTINEL);
   await expect(libraryRow(page)).not.toHaveAccessibleName(notOnDevice);
 });
@@ -532,7 +518,7 @@ test('an installed publication reopens offline with its committed state and high
   expect(await commandCount(page, 'download_remote_object')).toBe(1);
 });
 
-test('an observed absent publication is redownloaded from its card, not from the catalog', async ({ page }) => {
+test('an observed absent publication is redownloaded from its card, not from its sheet', async ({ page }) => {
   await installNativeMock(page, {
     items: [
       {
@@ -547,12 +533,10 @@ test('an observed absent publication is redownloaded from its card, not from the
     observed: { [`${FINGERPRINT}/book`]: OPERATION },
   });
   await page.goto('/');
-  await openCatalog(page);
-
-  const row = page.locator('[data-catalog-row]');
-  await expect(row.getByText('Not downloaded')).toBeVisible();
-  await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
+  await openSheet(page);
+  await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · Not on this device');
+  await expect(transfers(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
 });
 
@@ -572,12 +556,9 @@ test('a present publication never offers a transfer', async ({ page }) => {
     observed: { [`${FINGERPRINT}/book`]: OPERATION },
   });
   await page.goto('/');
-  await openCatalog(page);
-
-  const row = page.locator('[data-catalog-row]');
-  await expect(row.getByText('On this device', { exact: true })).toBeVisible();
-  await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
+  await openSheet(page);
+  await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device');
+  await expect(transfers(page)).toHaveCount(0);
 });
 
 test('a conflicted, tombstoned or pending-capture publication suppresses every transfer', async ({ page }) => {
@@ -599,39 +580,24 @@ test('a conflicted, tombstoned or pending-capture publication suppresses every t
     pendingCapture: true,
   });
   await page.goto('/');
-  await openCatalog(page);
-
-  const row = page.locator('[data-catalog-row]');
-  await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
-  await expect(row.getByText('Some changes are not synchronized yet. Synchronize, then try again.')).toBeVisible();
-});
-
-test('Remove downloaded copy in the synchronized list evicts at once with no confirmation', async ({ page }) => {
-  const external = await watchExternalRequests(page);
-  await installNativeMock(page, observedOptions());
-  await page.goto('/');
-  await openCatalog(page);
-
-  await page.locator('[data-catalog-row]').getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
-  await expect(page.locator('[data-lifecycle-status]')).toHaveText('Downloaded copy removed from this device.');
-  await expect(confirmDialog(page)).toHaveCount(0);
-  expect(await commandCount(page, 'evict_sync_content')).toBe(1);
-  expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
-  await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
-  expect(external).toEqual([]);
+  await openSyncPanel(page);
+  // Nothing can be decided while a change of this device waits to be captured.
+  await expect(page.locator('div.sync-panel [data-sync-state]')).toBeVisible();
+  await expect(choiceRows(page)).toHaveCount(0);
+  await expect(transfers(page)).toHaveCount(0);
+  for (const command of REMOTE_COMMANDS) expect(await commandCount(page, command)).toBe(0);
 });
 
 test('Remove from library asks by name with Cancel first and focused, and Cancel writes nothing', async ({ page }) => {
   await installNativeMock(page, observedOptions());
   await page.goto('/');
-  await openCatalog(page);
+  await openSheet(page);
 
-  const remove = page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true });
+  const remove = sheetRow(page, BOOK_ACTIONS.remove);
   await remove.focus();
   await page.keyboard.press('Enter');
   await expect(confirmDialog(page)).toHaveAccessibleName('Remove “Minima Fixture” from the library on all devices?');
-  await expect(confirmDialog(page)).toHaveAccessibleDescription('Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.');
+  await expect(confirmDialog(page)).toHaveAccessibleDescription('Your highlights and notes stay. You can restore it in Settings → Synchronization.');
   await expect(confirmDialog(page).getByRole('button')).toHaveText([BOOK_ACTIONS.cancel, BOOK_ACTIONS.removeConfirm]);
   await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
   await expect(confirmDialog(page)).not.toContainText(/cannot bring|unavailable/i);
@@ -642,7 +608,7 @@ test('Remove from library asks by name with Cancel first and focused, and Cancel
   expect(await commandCount(page, 'remove_sync_publication')).toBe(0);
 });
 
-test('a globally removed publication keeps a labelled record that points to Settings, without any transfer control', async ({ page }) => {
+test('a globally removed publication is listed among the removed books of the cloud, without any transfer control', async ({ page }) => {
   await installNativeMock(page, {
     items: [
       {
@@ -655,21 +621,18 @@ test('a globally removed publication keeps a labelled record that points to Sett
       },
     ],
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
+    activeProvider: true,
+    journalSync: true,
     observed: { [`${FINGERPRINT}/book`]: OPERATION },
   });
   await page.goto('/');
-  await openCatalog(page);
-
-  const row = page.locator('[data-catalog-row]');
-  await expect(row.getByText('Removed from the library on all devices')).toBeVisible();
-  await expect(row.getByText(LIBRARY.reasonRemoved, { exact: true })).toBeVisible();
-  await expect(row).not.toContainText(/Restoration is unavailable|cannot bring/i);
-  await expect(row.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: BOOK_ACTIONS.evict, exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: 'Remove from synchronized library', exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0);
-  // The retained note text and the publication bytes stay out of the catalog surface.
+  await openRemovedBooks(page);
+  const row = removedBookRows(page);
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(METADATA.title);
+  await expect(row.getByRole('button')).toHaveText([SETTINGS.restore, SETTINGS.cloudDelete]);
+  await expect(transfers(page)).toHaveCount(0);
+  // The retained note text stays out of the list.
   await expect(page.getByText('A committed note.')).toHaveCount(0);
 });
 
@@ -682,12 +645,11 @@ test('confirmed removal publishes one tombstone, contacts no provider, deletes n
     observed: { [`${FINGERPRINT}/book`]: OPERATION },
   });
   await page.goto('/');
-  await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true }).click();
+  await openSheet(page);
+  await sheetRow(page, BOOK_ACTIONS.remove).click();
   await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
   await expect(page.locator('[data-lifecycle-status]')).toBeVisible();
   await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(0);
-  await expect(page.locator('[data-catalog-row]')).toContainText('Removed from the library on all devices');
   expect(await commandCount(page, 'remove_sync_publication')).toBe(1);
   for (const command of REMOTE_COMMANDS) expect(await commandCount(page, command)).toBe(0);
   expect((await nativeCommands(page)).filter(command => /delete|remove_remote/i.test(command))).toEqual([]);
@@ -702,8 +664,8 @@ test('the removal success says the book can be restored in Settings and never th
     observed: { [`${FINGERPRINT}/book`]: OPERATION },
   });
   await page.goto('/');
-  await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true }).click();
+  await openSheet(page);
+  await sheetRow(page, BOOK_ACTIONS.remove).click();
   await confirmButton(page, BOOK_ACTIONS.removeConfirm).click();
   await expect(page.locator('[data-lifecycle-status]')).toHaveText(BOOK_ACTIONS.removedSuccess);
   await expect(page.locator('[data-lifecycle-status]')).not.toContainText(/delet|permanent|cannot bring/i);
@@ -724,12 +686,11 @@ test('the verification of the remote copy is explicit and fails with fixed copy'
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
     observed: { [`${FINGERPRINT}/book`]: OPERATION },
     verify: 'refused',
+    activeProvider: true,
+    journalSync: true,
   });
   await page.goto('/');
-  await openCatalog(page);
-
-  const row = page.locator('[data-catalog-row]');
-  const verify = row.getByRole('button', { name: 'Verify remote copy', exact: true });
+  const verify = (await openTechnicalDetails(page)).getByRole('button', { name: SYNC.verifyCopy, exact: true });
   await expect(verify).toBeVisible();
   await verify.click();
   await expect(page.getByRole('heading', { name: 'Verify the remote copy?' })).toBeVisible();
@@ -738,7 +699,7 @@ test('the verification of the remote copy is explicit and fails with fixed copy'
   expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
 
   await page.getByRole('button', { name: 'Confirm verification', exact: true }).click();
-  await expect(page.locator('[data-lifecycle-status]')).toContainText(
+  await expect(settingsPage(page).locator('.sync-technical [role=status]')).toContainText(
     'Connection unavailable. Start a fresh action when connected.',
   );
   // A refused verification transfers nothing.
@@ -752,20 +713,19 @@ test('disconnect waits for an admitted verification to cancel and settle', async
     operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }],
     observed: { [`${FINGERPRINT}/book`]: OPERATION },
     activeProvider: true,
+    journalSync: true,
     deferVerification: true,
   });
   await page.goto('/');
-  await syncDetails(page).click();
-  await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', {name:'Verify remote copy'}).click();
+  await (await openTechnicalDetails(page)).getByRole('button', { name: SYNC.verifyCopy, exact: true }).click();
   await confirmButton(page, LIBRARY.lifecycleVerifyConfirm).click();
   await expect.poll(() => commandCount(page, 'verify_sync_recoverability')).toBe(1);
-  // The admitted verification holds its confirmation open and modal, so a pointer cannot reach the gear.
+  // The admitted verification holds its confirmation open and modal, so a pointer cannot reach the page of the cloud.
   await expect(confirmDialog(page)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Settings', exact: true }).click({ timeout: 1000, trial: true })).rejects.toThrow(/intercepts pointer events|Timeout/);
-  // Disconnect still waits for the run when it is reached another way (here: a programmatic activation of the gear).
-  await page.getByRole('button', { name: 'Settings', exact: true }).evaluate(gear => (gear as HTMLElement).click());
-  await settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(serviceRow(page, 'webdav').click({ timeout: 1000, trial: true })).rejects.toThrow(/intercepts pointer events|Timeout/);
+  // Disconnect still waits for the run when it is reached another way (here: a programmatic activation).
+  await serviceRow(page, 'webdav').evaluate(row => (row as HTMLElement).click());
+  await settingsPage(page).locator('[data-opener="disconnect"]').evaluate(button => (button as HTMLElement).click());
   await page.getByRole('dialog', { name: 'Disconnect WebDAV?' }).getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect.poll(() => commandCount(page, 'cancel_sync_run')).toBeGreaterThan(0);
   expect(await commandCount(page, 'disconnect_sync_provider')).toBe(0);
@@ -793,11 +753,10 @@ test('listing, reviewing and removing issue no provider request', async ({ page 
     observed: { [`${FINGERPRINT}/book`]: OPERATION },
   });
   await page.goto('/');
-  await openCatalog(page);
-  const row = page.locator('[data-catalog-row]');
-  await row.getByRole('button', { name: 'Remove from synchronized library', exact: true }).click();
+  await openSheet(page);
+  await sheetRow(page, BOOK_ACTIONS.remove).click();
   await confirmButton(page, BOOK_ACTIONS.cancel).click();
-  await row.getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
+  await sheetRow(page, BOOK_ACTIONS.evict).click();
   await expect(page.locator('[data-lifecycle-status]')).toBeVisible();
 
   expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
@@ -805,28 +764,28 @@ test('listing, reviewing and removing issue no provider request', async ({ page 
   expect(external).toEqual([]);
 });
 
-test('the synchronization status keeps the journal-only row and adds independent materialization rows', async ({ page }) => {
-  await installNativeMock(page, observedOptions());
+test('the technical details keep the journal-only row and add independent materialization rows', async ({ page }) => {
+  await installNativeMock(page, { ...observedOptions(), activeProvider: true });
   await page.goto('/');
-  await openSyncPanel(page);
+  const summary = (await openTechnicalDetails(page)).locator('[data-sync-materialization-row="summary"]');
+  await expect(summary).toHaveText('Not evaluated');
+  await closeSettings(page);
 
-  const status = page.locator('section[aria-label="Synchronization status"]');
-  await expect(status.locator('[data-sync-materialization]')).toBeVisible();
-  await expect(status.locator('[data-sync-materialization-row="summary"]')).toHaveText('Not evaluated');
-
-  await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
-  await expect(status.locator('[data-sync-materialization-row="publication"]')).toHaveText('Applied.');
-  // The M3 rows are untouched by the M4 region.
-  await expect(status.locator('[data-sync-outcome="journal"]')).toHaveCount(0);
+  await openSheet(page);
+  await sheetRow(page, BOOK_ACTIONS.evict).click();
+  await expect(page.locator('[data-lifecycle-status]')).toBeVisible();
+  const technical = await openTechnicalDetails(page);
+  await expect(technical.locator('[data-sync-materialization-row="publication"]')).toHaveText('Applied.');
+  // No run has been made: the journal has nothing to report.
+  await expect(technical.locator('[data-sync-outcome="journal"]')).toHaveCount(0);
 });
 
 test('the removal question is keyboard operable, dismissible and returns the focus', async ({ page }) => {
   await installNativeMock(page, observedOptions());
   await page.goto('/');
-  await openCatalog(page);
+  await openSheet(page);
 
-  const remove = page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true });
+  const remove = sheetRow(page, BOOK_ACTIONS.remove);
   await remove.focus();
   await page.keyboard.press('Enter');
   const dialog = confirmDialog(page);
@@ -852,11 +811,11 @@ test('the removal question is keyboard operable, dismissible and returns the foc
 });
 
 test('a failing catalog never renders provider, path or database text', async ({ page }) => {
-  await installNativeMock(page, { catalogFailure: true });
+  await installNativeMock(page, { catalogFailure: true, activeProvider: true });
   await page.goto('/');
-  await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-  await expect(page.getByText('The list could not be read. Refresh to try again.')).toBeVisible();
+  await openRemovedBooks(page);
+  await expect(settingsPage(page).getByRole('alert')).toHaveText(SETTINGS.cloudUnread);
+  await expect(settingsPage(page).getByText(SETTINGS.cloudBooksEmpty, { exact: true })).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(SENTINEL);
 });
 
@@ -911,6 +870,15 @@ async function seedLegacyRow(page: Page): Promise<void> {
 const indexedDbOpens = (page: Page) =>
   page.evaluate(() => (window as unknown as { __idbOpens: string[] }).__idbOpens);
 
+/** Opens the sheet of the one book, whose actions come from the local catalog. */
+async function openSheet(page: Page): Promise<void> {
+  await loadCatalog(page);
+  await openBookActions(page, libraryRow(page));
+}
+
+/** The transfer controls that no surface but the card may offer. */
+const transfers = (page: Page) => page.getByRole('button', { name: /^(Download|Redownload|Open)$/ });
+
 const libraryRow = (page: Page) => page.getByRole('button', { name: /Minima Fixture/ });
 /** How the shelf card of a book without its bytes here ends its accessible name (FR-07). */
 const notOnDevice = /not on this device$/;
@@ -936,10 +904,9 @@ test('an eviction keeps the record, ignores the legacy copy and can be undone', 
   await installNativeMock(page, { ...observedOptions(), activeProvider: true });
   await page.goto('/');
   await seedLegacyRow(page);
-  await openCatalog(page);
+  await openSheet(page);
 
-  const row = page.locator('[data-catalog-row]');
-  await row.getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
+  await sheetRow(page, BOOK_ACTIONS.evict).click();
   const status = page.locator('[data-lifecycle-status]');
   await expect(status).toHaveText('Downloaded copy removed from this device.');
   await expect(confirmDialog(page)).toHaveCount(0);
@@ -952,8 +919,7 @@ test('an eviction keeps the record, ignores the legacy copy and can be undone', 
   expect(await commandCount(page, 'import_publication')).toBe(0);
   expect(await commandCount(page, 'sync_provider_binary')).toBe(0);
 
-  await expect(row.getByRole('button', { name: 'Redownload', exact: true })).toHaveCount(0);
-  await closeSyncPanel(page);
+  await expect(transfers(page)).toHaveCount(0);
   await libraryRow(page).click();
   await publicationFrame(page, 'Reading is the quiet beginning.');
   expect(await commandCount(page, 'redownload_sync_content')).toBe(1);
@@ -977,8 +943,8 @@ test('a removed publication with a legacy row never blocks the library listing',
 test('a downloaded book without evidence is refused as not recoverable', async ({ page }) => {
   await installNativeMock(page, observedOptions({ origin: 'download', recoverability: { kind: 'missing' } }));
   await page.goto('/');
-  await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
+  await openSheet(page);
+  await sheetRow(page, BOOK_ACTIONS.evict).click();
   await expect(page.locator('[data-lifecycle-status]'))
     .toHaveText('No verified remote copy is recorded. Keep the local copy.');
   await expect(confirmDialog(page)).toHaveCount(0);
@@ -988,26 +954,24 @@ test('a downloaded book without evidence is refused as not recoverable', async (
 test('a lease release failure after a committed eviction is not reported as a failed action', async ({ page }) => {
   await installNativeMock(page, { ...observedOptions(), releaseFailure: true });
   await page.goto('/');
-  await openCatalog(page);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: BOOK_ACTIONS.evict, exact: true }).click();
+  await openSheet(page);
+  await sheetRow(page, BOOK_ACTIONS.evict).click();
   const status = page.locator('[data-lifecycle-status]');
   await expect(status).toContainText('Downloaded copy removed from this device.');
   await expect(status).toContainText('the book could not be released');
   await expect(status).not.toContainText('did not complete');
 });
 
-test('every other lifecycle control is disabled while the removal question is open', async ({ page }) => {
+test('no other lifecycle control can be reached while the removal question is open', async ({ page }) => {
   await installNativeMock(page, observedOptions());
   await page.goto('/');
-  await openCatalog(page);
-  const controls = page.locator('.lifecycle-actions button');
-  const count = await controls.count();
-  expect(count).toBeGreaterThan(1);
-  await page.locator('[data-catalog-row]').getByRole('button', { name: 'Remove from synchronized library', exact: true }).click();
+  await openSheet(page);
+  await sheetRow(page, BOOK_ACTIONS.remove).click();
   await expect(confirmButton(page, BOOK_ACTIONS.cancel)).toBeFocused();
-  for (const control of await controls.all()) await expect(control).toBeDisabled();
+  await expect(sheetRow(page, BOOK_ACTIONS.evict).click({ timeout: 1000, trial: true })).rejects.toThrow(/intercepts pointer events|Timeout/);
   await page.keyboard.press('Escape');
-  for (const control of await controls.all()) await expect(control).toBeEnabled();
+  await expect(confirmDialog(page)).toHaveCount(0);
+  await sheetRow(page, BOOK_ACTIONS.evict).click({ trial: true });
 });
 
 test('disconnect cancels an in-flight download instead of waiting for its body', async ({ page }) => {
@@ -1043,26 +1007,22 @@ test('the journal-only success stays shown alongside the materialization rows', 
   await page.goto('/');
   await openSyncPanel(page);
   await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
-  const journal = page.locator('[data-sync-outcome="journal"]');
-  await expect(journal).toHaveText('Synchronized (journal only)');
   // A tap during the run is refused as busy: wait until the run has released its ticket.
   await expect.poll(() => commandCount(page, 'finish_sync_run')).toBe(1);
   await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
+  const journal = page.locator('[data-sync-outcome="journal"]');
+  await openTechnicalDetails(page);
+  await expect(journal).toHaveText('Synchronized (journal only)');
+  await closeSettings(page);
 
-  await closeSyncPanel(page);
   await libraryRow(page).click();
   await publicationFrame(page, 'Reading is the quiet beginning.');
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Library', exact: true }).click();
-  await openSyncPanel(page);
+  await openTechnicalDetails(page);
   await expect(journal).toHaveText('Synchronized (journal only)');
 });
 
-/** The sheet's lifecycle rows come from the catalog the synchronized list loads; the panel is closed again so the shelf is as the reader has it. */
-async function loadRowActions(page: Page): Promise<void> {
-  await openCatalog(page);
-  await syncDetails(page).click();
-}
 const REMOTE_COMMANDS = ['sync_provider_request', 'sync_provider_binary', 'upload_cover_object', 'download_cover_object', 'download_remote_object', 'acquire_sync_session'];
 const sheetRows = (page: Page) => bookActionsSheet(page).locator('.sheet-row');
 
@@ -1071,7 +1031,7 @@ test('Remove downloaded copy in the book-actions sheet evicts at once and the ca
   const external = await watchExternalRequests(page);
   await installNativeMock(page, observedOptions());
   await page.goto('/');
-  await loadRowActions(page);
+  await loadCatalog(page);
   await openBookActions(page, libraryRow(page));
   await expect(sheetRows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, BOOK_ACTIONS.remove]);
   await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device');
@@ -1096,7 +1056,7 @@ test('Remove from library in the sheet asks by name, Cancel changes nothing, and
   const external = await watchExternalRequests(page);
   await installNativeMock(page, observedOptions());
   await page.goto('/');
-  await loadRowActions(page);
+  await loadCatalog(page);
   await openBookActions(page, libraryRow(page));
   await sheetRow(page, BOOK_ACTIONS.remove).click();
   await expect(confirmDialog(page)).toHaveAccessibleName('Remove “Minima Fixture” from the library on all devices?');
@@ -1132,7 +1092,7 @@ test('a card that is not on this device is removed through the journal alone and
   await installNativeMock(page, { operations: [{ id: OPERATION, bookId: FINGERPRINT, parents: [], value: METADATA }] });
   await page.goto('/');
   await expect(libraryRow(page)).toHaveAccessibleName(notOnDevice);
-  await loadRowActions(page);
+  await loadCatalog(page);
   await openBookActions(page, libraryRow(page));
   await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · Not on this device');
   await expect(sheetRows(page)).toHaveText([BOOK_ACTIONS.finish, BOOK_ACTIONS.remove]);

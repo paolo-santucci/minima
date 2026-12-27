@@ -32,7 +32,7 @@ export interface JournalRemovedBook {
   metadata: BookMetadata | null;
 }
 
-/** One row listed in Settings → Synchronization → Removed books. */
+/** One row listed in Settings → Synchronization, among the books in the cloud. */
 export interface RemovedBookRow {
   bookId: string;
   /** Metadata title (non-empty), then filename, then the catalog `Removed` label. */

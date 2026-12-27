@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { closeSyncPanel, openSyncPanel, syncDetails, syncNow } from './support/sync-ui';
+import { closeSyncPanel, openSyncPanel, openTechnicalDetails, syncDetails, syncNow } from './support/sync-ui';
+import { SYNC } from './support/names';
 import { zipSync, strToU8 } from 'fflate';
 
 
@@ -369,6 +370,9 @@ function statusRegion(page: Page) {
   return page.locator('section[aria-label="Synchronization status"] [role="status"]');
 }
 
+/** The line under the state, which says why in words. */
+const stateText = (page: Page) => page.locator('.sync-panel .sync-text');
+
 /** The library entry that opens the stored book. */
 function bookEntry(page: Page) {
   return page.getByRole('button', { name: /Minima Fixture/ });
@@ -412,6 +416,9 @@ test.describe('foreground synchronization session', () => {
     );
     await expect(region).toHaveAttribute('data-sync-state', 'idle');
     await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'synced');
+    // The details say it in words and name none of the three; the technical details do.
+    await expect(page.locator('.sync-panel [data-sync-outcome]')).toHaveCount(0);
+    await openTechnicalDetails(page);
     await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
     await expect(page.locator('[data-sync-outcome="content"]')).toHaveText(
       'New references verified only (0 objects)',
@@ -449,16 +456,16 @@ test.describe('foreground synchronization session', () => {
 
     // The cancellation is the foreground action, not the provider authorization one.
     await page.getByRole('button', { name: 'Cancel synchronization', exact: true }).click();
-    await expect(page.locator('[data-sync-detail="cancel-pending"]')).toBeVisible();
+    await expect(stateText(page)).toHaveText(SYNC.cancelPending);
     await expect(region).toHaveAttribute('data-sync-state', 'synchronizing');
 
     // The in-flight provider work settles; the run reports a cancellation, never a success.
     await page.evaluate(() =>
       (window as unknown as { __minimaReleaseProvider: () => void }).__minimaReleaseProvider(),
     );
-    await expect(page.locator('[data-sync-detail="cancelled"]')).toBeVisible();
     await expect(region).toHaveAttribute('data-sync-state', 'idle');
-    await expect(page.locator('[data-sync-last-success]')).toHaveCount(0);
+    await expect(stateText(page)).toHaveText(SYNC.statusReasons['foreground-cancelled']);
+    await expect((await openTechnicalDetails(page)).locator('[data-sync-last-success]')).toHaveCount(0);
     expect(await commandCount(page, 'cancel_sync_run')).toBe(1);
     expect(await commandCount(page, 'finish_sync_run')).toBe(1);
   });
@@ -506,9 +513,10 @@ test.describe('foreground synchronization session', () => {
     await page.evaluate(() =>
       (window as unknown as { __minimaReleaseProvider: () => void }).__minimaReleaseProvider(),
     );
+    await expect(region).toHaveAttribute('data-sync-state', 'idle');
+    await openTechnicalDetails(page);
     await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
     await expect(page.locator('[data-sync-outcome="application"]')).toHaveText('Not applied');
-    await expect(region).toHaveAttribute('data-sync-state', 'idle');
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
     expect(await commandCount(page, 'finish_sync_run')).toBe(1);
   });
@@ -546,7 +554,9 @@ test.describe('foreground synchronization session', () => {
     });
     await page.goto('/');
     await openSyncPanel(page);
-
+    await expect(page.locator('.sync-panel [data-sync-fact="service"]')).toHaveText('WebDAV');
+    await expect(page.locator('.sync-panel [data-sync-fact="last"]')).toContainText('Jan 2, 2026');
+    await openTechnicalDetails(page);
     await expect(page.locator('[data-sync-last-success]')).toContainText('WebDAV, dav.example.test/books');
     await expect(page.locator('[data-sync-last-success]')).toContainText(
       'Journal synchronized; book files and reading state not verified',
@@ -557,9 +567,12 @@ test.describe('foreground synchronization session', () => {
 
     // The admission correlation continues above the inherited watermark: the mock
     // refuses any identifier at or below it.
+    await openSyncPanel(page);
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
-    await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
+    await expect.poll(() => commandCount(page, 'finish_sync_run')).toBe(1);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
+    await openTechnicalDetails(page);
+    await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
     expect(await commandCount(page, 'acquire_sync_session')).toBe(1);
   });
 
@@ -570,10 +583,8 @@ test.describe('foreground synchronization session', () => {
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'offline');
-    await expect(page.locator('.sync-reason')).toContainText(
-      'The provider is unreachable; check the connection and retry, and offline reading remains available.',
-    );
-    await expect(page.locator('[data-sync-outcome="application"]')).toHaveText('Not applied');
+    await expect(stateText(page)).toHaveText(SYNC.overview.offlineText);
+    await expect((await openTechnicalDetails(page)).locator('[data-sync-outcome="application"]')).toHaveText('Not applied');
   });
 
   test('a contended journal renders the conflict state and no success time', async ({ page }) => {
@@ -583,10 +594,8 @@ test.describe('foreground synchronization session', () => {
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'conflict');
-    await expect(page.locator('.sync-reason')).toContainText(
-      'The remote journal changed during synchronization; review the conflict and retry.',
-    );
-    await expect(page.locator('[data-sync-last-success]')).toHaveCount(0);
+    await expect(stateText(page)).toHaveText(SYNC.overview.changedText);
+    await expect((await openTechnicalDetails(page)).locator('[data-sync-last-success]')).toHaveCount(0);
   });
 
   test('an unclassified provider failure renders the error state', async ({ page }) => {
@@ -596,12 +605,12 @@ test.describe('foreground synchronization session', () => {
 
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'error');
-    await expect(page.locator('.sync-reason')).toContainText(
+    await expect(stateText(page)).toContainText(
       'The provider request failed; check the connection and retry.',
     );
   });
 
-  test('a retained inactive configuration is disabled with its own reason', async ({ page }) => {
+  test('a retained inactive configuration is off, like one that was never set up', async ({ page }) => {
     await installNativeForegroundMock(page, {
       provider: {
         kind: 'webdav',
@@ -617,9 +626,7 @@ test.describe('foreground synchronization session', () => {
     await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(page.locator('.sync-reason')).toContainText(
-      'The provider is disconnected; connect it before syncing.',
-    );
+    await expect(stateText(page)).toHaveText(SYNC.overview.offText);
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
   });
 
@@ -631,7 +638,7 @@ test.describe('foreground synchronization session', () => {
     await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(page.locator('.sync-reason')).toContainText(
+    await expect(stateText(page)).toContainText(
       'Synchronization is unavailable in this runtime; no provider request was sent.',
     );
     expect(await nativeCommands(page)).toEqual([]);
@@ -651,6 +658,8 @@ test.describe('Synchronize now', () => {
     await expect(bookEntry(page)).toBeVisible();
     await openSyncPanel(page);
     await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
+    await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'synced');
+    await openTechnicalDetails(page);
     await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
     await expect(page.locator('[data-sync-folder], [data-sync-banner]')).toHaveCount(0);
     await expect(page.locator('.catalogue-line')).toHaveCount(0);

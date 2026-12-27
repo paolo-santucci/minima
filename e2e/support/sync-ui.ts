@@ -183,6 +183,12 @@ export async function closeSyncPanel(page: Page): Promise<void> {
   await expect(cloudPanel(page)).toBeHidden();
 }
 
+/** Rereads the local catalog, which the actions of a book come from, as opening and closing the sync details does. */
+export async function loadCatalog(page: Page): Promise<void> {
+  await openSyncPanel(page);
+  await closeSyncPanel(page);
+}
+
 /** Closes the Settings page and returns to the library, one level at a time, as a user would. */
 export async function closeSettings(page: Page): Promise<void> {
   const dialog = settingsDialog(page);

@@ -1,12 +1,20 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
-import { openSyncPanel } from './support/sync-ui';
-import { LIBRARY, REVIEWS } from './support/names';
+import { choiceRows, openSyncPanel, syncDetails } from './support/sync-ui';
+import { LIBRARY, REVIEWS, SYNC } from './support/names';
 
 /** The labelled modal dialog of the version review (bible 6.7). */
 const versionDialog = (page: Page) => page.getByRole('dialog', { name: REVIEWS.chooseVersionHeading, exact: true });
 const cancelReview = (page: Page) => versionDialog(page).getByRole('button', { name: REVIEWS.cancel, exact: true });
 const useVersion = (page: Page) => versionDialog(page).getByRole('button', { name: REVIEWS.useThisVersion, exact: true });
+
+/** The one version that can be chosen; the deletion beside it cannot. */
+const version = (page: Page) => versionDialog(page).getByRole('radio');
+/** Chooses the offered version and confirms it. */
+async function chooseVersion(page: Page) {
+  await version(page).check();
+  await useVersion(page).click();
+}
 
 /** The six audit strings that must not appear anywhere (FR-33). */
 const JARGON = ['Confirm eviction', 'Confirm removal', 'Adopt selected position', 'Deletion record', 'Remote journal conflict; review required', 'Confirm resolution'];
@@ -116,35 +124,32 @@ async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
   await page.goto('/');
   if (!remote) await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
   await openSyncPanel(page);
-  await page.getByRole('button',{name: 'Synchronized books',exact:true}).click();
-  await expect(page.getByText('Two versions: choose one')).toBeVisible();
+  await expect(choiceRows(page)).toHaveCount(1);
+  await expect(choiceRows(page)).toContainText(SYNC.choices.book(2));
 }
 
 test('native catalog requires explicit confirmation and refreshes resolved metadata', async ({page}) => {
   await mockNativeCatalog(page,false);
-  const review = page.getByRole('button',{name:'Review this version'});
-  await expect(review).toHaveCount(1); // The deletion record is not a selectable mutation.
+  const review = choiceRows(page);
   await review.click();
+  await expect(version(page)).toHaveCount(1); // The deletion is not a version to choose.
+  await expect(useVersion(page)).toBeDisabled();
   await cancelReview(page).click();
   await expect(page.locator('html')).not.toHaveAttribute('data-resolution-attempts',/.+/);
   await review.click();
-  await useVersion(page).click();
+  await chooseVersion(page);
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByText('Conflict resolved on this device.')).toBeVisible();
-  await expect(page.locator('[data-catalog-row]')).toContainText('Reviewed title');
+  await expect(page.locator('.sync-choices')).toBeFocused();
   await expect(page.getByRole('button',{name:'Reviewed title Author'})).toBeVisible();
   await expect(review).toHaveCount(0);
 });
 
-test('catalog and conflict review move focus and Escape returns to the invoking controls', async ({page}) => {
+test('the version review moves the focus and Escape returns to the invoking controls', async ({page}) => {
   await installNativeCatalogMock(page, false);
   await page.goto('/');
   await openSyncPanel(page);
-  const trigger = page.getByRole('button', {name: 'Synchronized books', exact:true});
-  await trigger.click();
-  const catalog = page.getByRole('region', {name: 'Synchronized books'});
-  await expect(catalog).toBeFocused();
-  const review = catalog.getByRole('button', {name:'Review this version'});
+  const review = choiceRows(page);
   await review.click();
   const dialog = versionDialog(page);
   await expect(dialog).toBeVisible();
@@ -154,33 +159,33 @@ test('catalog and conflict review move focus and Escape returns to the invoking 
   await expect(dialog).toHaveCount(0);
   await expect(review).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(trigger).toBeFocused();
+  await expect(review).toHaveCount(0);
+  await expect(syncDetails(page)).toBeFocused();
   await expect(page.locator('html')).not.toHaveAttribute('data-resolution-attempts', /.+/);
 });
 
-test('a second Escape that arrives before the dialog reports its close still ends on the list control', async ({page}) => {
+test('a second Escape that arrives before the dialog reports its close closes the details and ends on the line that opened them', async ({page}) => {
   await installNativeCatalogMock(page, false);
   await page.goto('/');
   await openSyncPanel(page);
-  const trigger = page.getByRole('button', {name: 'Synchronized books', exact:true});
-  await trigger.click();
-  await page.getByRole('button', {name:'Review this version'}).click();
+  await choiceRows(page).click();
   const dialog = versionDialog(page);
   await expect(dialog).toBeVisible();
   // The browser reports a close in a later task: the second key is sent in the same task as the close.
   await dialog.evaluate((node: HTMLDialogElement) => {
-    const list = node.closest('section')!;
+    const list = document.querySelector('.sync-choices')!;
     node.close();
     list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     return new Promise(done => setTimeout(done, 200));
   });
-  await expect(trigger).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  await expect(syncDetails(page)).toBeFocused();
 });
 
 test('native catalog does not silently retry a rejected conflict review', async ({page}) => {
   await mockNativeCatalog(page,true);
-  await page.getByRole('button',{name:'Review this version'}).click();
-  await useVersion(page).click();
+  await choiceRows(page).click();
+  await chooseVersion(page);
   await expect(page.getByText('This review is out of date. Review the refreshed list.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
@@ -189,51 +194,48 @@ test('native catalog does not silently retry a rejected conflict review', async 
 
 test('remote-only conflict confirmation resolves the journal without adding a local book', async ({page}) => {
   await mockNativeCatalog(page,false,true);
-  const review = page.getByRole('button',{name:'Review this version'});
+  const review = choiceRows(page);
   await expect(review).toHaveCount(1);
   await review.click();
-  await expect(page.getByText('The book will remain undownloaded.')).toBeVisible();
+  await expect(page.getByText(SYNC.staysUndownloaded)).toBeVisible();
   await cancelReview(page).click();
   await expect(page.locator('html')).not.toHaveAttribute('data-resolution-attempts',/.+/);
   await review.click();
-  await useVersion(page).click();
+  await chooseVersion(page);
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByText('Conflict resolved on this device.')).toBeVisible();
-  await expect(page.locator('[data-catalog-row]')).toContainText('Reviewed title');
-  await expect(page.getByText('Not downloaded')).toBeVisible();
   await expect(page.getByRole('button',{name:'Reviewed title Author'})).toHaveCount(0);
   await expect(review).toHaveCount(0);
 });
 
 test('remote-only rejected review requires fresh confirmation', async ({page}) => {
   await mockNativeCatalog(page,true,true);
-  await page.getByRole('button',{name:'Review this version'}).click();
-  await useVersion(page).click();
+  await choiceRows(page).click();
+  await chooseVersion(page);
   await expect(page.getByText('This review is out of date. Review the refreshed list.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(useVersion(page)).toHaveCount(0);
 });
 
-test('a book on the shelf is not offered for download here, and the conflict action stays', async ({page}) => {
+test('a book on the shelf is not offered for download here, and the choice stays', async ({page}) => {
   await installNativeCatalogMock(page, false, false, true);
   await page.goto('/');
   await expect(page.locator('.library-row .book').filter({hasText:'Cloud title'})).toBeVisible();
   await openSyncPanel(page);
-  await page.getByRole('button',{name: 'Synchronized books',exact:true}).click();
-  const row = page.locator('[data-catalog-row="' + 'b'.repeat(64) + '"]');
-  await expect(row).toContainText('Not downloaded');
-  await expect(row.getByRole('button',{name:'Download',exact:true})).toHaveCount(0);
-  await expect(row.locator('[data-catalog-reason]')).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Review this version'})).toHaveCount(1);
+  await expect(choiceRows(page)).toHaveCount(1);
+  await expect(page.locator('.sync-panel')).not.toContainText('Cloud title');
+  await expect(page.locator('.sync-panel').getByRole('button',{name:/Download/})).toHaveCount(0);
 });
 
 test('the version review is a labelled modal dialog that resolves nothing until Use this version is chosen', async ({page}) => {
   await mockNativeCatalog(page,false);
-  await page.getByRole('button',{name:'Review this version'}).click();
+  await choiceRows(page).click();
   const dialog = versionDialog(page);
   await expect(dialog.getByRole('heading',{name:REVIEWS.chooseVersionHeading})).toBeVisible();
   expect(await dialog.evaluate(node => node.matches(':modal'))).toBe(true);
   await expect(dialog.locator(':focus')).toHaveCount(1);
+  await expect(useVersion(page)).toBeDisabled();
+  await version(page).check();
   await expect(useVersion(page)).toBeEnabled();
   await expect(cancelReview(page)).toBeEnabled();
   await expect(page.locator('html')).not.toHaveAttribute('data-resolution-attempts',/.+/);
@@ -241,7 +243,7 @@ test('the version review is a labelled modal dialog that resolves nothing until 
 
 test('opening Settings while a version review is open closes the dialog and resolves nothing', async ({page}) => {
   await mockNativeCatalog(page,false);
-  await page.getByRole('button',{name:'Review this version'}).click();
+  await choiceRows(page).click();
   await expect(versionDialog(page)).toBeVisible();
   // The modal keeps the page behind it inert; the application's own guard is driven by dispatching the click.
   await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
@@ -249,16 +251,17 @@ test('opening Settings while a version review is open closes the dialog and reso
   await expect(page.locator('html')).not.toHaveAttribute('data-resolution-attempts',/.+/);
 });
 
-test('the catalog and its version dialog use none of the six audit strings', async ({page}) => {
+test('the sync details and the version dialog use none of the six audit strings', async ({page}) => {
   await mockNativeCatalog(page,false);
-  await page.getByRole('button',{name:'Review this version'}).click();
+  await choiceRows(page).click();
   await expect(versionDialog(page)).toBeVisible();
   for (const text of JARGON) await expect(page.locator('body')).not.toContainText(text);
 });
 
 test('a version that deletes the book is labelled Removed', async ({page}) => {
   await mockNativeCatalog(page,false);
-  await expect(page.locator('[data-catalog-row]')).toContainText(LIBRARY.removedLabel);
+  await choiceRows(page).click();
+  await expect(versionDialog(page)).toContainText(LIBRARY.removedLabel);
 });
 
 test('native mock rejects the removed caller-scoped sync commands', async ({page}) => {

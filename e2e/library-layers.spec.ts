@@ -76,7 +76,6 @@ const viewSheet = (page: Page) => page.getByRole('dialog', { name: 'View' });
 const detailsButton = (page: Page) => syncDetails(page);
 const gearButton = (page: Page) => page.getByRole('button', { name: 'Settings', exact: true });
 const cloudPanel = (page: Page) => page.locator('div.sync-panel');
-const reviewList = (page: Page) => page.getByRole('heading', { name: 'Synchronized books', exact: true });
 const looseCard = (page: Page) => page.locator('.library-row .book').filter({ has: page.locator('strong', { hasText: 'Charlie' }) });
 const otherCard = (page: Page) => page.locator('.library-row .book').filter({ has: page.locator('strong', { hasText: 'Delta' }) });
 const folderMember = (page: Page) => folder(page).locator('.book').first();
@@ -137,14 +136,9 @@ for (const [way, closeTop] of Object.entries(WAYS)) {
       await expect(detailsButton(page)).toHaveAttribute('aria-expanded', 'false');
     });
 
-    test('an expanded review list collapses first, then the panel closes with focus on the cloud button', async ({ page }) => {
+    test('the sync details close with the focus on the line that opened them', async ({ page }) => {
       await installNative(page);
       await detailsButton(page).click();
-      await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-      await expect(reviewList(page)).toBeVisible();
-
-      await closeTop(page);
-      await expect(reviewList(page)).toBeHidden();
       await expect(cloudPanel(page)).toBeVisible();
 
       await closeTop(page);

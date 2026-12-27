@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /**
  * English and Italian entries for synchronization: the setup form and its disclosure, the status
- * surfaces, the Synchronized books list, the reviews' technical details and every fixed sentence
+ * surfaces, the sync details, the reviews' technical details and every fixed sentence
  * a closed error code maps to (bible §6.2, §6.6 to §6.8). It imports types only, so the
  * protocol modules can read it without a runtime dependency.
  */

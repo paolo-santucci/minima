@@ -155,10 +155,9 @@ test('native run never opens IndexedDB', async ({ page }) => {
     (await recorded(page)).commands.filter(command => command === 'list_materialization_catalog').length;
   const readsBefore = await catalogReads();
   await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books', exact: true }).click();
-  const journalRow = page.locator('[data-catalog-row]').filter({ hasText: JOURNAL_ONLY.title });
-  await expect(journalRow).toContainText('Not downloaded');
-  await expect(page.getByText('Possible legacy copy')).toHaveCount(0);
+  await expect.poll(catalogReads).toBeGreaterThan(readsBefore);
+  const cloudCard = page.locator('.library-row .book').filter({ hasText: JOURNAL_ONLY.title });
+  await expect(cloudCard).toBeVisible();
   // One catalog load composes the native availability once.
   expect((await catalogReads()) - readsBefore).toBe(1);
 

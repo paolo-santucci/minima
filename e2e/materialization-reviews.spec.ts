@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { closeSettings, closeSyncPanel, confirmDisconnect, openSyncPanel } from './support/sync-ui';
+import { choiceRows, closeSettings, closeSyncPanel, confirmDisconnect, openSyncPanel } from './support/sync-ui';
 import { cardNotes } from './support/annotation';
 import { LIBRARY, REVIEWS } from './support/names';
 import { EINK_PAINTS, paintedBy, structuralViolations, textLayout, undersizedControls } from './support/dialog-checks';
@@ -296,8 +296,7 @@ async function openAnnotation(page: Page, afterLoad?: () => Promise<void>) {
   await page.goto('/');
   await afterLoad?.();
   await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books' }).click();
-  const trigger = page.getByRole('button', { name: 'Review annotation conflict' });
+  const trigger = choiceRows(page);
   await trigger.focus();
   await page.keyboard.press('Enter');
   await expectPanelShape(annotationPanel(page));
@@ -359,7 +358,7 @@ test('annotation review lists complete facts without preselection and resolves b
   await expect(confirm).toHaveCSS('outline-style', 'solid');
   await page.keyboard.press('Enter');
   await expect(panel).toHaveCount(0);
-  const catalog = page.getByRole('region', { name: 'Synchronized books' });
+  const catalog = page.locator('.sync-choices');
   await expect(catalog.getByRole('status').filter({ hasText: 'Annotation conflict resolved' })).toBeVisible();
   await expect(catalog).toBeFocused();
   const resolved = (await calls(page)).find(c => c.command === 'resolve_sync_annotation');
@@ -417,7 +416,7 @@ test('annotation Escape and Cancel write nothing and return focus to the trigger
   await page.keyboard.press('Escape');
   await expect(annotationPanel(page)).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  await expect(page.getByRole('region', { name: 'Synchronized books' }).getByRole('heading')).toBeVisible();
+  await expect(page.locator('div.sync-panel')).toBeVisible();
   await trigger.click();
   await dismissButton(annotationPanel(page)).click();
   await expect(trigger).toBeFocused();
@@ -438,7 +437,7 @@ test('a stale annotation review is refused and needs a fresh review', async ({ p
   await expect(panel.getByRole('radio')).toHaveCount(0);
   expect(await count(page, 'resolve_sync_annotation')).toBe(0);
   await dismissButton(panel).click();
-  await page.getByRole('button', { name: 'Review annotation conflict' }).click();
+  await choiceRows(page).click();
   await expect(panel).toContainText('Journal revision 8');
   await expect(panel.locator('[data-operation]')).toHaveCount(3);
 });
@@ -458,11 +457,11 @@ test('a removed record exposes no retained content or actions', async ({ page })
   await installMock(page, { ...conflict(), ...{ removed: true } });
   await page.goto('/');
   await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books' }).click();
-  const catalog = page.getByRole('region', { name: 'Synchronized books' });
-  await expect(catalog.locator('[data-catalog-row]')).toHaveCount(1);
+  const details = page.locator('div.sync-panel');
+  await expect(details.locator('[data-sync-state]')).toBeVisible();
+  await expect(choiceRows(page)).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('first note');
-  await expect(catalog.getByRole('button', { name: /annotation|resume|^open|download/i })).toHaveCount(0);
+  await expect(details.getByRole('button', { name: /highlight|resume|^open|download/i })).toHaveCount(0);
   await expect(bookRow(page).and(page.locator('.book'))).toHaveCount(0);
 });
 
@@ -931,8 +930,7 @@ test('a loading highlight review is a dialog that can be cancelled, and its late
   const requests = await installMock(page, conflict());
   await page.goto('/');
   await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books' }).click();
-  const trigger = page.getByRole('button', { name: 'Review annotation conflict' });
+  const trigger = choiceRows(page);
   await page.evaluate(() => (window as unknown as { __holdNext(c: string): void }).__holdNext('read_sync_snapshot'));
   await trigger.click();
   const dialog = annotationPanel(page);
@@ -951,9 +949,8 @@ test('a highlight review that cannot load says so inside the dialog with fixed c
   await installMock(page, conflict());
   await page.goto('/');
   await openSyncPanel(page);
-  await page.getByRole('button', { name: 'Synchronized books' }).click();
   await page.evaluate(() => (window as unknown as { __failNext(c: string): void }).__failNext('read_sync_snapshot'));
-  await page.getByRole('button', { name: 'Review annotation conflict' }).click();
+  await choiceRows(page).click();
   const dialog = annotationPanel(page);
   // A failed read is shown as one of the closed fixed sentences, never as the thrown text.
   await expect(dialog.getByRole('status')).toHaveText(/\.$/);

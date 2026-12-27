@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page, type Frame } from '@playwright/test';
-import { closeSyncPanel, openSyncPanel } from './support/sync-ui';
+import { closeSettings, closeSyncPanel, openSyncPanel, openTechnicalDetails, syncNow } from './support/sync-ui';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -302,6 +302,8 @@ test('a remote highlight appears in the reader only after a user-started synchro
 
   await synchronize(page).click();
 
+  await expect(syncNow(page)).toHaveAttribute('data-sync-mark', 'synced');
+  await openTechnicalDetails(page);
   await expect(publicationRow(page, 'applied')).toHaveCount(1);
   await expect(page.locator('[data-sync-outcome="journal"]')).toHaveText('Synchronized (journal only)');
   await expect(page.locator('[data-sync-outcome="application"]')).toHaveText('Not applied');
@@ -310,7 +312,7 @@ test('a remote highlight appears in the reader only after a user-started synchro
   expect(await commandCount(page, 'read_publication_v2')).toBe(0);
   expect(await commandCount(page, 'read_publication')).toBe(0);
 
-  await closeSyncPanel(page);
+  await closeSettings(page);
   await bookEntry(page).click();
   await openHighlights(page);
   await expect(page.getByRole('button', { name: 'Remote highlight 0' })).toBeVisible();
@@ -333,7 +335,7 @@ test('a remote highlight appears in the open book when the synchronization ends'
   // The map covers the top bar (bible §6.3): close it to reach Library.
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
-  await openSyncPanel(page);
+  await openTechnicalDetails(page);
   await expect(publicationRow(page, 'applied')).toHaveCount(1);
   // The position saved on the way out kept what had arrived.
   const kept = await page.evaluate(id => (window as unknown as { __highlights: (id: string) => number }).__highlights(id), BOOK.id);
@@ -359,6 +361,8 @@ test('cancelling stops further publications and keeps the committed one', async 
 
   await page.getByRole('button', { name: 'Cancel synchronization', exact: true }).click();
   await release(page, '__releaseApply');
+  await expect(page.locator('.sync-panel [data-sync-state]')).toHaveAttribute('data-sync-state', 'idle');
+  await openTechnicalDetails(page);
 
   await expect(publicationRow(page, 'applied')).toHaveCount(1);
   await expect(publicationRow(page, 'refused')).toHaveText('Action cancelled. Nothing was committed.');

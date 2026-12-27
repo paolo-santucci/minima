@@ -13,12 +13,14 @@
    * Back meanwhile. Without a cloud only the removed books are left to show.
    */
   let {
-    strings, titleId, contents, covers, connected, cleanable, when, restarted, running, restoringId, notice, onask, onrestore, oncancel, onback,
+    strings, titleId, contents, unread, covers, connected, cleanable, when, restarted, running, restoringId, notice, onask, onrestore, oncancel, onback,
   }: {
     strings: SettingsStrings;
     /** The id of the heading, which labels the Settings dialog while this level is open. */
     titleId: string;
     contents: CloudContents;
+    /** The last local read failed: the lists are older, or empty, so nothing is deleted on their word. */
+    unread: boolean;
     /** Cover images by book, where the shelf has one. */
     covers: Readonly<Record<string, string | null>>;
     /** A cloud is in use. */
@@ -42,6 +44,7 @@
 
   let backButton = $state<HTMLButtonElement>();
   let restoreButtons = $state<(HTMLButtonElement | undefined)[]>([]);
+  const deletes = $derived(cleanable && !unread);
   const held = $derived(running || restoringId !== null);
   const deletable = $derived(contents.removed.filter(({ deleted }) => !deleted).map(({ row }) => row.bookId));
   const lists = $derived([
@@ -79,6 +82,7 @@
   {:else if notice?.kind === 'status'}<p class="settings-note">{notice.text}</p>{/if}
 </div>
 {#if running}<button class="text-button" onclick={oncancel}>{strings.cancel}</button>{/if}
+{#if unread}<p class="settings-failure" role="alert">{strings.cloudUnread}</p>{/if}
 {#if notice?.kind === 'alert'}<p class="settings-failure" role="alert">{notice.text}</p>{/if}
 
 {#if connected && restarted}
@@ -108,7 +112,7 @@
       </div>
     </section>
   {:else}
-    <section class="settings-section"><p class="settings-note">{strings.cloudBooksEmpty}</p></section>
+    {#if !unread}<section class="settings-section"><p class="settings-note">{strings.cloudBooksEmpty}</p></section>{/if}
   {/each}
 {/if}
 
@@ -126,7 +130,7 @@
             <span class="cloud-actions">
               <button class="text-button" bind:this={restoreButtons[index]} aria-describedby="{titleId}-{index}" disabled={held}
                 onclick={() => onrestore(row)}>{strings.restore}</button>
-              {#if cleanable && !deleted}
+              {#if deletes && !deleted}
                 <button class="text-button danger" aria-describedby="{titleId}-{index}" disabled={held}
                   onclick={event => onask({ kind: 'purge', bookIds: [row.bookId] }, event.currentTarget)}>{strings.cloudDelete}</button>
               {/if}
@@ -135,16 +139,16 @@
         </div>
       {/each}
     </div>
-    {#if cleanable && deletable.length > 1}
+    {#if deletes && deletable.length > 1}
       <button class="settings-danger" disabled={held}
         onclick={event => onask({ kind: 'purge', bookIds: deletable }, event.currentTarget)}>{strings.cloudDeleteAll(deletable.length)}</button>
     {/if}
   </section>
-{:else if !connected}
+{:else if !connected && !unread}
   <p class="settings-note">{strings.removedBooksEmpty}</p>
 {/if}
 
-{#if cleanable}
+{#if deletes}
   <section class="settings-section" aria-labelledby="{titleId}-restart">
     <h3 class="settings-label" id="{titleId}-restart">{strings.cloudWorst}</h3>
     <button class="settings-danger" disabled={held} onclick={event => onask({ kind: 'restart' }, event.currentTarget)}>{strings.cloudRestart}</button>

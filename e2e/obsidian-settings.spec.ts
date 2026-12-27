@@ -87,6 +87,7 @@ test('the menus of the exports wait for a vault, and choosing one opens them', a
   for (const name of MENUS) {
     await expect(row(page, name)).toBeDisabled();
     await expect(row(page, name)).toContainText(EXPORT.vaultFirst);
+    await expect(row(page, name).locator('svg')).toHaveCount(0);
   }
   await chooseVault(page);
   await expect(field(page, EXPORT.vaultFolder)).toHaveValue('Reading');

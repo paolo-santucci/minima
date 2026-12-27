@@ -66,6 +66,12 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
       - tapOn: 'Open'
 - waitForAnimationToEnd
+# Each export has a menu of its own, open now that there is a vault.
+- scrollUntilVisible:
+    element: 'Book note.*'
+    direction: DOWN
+- tapOn: 'Book note.*'
+- waitForAnimationToEnd
 # A folder field completes from the folders of the vault.
 - tapOn: 'Notes folder'
 - waitForAnimationToEnd
@@ -89,9 +95,17 @@ appId: ${APP_ID}
 - takeScreenshot: 06-settings-completed
 # The map needs a folder of its own; a new name is made by the first export.
 - scrollUntilVisible:
-    element: 'Canvas folder'
+    element: 'Back'
+    direction: UP
+    timeout: 40000
+- swipe:
     direction: DOWN
-    centerElement: true
+- tapOn: 'Back'
+- scrollUntilVisible:
+    element: 'Book map.*'
+    direction: DOWN
+- tapOn: 'Book map.*'
+- waitForAnimationToEnd
 - tapOn: 'Canvas folder'
 - waitForAnimationToEnd
 - inputText: 'Maps'
@@ -105,9 +119,15 @@ appId: ${APP_ID}
       platform: iOS
     commands:
       - tapOn: 'Done'
+- tapOn: 'Back'
 - scrollUntilVisible:
-    element: '.*a quote opens the share sheet.*'
+    element: 'Quotes.*'
     direction: DOWN
+- tapOn: 'Quotes.*'
+- extendedWaitUntil:
+    visible: '.*a quote opens the share sheet.*'
+    timeout: 20000
+- tapOn: 'Back'
 - scrollUntilVisible:
     element: 'Back'
     direction: UP

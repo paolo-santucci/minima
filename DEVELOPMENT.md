@@ -517,3 +517,7 @@ Owner request. The file input accepts several files (`multiple`), and an import 
 ### Increment: every chapter on the exported map (2026-12-27)
 
 Owner request, which changes OBS-012: `Export map` puts every entry of the contents on the canvas, with highlights or not. A chapter without highlights weighs as much as one highlight in the radial layout, so it has a sector of its own. Consequences for OBS-013: deleting the last highlight of a chapter no longer removes the chapter's card, and an update of an older map adds the missing chapters without moving a card, so they can land out of order around the old ones; deleting the canvas and exporting again gives the clean layout. Looked at in a drawing of the JSON, not in Obsidian.
+
+### Increment: a menu for each export (2026-12-27)
+
+Owner request. Settings keeps the vault folder on its first page and gives `Book note`, `Book map` and `Quotes` a menu each, in the levels the Synchronization menu introduced. The menus that write to the vault are disabled until one is chosen; on Android and iOS quotes are shared, so theirs always opens. The export settings are now read once when Settings opens, not each time its first page is drawn, so an edit is still there on the way back. Consequence on a computer without a vault: the templates of `Export Markdown…` cannot be edited until a vault is chosen. Checked with unit tests and in Chromium with a fake native layer; the Maestro export flow was adapted and not run.

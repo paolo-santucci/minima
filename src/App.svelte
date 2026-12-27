@@ -4,12 +4,13 @@
   import { fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { isTauri } from '@tauri-apps/api/core';
-  import RemoteCatalog, { lifecycleRowActions, type AnnotationFlow, type LifecycleRequest } from './RemoteCatalog.svelte';
+  import SyncChoices, { type AnnotationFlow } from './SyncChoices.svelte';
+  import { lifecycleRowActions, type LifecycleRequest } from './lib/sync/catalog-actions';
   import ResumeReview from './ResumeReview.svelte';
   import AppearancePanel from './AppearancePanel.svelte';
   import { conflictedHighlights } from './lib/sync/annotation-review';
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
-  import SettingsPage from './SettingsPage.svelte';
+  import SettingsPage, { type SettingsEntry } from './SettingsPage.svelte';
   import ExportMenu from './ExportMenu.svelte';
   import MapSettings from './MapSettings.svelte';
   import NoteSettings from './NoteSettings.svelte';
@@ -33,7 +34,11 @@
   import type { CloudCleanup } from './lib/sync/cloud-cleanup';
   import { cloudContents } from './lib/sync/cloud-contents';
   import { remoteCatalog as journalCatalog, type RemoteCatalogEntry } from './lib/sync/remote-catalog';
-  import SyncStatus from './SyncStatus.svelte';
+  import SyncDetails from './SyncDetails.svelte';
+  import SyncTechnical from './SyncTechnical.svelte';
+  import { loadSentJournal, saveSentJournal, unsentChanges } from './lib/sync/sent-journal';
+  import { syncChoices } from './lib/sync/sync-choices';
+  import { syncFacts, syncOverview, type OverviewAction } from './lib/sync/sync-overview';
   import { openPublication, ReaderEngine, FoliateLocatorValidator, metadataText, type Selection } from './lib/engine';
   import { nativeLibrary } from './lib/native-library';
   import { nativeStateRepository } from './lib/native-state';
@@ -136,7 +141,7 @@
   import NoteSheet from './NoteSheet.svelte';
   import type { CardAnchor } from './lib/anchored-card';
   import type { AnnotationTarget } from './lib/engine';
-  import { shelfCounts } from './lib/sync/sync-section';
+  import { setupState } from './lib/sync/sync-section';
   import { topLibraryLayer, type LibraryLayers } from './lib/back-stack';
   import { downloadAdmission } from './lib/sync/download-admission';
   import { lastReadWhere, loadLastRead, saveLastRead, type LastRead, relocatedLastRead } from './lib/last-read';
@@ -509,8 +514,10 @@
   /** The Settings page (bible §6.8) is open, over the library or the open book. */
   let settingsOpen = $state(false);
   let settingsPage = $state<ReturnType<typeof SettingsPage>>();
-  /** The export setting Settings opens at, until it is shown; null opens the page at its top. */
-  let settingsSection: ExportSection | null = null;
+  /** An export asked for the vault: Settings goes to it once it is shown. */
+  let vaultWanted = false;
+  /** The level Settings opens at. */
+  let settingsEntry = $state<SettingsEntry>('page');
   /** Settings was opened by an export: closing it goes back to the export sheet. */
   let exportAfterSettings = false;
   let exportMenu = $state<ReturnType<typeof ExportMenu>>();
@@ -541,7 +548,7 @@
   let lifecycleMessage = $state('');
   /** The catalog as the book menu reads it, marked with what the shelf knows. */
   const shelvedCatalog = $derived(catalog && applyShelfFacts(catalog, shelfFacts));
-  let remoteCatalog = $state<{ refreshAfterLifecycle(): Promise<boolean>; back(): boolean; cancelDialogs(): boolean }>();
+  let choiceList = $state<ReturnType<typeof SyncChoices>>();
   let lifecycleReport = $state<MaterializationReport | null>(null);
   let materialization: MaterializationSession | undefined;
   let lifecycleRequestIds: (() => string) | undefined;
@@ -557,7 +564,10 @@
   /** Tombstoned books of the journal already read by `loadCatalog`; Settings reads nothing of its own. */
   let removedJournal = $state.raw<ReadonlyMap<string, JournalRemovedBook>>(new Map());
   /** Local work not yet captured into the journal: a Restore defers until it is (FR-04). */
-  let journalCapturePending = false;
+  let journalCapturePending = $state(false);
+  /** Operations of the journal last read, and how many of them the cloud had at the last converged run. */
+  let journalOperations = $state<number | null>(null);
+  let sentJournal = $state.raw(loadSentJournal());
   /** The Removed books list: retained native rows of the loaded catalog plus journal-only tombstones. */
   const removedRows = $derived(buildRemovedBooks({ entries: shelvedCatalog?.entries ?? null, journalRemoved: removedJournal }));
   /** The book entities of the journal and the removed books without files in the cloud, read with the catalog. */
@@ -658,11 +668,13 @@
   const currentSuccess = $derived(currentJournalSuccess(foregroundLastSuccess, foregroundScope));
   /** Under the library header (bible §6.6); null until the settings are read, so it never claims a state it does not know. */
   const syncLine = $derived.by<string | null>(() => {
-    if (!isTauri() || syncSnapshotReady) return librarySyncLine(syncStatusView.state, currentSuccess, now);
+    if (!isTauri() || syncSnapshotReady) return librarySyncLine(syncStatusView.state, currentSuccess, now, choices.length);
     return syncUnreadable ? syncStrings.statusUnavailable : null;
   });
+  /** The versions that wait for the reader, one entry per decision. */
+  const choices = $derived(syncChoices(shelvedCatalog, annotationConflicts));
   /** The cloud's mark: the state in a shape, which the line beside it says in words. */
-  const syncIconMark = $derived(syncMark(syncStatusView.state, currentSuccess));
+  const syncIconMark = $derived(syncMark(syncStatusView.state, currentSuccess, choices.length));
   /** The reader top bar's short state (bible §6.2). */
   const readerSync = $derived(readerSyncState(syncStatusView.state, currentSuccess));
 
@@ -675,6 +687,30 @@
     if (view.state === 'disabled' || view.state === 'needs authorization') return view.reason;
     return null;
   });
+
+  const unsent = $derived(unsentChanges({
+    pending: journalCapturePending, operations: journalOperations, sent: sentJournal, configurationId: foregroundScope?.configurationId ?? null,
+  }));
+  /** The state in plain words, the same in the library, the reader and Settings (bible §6.6, §6.8). */
+  const overview = $derived(syncOverview({
+    setup: syncSnapshotReady && syncSnapshot ? setupState(syncSnapshot) : null,
+    provider: syncSnapshot?.provider?.kind ?? null,
+    view: syncStatusView,
+    blocked: syncDisabledReason,
+    lastSuccess: currentSuccess,
+    unsent,
+    choices: choices.length,
+    unreadable: syncUnreadable,
+  }));
+  const syncRunning = $derived(foregroundState?.phase === 'admitted');
+  const facts = $derived(syncFacts({
+    provider: syncSnapshotReady && foregroundProvider?.active ? foregroundProvider.kind : null,
+    lastSuccess: currentSuccess,
+    unsent,
+    running: syncRunning,
+    captured: foregroundState?.progress?.captured ?? 0,
+    cloud: { books: cloudView.books.length, notOnDevice: cloudView.books.filter(({ onDevice }) => !onDevice).length },
+  }, now, undefined));
 
   function fail(e: unknown) { console.error('Minima:', e); error = e instanceof Error ? e.message : String(e); }
   function persist() {
@@ -846,10 +882,19 @@
     foregroundUnsubscribe = owner.subscribe(snapshot => {
       foregroundState = snapshot;
       if (snapshot.phase !== 'finished') return;
+      if (snapshot.outcome?.terminal === 'reconciled') recordSent();
       void reloadMarks();
       // A run that failed or was cancelled may still have changed the journal the shelf shows.
       void shelfRefresh.reload().catch(fail);
     });
+  }
+
+  /** The run converged on the journal the projection has just read, so the cloud holds the same operations. */
+  function recordSent(): void {
+    const configurationId = foregroundScope?.configurationId;
+    if (!configurationId || journalOperations === null) return;
+    sentJournal = { configurationId, operations: journalOperations };
+    saveSentJournal(sentJournal);
   }
 
   /**
@@ -897,7 +942,8 @@
       console.error('Minima:', reason);
       lifecycleMessage = MATERIALIZATION_REFRESH_MESSAGE;
     }
-    if (outcome.terminal !== 'reconciled') {
+    if (outcome.terminal === 'reconciled') recordSent();
+    else {
       return { applied: false, message: settingsStrings.cloudFailed(foregroundReasonMessage(outcome.reason)) };
     }
     const done = { purge: settingsStrings.cloudPurged, restart: settingsStrings.cloudRestarted, rejoin: settingsStrings.cloudRejoined };
@@ -1005,13 +1051,12 @@
     return report;
   }
 
-  /** Rereads the catalog, the library rows and an open catalog review. */
+  /** Rereads the catalog and the library rows. */
   async function refreshLibrary(): Promise<void> {
     catalog = await loadCatalog();
     await shelfRefresh.reload();
     // Not awaited: a caller never waits for the metadata fill.
     void shelfRefresh.requestFill();
-    if (remoteCatalog && !(await remoteCatalog.refreshAfterLifecycle())) throw new Error('Catalog refresh failed');
   }
 
   /**
@@ -1342,6 +1387,7 @@
     const provider = syncSnapshot?.provider;
     purgedBooks = provider ? await journal.purgedBooks(cleanupScope(provider)) : new Set();
     journalCapturePending = local.pending;
+    journalOperations = local.journal.operations.length;
     return (await nativeCatalogAvailability()) ?? null;
   }
 
@@ -1500,6 +1546,11 @@
     if (decision.plan.action === 'evict') await confirmLifecycle();
   }
 
+  /** Asks to check the copy in the cloud, from the technical details. */
+  function verifyCopy(entry: CatalogAvailabilityEntry, trigger: HTMLElement): void {
+    if (catalog) void requestLifecycle({ action: 'verify-copy', entry, revision: catalog.revision, trigger });
+  }
+
   /** Raises one lifecycle action for a book of this catalog; the sheet is closed when the book has left it. */
   function requestLibraryLifecycle(action: LifecycleAction, bookId: string, trigger: EventTarget | null): void {
     const entry = shelvedCatalog?.entries.find(candidate => candidate.bookId === bookId);
@@ -1519,7 +1570,7 @@
   function libraryActions(bookId: string): { evict: boolean; remove: boolean } | null {
     const entry = shelvedCatalog?.entries.find(candidate => candidate.bookId === bookId);
     if (!entry) return null;
-    // Verify remote copy stays in the remote catalog (bible §6.6 lists no such row).
+    // The check of a remote copy is in the technical details of Settings (bible §6.8).
     const { evict, remove } = lifecycleRowActions(entry);
     // A card without a native row is removed in the journal alone (FR-17).
     const cloudRemove = entry.local !== 'native' && !entry.removed && !entry.pendingCapture && entry.status === 'live';
@@ -2007,8 +2058,8 @@
   /** Settings takes the place of the export sheet, which keeps its book and comes back when Settings closes. */
   function setUpExport(section: ExportSection) {
     exportOpen = false;
-    openSettings();
-    settingsSection = section;
+    openSettings(section === 'map' ? 'map' : 'page');
+    vaultWanted = section === 'vault';
     exportAfterSettings = true;
   }
   /**
@@ -2284,12 +2335,12 @@
     untrack(() => { if (engine) engine.tapPreset = preset; });
   });
   /**
-   * The minute timer runs only while something shows the time: the reader's clock, or the Settings
-   * page's Last synchronized row (which must not keep "Today" past midnight). It ticks at the
+   * The minute timer runs only while something shows the time: the reader's clock, or Settings
+   * and the sync details, which say when the last run was (and must not keep "today" past midnight). It ticks at the
    * minute's change so it never shows a stale minute, and nothing runs while neither is open.
    */
   $effect(() => {
-    if (!(extras.clock && current) && !settingsOpen) return;
+    if (!(extras.clock && current) && !settingsOpen && !syncPanelOpen) return;
     // Local dates only: reading `now` here would make the effect re-run on its own writes.
     const untilNextMinute = (at: Date) => 60000 - at.getSeconds() * 1000 - at.getMilliseconds();
     const start = new Date();
@@ -2400,19 +2451,18 @@
   /** Opening moves the focus into the panel so a keyboard or screen-reader user lands on the status (bible §6.6). */
   async function openSyncPanel(): Promise<void> {
     syncPanelOpen = true;
+    void refreshCatalog();
     await tick();
     syncPanelElement?.focus();
   }
   /** Closing hands the focus back to the sync line. */
   async function closeSyncPanel(): Promise<void> {
-    remoteCatalog?.cancelDialogs();
     syncPanelOpen = false;
     await tick();
     syncLineButton?.focus();
   }
   /** Closes the sync details and leaves the focus where the reader put it. */
   function dismissSyncPanel(): void {
-    remoteCatalog?.cancelDialogs();
     syncPanelOpen = false;
   }
   /**
@@ -2427,29 +2477,33 @@
    * Opens Settings over the library or the open book. The sync details close first so two panels never stack, and a
    * native page opened before the first snapshot read finished asks for it once.
    */
-  function openSettings(): void {
-    remoteCatalog?.cancelDialogs();
+  function openSettings(entry: SettingsEntry = 'page'): void {
+    settingsEntry = entry;
     syncPanelOpen = false;
-    settingsSection = null;
+    vaultWanted = false;
     exportAfterSettings = false;
     settingsOpen = true;
-    void exportSettings.load().then(showSettingsSection);
+    void exportSettings.load().then(showVault);
     if (isTauri() && !syncSnapshotReady) void refreshForegroundSettings();
+    if (entry !== 'page') void refreshCatalog();
+  }
+  /** What the state asks for is done in Settings, at the page of that step. */
+  function answerSync(action: OverviewAction): void {
+    openSettings(action === 'connect' ? 'sync' : action);
   }
   async function closeSettings(): Promise<void> {
     if (!settingsOpen) return;
     settingsOpen = false;
     if (exportAfterSettings) { await openExport(exportBook); return; }
     await tick();
-    gearButton?.focus();
+    (settingsEntry === 'page' ? gearButton : syncLineButton)?.focus();
   }
-  /** Runs once the export settings are read: before that, there is no vault field or menu to go to. */
-  async function showSettingsSection(): Promise<void> {
-    const section = settingsSection;
-    settingsSection = null;
-    if (!section) return;
+  /** Runs once the export settings are read: before that, there is no vault field to go to. */
+  async function showVault(): Promise<void> {
+    if (!vaultWanted) return;
+    vaultWanted = false;
     await tick();
-    if (section === 'map') settingsPage?.openExport('map'); else exportMenu?.arrive();
+    exportMenu?.arrive();
   }
   /** Android Back closes the topmost layer and never more than one (bible §2). */
   function goBack(): void {
@@ -2462,7 +2516,7 @@
         case 'review': escapeInner(); break;
         case 'view-sheet': void closeView(); break;
         case 'series-folder': void closeSeriesFolder(); break;
-        case 'sync-panel': if (!remoteCatalog?.back()) void closeSyncPanel(); break;
+        case 'sync-panel': if (!choiceList?.back()) void closeSyncPanel(); break;
         case null: break;
       }
       return;
@@ -2564,19 +2618,24 @@
   <button class="icon-button" aria-label={syncStrings.synchronizeNow} aria-describedby={describedBy} aria-disabled={syncDisabledReason !== null} data-sync-mark={syncIconMark} onclick={tapSyncCloud}><Icon name="sync" mark={syncIconMark} /></button>
 {/snippet}
 
-<!-- The full foreground status, written once for the library's and the reader's sync details. -->
-{#snippet syncStatus()}
-  {#if !isTauri() || syncSnapshotReady}
-    <SyncStatus
-      status={syncStatusView}
-      outcome={foregroundState?.outcome ?? null}
-      progress={foregroundState?.progress ?? null}
-      running={foregroundState?.phase === 'admitted'}
-      disabledReason={syncDisabledReason}
-      materialization={lifecycleReport}
-      oncancel={cancelForegroundSync}
-    />
+<!-- The sync details, written once for the library and the reader (bible §6.2, §6.6). The reader leads to no setup:
+     what needs one is said, and done from the library. -->
+{#snippet syncDetails(inReader: boolean)}
+  {#if !isTauri() || syncSnapshotReady || syncUnreadable}
+    <SyncDetails state={syncStatusView.state} mark={syncIconMark} {facts} running={syncRunning} oncancel={cancelForegroundSync}
+      overview={inReader && choices.length && syncIconMark === 'attention' && overview.text === syncStrings.overview.choicesText
+        ? { ...overview, text: syncStrings.overview.choicesInLibrary } : overview}
+      choices={inReader || !isTauri() ? undefined : syncChoiceList}
+      onaction={inReader ? undefined : answerSync} onmanage={inReader || !isTauri() ? undefined : () => openSettings('sync')} />
   {/if}
+{/snippet}
+{#snippet syncChoiceList()}
+  <SyncChoices bind:this={choiceList} {choices} catalog={shelvedCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict}
+    refresh={refreshCatalog} {annotationFlow} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} />
+{/snippet}
+{#snippet syncTechnical()}
+  <SyncTechnical outcome={foregroundState?.outcome ?? null} materialization={lifecycleReport} lastSuccess={syncStatusView.lastSuccess}
+    catalog={current ? null : shelvedCatalog} disabled={syncDisabledReason !== null || syncRunning} message={lifecycleMessage} onverify={verifyCopy} />
 {/snippet}
 
 {#snippet exportRows(onopen: (kind: ExportKind) => void)}
@@ -2585,7 +2644,8 @@
 {#snippet exportForm(kind: ExportKind)}
   {@const values = exportSettings.values}
   {#if !values}
-    <!-- Nothing to edit: a menu opens only from settings that were read. -->
+    <!-- An export that is not set up opens its menu before the settings are read. -->
+    {#if exportSettings.unreadable}<p class="settings-note">{exportStrings.unreadable}</p>{/if}
   {:else if kind === 'note'}
     <NoteSettings form={exportSettings} {values} strings={exportStrings} />
   {:else if kind === 'map'}
@@ -2622,19 +2682,17 @@
         <h1>minima</h1>
         {@render syncCloud('sync-line')}
         <button class="icon-button" aria-label={strings.importEpub} bind:this={importButton} onclick={() => { dismissSyncPanel(); input?.click(); }} disabled={busy || closingReader || resume !== null}><Icon name="import" /></button>
-        <button class="icon-button" aria-label={settingsStrings.settings} bind:this={gearButton} onclick={openSettings} disabled={busy || closingReader || (resume !== null && !resumeAdopting) || (lifecyclePlan !== null && !lifecycleBusy)}><Icon name="settings" /></button>
+        <button class="icon-button" aria-label={settingsStrings.settings} bind:this={gearButton} onclick={() => openSettings()} disabled={busy || closingReader || (resume !== null && !resumeAdopting) || (lifecyclePlan !== null && !lifecycleBusy)}><Icon name="settings" /></button>
       </header>
       <!-- The state in words, and the way to the sync details, as the reader's title line is (bible §6.2, §6.6). -->
       <p class="sync-line" id="sync-line" aria-live="polite">
         {#if syncLine}<button aria-label={syncLine.replace(/\.$/, '') + '. ' + syncStrings.showStatus} aria-expanded={syncPanelOpen} bind:this={syncLineButton} onclick={() => void (syncPanelOpen ? closeSyncPanel() : openSyncPanel())}><span>{syncLine}</span><Icon name="forward" /></button>{/if}
       </p>
-      <!-- The sync details (bible §6.6): status only, no setup and no second sync action. It is never unmounted, so the
-           Synchronized books list keeps its state while the panel is closed; `hidden` hides it. It floats over the
-           shelf, which never moves; the invisible layer behind it takes the press that closes it. -->
+      <!-- The sync details (bible §6.6) float over the shelf, which never moves; the invisible layer behind them
+           takes the press that closes them. -->
       {#if syncPanelOpen}<div class="sync-dismiss" aria-hidden="true" onclick={() => void closeSyncPanel()}></div>{/if}
       <div class="sync-panel" tabindex="-1" bind:this={syncPanelElement} hidden={!syncPanelOpen}>
-        {#if syncPanelOpen}{@render syncStatus()}{/if}
-        {#if isTauri()}<div hidden={!syncPanelOpen}><RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} shelf={shelfFacts} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} /></div>{/if}
+        {#if syncPanelOpen}{@render syncDetails(false)}{/if}
       </div>
       <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} multiple onchange={importChosen} oncancel={importChosen} hidden />
       {#if shelfEntries.length === 0}
@@ -2775,7 +2833,7 @@
         <aside class="panel" aria-label={PANEL_TITLES[panel]} out:fade={{ duration: motion.controlsOut, easing: cubicOut }}>
           <header><h2>{PANEL_TITLES[panel]}</h2><button class="icon-button" aria-label={readerStrings.close} onclick={closePanel}><Icon name="close" /></button></header>
             <!-- The same status the library's sync line opens (bible §6.2). -->
-            {@render syncStatus()}
+            {@render syncDetails(true)}
         </aside>
       {:else if panel === 'appearance'}
         <AppearancePanel fadeOut={motion.controlsOut} {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported} volumeKeysSupported={volumeKeys !== null}
@@ -2797,14 +2855,13 @@
   {/if}
   <!-- Opened by the library's gear, or by an export that is not set up yet; a modal page of its own (bible §6.8), above the library or the book. -->
   {#if settingsOpen}
-    <SettingsPage bind:this={settingsPage} strings={settingsStrings} preview={settingsPreview}
+    <SettingsPage bind:this={settingsPage} strings={settingsStrings} entry={settingsEntry} preview={settingsPreview}
       ready={syncSnapshotReady} unreadable={syncUnreadable} snapshot={syncSnapshot}
-      lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
-      foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
-      removed={removedRows} onrestore={restoreRemoved}
-      cloud={cloudView} cloudRestarted={foregroundState?.outcome?.reason === 'cloud-restarted'}
-      oncloudopen={() => { void refreshCatalog(); }} oncleanup={cleanCloud} oncleanupcancel={cancelForegroundSync}
-      onclose={closeSettings} notices={appNotices} exports={exportRows} {exportForm} {exportTitles} />
+      state={syncStatusView.state} mark={syncIconMark} {overview} lastSuccess={currentSuccess} {now} transition={syncTransition}
+      onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange} onrestore={restoreRemoved}
+      cloud={cloudView} covers={coverUrls} cloudRestarted={foregroundState?.outcome?.reason === 'cloud-restarted'}
+      onsyncopen={() => { void refreshCatalog(); }} oncleanup={cleanCloud} oncleanupcancel={cancelForegroundSync}
+      onclose={closeSettings} notices={appNotices} exports={exportRows} {exportForm} {exportTitles} technical={syncTechnical} />
   {/if}
   <!-- Rendered once: inside the View sheet while it is open. -->
   {#if !viewOpen && !openFolder && !settingsOpen && !exportOpen}{@render appNotices()}{/if}

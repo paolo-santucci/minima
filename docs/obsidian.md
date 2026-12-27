@@ -6,13 +6,13 @@ Minima creates one Markdown note per publication fingerprint. A new note is name
 
 ## The vault
 
-Choose the vault folder once in Settings → Obsidian. `Save to vault` then writes with no dialog:
+Choose the vault folder once in Settings → Export. Each export has a menu of its own there, `Book note`, `Book map` and `Quotes`, which opens once the vault is chosen. `Save to vault` then writes with no dialog:
 
 1. minima looks for the book's note: the place it was last seen, then the notes folder and its subfolders, by `minima_id`. You can rename or move the note inside the notes folder. Folders whose name starts with a dot (`.obsidian`, `.trash`) and symbolic links are skipped.
 2. One note: its managed section is updated, as below. Two notes: the export is refused until one is left. None: a new note is created in the notes folder; a taken name gets ` (2)`, ` (3)`… and no file is ever replaced.
 3. With a covers folder set, the book's own cover (JPEG, PNG, WebP or GIF, up to 5 MiB) is written there with the note's name, and `{{cover}}` gives its path. A file already there is kept. A book without such a cover is exported without one.
 
-Without a vault, `Save to vault` and `Export map` open Settings → Obsidian instead of exporting; closing Settings returns to the export sheet. The note never needs the settings of the book map.
+Without a vault, `Save to vault` and `Export map` open Settings → Export instead of exporting; closing Settings returns to the export sheet. The note never needs the settings of the book map.
 
 If the vault folder is missing or not writable, the export stops and asks to choose it again; nothing is written elsewhere. Folders are paths inside the vault; the vault itself is known only to the native side and is not synchronized. While you type a folder in Settings, minima suggests the ones the vault already has, one level at a time; a new name is fine too, and the folder is made by the first export. In a Flatpak, where the file portal gives each chosen folder a path of its own, the folders inside the vault are typed, not chosen. The same holds on Android for a vault that is not on the device's own storage. A note with a `minima_highlight` property is a single quote and never counts as the book's note. Highlight order follows the reading position, and each highlight has its own stable marker.
 
@@ -32,7 +32,7 @@ The export works as on a computer; only the way to the folder differs.
 
 ## The book map
 
-`Export map` writes the book map as an Obsidian canvas (JSON Canvas 1.0, OBS-012) into the canvas folder, named by the canvas title template. It needs a vault and a canvas folder: with no folder set, `Export map` opens Settings → Book map. The book is in the centre with its cover, when the map has a covers folder; all the chapters of the contents, also those without highlights, are around it, clockwise from the top, and each highlight, with your note, is outside its chapter.
+`Export map` writes the book map as an Obsidian canvas (JSON Canvas 1.0, OBS-012) into the canvas folder, named by the canvas title template. It needs a vault and a canvas folder: with no folder set, `Export map` opens the `Book map` menu of Settings. The book is in the centre with its cover, when the map has a covers folder; all the chapters of the contents, also those without highlights, are around it, clockwise from the top, and each highlight, with your note, is outside its chapter.
 
 Exporting again updates the same canvas (OBS-013), which is found by its centre card, so you can rename it, or move it inside the canvas folder:
 
@@ -46,7 +46,7 @@ The canvas is refused, and left alone, when it is damaged or holds the maps of t
 
 ## Single quotes
 
-`Export quote` in the selection bar, or `E`, saves one passage as a note of its own (OBS-014). A selection becomes a highlight first, with the usual merge rules; a merge is saved at once, so it offers no `Undo`. The note goes to the quotes folder (Settings → Quote export; empty means the notes folder), named and filled from the quote templates. A taken name gets ` (2)`. Without a vault, the save dialog opens; a file that already exists is refused, never replaced. The browser preview downloads the note.
+`Export quote` in the selection bar, or `E`, saves one passage as a note of its own (OBS-014). A selection becomes a highlight first, with the usual merge rules; a merge is saved at once, so it offers no `Undo`. The note goes to the quotes folder (Settings → Quotes; empty means the notes folder), named and filled from the quote templates. A taken name gets ` (2)`. Without a vault, the save dialog opens; a file that already exists is refused, never replaced. The browser preview downloads the note.
 
 A quote note is a snapshot: minima never finds or updates it again. When its frontmatter holds `minima_id`, `minima_highlight` is added if the template lacks it, so the note never passes for the book's own. On Android and iOS the quote opens the share sheet instead, whatever vault is chosen.
 

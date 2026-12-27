@@ -125,7 +125,7 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
 });
 
 describe('settingsBack (spec 5.1.5)', () => {
-  const LEVELS = ['page', 'sync-setup', 'removed-books', 'cloud-content', 'export'] as const;
+  const LEVELS = ['page', 'sync-setup', 'removed-books', 'cloud-content'] as const;
   const CONFIRMING = [null, 'disconnect', 'cleanup'] as const;
   const cases: [SettingsBackState, SettingsBack][] = [];
   for (const level of LEVELS) {
@@ -142,8 +142,8 @@ describe('settingsBack (spec 5.1.5)', () => {
     }
   }
 
-  it('has all 60 combinations of level, confirming, transition and restoring', () => {
-    expect(cases).toHaveLength(5 * 3 * 2 * 2);
+  it('has all 48 combinations of level, confirming, transition and restoring', () => {
+    expect(cases).toHaveLength(4 * 3 * 2 * 2);
   });
 
   it.each(cases)('%j -> %s', (state, expected) => {

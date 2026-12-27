@@ -2,7 +2,7 @@
 import type { ProviderKind, Verification } from './provider-session';
 import { APPLIED_MESSAGE, DEFERRED_REASONS, REASON_MESSAGES, REFUSED_REASONS, UNCHANGED_MESSAGE, type MaterializationReport, type OutcomeReason } from './materialization-contract';
 import { messageFor } from './settings';
-import { settingsStrings, strings } from '../strings';
+import { settingsStrings } from '../strings';
 import { syncStrings } from './sync-strings';
 import { whenSynchronized, webdavDestinationLabel } from './sync-section';
 
@@ -27,10 +27,7 @@ export const SYNC_DISPLAY_STATES = [
 export type SyncDisplayState = (typeof SYNC_DISPLAY_STATES)[number];
 
 /** One visible label per displayed state: the sync panel and the library header line. */
-export const FOREGROUND_STATE_LABELS: Readonly<Record<SyncDisplayState, string>> = {
-  ...syncStrings.state,
-  conflict: strings.conflictMessage,
-};
+export const FOREGROUND_STATE_LABELS: Readonly<Record<SyncDisplayState, string>> = syncStrings.state;
 
 /**
  * Closed vocabulary of foreground reasons. It repeats the native `SyncErrorCode`
@@ -652,7 +649,7 @@ export function formatLastSuccess(
   const { kind, destination } = current.scope;
   // The Dropbox folder label already names the provider; a WebDAV host does not.
   const where =
-    kind === 'dropbox' ? settingsStrings.dropboxFolder : `${providerLabel(kind)}, ${webdavDestinationLabel(destination)}`;
+    `${providerLabel(kind)}, ${kind === 'dropbox' ? settingsStrings.dropboxFolder : webdavDestinationLabel(destination)}`;
   // The time follows a comma, so "today" reads in lower case here.
   const inline = { ...settingsStrings, syncedToday: settingsStrings.syncedTodayInline };
   // An unparseable timestamp drops the clause rather than printing the raw value.

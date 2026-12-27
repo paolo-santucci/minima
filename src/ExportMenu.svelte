@@ -45,7 +45,7 @@
 </script>
 
 <section class="settings-section" aria-labelledby="{id}-section">
-  <h3 class="settings-section-label" id="{id}-section" tabindex="-1" bind:this={heading}>{strings.section}</h3>
+  <h3 class="settings-label" id="{id}-section" tabindex="-1" bind:this={heading}>{strings.section}</h3>
   {#if form.unreadable}
     <p class="settings-note">{strings.unreadable}</p>
   {:else if form.values}
@@ -65,12 +65,14 @@
     {/if}
     {#each EXPORT_KINDS as kind (kind)}
       {@const line = detail(kind, values)}
-      <button class="settings-row" data-opener={kind} disabled={!canOpenExport(kind, form.vault, shared)} onclick={() => onopen(kind)}>
+      {@const waits = !canOpenExport(kind, form.vault, shared)}
+      <button class="settings-row" data-opener={kind} disabled={waits} onclick={() => onopen(kind)}>
         <span class="settings-row-text">
           <span>{names[kind]}</span>
           {#if line}<span class="settings-detail">{line}</span>{/if}
         </span>
-        <Icon name="forward" />
+        <!-- In E-ink the disabled colour is black too: the missing chevron says that the row opens nothing yet. -->
+        {#if !waits}<Icon name="forward" />{/if}
       </button>
     {/each}
   {/if}

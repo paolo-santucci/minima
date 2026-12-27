@@ -215,7 +215,7 @@ This diagram describes target states. The current implementation keeps much of t
 | UX-008 | Typography | Present bounded preferences and reset action; reflow without losing location or highlights. | A for persistence; native/reflow corpus pending |
 | UX-009 | Sync settings | Choose provider, authorize, view status, trigger synchronization and disconnect. Provider setup is the Synchronization section of Settings (UX-017); the sync cloud in the library header and the reader's top bar is "Synchronize now", and the line under the header opens the status. | N |
 | UX-010 | Conflict review | Present alternatives and explicit resolution without automatic destructive overwrite. | N (domain preserves versions) |
-| UX-017 | Settings | Full-screen settings page from the library header: Synchronization, Obsidian, Book map, Quote export (§4.5). | N |
+| UX-017 | Settings | Full-screen settings page from the library header: Synchronization, and Export with a menu for each export (§4.5). | N |
 | UX-018 | Library view sheet | Group by, Sort by and order, beside the grid (§4.5). | N |
 | UX-019 | Series folder | Folder card and full-screen series list (§4.5). | N |
 
@@ -261,11 +261,12 @@ This diagram describes target states. The current implementation keeps much of t
 **UX-017 (new, owner decision 2026-12-18) — Settings view.** The library header gains a `Settings` icon button (gear, 24 px line icon, accessible name `Settings`) after sync and import. It opens a full-screen settings page in the UI design bible §6.8 style (chrome tokens, plain form, full sentences), with a back action. Sections, in order:
 
 1. **Synchronization** — today's UX-009 content (provider choice, authorization, folder, status, disconnect) moves here. The header sync icon stays: it shows the state and synchronizes on a tap; the line under it opens a small panel with the full status (§4.1).
-2. **Obsidian** — `Vault folder` (system picker; shows the folder name or `Not chosen`), `Notes folder`, `Covers folder` (empty = do not export covers), `Note title template`, `Note template`.
-3. **Book map** — `Canvas folder`, `Covers folder`, `Canvas title template`.
-4. **Quote export** (called "Export" by the owner) — `Quotes folder` (default: same as notes), `Quote title template`, `Quote template`.
+2. **Export** (amended, owner decision 2026-12-27) — `Vault folder` (system picker; shows the folder name or `Not chosen`), then a row for the menu of each export below. The menu of an export that writes to the vault is disabled until a vault is chosen.
+   - **Book note** — `Notes folder`, `Covers folder` (empty = do not export covers), `Note title template`, `Note template`.
+   - **Book map** — `Canvas folder`, `Covers folder`, `Canvas title template`.
+   - **Quotes** — `Quotes folder` (default: same as notes), `Quote title template`, `Quote template`.
 
-- Folder fields are relative-path text fields with a `Choose` button that opens the picker inside the vault where the platform allows. While one is typed, the folders the vault has are suggested, one level at a time (owner decision, 2026-12-26). Folders are disabled until a vault is chosen.
+- Folder fields are relative-path text fields with a `Choose` button that opens the picker inside the vault where the platform allows. While one is typed, the folders the vault has are suggested, one level at a time (owner decision, 2026-12-26).
 - Template fields are textareas (≥ 64 px, UX-014) with an expandable `Placeholders` list taken from §9.5, inline validation, and `Reset to default`.
 - Changes save on input, with no Save button, matching the appearance panel.
 - Persistence: a device-local native SQLite table `settings` (`key TEXT PRIMARY KEY`, `value TEXT` JSON) with no sync trigger and no outbox capture. The vault grant lives only on the native side. Browser preview uses `localStorage` `minima.settings.v1` and has no vault (download fallback).
@@ -1544,7 +1545,7 @@ This matrix provides a compact requirement-to-code/evidence index. A status of A
 | Reading time and pace | `chapter-index.ts`, `chapter-time.ts`, `reading-pace.ts`, related tests | A; swipe and language-aware counting pending |
 | Highlights and personal notes | `model.ts`, `App.svelte`, engine annotation adapter, Rust state storage | A/P; native selection and conflict projection open |
 | OBS-001–007 | `export.ts`, `obsidian-note.ts`, `obsidian-export.ts`, `obsidian_file.rs`, tests | A/I; native interactive workflow not proven |
-| OBS-009–011, OBS-015 | `new-note.ts`, `vault-export.ts`, `vault.rs`, `vault_files.rs`, `ObsidianSettings.svelte`, tests | A on desktop with mocked IPC; installed and Flatpak runs not proven; mobile N |
+| OBS-009–011, OBS-015 | `new-note.ts`, `vault-export.ts`, `vault.rs`, `vault_files.rs`, `ExportMenu.svelte`, `NoteSettings.svelte`, tests | A on desktop with mocked IPC; installed and Flatpak runs not proven; mobile N |
 | OBS-012–013 | `map-tree.ts`, `map-layout.ts`, `map-canvas.ts`, `map-export.ts`, `vault.rs`, `MapSettings.svelte`, tests | A on desktop with mocked IPC; not opened in Obsidian; mobile N |
 | OBS-014 | `quote-note.ts`, `quote-export.ts`, `vault.rs`, `SelectionBar.svelte`, `QuoteSettings.svelte`, tests | A on desktop with mocked IPC; installed runs not proven; the mobile share sheet N |
 | OBS-008 | mobile export | N |

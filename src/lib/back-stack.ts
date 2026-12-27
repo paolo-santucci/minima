@@ -49,7 +49,7 @@ export function topLibraryLayer(open: LibraryLayers): LibraryLayerId | null {
 
 /** What the Settings page is showing when Back or Escape arrives. */
 export interface SettingsBackState {
-  level: 'page' | 'sync-setup' | 'removed-books' | 'cloud-content';
+  level: 'page' | 'sync-setup' | 'removed-books' | 'cloud-content' | 'export';
   /** A confirmation dialog is open: Disconnect, or a cleanup of the cloud. */
   confirming: 'disconnect' | 'cleanup' | null;
   /** A connect, switch or disconnect is in flight. */
@@ -58,7 +58,7 @@ export interface SettingsBackState {
   restoring: boolean;
 }
 
-export type SettingsBack = 'close-confirmation' | 'hold' | 'sync-setup' | 'removed-books' | 'cloud-content' | 'leave';
+export type SettingsBack = 'close-confirmation' | 'hold' | 'sync-setup' | 'removed-books' | 'cloud-content' | 'export' | 'leave';
 
 /**
  * The single step Back takes inside Settings. An open confirmation wins over a transition or a

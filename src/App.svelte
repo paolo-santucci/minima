@@ -10,8 +10,9 @@
   import { conflictedHighlights } from './lib/sync/annotation-review';
   import type { ResumeReviewResult, ResumeSelection } from './lib/sync/resume-review';
   import SettingsPage from './SettingsPage.svelte';
+  import ExportMenu from './ExportMenu.svelte';
   import MapSettings from './MapSettings.svelte';
-  import ObsidianSettings from './ObsidianSettings.svelte';
+  import NoteSettings from './NoteSettings.svelte';
   import QuoteSettings from './QuoteSettings.svelte';
   import { ExportSettings } from './lib/export-settings.svelte';
   import ExportSheet, { type ExportAction } from './ExportSheet.svelte';
@@ -126,7 +127,7 @@
   import type { LibraryView } from './lib/library-view';
   import ViewSheet from './ViewSheet.svelte';
   import SeriesFolder from './SeriesFolder.svelte';
-  import { sectionToSetUp, type ExportSection } from './lib/export-setup';
+  import { sectionToSetUp, type ExportKind, type ExportSection } from './lib/export-setup';
   import { exportStrings } from './lib/export-strings';
   import { strings, settingsStrings, annotationStrings } from './lib/strings';
   import { readerStrings } from './lib/reader-strings';
@@ -258,7 +259,7 @@
   let noteInput = $state<HTMLInputElement>();
   /** Null until the native side has told. */
   let delivery = $state<NoteDelivery | null>(isTauri() ? null : 'download');
-  /** Shared by the export sections of Settings; read each time the page draws them. */
+  /** Shared by the export menus of Settings; read each time Settings opens, so moving between its levels keeps it. */
   const exportSettings = new ExportSettings(settings, exportStrings);
   let controls = $state(false);
   /** The open panel; Export is a sheet over the book map (bible §6.3.1), tracked apart so it can be the topmost layer. */
@@ -508,12 +509,12 @@
   /** The Settings page (bible §6.8) is open, over the library or the open book. */
   let settingsOpen = $state(false);
   let settingsPage = $state<ReturnType<typeof SettingsPage>>();
-  /** The section Settings opens at, until it is shown; null opens the page at its top. */
+  /** The export setting Settings opens at, until it is shown; null opens the page at its top. */
   let settingsSection: ExportSection | null = null;
   /** Settings was opened by an export: closing it goes back to the export sheet. */
   let exportAfterSettings = false;
-  let obsidianSection = $state<ReturnType<typeof ObsidianSettings>>();
-  let mapSection = $state<ReturnType<typeof MapSettings>>();
+  let exportMenu = $state<ReturnType<typeof ExportMenu>>();
+  const exportTitles: Record<ExportKind, string> = { note: exportStrings.noteSection, map: exportStrings.mapSection, quote: exportStrings.quoteSection };
   let gearButton = $state<HTMLButtonElement>();
   /** The browser preview has no provider: computed once, it never changes while the page lives. */
   const settingsPreview = syncAvailability().status === 'unavailable';
@@ -2432,6 +2433,7 @@
     settingsSection = null;
     exportAfterSettings = false;
     settingsOpen = true;
+    void exportSettings.load().then(showSettingsSection);
     if (isTauri() && !syncSnapshotReady) void refreshForegroundSettings();
   }
   async function closeSettings(): Promise<void> {
@@ -2441,13 +2443,13 @@
     await tick();
     gearButton?.focus();
   }
-  /** Runs once the export sections are drawn in full: before that, what loads above would push the section away. */
+  /** Runs once the export settings are read: before that, there is no vault field or menu to go to. */
   async function showSettingsSection(): Promise<void> {
     const section = settingsSection;
     settingsSection = null;
     if (!section) return;
     await tick();
-    (section === 'map' ? mapSection : obsidianSection)?.arrive();
+    if (section === 'map') settingsPage?.openExport('map'); else exportMenu?.arrive();
   }
   /** Android Back closes the topmost layer and never more than one (bible §2). */
   function goBack(): void {
@@ -2577,14 +2579,20 @@
   {/if}
 {/snippet}
 
-{#snippet obsidianSettings()}
-  <ObsidianSettings bind:this={obsidianSection} form={exportSettings} strings={exportStrings} onloaded={showSettingsSection} />
+{#snippet exportRows(onopen: (kind: ExportKind) => void)}
+  <ExportMenu bind:this={exportMenu} form={exportSettings} strings={exportStrings} shared={delivery === 'share'} {onopen} />
 {/snippet}
-{#snippet mapSettings()}
-  <MapSettings bind:this={mapSection} form={exportSettings} strings={exportStrings} />
-{/snippet}
-{#snippet quoteSettings()}
-  <QuoteSettings form={exportSettings} strings={exportStrings} shared={delivery === 'share'} />
+{#snippet exportForm(kind: ExportKind)}
+  {@const values = exportSettings.values}
+  {#if !values}
+    <!-- Nothing to edit: a menu opens only from settings that were read. -->
+  {:else if kind === 'note'}
+    <NoteSettings form={exportSettings} {values} strings={exportStrings} />
+  {:else if kind === 'map'}
+    <MapSettings form={exportSettings} {values} strings={exportStrings} />
+  {:else if kind === 'quote'}
+    <QuoteSettings form={exportSettings} {values} strings={exportStrings} shared={delivery === 'share'} />
+  {/if}
 {/snippet}
 {#snippet exportNotice()}
   {#if exportView}
@@ -2796,7 +2804,7 @@
       removed={removedRows} onrestore={restoreRemoved}
       cloud={cloudView} cloudRestarted={foregroundState?.outcome?.reason === 'cloud-restarted'}
       oncloudopen={() => { void refreshCatalog(); }} oncleanup={cleanCloud} oncleanupcancel={cancelForegroundSync}
-      onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} bookMap={mapSettings} quotes={quoteSettings} />
+      onclose={closeSettings} notices={appNotices} exports={exportRows} {exportForm} {exportTitles} />
   {/if}
   <!-- Rendered once: inside the View sheet while it is open. -->
   {#if !viewOpen && !openFolder && !settingsOpen && !exportOpen}{@render appNotices()}{/if}

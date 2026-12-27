@@ -320,6 +320,7 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-failure { color: var(--page-danger); }
 /* E-ink: the pressed row inverts as every button does, and Disconnect is bold black. */
 /* Fields of the export settings (bible §6.8, settings mockups): label, control, hint, error. */
+.settings-form { padding-top: 1rem; }
 .settings-field { margin-bottom: 1rem; }
 .settings-field > input, .settings-control { margin-top: .5rem; }
 .settings-field input, .settings-template { width: 100%; padding: .5rem .75rem; }

@@ -223,11 +223,11 @@ test('browser preview shows the gear and the preview sentence, and invokes no na
   await openSettings(page);
   await expect(settingsPage(page)).toContainText('Synchronization is available in the minima app, not in this preview.');
   await expect(settingsPage(page).getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
-  // The preview draws no provider row; the Removed books row needs no provider and is the one row left.
-  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(1);
+  // The preview draws no provider row; Removed books and the three exports need no provider.
+  await expect(settingsPage(page).locator('button.settings-row')).toHaveCount(4);
   await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
   await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.section })).toBeVisible();
-  await expect(settingsPage(page).getByRole('heading', { level: 3, name: EXPORT.mapSection })).toBeVisible();
+  await expect(settingsPage(page).getByRole('button', { name: EXPORT.mapSection })).toBeEnabled();
   await expect(syncPanel(page)).toHaveCount(0);
   await openRemovedBooks(page);
   await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();

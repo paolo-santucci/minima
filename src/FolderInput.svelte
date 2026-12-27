@@ -5,8 +5,8 @@
   import { listVaultFolders } from './lib/vault';
 
   /** The path field of a vault folder, which completes from the folders the vault has (bible §6.8). */
-  let { id, value, label, disabled, invalid, onchange }: {
-    id: string; value: string; label: string; disabled: boolean; invalid: boolean; onchange: (value: string) => void;
+  let { id, value, label, invalid, onchange }: {
+    id: string; value: string; label: string; invalid: boolean; onchange: (value: string) => void;
   } = $props();
 
   let options = $state<string[]>([]);
@@ -77,7 +77,7 @@
 </script>
 
 <div class="folder-input" bind:this={field}>
-  <input {id} type="text" role="combobox" autocomplete="off" autocapitalize="off" spellcheck="false" {value} {disabled}
+  <input {id} type="text" role="combobox" autocomplete="off" autocapitalize="off" spellcheck="false" {value}
     aria-autocomplete="list" aria-expanded={options.length > 0} aria-controls="{id}-folders"
     aria-activedescendant={active >= 0 ? `${id}-folder-${active}` : undefined}
     aria-invalid={invalid} aria-describedby="{id}-hint {id}-error"

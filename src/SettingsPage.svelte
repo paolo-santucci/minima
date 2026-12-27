@@ -7,6 +7,7 @@
   import CloudContent from './CloudContent.svelte';
   import SyncSettings from './SyncSettings.svelte';
   import { settingsBack } from './lib/back-stack';
+  import type { ExportKind } from './lib/export-setup';
   import { lastSynchronized, providerRow, type ShelfCounts } from './lib/sync/sync-section';
   import type { SettingsStrings } from './lib/strings';
   import type { CloudCleanup } from './lib/sync/cloud-cleanup';
@@ -17,16 +18,16 @@
 
   /**
    * The Settings page (bible §6.8): one full-screen modal in the Folder screen pattern (§6.6)
-   * with four local levels, the page, the setup sub-page, Removed books and Cloud content, never two nested
+   * with five local levels, the page, the setup sub-page, Removed books, Cloud content and the menu of an export, never two nested
    * dialogs. It opens when mounted; its owner removes it in `onclose` and then restores the
    * focus to the gear. It owns Disconnect (behind a Dialog, §6.7) and the in-flight Restore of
    * a removed book or cleanup of the cloud (which hold Back); the snapshot, the lifecycle hooks, the transition flag
-   * and the Restore and cleanups themselves belong to the application. The Obsidian, Book map and Quote export
-   * sections are the application's snippets, which own their settings.
+   * and the Restore and cleanups themselves belong to the application. The Export section and
+   * the form of each export are the application's snippets, which own their settings.
    */
   let {
     strings, preview, ready, unreadable = false, snapshot, lastSuccess, counts, now, transition,
-    foregroundReason, onbeforechange, onchanged, onclose, notices, obsidian, bookMap, quotes, removed, onrestore,
+    foregroundReason, onbeforechange, onchanged, onclose, notices, exports, exportForm, exportTitles, removed, onrestore,
     cloud, cloudRestarted, oncloudopen, oncleanup, oncleanupcancel,
   }: {
     strings: SettingsStrings;
@@ -51,12 +52,11 @@
     onclose: () => void;
     /** The application's notices, which the modal would otherwise make inert. */
     notices: Snippet;
-    /** The Obsidian section, after Synchronization. */
-    obsidian: Snippet;
-    /** The Book map section, after Obsidian. */
-    bookMap: Snippet;
-    /** The Quote export section, the last one. */
-    quotes: Snippet;
+    /** The Export section, after Synchronization: it opens the menu of an export, and its Rows carry `data-opener`. */
+    exports: Snippet<[(kind: ExportKind) => void]>;
+    /** What the menu of an export holds under its title. */
+    exportForm: Snippet<[ExportKind]>;
+    exportTitles: Readonly<Record<ExportKind, string>>;
     /** The removed books, built by the application from the catalog and journal it already loaded. */
     removed: readonly RemovedBookRow[];
     /**
@@ -87,7 +87,9 @@
   let cloudLevel = $state<ReturnType<typeof CloudContent>>();
   let removedLevel = $state<ReturnType<typeof RemovedBooks>>();
 
-  let level = $state<'page' | 'sync-setup' | 'removed-books' | 'cloud-content'>('page');
+  let level = $state<'page' | 'sync-setup' | 'removed-books' | 'cloud-content' | 'export'>('page');
+  /** The export whose menu is, or was last, open. */
+  let exportKind = $state<ExportKind>('note');
   let confirming = $state<'disconnect' | 'cleanup' | null>(null);
   /** The cleanup being confirmed, and the control that asked for it. */
   let cleanup = $state.raw<{ action: CloudCleanup; trigger: EventTarget | null } | null>(null);
@@ -131,6 +133,10 @@
       void toPage(step === 'removed-books' ? 'removed' : 'cloud');
       return true;
     }
+    if (step === 'export') {
+      void toPage(exportKind);
+      return true;
+    }
     if (!setup?.escapeInner()) void toPage('provider');
     return true;
   }
@@ -156,6 +162,16 @@
     oncloudopen();
     await tick();
     cloudLevel?.focusBack();
+  }
+
+  /** Opens the menu of an export, from its Row or straight from an export that is not set up. */
+  export async function openExport(kind: ExportKind): Promise<void> {
+    failure = '';
+    exportKind = kind;
+    level = 'export';
+    await tick();
+    if (dialog) dialog.scrollTop = 0; // the page may have been scrolled down to the Row
+    subBackButton?.focus();
   }
 
   function askCleanup(action: CloudCleanup, trigger: EventTarget | null) {
@@ -210,11 +226,16 @@
    * not passed as a reference: while a sub-level is open the page is unmounted and its bound
    * buttons are undefined, so they are read only after the page has been mounted again.
    */
-  async function toPage(opener: 'provider' | 'removed' | 'cloud') {
+  async function toPage(opener: 'provider' | 'removed' | 'cloud' | ExportKind) {
     restoreNotice = null;
     level = 'page';
     await tick();
-    ({ provider: providerButton, removed: removedButton, cloud: cloudButton })[opener]?.focus();
+    switch (opener) {
+      case 'provider': providerButton?.focus(); break;
+      case 'removed': removedButton?.focus(); break;
+      case 'cloud': cloudButton?.focus(); break;
+      default: dialog?.querySelector<HTMLElement>(`[data-opener="${opener}"]`)?.focus();
+    }
   }
 
   async function closeConfirmation() {
@@ -364,9 +385,7 @@
           {#if failure}<p class="settings-failure" role="alert">{failure}</p>{/if}
         {/if}
       </section>
-      {@render obsidian()}
-      {@render bookMap()}
-      {@render quotes()}
+      {@render exports(openExport)}
     {:else if level === 'sync-setup'}
       <header class="settings-title">
         <button class="icon-button folder-back" bind:this={subBackButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
@@ -383,6 +402,12 @@
     {:else if level === 'cloud-content'}
       <CloudContent bind:this={cloudLevel} {strings} {titleId} contents={cloud} restarted={cloudRestarted} running={cleaning}
         notice={cleanupNotice} onask={askCleanup} oncancel={oncleanupcancel} onback={onback} />
+    {:else if level === 'export'}
+      <header class="settings-title">
+        <button class="icon-button folder-back" bind:this={subBackButton} aria-label={strings.back} onclick={onback}><Icon name="back" /></button>
+        <h2 id={titleId}>{exportTitles[exportKind]}</h2>
+      </header>
+      <div class="settings-section settings-form">{@render exportForm(exportKind)}</div>
     {/if}
   </div>
   {@render notices()}

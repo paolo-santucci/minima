@@ -311,11 +311,11 @@ const blockDepthAt = (source: string, index: number): number => {
 /** Every level is its own branch: no `{:else}` can swallow a level that was added later (bible §6.8). */
 const checkSettingsLevels: Checker = (source) => {
   const problems: string[] = [];
-  for (const level of ['page', 'sync-setup', 'removed-books', 'cloud-content']) {
+  for (const level of ['page', 'sync-setup', 'removed-books', 'cloud-content', 'export']) {
     const opener = level === 'page' ? '{#if level === \'page\'}' : `{:else if level === '${level}'}`;
     if (!source.includes(opener)) problems.push(`no explicit branch for the ${level} level`);
   }
-  if (!/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'\s*\|\s*'cloud-content'>/.test(source)) problems.push('level is not the four-level union');
+  if (!/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'\s*\|\s*'cloud-content'\s*\|\s*'export'>/.test(source)) problems.push('level is not the five-level union');
   if (!/confirming\s*=\s*\$state<'disconnect'\s*\|\s*'cleanup'\s*\|\s*null>\(null\)/.test(source)) problems.push('confirming is not typed disconnect | cleanup | null');
   if (!/restoringId\s*=\s*\$state<string\s*\|\s*null>\(null\)/.test(source)) problems.push('the page does not own restoringId');
   if (!/settingsBack\(\{[^}]*restoring:/.test(source)) problems.push('settingsBack is not given the restore state');
@@ -340,14 +340,14 @@ const checkRemovedRow: Checker = (source) => {
   return problems;
 };
 
-/** Obsidian, Book map and Quote export are the application's snippets, in that order after Synchronization. */
+/** The Export section is the application's snippet, after Synchronization, and each menu shows the application's form. */
 const checkExportSections: Checker = (source) => {
   const problems: string[] = [];
-  const places = ['{strings.disconnect}</button>', '{@render obsidian()}', '{@render bookMap()}', '{@render quotes()}'].map(part => source.indexOf(part));
+  const places = ['{strings.disconnect}</button>', '{@render exports(openExport)}', '{@render exportForm(exportKind)}'].map(part => source.indexOf(part));
   if (places.includes(-1)) problems.push('a section is missing');
   if (places.some((place, index) => index > 0 && place < places[index - 1])) problems.push('the sections are out of order');
-  if (blockDepthAt(source, places[2]) !== blockDepthAt(source, source.indexOf('{strings.syncSection}'))) {
-    problems.push('the sections are not at the page level beside Synchronization');
+  if (blockDepthAt(source, places[1]) !== blockDepthAt(source, source.indexOf('{strings.syncSection}'))) {
+    problems.push('the section is not at the page level beside Synchronization');
   }
   if (/lib\/settings['"]/.test(source)) problems.push('the page imports lib/settings');
   if (/settings_(?:load|save|reset)/.test(source)) problems.push('the page calls a settings command');
@@ -377,7 +377,7 @@ const checkRemovedBooksComponent: Checker = (source) => {
 
 const SETTINGS_FIXTURE = [
   '<script lang="ts">',
-  "  let level = $state<'page' | 'sync-setup' | 'removed-books' | 'cloud-content'>('page');",
+  "  let level = $state<'page' | 'sync-setup' | 'removed-books' | 'cloud-content' | 'export'>('page');",
   "  let confirming = $state<'disconnect' | 'cleanup' | null>(null);",
   '  let restoringId = $state<string | null>(null);',
   '  settingsBack({ level, confirming, transition: false, restoring: restoringId !== null });',
@@ -389,13 +389,13 @@ const SETTINGS_FIXTURE = [
   '  {/if}',
   '  <button class="settings-row"><span>{strings.removedBooks}</span><span>{strings.removedBookCount(removed.length)}</span><Icon name="forward" /></button>',
   '  <button class="settings-danger">{strings.disconnect}</button>',
-  '  {@render obsidian()}',
-  '  {@render bookMap()}',
-  '  {@render quotes()}',
+  '  {@render exports(openExport)}',
   "{:else if level === 'sync-setup'}",
   '{:else if level === \'removed-books\'}',
   '  <RemovedBooks />',
   '{:else if level === \'cloud-content\'}',
+  '{:else if level === \'export\'}',
+  '  {@render exportForm(exportKind)}',
   '{/if}',
 ].join('\n');
 
@@ -422,9 +422,9 @@ describe('settings levels source policy: checkers fail on a seeded violation', (
     ['a Row behind the snapshot', checkRemovedRow, SETTINGS_FIXTURE.replace('{:else if row}', '{:else if row}<b>{strings.removedBooks}</b>').replace(/<button class="settings-row">[\s\S]*?<\/button>\n/, '')],
     ['a Row after Disconnect', checkRemovedRow, SETTINGS_FIXTURE.replace(/<button class="settings-row">[\s\S]*?<\/button>\n/, '').replace('<button class="settings-danger">{strings.disconnect}</button>', '<button class="settings-danger">{strings.disconnect}</button><b>{strings.removedBooks}</b>')],
     ['a Row without the count', checkRemovedRow, SETTINGS_FIXTURE.replace('strings.removedBookCount(', 'String(')],
-    ['Quote export before Book map', checkExportSections, SETTINGS_FIXTURE.replace('{@render quotes()}', '').replace('{@render obsidian()}', '{@render obsidian()}{@render quotes()}')],
-    ['no Book map section', checkExportSections, SETTINGS_FIXTURE.replace('{@render bookMap()}', '')],
-    ['no Obsidian section', checkExportSections, SETTINGS_FIXTURE.replace('{@render obsidian()}', '')],
+    ['the exports before Synchronization ends', checkExportSections, SETTINGS_FIXTURE.replace('  {@render exports(openExport)}\n', '').replace('  <button class="settings-danger">', '  {@render exports(openExport)}\n  <button class="settings-danger">')],
+    ['no Export section', checkExportSections, SETTINGS_FIXTURE.replace('{@render exports(openExport)}', '')],
+    ['no export form', checkExportSections, SETTINGS_FIXTURE.replace('{@render exportForm(exportKind)}', '')],
     ['a settings import', checkExportSections, "import { x } from './lib/settings';\n" + SETTINGS_FIXTURE],
     ['a settings command', checkExportSections, "invoke('settings_load');\n" + SETTINGS_FIXTURE],
     ['Back after the list', checkRemovedBooksComponent, REMOVED_FIXTURE.split('\n').reverse().join('\n')],
@@ -438,7 +438,7 @@ describe('settings levels source policy: checkers fail on a seeded violation', (
 });
 
 describe('settings levels source policy: real tree', () => {
-  it('SettingsPage renders the four levels explicitly and holds Restore through settingsBack', () => {
+  it('SettingsPage renders the five levels explicitly and holds Restore through settingsBack', () => {
     expect(checkSettingsLevels(read('src/SettingsPage.svelte'))).toEqual([]);
   });
 
@@ -446,7 +446,7 @@ describe('settings levels source policy: real tree', () => {
     expect(checkRemovedRow(read('src/SettingsPage.svelte'))).toEqual([]);
   });
 
-  it('the page draws Obsidian, Book map and Quote export, and reads no setting', () => {
+  it('the page draws the Export section and the form of its menus, and reads no setting', () => {
     expect(checkExportSections(read('src/SettingsPage.svelte'))).toEqual([]);
   });
 
@@ -861,10 +861,10 @@ describe('App Settings integration source policy: real tree', () => {
     expect(checkAppSettingsIntegration(read('src/App.svelte'))).toEqual([]);
   });
 
-  it('SettingsPage routes its four levels and a pending Restore through settingsBack', () => {
+  it('SettingsPage routes its five levels and a pending Restore through settingsBack', () => {
     const source = read('src/SettingsPage.svelte');
     expect(source).toMatch(/settingsBack\(\{[^}]*restoring:\s*restoringId\s*!==\s*null/);
-    expect(source).toMatch(/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'\s*\|\s*'cloud-content'>/);
+    expect(source).toMatch(/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'\s*\|\s*'cloud-content'\s*\|\s*'export'>/);
   });
 });
 

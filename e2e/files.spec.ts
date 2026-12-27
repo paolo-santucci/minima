@@ -592,7 +592,8 @@ test.describe('export outcomes', () => {
     const setUpMap = (page: Page) => unset(page, EXPORT.exportMap);
     const heading = (page: Page, name: string) => settingsPage(page).getByRole('heading', { name, exact: true });
     const exportSheet = (page: Page) => page.getByRole('dialog', { name: EXPORT.sheetTitle, exact: true });
-    const leaveSettings = (page: Page) => settingsPage(page).getByRole('button', { name: SETTINGS.back, exact: true }).click();
+    const backButton = (page: Page) => settingsPage(page).getByRole('button', { name: SETTINGS.back, exact: true });
+    const leaveSettings = (page: Page) => backButton(page).click();
     const reading = { name: 'Reading', lookup: { status: 'missing' } };
 
     for (const [place, openSheet] of [['the open book', openReaderWithControls], ['a library book', openLibraryExport]] as const) {
@@ -604,10 +605,11 @@ test.describe('export outcomes', () => {
         const place = async () => { const box = (await exportSheet(page).boundingBox())!; return [box.x, box.y].map(Math.round); };
         const before = await place();
         await setUpMap(page).click();
-        await expect(heading(page, EXPORT.mapSection)).toBeFocused();
         await expect(heading(page, EXPORT.mapSection)).toBeInViewport();
+        await expect(backButton(page)).toBeFocused();
         await expect(exportSheet(page)).toHaveCount(0);
         await settingsPage(page).getByRole('combobox', { name: EXPORT.canvasFolder, exact: true }).fill('Maps');
+        await leaveSettings(page); // the menu of the map
         await leaveSettings(page);
         await expect(page.getByRole('button', { name: 'Export map Canvas · Maps', exact: true })).toBeVisible();
         expect(await place()).toEqual(before); // still the card under what opened it
@@ -618,7 +620,7 @@ test.describe('export outcomes', () => {
     }
 
     for (const capability of [true, false]) {
-      test(`without a vault both open the Obsidian section, ${capability ? 'on a computer' : 'on a phone'}`, async ({ page }) => {
+      test(`without a vault both open the Export section, ${capability ? 'on a computer' : 'on a phone'}`, async ({ page }) => {
         await installNativeMock(page, nativeExportOptions({ capability, picked: 'Reading' }));
         const card = await openLibraryExport(page);
         await expect(page.locator('.sheet-row')).toHaveCount(3);

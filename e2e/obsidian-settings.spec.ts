@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_SETTINGS } from '../src/lib/settings';
-import { EXPORT } from './support/names';
+import { EXPORT, SETTINGS } from './support/names';
 import { closeSettings, openSettings, settingsPage } from './support/sync-ui';
 
-/** The Obsidian, Book map and Quote export sections of Settings (bible §6.8, spec UX-017) over a native mock that keeps the settings and the vault. */
+/** The Export section of Settings and the menu of each export (bible §6.8, spec UX-017) over a native mock that keeps the settings and the vault. */
 type Vault = { supported: boolean; name: string | null; reachable: boolean; folderPicker: boolean };
 const NONE: Vault = { supported: true, name: null, reachable: false, folderPicker: false };
 const READING: Vault = { supported: true, name: 'Reading', reachable: true, folderPicker: true };
@@ -63,27 +63,82 @@ async function start(page: Page, options: Options = {}) {
   await openSettings(page);
 }
 
-/** Placeholders and the reset stand in every export section, so each control is looked up in its own. */
-const section = (page: Page, name: string) => settingsPage(page).getByRole('region', { name, exact: true });
-const field = (page: Page, name: string, of?: string) => {
-  const place = of ? section(page, of) : settingsPage(page);
+const field = (page: Page, name: string) => {
   // A folder inside the vault completes from a list, so its field is a combobox.
+  const place = settingsPage(page);
   return place.getByRole('textbox', { name, exact: true }).or(place.getByRole('combobox', { name, exact: true }));
 };
-/** Both the notes and the map have a covers folder. */
-const noteCovers = (page: Page) => field(page, EXPORT.coversFolder, EXPORT.section);
-const button = (page: Page, name: string, of = EXPORT.section) => section(page, of).getByRole('button', { name, exact: true });
+const button = (page: Page, name: string) => settingsPage(page).getByRole('button', { name, exact: true });
+const chooseVault = (page: Page) => button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
+/** The row of an export on the Settings page: its name, then what is missing or where the export goes. */
+const row = (page: Page, name: string) => settingsPage(page).locator('button.settings-row').filter({ hasText: name });
+const back = (page: Page) => button(page, SETTINGS.back);
+async function openMenu(page: Page, name: string) {
+  await row(page, name).click();
+  await expect(settingsPage(page).getByRole('heading', { level: 2, name, exact: true })).toBeVisible();
+}
+const MENUS = [EXPORT.noteSection, EXPORT.mapSection, EXPORT.quoteSection];
 const stored = (page: Page) => page.evaluate(() => Object.fromEntries(
   Object.entries((window as unknown as { __stored: Record<string, string> }).__stored).map(([key, value]) => [key, JSON.parse(value)])));
 
-test('the folders wait for a vault, and choosing one enables them', async ({ page }) => {
+test('the menus of the exports wait for a vault, and choosing one opens them', async ({ page }) => {
   await start(page, { picked: READING });
   await expect(field(page, EXPORT.vaultFolder)).toHaveValue(EXPORT.notChosen);
-  await expect(field(page, EXPORT.notesFolder)).toBeDisabled();
-  await expect(noteCovers(page)).toBeDisabled();
-  await button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
+  for (const name of MENUS) {
+    await expect(row(page, name)).toBeDisabled();
+    await expect(row(page, name)).toContainText(EXPORT.vaultFirst);
+  }
+  await chooseVault(page);
   await expect(field(page, EXPORT.vaultFolder)).toHaveValue('Reading');
-  await expect(field(page, EXPORT.notesFolder)).toBeEnabled();
+  for (const name of MENUS) await expect(row(page, name)).toBeEnabled();
+  await expect(row(page, EXPORT.noteSection)).toContainText('Reading');
+  await expect(row(page, EXPORT.mapSection)).toContainText(EXPORT.folderNeeded);
+  await expect(row(page, EXPORT.quoteSection)).toContainText('Reading');
+});
+
+test('Back and Escape leave a menu for its row, and the row says where the export goes now', async ({ page }) => {
+  await start(page, { vault: READING });
+  await openMenu(page, EXPORT.mapSection);
+  await expect(back(page)).toBeFocused();
+  await field(page, EXPORT.canvasFolder).fill('Books/Maps');
+  await back(page).click();
+  await expect(row(page, EXPORT.mapSection)).toBeFocused();
+  await expect(row(page, EXPORT.mapSection)).toContainText('Books/Maps');
+  await openMenu(page, EXPORT.noteSection);
+  await field(page, EXPORT.notesFolder).fill('Books/Notes');
+  await back(page).focus();
+  await page.keyboard.press('Escape');
+  await expect(row(page, EXPORT.noteSection)).toBeFocused();
+  await expect(row(page, EXPORT.quoteSection)).toContainText('Books/Notes');
+  await page.keyboard.press('Escape');
+  await expect(settingsPage(page)).toBeHidden();
+});
+
+test('a menu opens at its top even from the bottom of the page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  await start(page, { vault: READING });
+  await openMenu(page, EXPORT.quoteSection);
+  expect(await settingsPage(page).evaluate(element => element.scrollTop)).toBe(0);
+});
+
+test('a refused value stays marked on the row of its menu', async ({ page }) => {
+  await start(page, { vault: READING });
+  await openMenu(page, EXPORT.noteSection);
+  await field(page, EXPORT.notesFolder).fill('../outside');
+  await back(page).click();
+  await expect(row(page, EXPORT.noteSection)).toContainText(EXPORT.needsCorrection);
+  await expect(row(page, EXPORT.mapSection)).toContainText(EXPORT.folderNeeded);
+});
+
+test('where no vault can be granted the menus open with the templates only', async ({ page }) => {
+  await start(page, { vault: { ...NONE, supported: false } });
+  await expect(settingsPage(page).getByText(EXPORT.vaultUnavailable)).toBeVisible();
+  for (const name of MENUS) {
+    await openMenu(page, name);
+    await expect(settingsPage(page).getByRole('combobox')).toHaveCount(0);
+    await expect(button(page, EXPORT.resetTemplates)).toBeVisible();
+    await back(page).click();
+  }
 });
 
 test('a cancelled picker keeps the vault, and one that is gone asks to be chosen again', async ({ page }) => {
@@ -95,11 +150,14 @@ test('a cancelled picker keeps the vault, and one that is gone asks to be chosen
 
 test('values save as they are typed and are there when Settings opens again', async ({ page }) => {
   await start(page, { vault: READING });
+  await openMenu(page, EXPORT.noteSection);
   await field(page, EXPORT.notesFolder).pressSequentially('Books/Notes');
   await field(page, EXPORT.noteTitleTemplate).fill('{{title}}');
   await expect.poll(() => stored(page)).toEqual({ 'obsidian.notesFolder': 'Books/Notes', 'obsidian.noteTitleTemplate': '{{title}}' });
+  await back(page).click();
   await closeSettings(page);
   await openSettings(page);
+  await openMenu(page, EXPORT.noteSection);
   await expect(field(page, EXPORT.notesFolder)).toHaveValue('Books/Notes');
   await expect(field(page, EXPORT.noteTitleTemplate)).toHaveValue('{{title}}');
 });
@@ -109,6 +167,7 @@ const suggestions = (page: Page) => settingsPage(page).getByRole('listbox').getB
 
 test('a folder is completed from those of the vault, one level at a time', async ({ page }) => {
   await start(page, { vault: READING, folders: FOLDERS });
+  await openMenu(page, EXPORT.noteSection);
   const notes = field(page, EXPORT.notesFolder);
   await notes.click();
   await expect(suggestions(page)).toHaveText(['Attachments', 'My reading', 'Reading']);
@@ -125,7 +184,8 @@ test('a folder is completed from those of the vault, one level at a time', async
 
 test('the suggestions work from the keyboard, and Escape closes only them', async ({ page }) => {
   await start(page, { vault: READING, folders: FOLDERS });
-  const covers = noteCovers(page);
+  await openMenu(page, EXPORT.noteSection);
+  const covers = field(page, EXPORT.coversFolder);
   await covers.focus();
   await expect(covers).toHaveAttribute('aria-expanded', 'true');
   await covers.press('ArrowUp');
@@ -147,6 +207,7 @@ test.describe('on Android', () => {
 
   test('the suggestions show above the on-screen keyboard, which covers the lower half', async ({ page }) => {
     await start(page, { vault: READING, folders: FOLDERS });
+    await openMenu(page, EXPORT.noteSection);
     await field(page, EXPORT.notesFolder).tap();
     await expect(suggestions(page)).toHaveCount(3);
     const lowerEdge = () => suggestions(page).last().evaluate(option => option.getBoundingClientRect().bottom / innerHeight);
@@ -162,6 +223,7 @@ test.describe('on iPhone', () => {
 
   test('the page stays in place when the suggestions open, because the system scrolls it', async ({ page }) => {
     await start(page, { vault: READING, folders: FOLDERS });
+    await openMenu(page, EXPORT.noteSection);
     const notes = field(page, EXPORT.notesFolder);
     const top = () => notes.evaluate(input => input.getBoundingClientRect().top);
     const before = await top();
@@ -173,12 +235,13 @@ test.describe('on iPhone', () => {
 
 test('an invalid value is named under its field and never stored', async ({ page }) => {
   await start(page, { vault: READING });
+  await openMenu(page, EXPORT.noteSection);
   const template = field(page, EXPORT.noteTemplate);
   await template.fill('{{highlights}}\n{{nope}}');
   await expect(settingsPage(page).getByRole('alert')).toHaveText('Unknown placeholder {{nope}}.');
   await expect(template).toHaveAttribute('aria-invalid', 'true');
   await expect(template).toHaveAccessibleDescription('Unknown placeholder {{nope}}.');
-  await noteCovers(page).fill('../outside');
+  await field(page, EXPORT.coversFolder).fill('../outside');
   await expect(settingsPage(page).getByRole('alert')).toHaveCount(2);
   expect(await stored(page)).toEqual({});
   await template.fill('{{highlights}}');
@@ -188,19 +251,22 @@ test('an invalid value is named under its field and never stored', async ({ page
 
 test('a save that fails is reported', async ({ page }) => {
   await start(page, { vault: READING, failSave: true });
+  await openMenu(page, EXPORT.noteSection);
   await field(page, EXPORT.notesFolder).fill('Books');
   await expect(settingsPage(page).getByRole('alert')).toHaveText(EXPORT.saveFailed);
 });
 
 test('a folder is chosen inside the vault, and one elsewhere is refused', async ({ page }) => {
   await start(page, { vault: READING, subfolder: 'Books/Covers' });
+  await openMenu(page, EXPORT.noteSection);
   await button(page, EXPORT.chooseFor(EXPORT.coversFolder)).click();
-  await expect(noteCovers(page)).toHaveValue('Books/Covers');
+  await expect(field(page, EXPORT.coversFolder)).toHaveValue('Books/Covers');
   await expect.poll(() => stored(page)).toEqual({ 'obsidian.coversFolder': 'Books/Covers' });
 });
 
 test('a folder outside the vault changes nothing', async ({ page }) => {
   await start(page, { vault: READING, subfolder: { code: 'invalid-selection' } });
+  await openMenu(page, EXPORT.noteSection);
   await button(page, EXPORT.chooseFor(EXPORT.notesFolder)).click();
   await expect(settingsPage(page).getByRole('alert')).toHaveText(EXPORT.outsideVault);
   await expect(field(page, EXPORT.notesFolder)).toHaveValue('');
@@ -208,6 +274,7 @@ test('a folder outside the vault changes nothing', async ({ page }) => {
 
 test('a reset restores the defaults and can be undone', async ({ page }) => {
   await start(page, { vault: READING });
+  await openMenu(page, EXPORT.noteSection);
   await field(page, EXPORT.noteTemplate).fill('Mine\n{{highlights}}');
   await button(page, EXPORT.resetTemplates).click();
   await expect(field(page, EXPORT.noteTemplate)).toHaveValue(DEFAULT_SETTINGS['obsidian.noteTemplate']);
@@ -217,8 +284,9 @@ test('a reset restores the defaults and can be undone', async ({ page }) => {
 });
 
 test('the placeholder list opens on demand and describes each one', async ({ page }) => {
-  await start(page);
-  const list = section(page, EXPORT.section).locator('details');
+  await start(page, { vault: READING });
+  await openMenu(page, EXPORT.noteSection);
+  const list = settingsPage(page).locator('details');
   await expect(list.getByText('{{authors}}', { exact: true })).toBeHidden();
   await list.getByText(EXPORT.placeholders, { exact: true }).click();
   await expect(list.getByText('{{authors}}', { exact: true })).toBeVisible();
@@ -226,62 +294,68 @@ test('the placeholder list opens on demand and describes each one', async ({ pag
 });
 
 test.describe('Book map', () => {
-  test('its folders and title save as they are typed, and wait for the vault chosen above', async ({ page }) => {
-    await start(page, { picked: READING, subfolder: 'Books/Maps' });
+  test('its folders and title save as they are typed', async ({ page }) => {
+    await start(page, { vault: READING, subfolder: 'Books/Maps' });
+    await openMenu(page, EXPORT.mapSection);
     const title = field(page, EXPORT.canvasTitleTemplate);
-    await expect(field(page, EXPORT.canvasFolder)).toBeDisabled();
     await expect(title).toHaveValue(DEFAULT_SETTINGS['map.canvasTitleTemplate']);
-    await button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
-    await button(page, EXPORT.chooseFor(EXPORT.canvasFolder), EXPORT.mapSection).click();
+    await button(page, EXPORT.chooseFor(EXPORT.canvasFolder)).click();
     await expect(field(page, EXPORT.canvasFolder)).toHaveValue('Books/Maps');
-    await field(page, EXPORT.coversFolder, EXPORT.mapSection).fill('Books/Covers');
+    await field(page, EXPORT.coversFolder).fill('Books/Covers');
     await title.fill('{{author}} map');
     await expect.poll(() => stored(page)).toEqual({
       'map.canvasFolder': 'Books/Maps', 'map.coversFolder': 'Books/Covers', 'map.canvasTitleTemplate': '{{author}} map',
     });
-    await button(page, EXPORT.resetTemplates, EXPORT.mapSection).click();
+    await button(page, EXPORT.resetTemplates).click();
     await expect(title).toHaveValue(DEFAULT_SETTINGS['map.canvasTitleTemplate']);
-    await button(page, EXPORT.undoReset, EXPORT.mapSection).click();
+    await button(page, EXPORT.undoReset).click();
     await expect(title).toHaveValue('{{author}} map');
   });
 });
 
-test.describe('Quote export', () => {
-  test('its folder and templates save as they are typed, and wait for the vault chosen above', async ({ page }) => {
-    await start(page, { picked: READING, subfolder: 'Books/Quotes' });
-    await expect(field(page, EXPORT.quotesFolder)).toBeDisabled();
+test.describe('Quotes', () => {
+  test('its folder and templates save as they are typed', async ({ page }) => {
+    await start(page, { vault: READING, subfolder: 'Books/Quotes' });
+    await openMenu(page, EXPORT.quoteSection);
     await expect(field(page, EXPORT.quoteTitleTemplate)).toHaveValue(DEFAULT_SETTINGS['quote.titleTemplate']);
     await expect(field(page, EXPORT.quoteTemplate)).toHaveValue(DEFAULT_SETTINGS['quote.template']);
-    await button(page, EXPORT.chooseFor(EXPORT.vaultFolder)).click();
-    await button(page, EXPORT.chooseFor(EXPORT.quotesFolder), EXPORT.quoteSection).click();
+    await button(page, EXPORT.chooseFor(EXPORT.quotesFolder)).click();
     await expect(field(page, EXPORT.quotesFolder)).toHaveValue('Books/Quotes');
     await field(page, EXPORT.quoteTemplate).fill('> {{quote}}');
     await expect.poll(() => stored(page)).toEqual({ 'quote.folder': 'Books/Quotes', 'quote.template': '> {{quote}}' });
   });
 
-  test('on a phone a quote is shared, so it has templates and no folder', async ({ page }) => {
-    await start(page, { vault: READING, mobile: true });
-    const quotes = section(page, EXPORT.quoteSection);
-    await expect(quotes.getByText(EXPORT.quotesShared)).toBeVisible();
-    await expect(quotes.getByRole('textbox', { name: EXPORT.quotesFolder })).toHaveCount(0);
+  test('on a phone a quote is shared, so its menu opens without a vault and has no folder', async ({ page }) => {
+    await start(page, { mobile: true });
+    await expect(row(page, EXPORT.noteSection)).toBeDisabled();
+    await expect(row(page, EXPORT.mapSection)).toBeDisabled();
+    await expect(row(page, EXPORT.quoteSection)).toContainText(EXPORT.shareSheet);
+    await openMenu(page, EXPORT.quoteSection);
+    await expect(settingsPage(page).getByText(EXPORT.quotesShared)).toBeVisible();
+    await expect(field(page, EXPORT.quotesFolder)).toHaveCount(0);
     await expect(field(page, EXPORT.quoteTemplate)).toBeEnabled();
-    await expect(field(page, EXPORT.notesFolder)).toBeEnabled();
   });
 
   test('its reset leaves the note templates alone', async ({ page }) => {
     await start(page, { vault: READING });
+    await openMenu(page, EXPORT.noteSection);
     await field(page, EXPORT.noteTitleTemplate).fill('{{author}}');
+    await back(page).click();
+    await openMenu(page, EXPORT.quoteSection);
     await field(page, EXPORT.quoteTitleTemplate).fill('{{chapter}}');
-    await button(page, EXPORT.resetTemplates, EXPORT.quoteSection).click();
+    await button(page, EXPORT.resetTemplates).click();
     await expect(field(page, EXPORT.quoteTitleTemplate)).toHaveValue(DEFAULT_SETTINGS['quote.titleTemplate']);
+    await back(page).click();
+    await openMenu(page, EXPORT.noteSection);
     await expect(field(page, EXPORT.noteTitleTemplate)).toHaveValue('{{author}}');
   });
 
   test('refuses a passage in the file name and lists its own placeholders', async ({ page }) => {
     await start(page, { vault: READING });
+    await openMenu(page, EXPORT.quoteSection);
     await field(page, EXPORT.quoteTitleTemplate).fill('{{quote}}');
-    await expect(section(page, EXPORT.quoteSection).getByRole('alert')).toHaveText('{{quote}} cannot be part of a file name.');
-    const list = section(page, EXPORT.quoteSection).locator('details');
+    await expect(settingsPage(page).getByRole('alert')).toHaveText('{{quote}} cannot be part of a file name.');
+    const list = settingsPage(page).locator('details');
     await list.getByText(EXPORT.placeholders, { exact: true }).click();
     await expect(list.getByText(EXPORT.placeholder.quote, { exact: true })).toBeVisible();
     await expect(list.getByText('{{highlights}}', { exact: true })).toHaveCount(0);
@@ -290,19 +364,26 @@ test.describe('Quote export', () => {
 
 for (const appearance of ['paper', 'night', 'eink']) {
   for (const scale of [1, 2]) {
-    test(`the sections fit a phone in ${appearance} at ${scale * 100}% text, with 48 px targets`, async ({ page }) => {
+    test(`the section and its menus fit a phone in ${appearance} at ${scale * 100}% text, with 48 px targets`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await start(page, { vault: READING, appearance });
       if (scale > 1) await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, scale * 100);
-      for (const summary of await settingsPage(page).locator('summary').all()) await summary.click();
-      for (const name of [EXPORT.section, EXPORT.mapSection, EXPORT.quoteSection]) {
-        const { overflow, small } = await section(page, name).evaluate(root => ({
+      const expectFit = async (name: string) => {
+        const { overflow, small } = await settingsPage(page).evaluate(root => ({
           overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           small: [...root.querySelectorAll('button, input, textarea, summary')]
             .filter(element => { const box = element.getBoundingClientRect(); return box.height < 47.5 || box.width < 47.5; }).length,
         }));
         expect(overflow, name).toBeLessThanOrEqual(0);
         expect(small, name).toBe(0);
+      };
+      await expect(row(page, EXPORT.quoteSection)).toBeVisible();
+      await expectFit(EXPORT.section);
+      for (const name of MENUS) {
+        await openMenu(page, name);
+        await settingsPage(page).locator('summary').click();
+        await expectFit(name);
+        await back(page).click();
       }
     });
   }

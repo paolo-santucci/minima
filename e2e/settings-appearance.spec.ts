@@ -390,9 +390,9 @@ test.describe('E-ink only black and white, no shadows, 1.9 px strokes (FR-35)', 
     await openLibrary(page, 'eink');
     const gear = await page.getByRole('button', { name: 'Settings', exact: true }).locator('svg').evaluate(svg => getComputedStyle(svg).strokeWidth);
     await openSettings(page);
-    // The provider row and the Removed books row each end with a chevron.
+    // The provider, Removed books and Cloud content rows each end with a chevron.
     const chevrons = await settingsPage(page).locator('button.settings-row > svg').evaluateAll(svgs => svgs.map(svg => getComputedStyle(svg).strokeWidth));
-    expect([gear, ...chevrons]).toEqual(['1.9px', '1.9px', '1.9px']);
+    expect([gear, ...chevrons]).toEqual(['1.9px', '1.9px', '1.9px', '1.9px']);
   });
 });
 
@@ -448,8 +448,8 @@ test.describe('rows follow radius.control in Paper and Night (FR-35)', () => {
         return { token, rows: Array.from(root.querySelectorAll('button.settings-row')).map(row => getComputedStyle(row).borderTopLeftRadius) };
       });
       expect(radii.token).not.toBe('0px');
-      // The provider row and the Removed books row.
-      expect(radii.rows).toEqual([radii.token, radii.token]);
+      // The provider, Removed books and Cloud content rows.
+      expect(radii.rows).toEqual([radii.token, radii.token, radii.token]);
     });
   }
 });

@@ -13,6 +13,9 @@ const PROVIDERS = { dropbox: 'Dropbox', webdav: 'WebDAV' } as const;
 /** States that need the reader keep their full label instead of a short one. */
 const NEEDS_READER: ReadonlySet<SyncDisplayState> = new Set(['authorizing', 'offline', 'needs authorization', 'conflict', 'error']);
 
+/** Nothing is under way and nothing failed, so waiting choices are what there is to say. */
+const RESTS: ReadonlySet<SyncDisplayState> = new Set(['idle', 'pending']);
+
 /** `just now`, `2 min ago`, `1 h ago`, `2 days ago`; null for an unreadable time. */
 export function timeAgo(iso: string, now: Date): string | null {
   const at = Date.parse(iso);
@@ -26,8 +29,9 @@ export function timeAgo(iso: string, now: Date): string | null {
 }
 
 /** The muted line under the library header. It is also the way to the sync details, so it speaks in every state. */
-export function librarySyncLine(state: SyncDisplayState, lastSuccess: JournalSuccessView | null, now: Date): string {
+export function librarySyncLine(state: SyncDisplayState, lastSuccess: JournalSuccessView | null, now: Date, choices = 0): string {
   if (state === 'disabled') return syncStrings.syncOff;
+  if (choices > 0 && RESTS.has(state)) return syncStrings.choices.line(choices);
   if (NEEDS_READER.has(state)) return FOREGROUND_STATE_LABELS[state];
   if (state === 'synchronizing') return syncStrings.syncing;
   const ago = state === 'idle' && lastSuccess ? timeAgo(lastSuccess.completedAt, now) : null;
@@ -43,9 +47,9 @@ export function librarySyncLine(state: SyncDisplayState, lastSuccess: JournalSuc
  */
 export type SyncMark = 'none' | 'synced' | 'syncing' | 'attention';
 
-export function syncMark(state: SyncDisplayState, lastSuccess: JournalSuccessView | null): SyncMark {
+export function syncMark(state: SyncDisplayState, lastSuccess: JournalSuccessView | null, choices = 0): SyncMark {
   if (state === 'synchronizing' || state === 'authorizing') return 'syncing';
-  if (NEEDS_READER.has(state)) return 'attention';
+  if (NEEDS_READER.has(state) || (choices > 0 && RESTS.has(state))) return 'attention';
   return state === 'idle' && lastSuccess ? 'synced' : 'none';
 }
 

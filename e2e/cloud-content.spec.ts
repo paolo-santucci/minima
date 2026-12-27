@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
 import { SETTINGS } from './support/names';
-import { closeSettings, confirmButton, confirmDialog, openSettings, syncDetails, syncNow } from './support/sync-ui';
+import { closeSettings, cloudRow, confirmButton, confirmDialog, levelHeading, openSyncMenu, openSyncPanel, syncDetails, syncNow, syncPanelAction } from './support/sync-ui';
 
 /**
- * Settings → Synchronization → Cloud content (bible §6.8, LIB-018, LIB-019) over a fake native layer
+ * Settings → Synchronization → Books in the cloud (bible §6.8, LIB-018, LIB-019) over a fake native layer
  * with a WebDAV folder of its own: the list by title, the permanent deletion, the restart and the
  * choice a device gets when another one started the cloud over. It proves the frontend only.
  */
@@ -113,19 +113,21 @@ const mock = (page: Page) => page.evaluate(() => window.__cloud);
 const row = (page: Page, title: string) => page.getByRole('listitem').filter({ hasText: title });
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function openCloud(page: Page) {
-  await openSettings(page);
-  await button(page, SETTINGS.cloudContent).click();
-  await expect(page.getByRole('heading', { level: 2, name: SETTINGS.cloudContent })).toBeVisible();
+  await openSyncMenu(page);
+  await cloudRow(page).click();
+  await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeVisible();
 }
 
 test('lists the books of the cloud by title and says where they are', async ({ page }) => {
   await install(page);
   await openCloud(page);
-  await expect(page.getByRole('list', { name: SETTINGS.cloudBooks }).getByRole('listitem')).toHaveText([/Dune.*Only in the cloud/s, /Emma.*On this device/s]);
-  await expect(page.getByRole('list', { name: SETTINGS.removedBooks }).getByRole('listitem')).toHaveCount(2);
+  const list = (name: string) => page.getByRole('list', { name, exact: true }).getByRole('listitem');
+  await expect(list(SETTINGS.cloudOnly(1))).toHaveText([/Dune/]);
+  await expect(list(SETTINGS.cloudOnDevice(1))).toHaveText([/Emma/]);
+  await expect(list(SETTINGS.cloudRemoved(2))).toHaveCount(2);
   await expect(button(page, SETTINGS.back)).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(button(page, SETTINGS.cloudContent)).toBeFocused();
+  await expect(cloudRow(page)).toBeFocused();
 });
 
 test('deletes the files of one removed book after a confirmation, and says so afterwards', async ({ page }) => {
@@ -143,7 +145,8 @@ test('deletes the files of one removed book after a confirmation, and says so af
   await expect(page.getByText(SETTINGS.cloudPurged, { exact: true })).toBeVisible();
   expect((await mock(page)).deleted).toEqual([GONE]);
   await expect(row(page, 'Gone')).toContainText(SETTINGS.cloudDeleted);
-  await expect(row(page, 'Gone').getByRole('button')).toHaveCount(0);
+  // It can still come back from a device that kept a copy.
+  await expect(row(page, 'Gone').getByRole('button')).toHaveText([SETTINGS.restore]);
   await expect(row(page, 'Old').getByRole('button', { name: SETTINGS.cloudDelete })).toBeVisible();
 });
 
@@ -188,7 +191,9 @@ test('a device left behind stops, and joins again with what the reader chooses',
   await syncNow(page).click();
   await expect(syncDetails(page)).toHaveAccessibleName(/^Synchronization failed/);
   expect((await mock(page)).folder.etag).toBe(1);
-  await openCloud(page);
+  await openSyncPanel(page);
+  await syncPanelAction(page).click();
+  await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeVisible();
   await expect(page.getByRole('heading', { name: SETTINGS.cloudRejoin })).toBeVisible();
   await page.getByRole('button', { name: SETTINGS.cloudRejoinCloud }).click();
   await expect(confirmDialog(page)).toHaveAccessibleDescription(SETTINGS.cloudRejoinCloudBody);
@@ -199,7 +204,6 @@ test('a device left behind stops, and joins again with what the reader chooses',
   const after = await mock(page);
   expect(after).toMatchObject({ replaced: [{ keep: [], source: 'cloud' }], deleted: [], folder: { etag: 1 } });
   expect(JSON.parse(after.document).epoch).toBe(uuid(500));
-  await page.keyboard.press('Escape');
   await closeSettings(page);
   await expect(page.locator('.library-row .book')).toHaveCount(1);
 });

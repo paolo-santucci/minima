@@ -106,8 +106,6 @@ export interface LibraryStrings {
   deviceNumbered(device: number): string;
   readAt(time: string): string;
 
-  /** Plain conflict sentence shown in the library header and sync line. */
-  conflictMessage: string;
   /** Fixed removed reason; points to restoring in Settings. */
   reasonRemoved: string;
 
@@ -192,7 +190,7 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookMenuMergeHint: 'Highlights and notes come together in this one.',
     mergeTitle: (title) => `Merge the copies of “${title}”?`,
     mergeBody: (count) =>
-      `Highlights and notes move to this copy. ${count === 1 ? 'The other copy is' : `The other ${count} copies are`} removed on all devices; you can restore ${count === 1 ? 'it' : 'them'} in Settings → Synchronization → Removed books. If another device has newer highlights, synchronize it first.`,
+      `Highlights and notes move to this copy. ${count === 1 ? 'The other copy is' : `The other ${count} copies are`} removed on all devices; you can restore ${count === 1 ? 'it' : 'them'} in Settings → Synchronization. If another device has newer highlights, synchronize it first.`,
     mergeConfirm: 'Merge',
     merged: (title) => `The copies of “${title}” are now one book.`,
     mergeUnplaced: (count) =>
@@ -203,10 +201,10 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookStateNotOnDevice: 'Not on this device',
     removeTitle: (title) => `Remove “${title}” from the library on all devices?`,
     removeBody:
-      'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.',
+      'Your highlights and notes stay. You can restore it in Settings → Synchronization.',
     removeConfirm: 'Remove',
     removedSuccess:
-      'Book removed. You can restore it in Settings → Synchronization → Removed books.',
+      'Book removed. You can restore it in Settings → Synchronization.',
     removedLabel: 'Removed',
     resolved: 'Resolved',
 
@@ -251,7 +249,6 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     deviceNumbered: (device) => `Device ${device}`,
     readAt: (time) => `Read ${time}`,
 
-    conflictMessage: 'Two versions of a book need your choice. Choose in Synchronized books.',
     reasonRemoved: 'This book was removed from the library. Restore it in Settings.',
 
     importEpub: 'Import EPUB', emptyLibrary: 'Nothing but the book. Import an EPUB to begin.',
@@ -326,7 +323,7 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookMenuMergeHint: 'Evidenziazioni e note si riuniscono in questa.',
     mergeTitle: (title) => `Unire le copie di “${title}”?`,
     mergeBody: (count) =>
-      `Evidenziazioni e note passano a questa copia. ${count === 1 ? 'L’altra copia viene rimossa' : `Le altre ${count} copie vengono rimosse`} da tutti i dispositivi; puoi ${count === 1 ? 'ripristinarla' : 'ripristinarle'} in Impostazioni → Sincronizzazione → Libri rimossi. Se un altro dispositivo ha evidenziazioni più recenti, sincronizzalo prima.`,
+      `Evidenziazioni e note passano a questa copia. ${count === 1 ? 'L’altra copia viene rimossa' : `Le altre ${count} copie vengono rimosse`} da tutti i dispositivi; puoi ${count === 1 ? 'ripristinarla' : 'ripristinarle'} in Impostazioni → Sincronizzazione. Se un altro dispositivo ha evidenziazioni più recenti, sincronizzalo prima.`,
     mergeConfirm: 'Unisci',
     merged: (title) => `Le copie di “${title}” ora sono un solo libro.`,
     mergeUnplaced: (count) =>
@@ -337,10 +334,10 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookStateNotOnDevice: 'Non su questo dispositivo',
     removeTitle: (title) => `Rimuovere “${title}” dalla libreria su tutti i dispositivi?`,
     removeBody:
-      'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+      'Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione.',
     removeConfirm: 'Rimuovi',
     removedSuccess:
-      'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione → Libri rimossi.',
+      'Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione.',
     removedLabel: 'Rimosso',
     resolved: 'Risolto',
 
@@ -388,7 +385,6 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     deviceNumbered: (device) => `Dispositivo ${device}`,
     readAt: (time) => `Letto ${time}`,
 
-    conflictMessage: 'Due versioni di un libro richiedono una scelta. Scegli in Libri sincronizzati.',
     reasonRemoved: 'Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.',
 
     importEpub: 'Importa EPUB', emptyLibrary: 'Nient’altro che il libro. Importa un EPUB per iniziare.',
@@ -430,20 +426,35 @@ export interface SettingsStrings {
   pageTitle: string;
   deviceLocal: string;
   syncSection: string;
-  syncTitle: string;
   providerName(provider: SettingsProvider): string;
   notConnected: string;
-  connectedDropbox: string;
+  /** Detail of the Synchronization row: the service and its last success, or that there was none yet. */
+  syncRow(provider: string, when: string | null): string;
+  /** Under the state, on the Synchronization page: when, and with what. */
+  syncedWith(when: string, provider: string): string;
+  /** The Synchronization page before a cloud is connected. */
+  invite: string; inviteText: string; chooseService: string;
+  books: string; services: string; oneAtATime: string;
+  /** Detail of the service in use: its place, or what it needs. */
+  serviceInUse(detail: string): string;
+  /** What each cloud is called for in the list, on its connect page and while it waits. */
+  service: Readonly<Record<SettingsProvider, {
+    hint: string;
+    connectText: string | null;
+    sends: string;
+    waiting: string; waitingText: string;
+  }>>;
+  connectTitle(provider: string): string;
+  signInTitle(provider: string): string;
+  inUse: string; folder: string;
+  signInAgain: string; signInAgainDetail: string;
+  changeFolder: string; changeFolderDetail: string;
+  passesHere: string;
+  disconnectNote: string;
   /** Names the Dropbox destination: the account root of an app-folder app has no name the API exposes. */
   dropboxFolder: string;
-  connectedWebdav(destination: string): string;
-  /** Row detail when a provider is configured but consent must be given again. */
-  inactiveDetail(provider: string): string;
-  /** None of the state texts below may say "Connected": only a verified connection does (OQ-03). */
-  stateUnverified: string;
-  stateFailed: string;
-  stateNeedsAuthorization: string;
-  stateNeedsApproval: string;
+  /** The same, as the value of `folder`. */
+  dropboxFolderFact: string;
   stateSecureStorageUnavailable: string;
   lastSynchronizedTitle: string;
   /** Value of the last-synchronized row, e.g. `Today at 14:12`; the row title carries the meaning. */
@@ -451,10 +462,10 @@ export interface SettingsStrings {
   /** The same, inside a sentence after a comma, so lower case. */
   syncedTodayInline(time: string): string;
   syncedOn(dateTime: string): string;
-  notYetSynchronized: string;
   /** The "not on this device" clause is left out when it is 0. */
   shelfCounts(books: number, notOnDevice: number): string;
-  disconnect: string;
+  disconnect(provider: string): string;
+  disconnectConfirm: string;
   disconnectTitle(provider: string): string;
   disconnectBody: string;
   cancel: string;
@@ -464,9 +475,9 @@ export interface SettingsStrings {
   disconnectFailed: string;
   /** The provider is disconnected; only the stored credential could not be deleted. */
   disconnectCredentialKept: string;
-  /** Back from a sub-page or the Removed books level to the Settings page. */
+  /** Back, one level at a time. */
   back: string;
-  /** Row title and the Removed books level heading; the detail carries the count. */
+  /** Row title and heading of the books in the cloud while no cloud is in use; the detail carries the count. */
   removedBooks: string;
   /** Detail line: empty at zero, pluralized when there are removed books. */
   removedBookCount(count: number): string;
@@ -476,13 +487,16 @@ export interface SettingsStrings {
   restoreSuccess: string;
   /** Fixed alert when a Restore cannot be applied; nothing changed. */
   restoreFailed: string;
-  /** The Cloud content level and its cleanups (LIB-018, LIB-019). */
-  cloudContent: string;
-  cloudAsOf: string;
+  /** The Books in the cloud level and its cleanups (LIB-018, LIB-019). */
+  cloudAsOf(when: string | null): string;
   cloudBooks: string;
   cloudBooksEmpty: string;
-  cloudOnDevice: string;
-  cloudOnly: string;
+  /** The lists of this device could not be read. */
+  cloudUnread: string;
+  /** Section labels, with how many books each holds. */
+  cloudOnly(count: number): string;
+  cloudOnDevice(count: number): string;
+  cloudRemoved(count: number): string;
   cloudDelete: string;
   /** Drawn only for two books or more. */
   cloudDeleteAll(count: number): string;
@@ -522,26 +536,46 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     pageTitle: 'Settings',
     deviceLocal: 'These settings stay on this device.',
     syncSection: 'Synchronization',
-    syncTitle: 'Synchronization',
     providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
     notConnected: 'Not connected',
-    connectedDropbox: 'Connected · its own folder in Dropbox (Apps)',
-    dropboxFolder: 'its own folder in Dropbox (Apps)',
-    connectedWebdav: (destination) => `Connected · ${destination}`,
-    inactiveDetail: (provider) => `${provider} · connect again to synchronize`,
-    stateUnverified: 'Not verified yet. Synchronize to check the connection.',
-    stateFailed: 'The last synchronization didn’t work.',
-    stateNeedsAuthorization: 'Authorization is needed. Connect again to continue.',
-    stateNeedsApproval: 'Your approval is needed before minima can synchronize.',
+    syncRow: (provider, when) => when === null ? `${provider}, not yet synchronized` : `${provider}, synchronized ${when}`,
+    syncedWith: (when, provider) => `${when}, with ${provider}`,
+    invite: 'Read on more devices',
+    inviteText: 'Books, highlights and reading positions pass through a space of yours. No minima account is needed.',
+    chooseService: 'Choose a service',
+    books: 'Books', services: 'Services',
+    oneAtATime: 'One at a time. If you change it, your books stay on this device.',
+    serviceInUse: (detail) => `In use · ${detail}`,
+    service: {
+      dropbox: {
+        hint: 'Sign in from the browser',
+        connectText: 'The browser opens: sign in to Dropbox, then come back here. minima sees only its own folder, not your other files.',
+        sends: 'To minima’s folder in Dropbox (Apps):',
+        waiting: 'Waiting for Dropbox', waitingText: 'Finish signing in in the browser, then come back here. This page goes on by itself.',
+      },
+      webdav: {
+        hint: 'Nextcloud or another server', connectText: null, sends: 'To this folder:',
+        waiting: 'Connecting to WebDAV', waitingText: 'minima is checking the folder.',
+      },
+    },
+    connectTitle: (provider) => `Connect ${provider}`,
+    signInTitle: (provider) => `Sign in to ${provider}`,
+    inUse: 'In use', folder: 'Folder',
+    signInAgain: 'Sign in again', signInAgainDetail: 'If you changed your password or removed minima’s access',
+    changeFolder: 'Change folder', changeFolderDetail: 'Synchronize with another address',
+    passesHere: 'What passes through here',
+    disconnectNote: 'Books, highlights and notes stay on this device.',
+    dropboxFolder: 'minima’s folder, in Apps',
+    dropboxFolderFact: 'minima’s own, in Apps',
     stateSecureStorageUnavailable: 'Secure storage isn’t available on this device.',
     lastSynchronizedTitle: 'Last synchronized',
     syncedToday: (time) => `Today at ${time}`,
     syncedTodayInline: (time) => `today at ${time}`,
     syncedOn: (dateTime) => dateTime,
-    notYetSynchronized: 'Not yet synchronized',
     shelfCounts: (books, notOnDevice) =>
       notOnDevice === 0 ? englishBooks(books) : `${englishBooks(books)}, ${notOnDevice} not on this device`,
-    disconnect: 'Disconnect',
+    disconnect: (provider) => `Disconnect ${provider}`,
+    disconnectConfirm: 'Disconnect',
     disconnectTitle: (provider) => `Disconnect ${provider}?`,
     disconnectBody:
       'Your books, highlights and notes stay on this device. Nothing is deleted from the sync folder.',
@@ -557,19 +591,20 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restore: 'Restore',
     restoreSuccess: 'Book restored. It will appear on all devices after the next synchronization.',
     restoreFailed: 'Couldn’t restore. Nothing was changed.',
-    cloudContent: 'Cloud content',
-    cloudAsOf: 'As of the last synchronization.',
+    cloudAsOf: (when) => when === null ? 'As of the last synchronization.' : `As of the last synchronization, ${when}.`,
     cloudBooks: 'Books in the cloud',
     cloudBooksEmpty: 'No books in the cloud.',
-    cloudOnDevice: 'On this device',
-    cloudOnly: 'Only in the cloud',
+    cloudUnread: 'The list couldn’t be read. Open this page again to retry.',
+    cloudOnly: (count) => `Not on this device · ${count}`,
+    cloudOnDevice: (count) => `Also on this device · ${count}`,
+    cloudRemoved: (count) => `Removed from the library · ${count}`,
     cloudDelete: 'Delete forever',
     cloudDeleteAll: (count) => `Delete forever ${count} removed books`,
     cloudDeleted: 'Files deleted from the cloud',
     cloudDeleteTitle: (count, title) => count === 1 ? `Delete “${title}” from the cloud forever?` : `Delete ${englishBooks(count)} from the cloud forever?`,
     cloudDeleteBody: (count) => `${count === 1 ? 'Its files are' : 'Their files are'} deleted from the sync folder. After this, ${count === 1 ? 'it' : 'each'} can be restored only from a device that still has a copy.`,
-    cloudWorst: 'If nothing else helps',
-    cloudRestartNote: 'Rebuilds the cloud from the books of this device. Update minima on every device first.',
+    cloudWorst: 'If something is wrong',
+    cloudRestartNote: 'Rebuilds the cloud with only the books you have here. It first says what is lost. Update minima on every device before.',
     cloudRestart: 'Start over from this device',
     cloudRestartTitle: 'Start the cloud over from this device?',
     cloudRestartBody: (onlyInCloud, removed) => `The cloud keeps only the books, highlights and notes of this device. ${onlyInCloud === 0 ? '' : `${englishBooks(onlyInCloud)} that ${onlyInCloud === 1 ? 'is' : 'are'} only in the cloud will be deleted. `}${removed === 0 ? '' : `${englishBooks(removed)} you removed can no longer be restored. `}What other devices have not synchronized here is not included. Each of them will ask what to keep.`,
@@ -599,26 +634,46 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     pageTitle: 'Impostazioni',
     deviceLocal: 'Queste impostazioni restano su questo dispositivo.',
     syncSection: 'Sincronizzazione',
-    syncTitle: 'Sincronizzazione',
     providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
     notConnected: 'Non connesso',
-    connectedDropbox: 'Connesso · una cartella dedicata in Dropbox (Apps)',
-    dropboxFolder: 'una cartella dedicata in Dropbox (Apps)',
-    connectedWebdav: (destination) => `Connesso · ${destination}`,
-    inactiveDetail: (provider) => `${provider} · connettiti di nuovo per sincronizzare`,
-    stateUnverified: 'Non ancora verificato. Sincronizza per controllare la connessione.',
-    stateFailed: 'L’ultima sincronizzazione non è riuscita.',
-    stateNeedsAuthorization: 'Serve un’autorizzazione. Connettiti di nuovo per continuare.',
-    stateNeedsApproval: 'Serve la tua approvazione prima che minima possa sincronizzare.',
+    syncRow: (provider, when) => when === null ? `${provider}, non ancora sincronizzato` : `${provider}, sincronizzato ${when}`,
+    syncedWith: (when, provider) => `${when}, con ${provider}`,
+    invite: 'Leggi su più dispositivi',
+    inviteText: 'Libri, evidenziazioni e segni di lettura passano da uno spazio tuo. Non serve un account minima.',
+    chooseService: 'Scegli un servizio',
+    books: 'Libri', services: 'Servizi',
+    oneAtATime: 'Uno alla volta. Cambiando, i libri restano su questo dispositivo.',
+    serviceInUse: (detail) => `In uso · ${detail}`,
+    service: {
+      dropbox: {
+        hint: 'Accedi dal browser',
+        connectText: 'Si apre il browser: accedi a Dropbox e torna qui. minima vede solo la sua cartella, non gli altri tuoi file.',
+        sends: 'Nella cartella di minima in Dropbox (App):',
+        waiting: 'In attesa di Dropbox', waitingText: 'Completa l’accesso nel browser, poi torna qui. Questa pagina va avanti da sola.',
+      },
+      webdav: {
+        hint: 'Nextcloud o un altro server', connectText: null, sends: 'In questa cartella:',
+        waiting: 'Connessione a WebDAV', waitingText: 'minima sta controllando la cartella.',
+      },
+    },
+    connectTitle: (provider) => `Connetti ${provider}`,
+    signInTitle: (provider) => `Accedi a ${provider}`,
+    inUse: 'In uso', folder: 'Cartella',
+    signInAgain: 'Accedi di nuovo', signInAgainDetail: 'Se hai cambiato password o tolto l’accesso a minima',
+    changeFolder: 'Cambia cartella', changeFolderDetail: 'Sincronizza con un altro indirizzo',
+    passesHere: 'Che cosa passa da qui',
+    disconnectNote: 'Libri, evidenziazioni e note restano su questo dispositivo.',
+    dropboxFolder: 'cartella di minima, in App',
+    dropboxFolderFact: 'quella di minima, in App',
     stateSecureStorageUnavailable: 'L’archivio sicuro non è disponibile su questo dispositivo.',
     lastSynchronizedTitle: 'Ultima sincronizzazione',
     syncedToday: (time) => `Oggi alle ${time}`,
     syncedTodayInline: (time) => `oggi alle ${time}`,
     syncedOn: (dateTime) => dateTime,
-    notYetSynchronized: 'Non ancora sincronizzato',
     shelfCounts: (books, notOnDevice) =>
       notOnDevice === 0 ? italianBooks(books) : `${italianBooks(books)}, ${notOnDevice} non su questo dispositivo`,
-    disconnect: 'Disconnetti',
+    disconnect: (provider) => `Disconnetti ${provider}`,
+    disconnectConfirm: 'Disconnetti',
     disconnectTitle: (provider) => `Disconnettere ${provider}?`,
     disconnectBody:
       'Libri, evidenziazioni e note restano su questo dispositivo. Dalla cartella di sincronizzazione non viene eliminato nulla.',
@@ -634,19 +689,20 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restore: 'Ripristina',
     restoreSuccess: 'Libro ripristinato. Comparirà su tutti i dispositivi dopo la prossima sincronizzazione.',
     restoreFailed: 'Impossibile ripristinare. Non è stato modificato nulla.',
-    cloudContent: 'Contenuto del cloud',
-    cloudAsOf: 'Aggiornato all’ultima sincronizzazione.',
+    cloudAsOf: (when) => when === null ? 'Aggiornato all’ultima sincronizzazione.' : `Aggiornato all’ultima sincronizzazione, ${when}.`,
     cloudBooks: 'Libri nel cloud',
     cloudBooksEmpty: 'Nessun libro nel cloud.',
-    cloudOnDevice: 'Su questo dispositivo',
-    cloudOnly: 'Solo nel cloud',
+    cloudUnread: 'Impossibile leggere l’elenco. Riapri questa pagina per riprovare.',
+    cloudOnly: (count) => `Non su questo dispositivo · ${count}`,
+    cloudOnDevice: (count) => `Anche su questo dispositivo · ${count}`,
+    cloudRemoved: (count) => `Rimossi dalla libreria · ${count}`,
     cloudDelete: 'Elimina per sempre',
     cloudDeleteAll: (count) => `Elimina per sempre ${count} libri rimossi`,
     cloudDeleted: 'File eliminati dal cloud',
     cloudDeleteTitle: (count, title) => count === 1 ? `Eliminare per sempre «${title}» dal cloud?` : `Eliminare per sempre ${italianBooks(count)} dal cloud?`,
     cloudDeleteBody: (count) => `${count === 1 ? 'I suoi file vengono eliminati' : 'I loro file vengono eliminati'} dalla cartella di sincronizzazione. Dopo potrai ${count === 1 ? 'ripristinarlo' : 'ripristinarli'} solo da un dispositivo che ne ha ancora una copia.`,
-    cloudWorst: 'Se non basta',
-    cloudRestartNote: 'Ricrea il cloud dai libri di questo dispositivo. Prima aggiorna minima su tutti i dispositivi.',
+    cloudWorst: 'Se qualcosa non va',
+    cloudRestartNote: 'Ricrea il cloud con i soli libri che hai qui. Prima ti dice che cosa si perde. Aggiorna minima su tutti i dispositivi prima di farlo.',
     cloudRestart: 'Ricomincia da questo dispositivo',
     cloudRestartTitle: 'Ricominciare il cloud da questo dispositivo?',
     cloudRestartBody: (onlyInCloud, removed) => `Nel cloud restano solo i libri, le evidenziazioni e le note di questo dispositivo. ${onlyInCloud === 0 ? '' : onlyInCloud === 1 ? '1 libro che è solo nel cloud verrà eliminato. ' : `${italianBooks(onlyInCloud)} che sono solo nel cloud verranno eliminati. `}${removed === 0 ? '' : removed === 1 ? '1 libro rimosso non si potrà più ripristinare. ' : `${italianBooks(removed)} rimossi non si potranno più ripristinare. `}Ciò che gli altri dispositivi non hanno ancora sincronizzato qui non è incluso. Ognuno ti chiederà che cosa tenere.`,

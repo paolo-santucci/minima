@@ -1,15 +1,16 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { expect, type Locator, type Page } from '@playwright/test';
-import { REMOVED_BOOKS_ROW, SETTINGS } from './names';
+import type { ProviderKind } from '../../src/lib/sync/provider-session';
+import { SETTINGS } from './names';
 
 /**
- * CSS selector of the synchronization setup section. It lives only on the Settings
- * sub-page. Exported for code that runs inside the page (`page.evaluate`), where a
+ * CSS selector of the fields that connect or sign in to a cloud. They live only on their own
+ * level of Settings. Exported for code that runs inside the page (`page.evaluate`), where a
  * Playwright locator is not available.
  */
 export const SYNC_PANEL_SELECTOR = 'section[aria-label="Synchronization settings"]';
 
-/** The synchronization setup section, addressed by its own accessible name. */
+/** The connect or sign-in form, addressed by its own accessible name. */
 export function syncPanel(page: Page): Locator {
   return page.locator(SYNC_PANEL_SELECTOR);
 }
@@ -24,7 +25,7 @@ function settingsDialog(page: Page): Locator {
   return page.locator('dialog.settings-page');
 }
 
-/** The status panel behind the header's sync line; it is hidden, not unmounted, while closed. */
+/** The box of the sync details behind the header's sync line; hidden while closed. */
 function cloudPanel(page: Page): Locator {
   return page.locator('div.sync-panel');
 }
@@ -71,30 +72,56 @@ export async function openBookActions(page: Page, card: Locator): Promise<void> 
   await expect(bookActionsSheet(page)).toBeVisible();
 }
 
-/** The Removed books level: its heading is the one `h2` of the page while the level is open. */
-export function removedBooksLevel(page: Page): Locator {
-  return settingsDialog(page).getByRole('heading', { level: 2, name: SETTINGS.removedBooks, exact: true });
+/** The row of the first Settings page that says how synchronization is and opens its menu; `data-provider-state` carries the setup. */
+export function syncSettingsRow(page: Page): Locator {
+  return settingsDialog(page).locator('button.settings-row[data-provider-state]');
 }
 
-/** The rows of the Removed books level, in the order they are drawn. */
-export function removedBookRows(page: Page): Locator {
-  return settingsDialog(page).getByRole('listitem');
+/** One cloud in the Synchronization menu. */
+export function serviceRow(page: Page, kind: ProviderKind): Locator {
+  return settingsDialog(page).locator(`button[data-service="${kind}"]`);
 }
 
-/**
- * Opens the Removed books level: the gear, then the Removed books row of the page. It is idempotent when the
- * level is already open. The row is drawn at once, so it needs no snapshot, provider or catalog to be ready.
- */
-export async function openRemovedBooks(page: Page): Promise<void> {
+/** The books in the cloud, or the removed books when no cloud is in use: one row of the menu opens both. */
+export function cloudRow(page: Page): Locator {
+  return settingsDialog(page).locator('button[data-opener="cloud"]');
+}
+
+/** The heading of the level on screen, which names the dialog. */
+export function levelHeading(page: Page, name: string): Locator {
+  return settingsDialog(page).getByRole('heading', { level: 2, name, exact: true });
+}
+
+/** Presses Back until the level called `name` is on screen: Back is held while a change is in flight. */
+async function backTo(page: Page, name: string): Promise<void> {
+  await expect(async () => {
+    if (!(await levelHeading(page, name).isVisible())) await settingsDialog(page).getByRole('button', { name: SETTINGS.back, exact: true }).click({ timeout: 1000 });
+    await expect(levelHeading(page, name)).toBeVisible({ timeout: 500 });
+  }).toPass();
+}
+
+/** Shows the Synchronization menu, from the library or from any level of Settings. */
+export async function openSyncMenu(page: Page): Promise<void> {
   await openSettings(page);
-  if (!(await removedBooksLevel(page).isVisible())) {
-    await settingsDialog(page).getByRole('button', { name: REMOVED_BOOKS_ROW }).click();
-  }
-  await expect(removedBooksLevel(page)).toBeVisible();
+  if (await levelHeading(page, SETTINGS.pageTitle).isVisible()) await settingsDialog(page).locator('button[data-opener="sync"]').click();
+  else await backTo(page, SETTINGS.syncSection);
+  await expect(levelHeading(page, SETTINGS.syncSection)).toBeVisible();
+}
+
+/** The rows of the removed books, in the order they are drawn. */
+export function removedBookRows(page: Page): Locator {
+  return settingsDialog(page).getByRole('listitem').filter({ has: page.getByRole('button', { name: SETTINGS.restore, exact: true }) });
+}
+
+/** Opens the level that lists the books in the cloud and the removed ones. */
+export async function openRemovedBooks(page: Page): Promise<void> {
+  await openSyncMenu(page);
+  await cloudRow(page).click();
+  await expect(cloudRow(page)).toHaveCount(0);
 }
 
 /**
- * Activates Restore on the row titled `title` of the open Removed books level and returns without waiting for
+ * Activates Restore on the row titled `title` of the open level and returns without waiting for
  * the outcome, so a test can observe the pending state. The row is addressed by its title, not by its position.
  */
 export async function restoreRemoved(page: Page, title: string): Promise<void> {
@@ -103,15 +130,27 @@ export async function restoreRemoved(page: Page, title: string): Promise<void> {
 }
 
 /**
- * Opens the synchronization setup level: the gear, then the provider row. The setup
- * section carries the provider choice, disclosure and credentials. It is idempotent
- * when the setup level is already open.
+ * Opens the page that connects `kind`: directly from its row, or, for the cloud in use, through its own
+ * page and `Change folder`, which only WebDAV has.
  */
-export async function openSyncSetup(page: Page): Promise<void> {
-  await openSettings(page);
-  if (!(await syncPanel(page).isVisible())) {
-    await settingsDialog(page).locator('button.settings-row[data-provider-state]').click();
-  }
+export async function openConnect(page: Page, kind: ProviderKind): Promise<void> {
+  await openSyncMenu(page);
+  const inUse = await serviceRow(page, kind).getAttribute('aria-current') === 'true';
+  await serviceRow(page, kind).click();
+  if (inUse) await settingsDialog(page).locator('button[data-opener="folder"]').click();
+  await expect(syncPanel(page)).toBeVisible();
+}
+
+/** Opens the page of the cloud in use. */
+export async function openService(page: Page): Promise<void> {
+  await openSyncMenu(page);
+  await settingsDialog(page).locator('button[data-service][aria-current="true"]').click();
+}
+
+/** Opens the page that replaces the sign-in of the cloud in use. */
+export async function openSignIn(page: Page): Promise<void> {
+  await openService(page);
+  await settingsDialog(page).locator('button[data-opener="sign-in"]').click();
   await expect(syncPanel(page)).toBeVisible();
 }
 
@@ -126,8 +165,8 @@ export function syncNow(page: Page): Locator {
 }
 
 /**
- * Opens the synchronization status panel: the line under the library header. It shows the
- * status line and the synchronized-books list, never the setup. The Settings page is
+ * Opens the sync details: the line under the library header. They show the state, its facts and the
+ * choices that wait, never the setup. The Settings page is
  * modal, so it is closed first when open. It is idempotent when the panel is already open.
  */
 export async function openSyncPanel(page: Page): Promise<void> {
@@ -144,49 +183,55 @@ export async function closeSyncPanel(page: Page): Promise<void> {
   await expect(cloudPanel(page)).toBeHidden();
 }
 
-/**
- * Closes the Settings page and returns to the library. From the setup level it takes
- * Back twice (setup to page, page to library), as a user would.
- */
+/** Rereads the local catalog, which the actions of a book come from, as opening and closing the sync details does. */
+export async function loadCatalog(page: Page): Promise<void> {
+  await openSyncPanel(page);
+  await closeSyncPanel(page);
+}
+
+/** Closes the Settings page and returns to the library, one level at a time, as a user would. */
 export async function closeSettings(page: Page): Promise<void> {
   const dialog = settingsDialog(page);
-  const back = dialog.getByRole('button', { name: 'Back', exact: true });
   // Back is held while a connect, switch or disconnect is in flight, so each click is retried until it takes.
   await expect(async () => {
-    if (await syncPanel(page).isVisible()) await back.click();
-    await expect(syncPanel(page)).toBeHidden({ timeout: 1000 });
-  }).toPass();
-  await expect(async () => {
-    if (await dialog.isVisible()) await back.click();
-    await expect(dialog).toBeHidden({ timeout: 1000 });
-  }).toPass();
+    if (await dialog.isVisible()) await dialog.getByRole('button', { name: SETTINGS.back, exact: true }).click({ timeout: 1000 });
+    await expect(dialog).toBeHidden({ timeout: 100 });
+  }).toPass({ intervals: [50] });
 }
 
-/**
- * Shows the Settings page at its page level (stepping back from the setup level when
- * needed) and returns the provider row: the one place that states whether, and to
- * what, minima is connected. Its `data-provider-state` carries the state.
- */
+/** Shows the first page of Settings, from the library or from any of its levels, and returns the Synchronization row. */
 export async function settingsProviderRow(page: Page): Promise<Locator> {
-  const dialog = settingsDialog(page);
   await openSettings(page);
-  const row = dialog.locator('button.settings-row[data-provider-state]');
-  // Back is held while a connect, switch or disconnect is in flight, so the click is retried until it takes.
-  await expect(async () => {
-    if (await syncPanel(page).isVisible()) await dialog.getByRole('button', { name: 'Back', exact: true }).click();
-    await expect(row).toBeVisible({ timeout: 1000 });
-  }).toPass();
-  return row;
+  await backTo(page, SETTINGS.pageTitle);
+  return syncSettingsRow(page);
 }
 
-/**
- * Activates Disconnect on the Settings page and confirms it in the dialog. When the
- * setup level is open it first steps back to the page level, where Disconnect lives.
- */
+/** Opens the technical details at the foot of the Synchronization menu and returns them. */
+export async function openTechnicalDetails(page: Page): Promise<Locator> {
+  await openSyncMenu(page);
+  const details = settingsDialog(page).locator('details.sync-technical');
+  if (await details.getAttribute('open') === null) await details.locator('summary').click();
+  return details;
+}
+
+/** The way from the sync details to the Synchronization menu. */
+export function manageSync(page: Page): Locator {
+  return cloudPanel(page).locator('.sync-manage');
+}
+
+/** The one step the sync details offer for the state, when it has one. */
+export function syncPanelAction(page: Page): Locator {
+  return cloudPanel(page).locator('.sync-action');
+}
+
+/** One waiting choice of the sync details, or all of them. */
+export function choiceRows(page: Page): Locator {
+  return cloudPanel(page).locator('button[data-choice]');
+}
+
+/** Disconnects the cloud in use from its own page and confirms it in the dialog. */
 export async function confirmDisconnect(page: Page): Promise<void> {
-  const dialog = settingsDialog(page);
-  await openSettings(page);
-  if (await syncPanel(page).isVisible()) await dialog.getByRole('button', { name: 'Back', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click();
-  await page.locator('dialog.confirm-dialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await openService(page);
+  await settingsDialog(page).locator('button[data-opener="disconnect"]').click();
+  await confirmButton(page, SETTINGS.disconnectConfirm).click();
 }

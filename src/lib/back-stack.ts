@@ -6,9 +6,9 @@
 
 /** Which library-level layers are open, in topmost-first order. */
 export interface LibraryLayers {
+  confirmation: boolean;
   settings: boolean;
   exportSheet: boolean;
-  confirmation: boolean;
   bookActions: boolean;
   review: boolean;
   viewSheet: boolean;
@@ -17,9 +17,9 @@ export interface LibraryLayers {
 }
 
 export type LibraryLayerId =
+  | 'confirmation'
   | 'settings'
   | 'export'
-  | 'confirmation'
   | 'book-actions'
   | 'review'
   | 'view-sheet'
@@ -36,9 +36,10 @@ export type LibraryLayerId =
  * in, so it is pure and repeatable even for a frozen snapshot.
  */
 export function topLibraryLayer(open: LibraryLayers): LibraryLayerId | null {
+  // The check of a remote copy asks over Settings; Settings never opens over a question.
+  if (open.confirmation) return 'confirmation';
   if (open.settings) return 'settings';
   if (open.exportSheet) return 'export';
-  if (open.confirmation) return 'confirmation';
   if (open.bookActions) return 'book-actions';
   if (open.review) return 'review';
   if (open.viewSheet) return 'view-sheet';
@@ -49,7 +50,8 @@ export function topLibraryLayer(open: LibraryLayers): LibraryLayerId | null {
 
 /** What the Settings page is showing when Back or Escape arrives. */
 export interface SettingsBackState {
-  level: 'page' | 'sync-setup' | 'removed-books' | 'cloud-content';
+  /** A level is open over the one Settings was opened at. */
+  nested: boolean;
   /** A confirmation dialog is open: Disconnect, or a cleanup of the cloud. */
   confirming: 'disconnect' | 'cleanup' | null;
   /** A connect, switch or disconnect is in flight. */
@@ -58,15 +60,15 @@ export interface SettingsBackState {
   restoring: boolean;
 }
 
-export type SettingsBack = 'close-confirmation' | 'hold' | 'sync-setup' | 'removed-books' | 'cloud-content' | 'leave';
+export type SettingsBack = 'close-confirmation' | 'hold' | 'up' | 'leave';
 
 /**
  * The single step Back takes inside Settings. An open confirmation wins over a transition or a
  * pending Restore, so the user can always dismiss it; either in-flight mutation holds every
- * other step, and otherwise the current level closes one at a time.
+ * other step, and otherwise the levels close one at a time.
  */
-export function settingsBack({ level, confirming, transition, restoring }: SettingsBackState): SettingsBack {
+export function settingsBack({ nested, confirming, transition, restoring }: SettingsBackState): SettingsBack {
   if (confirming !== null) return 'close-confirmation';
   if (transition || restoring) return 'hold';
-  return level === 'page' ? 'leave' : level;
+  return nested ? 'up' : 'leave';
 }

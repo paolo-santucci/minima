@@ -2,20 +2,22 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import {
-  closeSettings, confirmDisconnect, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, removedBookRows,
-  removedBooksLevel, restoreRemoved, settingsPage, syncPanel, syncNow,
+  closeSettings, cloudRow, confirmDialog, confirmDisconnect, levelHeading, openConnect, openRemovedBooks, openService, openSettings,
+  openSignIn, openSyncMenu, openSyncPanel, removedBookRows, restoreRemoved, serviceRow, settingsPage, settingsProviderRow, syncNow,
+  syncPanel, syncSettingsRow,
 } from './support/sync-ui';
-import { EXPORT, REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './support/names';
+import { EXPORT, SETTINGS, SETTINGS_SECTIONS, SYNC } from './support/names';
 import { importAndOpen } from './support/import';
 
 /**
- * The Settings page, slice 1 (bible §6.8, spec 7.2 and 7.3): the gear, the page and its rows, Disconnect and its
- * Dialog, the setup sub-page, the lifecycle order of the setup actions, the one-layer-at-a-time Back and Escape
- * model, the hold during a change, the notices under the modal and the privacy sweep.
+ * The Settings page (bible §6.8): the gear, the page, the Synchronization menu and the page of the cloud in use,
+ * Disconnect and its Dialog, the connect and sign-in pages, the lifecycle order of the setup actions, the
+ * one-layer-at-a-time Back and Escape model, the hold during a change, the notices under the modal and the
+ * privacy sweep.
  *
  * The native side is a fake `__TAURI_INTERNALS__`: it proves the frontend only. The mock records every command
  * together with two facts read from the DOM at the moment the command arrives (the credential fields and the
- * foreground-reason line), so the order and the gating of a lifecycle change are observed, not assumed. The English
+ * cloud button refusing a run), so the order and the gating of a lifecycle change are observed, not assumed. The English
  * strings are asserted verbatim on purpose: the UI language is fixed, and a changed sentence is a change to review.
  */
 
@@ -61,6 +63,8 @@ interface MockOptions {
   localBooks?: number;
   /** Books only the journal knows: the cards that are not on this device. */
   journalBooks?: number;
+  /** The journal also holds the books of this device, as after a synchronization. */
+  localSynchronized?: boolean;
   readMode?: 'ok' | 'hold' | 'fail';
   connectMode?: 'ok' | 'hold' | 'reject' | 'verification-failed';
   disconnectMode?: 'ok' | 'hold' | 'reject' | 'reject-after-revoke' | 'reject-storage-unavailable';
@@ -74,7 +78,7 @@ interface MockOptions {
   android?: boolean;
 }
 
-interface Call { name: string; /** Credential fields at the moment of the call. */ secrets: string; /** The foreground-reason line was on screen. */ reason: boolean }
+interface Call { name: string; /** Credential fields at the moment of the call. */ secrets: string; /** The cloud of the library refused a new run. */ gated: boolean }
 
 interface MockApi {
   calls: Call[];
@@ -154,10 +158,14 @@ async function install(page: Page, options: MockOptions) {
     const local = Array.from({ length: options.localBooks ?? 1 }, (_, index) => ({
       id: idOf(index), title: 'Local ' + index, author: 'Author', filename: 'local-' + index + '.epub',
     }));
-    const journalOperations = Array.from({ length: options.journalBooks ?? 0 }, (_, index) => ({
-      kind: 'book', id: operationId(index), bookId: idOf(5000 + index), parents: [],
+    const journalled = [
+      ...Array.from({ length: options.journalBooks ?? 0 }, (_, index) => ({ id: idOf(5000 + index), title: 'Cloud ' + index, filename: 'cloud-' + index + '.epub' })),
+      ...(options.localSynchronized ? local : []),
+    ];
+    const journalOperations = journalled.map(({ id, title, filename }, index) => ({
+      kind: 'book', id: operationId(index), bookId: id, parents: [],
       value: {
-        title: 'Cloud ' + index, author: 'Author', filename: 'cloud-' + index + '.epub', subtitle: null, titleSort: 'Cloud ' + index,
+        title, author: 'Author', filename, subtitle: null, titleSort: title,
         authors: [{ name: 'Author', sort: 'Author' }], published: null, series: null, seriesIndex: null, publisher: null,
         language: null, isbn10: null, isbn13: null, subjects: [], pages: null,
       },
@@ -254,15 +262,9 @@ async function install(page: Page, options: MockOptions) {
     };
     window.__mock = mock;
     window.__inserted = [];
-    // Every row or danger control the page inserts, named by what it is: the provider row, the Last synchronized
-    // row, Disconnect, or the title of any other row (the Removed books row).
-    const rowSelector = '.settings-row, .settings-danger, [data-last-synchronized]';
-    const inserted = (element: Element) => {
-      if (element.hasAttribute('data-provider-state')) return 'provider row';
-      if (element.hasAttribute('data-last-synchronized')) return 'last synchronized row';
-      if (element.classList.contains('settings-danger')) return 'danger control';
-      return (element.textContent ?? '').trim();
-    };
+    // Every row or danger control the page inserts, named by its own title.
+    const rowSelector = '.settings-row, .settings-danger';
+    const inserted = (element: Element) => (element.querySelector('.settings-row-text > span') ?? element).textContent?.trim() ?? '';
     new MutationObserver(records => {
       for (const record of records) {
         for (const node of record.addedNodes) {
@@ -283,7 +285,7 @@ async function install(page: Page, options: MockOptions) {
         transformCallback: (callback: (message: unknown) => void) => { const id = nextCallback++; callbacks.set(id, callback); return id; },
         unregisterCallback: (id: number) => { callbacks.delete(id); },
         invoke: async (command: string, args: Record<string, any> = {}) => {
-          mock.calls.push({ name: command, secrets: secretsOnScreen(), reason: !!document.querySelector('[data-sync-foreground-reason]') });
+          mock.calls.push({ name: command, secrets: secretsOnScreen(), gated: document.querySelector('button[data-sync-mark]')?.getAttribute('aria-disabled') === 'true' });
           switch (command) {
             case 'plugin:app|register_listener':
               mock.registered += 1;
@@ -454,12 +456,15 @@ async function quiet(page: Page) {
 
 const gear = (page: Page) => page.getByRole('button', { name: 'Settings', exact: true });
 const pageBack = (page: Page) => settingsPage(page).getByRole('button', { name: 'Back', exact: true });
-const providerRow = (page: Page) => settingsPage(page).locator('button.settings-row[data-provider-state]');
-const lastRow = (page: Page) => settingsPage(page).locator('[data-last-synchronized]');
-const disconnectButton = (page: Page) => settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true });
-const confirmDialog = (page: Page) => page.locator('dialog.confirm-dialog');
+/** The Synchronization row, also while the setup has not been read and it carries no state. */
+const syncRow = (page: Page) => settingsPage(page).locator('button[data-opener="sync"]');
+/** The last synchronization, on the page of the cloud in use. */
+const lastFact = (page: Page) => settingsPage(page).locator('[data-last-synchronized]');
+const disconnectButton = (page: Page) => settingsPage(page).locator('button[data-opener="disconnect"]');
 const confirmButton = (page: Page) => confirmDialog(page).getByRole('button', { name: 'Disconnect', exact: true });
-const statusRegion = (page: Page) => page.locator('section[aria-label="Synchronization status"] [role="status"]');
+const connectButton = (page: Page) => syncPanel(page).getByRole('button', { name: SYNC.connect, exact: true });
+const signInButton = (page: Page) => syncPanel(page).getByRole('button', { name: SYNC.signIn, exact: true });
+const statusRegion = (page: Page) => page.locator('.sync-panel [data-sync-state]');
 
 /** Opens the app with the mock installed and waits for the library. */
 async function start(page: Page, options: MockOptions) {
@@ -468,23 +473,35 @@ async function start(page: Page, options: MockOptions) {
   await expect(page.getByRole('heading', { name: 'minima' })).toBeVisible();
 }
 
-async function fillWebdav(page: Page, secret = 'local-only-password') {
-  const form = syncPanel(page);
-  await form.getByLabel('Provider', { exact: true }).selectOption('webdav');
-  await form.getByLabel('WebDAV folder', { exact: true }).fill(DESTINATION);
-  await form.getByLabel('WebDAV user name', { exact: true }).fill('reader');
-  await form.getByLabel('WebDAV password', { exact: true }).fill(secret);
+/** Starts a run whose provider reply is held (`gateProvider`), and waits until it is under way. */
+async function runInFlight(page: Page) {
+  await openSyncPanel(page);
+  await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
+  await syncNow(page).click();
+  await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'synchronizing');
 }
 
-/**
- * The page draws the Removed books row and no other row: no provider row, no Last synchronized row. It is the one
- * row that needs neither a provider nor a read snapshot (bible 6.8).
- */
-async function expectOnlyRemovedBooksRow(page: Page) {
-  await expect(settingsPage(page).locator('.settings-row')).toHaveCount(1);
-  await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
-  await expect(providerRow(page)).toHaveCount(0);
-  await expect(lastRow(page)).toHaveCount(0);
+async function fillCredential(page: Page, secret = 'local-only-password') {
+  await syncPanel(page).getByLabel(SYNC.webdavUser, { exact: true }).fill('reader');
+  await syncPanel(page).getByLabel(SYNC.webdavPassword, { exact: true }).fill(secret);
+}
+
+async function fillWebdav(page: Page, secret?: string) {
+  await syncPanel(page).getByLabel(SYNC.webdavFolder, { exact: true }).fill(DESTINATION);
+  await fillCredential(page, secret);
+}
+
+/** The menu lists no cloud: which one is in use is not known. */
+async function expectNoService(page: Page) {
+  await expect(levelHeading(page, SETTINGS.syncSection)).toBeVisible();
+  await expect(settingsPage(page).locator('[data-service]')).toHaveCount(0);
+}
+
+/** The menu is on screen and no cloud is marked as in use. */
+async function expectDisconnected(page: Page, kind: Kind) {
+  await expect(levelHeading(page, SETTINGS.syncSection)).toBeVisible();
+  await expect(serviceRow(page, kind)).toBeVisible();
+  await expect(settingsPage(page).locator('[data-service][aria-current]')).toHaveCount(0);
 }
 
 /** No Tab press moves the focus behind the modal; it stays inside `container`: the modal keeps what is behind it out of reach. */
@@ -531,28 +548,27 @@ test.describe('the gear', () => {
 
   test('the gear stays enabled during a foreground run and during a settings change', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('webdav'), gateProvider: true });
-    await openSyncPanel(page);
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
-    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'synchronizing');
+    await runInFlight(page);
 
     await expect(gear(page)).toBeEnabled();
 
     await page.evaluate(() => { window.__mock.disconnectMode = 'hold'; window.__mock.releaseProvider(); });
-    await openSettings(page);
     await confirmDisconnect(page);
     await expect(disconnectButton(page)).toBeDisabled();
     await expect(page.locator('header button[aria-label="Settings"]')).toBeEnabled();
     await page.evaluate(() => window.__mock.releaseDisconnect());
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expectDisconnected(page, 'webdav');
   });
 });
 
 /** The calls but the two local reads of the Obsidian section, which it makes each time the page is drawn. */
 const callsBeyondExport = async (page: Page) => (await names(page)).filter(name => name !== 'settings_load' && name !== 'read_vault');
 
+/** What the pages of Settings may read again when they open: the settings of the device and the local catalog. */
+const LOCAL_READS = ['settings_load', 'read_vault', 'read_sync_settings', 'read_sync_snapshot', 'list_materialization_catalog', 'list_library', 'list_reading_marks'];
+
 test.describe('the page', () => {
-  test('opens one modal page with Back, the title, the device-local sentence, the Synchronization section and the three inert sections', async ({ page }) => {
+  test('opens one modal page with Back, the title, the device-local sentence, the Synchronization row and the three export sections', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
 
     await openSettings(page);
@@ -561,23 +577,38 @@ test.describe('the page', () => {
     await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
     await expect(settingsPage(page).getByRole('heading', { level: 2 })).toHaveText('Settings');
     await expect(settingsPage(page).getByText('These settings stay on this device.', { exact: true })).toBeVisible();
+    await expect(syncSettingsRow(page).locator('.settings-row-text > span').nth(0)).toHaveText('Synchronization');
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
-    await expect(settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW })).toBeVisible();
     await expect(pageBack(page)).toBeFocused();
     await expectTabStaysInside(page, settingsPage(page));
   });
 
-  test('opening Settings and its sub-page sends no call but the export reads when the snapshot is ready', async ({ page }) => {
+  test('opening Settings sends no call but the export reads when the snapshot is ready', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
     await quiet(page);
     const before = (await callsBeyondExport(page)).length;
 
-    await openSyncSetup(page);
-    await pageBack(page).click();
+    await openSettings(page);
+    await quiet(page);
     await closeSettings(page);
 
     expect((await callsBeyondExport(page)).length).toBe(before);
+  });
+
+  test('the Synchronization menu and the pages under it read this device only: no request leaves it', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('webdav') });
+    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+    await quiet(page);
+    const before = (await calls(page)).length;
+
+    await openSignIn(page);
+    await openConnect(page, 'webdav');
+    await openConnect(page, 'dropbox');
+    await quiet(page);
+    await closeSettings(page);
+
+    expect((await names(page)).slice(before).filter(name => !LOCAL_READS.includes(name))).toEqual([]);
   });
 
   test('a failed startup read is read once more on opening, shown as unreadable and never retried by itself', async ({ page }) => {
@@ -590,104 +621,115 @@ test.describe('the page', () => {
 
     await openSettings(page);
 
-    await expect(settingsPage(page).getByText(UNREADABLE, { exact: true })).toBeVisible();
-    await expectOnlyRemovedBooksRow(page);
+    await expect(syncRow(page).locator('.settings-detail')).toHaveText(UNREADABLE);
+    await expect(syncSettingsRow(page)).toHaveCount(0);
     expect(await reads()).toBe(atStartup + 1);
+    await syncRow(page).click();
+    await expect(settingsPage(page).locator('.sync-state')).toContainText(SYNC.overview.unreadable);
+    await expectNoService(page);
     await page.clock.runFor(5000);
     expect(await reads()).toBe(atStartup + 1);
 
     await page.evaluate(() => { window.__mock.readMode = 'ok'; });
     await closeSettings(page);
     await openSettings(page);
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'connected');
+    await expect(syncSettingsRow(page)).toHaveAttribute('data-provider-state', 'connected');
     await expect(settingsPage(page).getByText(UNREADABLE, { exact: true })).toHaveCount(0);
   });
 
-  test('no row is inserted before the snapshot is read, and the rows appear in place when it is', async ({ page }) => {
+  test('no cloud is drawn before the snapshot is read, and the clouds appear in place when it is', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'hold' });
 
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
-    await expectOnlyRemovedBooksRow(page);
-    await expect(disconnectButton(page)).toHaveCount(0);
+    await expect(syncRow(page).locator('.settings-detail')).toHaveCount(0);
+    await syncRow(page).click();
+    await expectNoService(page);
     await expect(settingsPage(page).getByText(SETTINGS.notConnected)).toHaveCount(0);
-    expect(await page.evaluate(() => window.__inserted)).toEqual([SETTINGS.removedBooks]);
+    expect(await page.evaluate(() => window.__inserted)).toEqual([SETTINGS.syncSection]);
 
     await page.evaluate(() => window.__mock.releaseReads());
 
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'connected');
-    await expect(lastRow(page)).toBeVisible();
-    await expect(disconnectButton(page)).toBeVisible();
-    // The Removed books row was drawn before the read and stayed where it was: it is inserted exactly once.
-    expect((await page.evaluate(() => window.__inserted)).filter(name => name === SETTINGS.removedBooks)).toHaveLength(1);
+    await expect(serviceRow(page, 'dropbox')).toHaveAttribute('aria-current', 'true');
+    await expect(serviceRow(page, 'webdav')).not.toHaveAttribute('aria-current', 'true');
   });
 });
 
 interface StateCase {
   state: string;
-  disconnect: boolean;
+  /** The cloud is set up: it is marked as in use, and its page can disconnect it. */
+  inUse: boolean;
   build(kind: Kind): MockSnapshot;
+  /** Detail of the Synchronization row, and title of the state on the menu. */
+  row(name: string): string;
   title(name: string): string;
-  detail(name: string, kind: Kind): string;
+  /** The button that answers the state, if there is one. */
+  action: string | null;
+  /** Detail of the service row while it is in use. */
+  service(kind: Kind): string;
 }
 
 const NAME = { dropbox: 'Dropbox', webdav: 'WebDAV' } as const;
+const PLACE = { dropbox: 'minima’s folder, in Apps', webdav: DESTINATION_LABEL } as const;
 
 const STATE_CASES: StateCase[] = [
   {
-    state: 'secure-storage-unavailable', disconnect: false,
+    state: 'secure-storage-unavailable', inUse: false, action: null,
     build: kind => snapshotOf(kind, { secureStorage: 'unavailable' }),
-    title: name => name, detail: () => 'Secure storage isn’t available on this device.',
+    row: () => 'Synchronization isn’t available', title: () => 'Synchronization isn’t available', service: () => '',
   },
   {
-    state: 'failed', disconnect: false,
+    state: 'failed', inUse: false, action: null,
     build: kind => snapshotOf(kind, { provider: { verification: 'failed' } }),
-    title: name => name, detail: () => 'The last synchronization didn’t work.',
+    row: name => name + ' isn’t connected', title: name => name + ' isn’t connected', service: () => '',
   },
   {
-    state: 'inactive', disconnect: false,
+    state: 'inactive', inUse: false, action: null,
     build: kind => snapshotOf(kind, { provider: { active: false, credentialPresent: false }, consent: null }),
-    title: () => 'Not connected', detail: name => name + ' · connect again to synchronize',
+    row: () => 'Not connected', title: () => 'Read on more devices', service: () => '',
   },
   {
-    state: 'needs-authorization', disconnect: true,
+    state: 'needs-authorization', inUse: true, action: 'Sign in again',
     build: kind => snapshotOf(kind, { provider: { credentialPresent: false } }),
-    title: name => name, detail: () => 'Authorization is needed. Connect again to continue.',
+    row: () => 'Sign in again', title: () => 'Sign in again', service: () => 'In use · sign in again',
   },
   {
-    state: 'needs-approval', disconnect: true,
+    state: 'needs-approval', inUse: true, action: 'Review and connect',
     build: kind => snapshotOf(kind, { consent: null }),
-    title: name => name, detail: () => 'Your approval is needed before minima can synchronize.',
+    row: () => 'Your approval is needed', title: () => 'Your approval is needed', service: () => 'In use · your approval is needed',
   },
   {
-    state: 'needs-approval', disconnect: true,
+    state: 'needs-approval', inUse: true, action: 'Review and connect',
     build: kind => snapshotOf(kind, { consent: { destination: 'https://other.example.test/', disclosureVersion: 4, categories: CATEGORIES } }),
-    title: name => name, detail: () => 'Your approval is needed before minima can synchronize.',
+    row: () => 'Your approval is needed', title: () => 'Your approval is needed', service: () => 'In use · your approval is needed',
   },
   {
-    state: 'connected', disconnect: true,
+    state: 'connected', inUse: true, action: null,
     build: kind => snapshotOf(kind, kind === 'webdav' ? { provider: { destination: 'https://sentinel-user:sentinel-pass@' + DESTINATION_LABEL.replace('/books', '/books/') } } : {}),
-    title: name => name,
-    detail: (_name, kind) => (kind === 'dropbox' ? 'Connected · its own folder in Dropbox (Apps)' : 'Connected · ' + DESTINATION_LABEL),
+    row: name => name + ', not yet synchronized', title: () => 'Ready to synchronize', service: kind => 'In use · ' + PLACE[kind],
   },
 ];
 
-test.describe('provider row and Disconnect per state', () => {
-  test('with no provider the row reads Not connected on one line and Disconnect is absent', async ({ page }) => {
+test.describe('the Synchronization row and its menu, per state', () => {
+  test('with no provider the row reads Not connected and the menu says what a cloud is for and lists the clouds', async ({ page }) => {
     await start(page, { snapshot: NONE });
 
     await openSettings(page);
+    await expect(syncSettingsRow(page)).toHaveAttribute('data-provider-state', 'none');
+    await expect(syncSettingsRow(page).locator('.settings-row-text > span')).toHaveText(['Synchronization', 'Not connected']);
 
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'none');
-    await expect(providerRow(page).locator('.settings-row-text > span')).toHaveText(['Not connected']);
-    await expect(disconnectButton(page)).toHaveCount(0);
-    await expect(lastRow(page).locator('.settings-detail')).toHaveText('Not yet synchronized');
+    await openSyncMenu(page);
+    await expect(settingsPage(page).locator('.sync-title')).toHaveText(SETTINGS.invite);
+    await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([SETTINGS.chooseService]);
+    await expect(serviceRow(page, 'dropbox').locator('.settings-row-text > span')).toHaveText(['Dropbox', SETTINGS.service.dropbox.hint]);
+    await expect(serviceRow(page, 'webdav').locator('.settings-row-text > span')).toHaveText(['WebDAV', SETTINGS.service.webdav.hint]);
+    await expect(settingsPage(page).locator('[data-service][aria-current]')).toHaveCount(0);
   });
 
   for (const kind of ['dropbox', 'webdav'] as const) {
     STATE_CASES.forEach((entry, index) => {
-      test(kind + ' ' + entry.state + ' (case ' + index + '): row text, "Connected" only when connected, Disconnect ' + (entry.disconnect ? 'present' : 'absent'), async ({ page }) => {
+      test(kind + ' ' + entry.state + ' (case ' + index + '): row, state and action; the cloud is ' + (entry.inUse ? '' : 'not ') + 'marked as in use', async ({ page }) => {
         const name = NAME[kind];
         const snapshot = entry.build(kind);
         if (kind === 'webdav' && entry.state === 'connected' && snapshot.provider && snapshot.consent) {
@@ -696,15 +738,22 @@ test.describe('provider row and Disconnect per state', () => {
         await start(page, { snapshot });
 
         await openSettings(page);
+        await expect(syncSettingsRow(page)).toHaveAttribute('data-provider-state', entry.state);
+        await expect(syncSettingsRow(page).locator('.settings-detail')).toHaveText(entry.row(name));
 
-        const row = providerRow(page);
-        await expect(row).toHaveAttribute('data-provider-state', entry.state);
-        await expect(row.locator('.settings-row-text > span').nth(0)).toHaveText(entry.title(name));
-        await expect(row.locator('.settings-detail')).toHaveText(entry.detail(name, kind));
-        const rowText = await row.innerText();
-        expect(/Connected/.test(rowText)).toBe(entry.state === 'connected');
+        await openSyncMenu(page);
+        await expect(settingsPage(page).locator('.sync-title')).toHaveText(entry.title(name));
+        const action = settingsPage(page).locator('[data-opener="action"]');
+        if (entry.action === null) await expect(action).toHaveCount(0);
+        else await expect(action).toHaveText(entry.action);
+        await expect(settingsPage(page).locator('[data-service][aria-current="true"]')).toHaveCount(entry.inUse ? 1 : 0);
+        if (entry.inUse) await expect(serviceRow(page, kind).locator('.settings-detail')).toHaveText(entry.service(kind));
         expect(await settingsPage(page).innerText()).not.toContain('sentinel');
-        await expect(disconnectButton(page)).toHaveCount(entry.disconnect ? 1 : 0);
+
+        if (!entry.inUse) return;
+        await openService(page);
+        await expect(disconnectButton(page)).toHaveText('Disconnect ' + name);
+        expect(await settingsPage(page).innerText()).not.toContain('sentinel');
       });
     });
   }
@@ -712,120 +761,130 @@ test.describe('provider row and Disconnect per state', () => {
   test('Disconnect is drawn in the Paper danger colour with its text label', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
 
-    await openSettings(page);
+    await openService(page);
 
     await expect(disconnectButton(page)).toHaveCSS('color', 'rgb(158, 47, 34)');
   });
 });
 
-test.describe('Last synchronized', () => {
+test.describe('the last synchronization and the books in the cloud', () => {
   const NOW = '2026-12-23T14:30:00Z';
 
   async function open(page: Page, options: Partial<MockOptions> & { completedAt: string | null; snapshot?: MockSnapshot }) {
     await page.clock.install({ time: new Date(NOW) });
     const base = options.snapshot ?? snapshotOf('webdav');
     base.lastSuccess = options.completedAt === null ? null : successAt('webdav', options.completedAt);
-    await start(page, { ...options, snapshot: base });
-    await expect(page.getByRole('heading', { name: 'minima' })).toBeVisible();
+    await start(page, { localSynchronized: true, ...options, snapshot: base });
     await openSettings(page);
   }
 
-  const detail = (page: Page) => lastRow(page).locator('.settings-detail');
+  const rowDetail = (page: Page) => syncSettingsRow(page).locator('.settings-detail');
+  const stateText = (page: Page) => settingsPage(page).locator('.sync-text');
+  const books = (page: Page) => cloudRow(page).locator('.settings-detail');
 
-  test('today reads as the time and the shelf counts, taken from local and cloud cards', async ({ page }) => {
+  test('today reads as the time on the row, the menu and the page of the cloud', async ({ page }) => {
+    await open(page, { completedAt: '2026-12-23T14:12:00Z' });
+
+    await expect(rowDetail(page)).toHaveText('WebDAV, synchronized today at 14:12');
+    await openSyncMenu(page);
+    await expect(stateText(page)).toHaveText('Today at 14:12, with WebDAV');
+    await openService(page);
+    await expect(lastFact(page)).toHaveText('today at 14:12');
+  });
+
+  test('the books in the cloud are counted, with the ones that are not on this device', async ({ page }) => {
     await open(page, { completedAt: '2026-12-23T14:12:00Z', localBooks: 7, journalBooks: 2 });
+    await openSyncMenu(page);
 
-    await expect(lastRow(page).locator('.settings-row-text > span').nth(0)).toHaveText('Last synchronized');
-    await expect(detail(page)).toHaveText('Today at 14:12 · 9 books, 2 not on this device');
+    await expect(cloudRow(page).locator('.settings-row-text > span').nth(0)).toHaveText(SETTINGS.cloudBooks);
+    await expect(books(page)).toHaveText('9 books, 2 not on this device');
   });
 
-  test('one local book and no cloud card read as 1 book with no second clause', async ({ page }) => {
+  test('one book, held here, reads as 1 book with no second clause', async ({ page }) => {
     await open(page, { completedAt: '2026-12-23T14:12:00Z', localBooks: 1, journalBooks: 0 });
+    await openSyncMenu(page);
 
-    await expect(detail(page)).toHaveText('Today at 14:12 · 1 book');
+    await expect(books(page)).toHaveText('1 book');
   });
 
-  test('an empty shelf after a success reads as 0 books', async ({ page }) => {
+  test('an empty cloud reads as 0 books', async ({ page }) => {
     await open(page, { completedAt: '2026-12-23T14:12:00Z', localBooks: 0, journalBooks: 0 });
+    await openSyncMenu(page);
 
-    await expect(detail(page)).toHaveText('Today at 14:12 · 0 books');
+    await expect(books(page)).toHaveText('0 books');
   });
 
   test('an earlier day reads as a localized date and time, never as an ISO timestamp', async ({ page }) => {
-    await open(page, { completedAt: '2026-12-20T09:05:00Z', localBooks: 3, journalBooks: 0 });
+    await open(page, { completedAt: '2026-12-20T09:05:00Z' });
 
-    await expect(detail(page)).toHaveText(/^20 Dec 2026.*09:05 · 3 books$/);
-    expect(await detail(page).innerText()).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+    await expect(rowDetail(page)).toHaveText(/^WebDAV, synchronized 20 Dec 2026.*09:05$/);
+    expect(await rowDetail(page).innerText()).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
 
-  // An unparseable completedAt (EC-20) cannot reach the page: the IPC boundary refuses it and the section reads as
+  // An unparseable completedAt (EC-20) cannot reach the page: the IPC boundary refuses it and the settings read as
   // unreadable instead. The text rule for it is covered by the sync-section unit tests.
-  test('no success yet reads Not yet synchronized with no counts', async ({ page }) => {
-    await open(page, { completedAt: null, localBooks: 3, journalBooks: 1 });
+  test('no success yet reads not yet synchronized', async ({ page }) => {
+    await open(page, { completedAt: null });
 
-    await expect(detail(page)).toHaveText('Not yet synchronized');
+    await expect(rowDetail(page)).toHaveText('WebDAV, not yet synchronized');
+    await openService(page);
+    await expect(lastFact(page)).toHaveText('never');
   });
 
-  test('a snapshot without consent carries no time and reads Not yet synchronized', async ({ page }) => {
+  test('a snapshot without consent carries no time', async ({ page }) => {
     await open(page, { completedAt: null, snapshot: snapshotOf('webdav', { consent: null }) });
 
-    await expect(detail(page)).toHaveText('Not yet synchronized');
+    await openService(page);
+    await expect(lastFact(page)).toHaveText('never');
   });
 
-  // EC-21. App.svelte advances `now` on a minute timer only while a book is open with the clock extra on, so in the
-  // library the page keeps "Today at" after midnight: reported as a UI defect, the expectation is the spec's.
+  // EC-21.
   test('past midnight with the page open the time turns into a dated one without reopening', async ({ page }) => {
     await page.clock.install({ time: new Date('2026-12-23T23:58:30Z') });
     const snapshot = snapshotOf('webdav', { lastSuccess: successAt('webdav', '2026-12-23T23:58:00Z') });
     await start(page, { snapshot, localBooks: 2 });
     await openSettings(page);
-    await expect(detail(page)).toHaveText('Today at 23:58 · 2 books');
+    await expect(rowDetail(page)).toHaveText('WebDAV, synchronized today at 23:58');
 
     await page.clock.fastForward(2 * 60 * 1000);
 
-    await expect(detail(page)).toHaveText(/^23 Dec 2026.*23:58 · 2 books$/);
+    await expect(rowDetail(page)).toHaveText(/^WebDAV, synchronized 23 Dec 2026.*23:58$/);
   });
 
-  test('a run that finishes while Settings is open updates the time in place and leaves the provider row alone', async ({ page }) => {
+  test('a run that finishes while Settings is open updates the time in place and leaves the page alone', async ({ page }) => {
     await page.clock.install({ time: new Date(NOW) });
     const snapshot = snapshotOf('webdav', { lastSuccess: successAt('webdav', '2026-12-23T14:12:00Z') });
     await start(page, { snapshot, localBooks: 2, gateProvider: true, runCompletedAt: '2026-12-23T14:29:00Z' });
-    await openSyncPanel(page);
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
-    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'synchronizing');
-    await openSettings(page);
-    await expect(detail(page)).toHaveText('Today at 14:12 · 2 books');
-    const row = await providerRow(page).elementHandle();
+    await runInFlight(page);
+    await openService(page);
+    await expect(lastFact(page)).toHaveText('today at 14:12');
+    const button = await disconnectButton(page).elementHandle();
 
     await page.evaluate(() => window.__mock.releaseProvider());
 
-    await expect(detail(page)).toHaveText('Today at 14:29 · 2 books');
-    expect(await row?.evaluate(element => element.isConnected && element.getAttribute('data-provider-state'))).toBe('connected');
+    await expect(lastFact(page)).toHaveText('today at 14:29');
+    expect(await button?.evaluate(element => element.isConnected)).toBe(true);
   });
 
   test('a failed run leaves the previous time', async ({ page }) => {
     await page.clock.install({ time: new Date(NOW) });
     const snapshot = snapshotOf('webdav', { lastSuccess: successAt('webdav', '2026-12-23T14:12:00Z') });
     await start(page, { snapshot, localBooks: 2, gateProvider: true, providerMode: 'fail' });
-    await openSyncPanel(page);
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
-    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'synchronizing');
-    await openSettings(page);
+    await runInFlight(page);
+    await openService(page);
 
     await page.evaluate(() => window.__mock.releaseProvider());
     await expect.poll(async () => (await page.evaluate(() => window.__mock.finishTerminals)).length).toBe(1);
 
     expect(await page.evaluate(() => window.__mock.finishTerminals)).not.toContain('reconciled');
-    await expect(detail(page)).toHaveText('Today at 14:12 · 2 books');
+    await expect(lastFact(page)).toHaveText('today at 14:12');
   });
 });
 
 test.describe('Disconnect dialog', () => {
   test('opens a modal dialog naming the consequence, with Cancel focused and no native call yet', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
+    await openService(page);
 
     await disconnectButton(page).click();
 
@@ -838,69 +897,56 @@ test.describe('Disconnect dialog', () => {
 
   test('names the configured provider in its title', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('webdav') });
-    await openSettings(page);
+    await openService(page);
 
     await disconnectButton(page).click();
 
     await expect(confirmDialog(page).getByRole('heading')).toHaveText('Disconnect WebDAV?');
   });
 
-  test('Cancel closes only the dialog, returns the focus to Disconnect and sends no call', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
-    await disconnectButton(page).click();
+  for (const [way, dismiss] of [
+    ['Cancel', (page: Page) => confirmDialog(page).getByRole('button', { name: 'Cancel', exact: true }).click()],
+    ['Escape', (page: Page) => page.keyboard.press('Escape')],
+  ] as const) {
+    test(way + ' closes only the dialog, returns the focus to Disconnect and sends no call', async ({ page }) => {
+      await start(page, { snapshot: snapshotOf('dropbox') });
+      await openService(page);
+      await disconnectButton(page).click();
 
-    await confirmDialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+      await dismiss(page);
 
-    await expect(confirmDialog(page)).toHaveCount(0);
-    await expect(settingsPage(page)).toBeVisible();
-    await expect(disconnectButton(page)).toBeFocused();
-    expect(await names(page)).not.toContain('disconnect_sync_provider');
-  });
-
-  test('Escape closes only the dialog, returns the focus to Disconnect and sends no call', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
-    await disconnectButton(page).click();
-
-    await page.keyboard.press('Escape');
-
-    await expect(confirmDialog(page)).toHaveCount(0);
-    await expect(settingsPage(page)).toBeVisible();
-    await expect(disconnectButton(page)).toBeFocused();
-    expect(await names(page)).not.toContain('disconnect_sync_provider');
-  });
+      await expect(confirmDialog(page)).toHaveCount(0);
+      await expect(levelHeading(page, 'Dropbox')).toBeVisible();
+      await expect(disconnectButton(page)).toBeFocused();
+      expect(await names(page)).not.toContain('disconnect_sync_provider');
+    });
+  }
 });
 
 test.describe('confirmed Disconnect', () => {
-  test('sends one call with no credential on screen, re-reads, shows Not connected and focuses the same provider row', async ({ page }) => {
+  test('sends one call with no credential on screen, re-reads, returns to the menu and focuses the row of the cloud', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
-    const row = await providerRow(page).elementHandle();
+    await openService(page);
     await quiet(page);
     const from = (await calls(page)).length;
 
     await disconnectButton(page).click();
     await confirmButton(page).click();
 
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expectDisconnected(page, 'dropbox');
     const relevant = await since(page, from, ['disconnect_sync_provider', 'read_sync_settings']);
     expect(relevant.map(call => call.name)).toEqual(['disconnect_sync_provider', 'read_sync_settings']);
     expect(relevant[0].secrets).toBe('');
-    await expect(providerRow(page).locator('.settings-row-text > span').nth(0)).toHaveText('Not connected');
-    await expect(providerRow(page).locator('.settings-detail')).toHaveText('Dropbox · connect again to synchronize');
-    await expect(disconnectButton(page)).toHaveCount(0);
-    await expect(providerRow(page)).toBeFocused();
-    expect(await row?.evaluate(element => element.isConnected)).toBe(true);
+    await expect(serviceRow(page, 'dropbox').locator('.settings-detail')).toHaveText(SETTINGS.service.dropbox.hint);
+    await expect(serviceRow(page, 'dropbox')).toBeFocused();
+    await expect(await settingsProviderRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expect(syncSettingsRow(page).locator('.settings-detail')).toHaveText('Not connected');
   });
 
-  test('settles the admitted run before the native call, and its stale completion never writes Last synchronized', async ({ page }) => {
+  test('settles the admitted run before the native call, and its stale completion never writes a last synchronization', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('webdav'), gateProvider: true, runCompletedAt: '2026-12-23T14:29:00Z' });
-    await openSyncPanel(page);
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
-    await page.getByRole('button', { name: 'Synchronize now', exact: true }).click();
-    await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'synchronizing');
-    await openSettings(page);
+    await runInFlight(page);
+    await openService(page);
     const from = (await calls(page)).length;
 
     await disconnectButton(page).click();
@@ -908,16 +954,17 @@ test.describe('confirmed Disconnect', () => {
     await expect.poll(async () => (await since(page, from, ['cancel_sync_run'])).length).toBe(1);
     await page.evaluate(() => window.__mock.releaseProvider());
 
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expectDisconnected(page, 'webdav');
     const order = (await since(page, from, ['cancel_sync_run', 'disconnect_sync_provider', 'read_sync_settings'])).map(call => call.name);
     expect(order).toEqual(['cancel_sync_run', 'disconnect_sync_provider', 'read_sync_settings']);
     expect(await page.evaluate(() => window.__mock.finishTerminals)).toEqual(['cancelled']);
-    await expect(lastRow(page).locator('.settings-detail')).toHaveText('Not yet synchronized');
+    expect(await settingsPage(page).innerText()).not.toContain('14:29');
+    await expect((await settingsProviderRow(page)).locator('.settings-detail')).toHaveText('Not connected');
   });
 
   test('a double confirmation sends exactly one call', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'hold' });
-    await openSettings(page);
+    await openService(page);
     await disconnectButton(page).click();
 
     await confirmButton(page).dblclick();
@@ -925,169 +972,178 @@ test.describe('confirmed Disconnect', () => {
     await page.keyboard.press('Enter');
     await page.evaluate(() => window.__mock.releaseDisconnect());
 
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expectDisconnected(page, 'dropbox');
     expect((await names(page)).filter(name => name === 'disconnect_sync_provider')).toHaveLength(1);
   });
 });
 
 test.describe('Disconnect failure', () => {
-  test('shows the fixed sentence only, still re-reads, keeps the row and focuses Disconnect; a second try clears the line first', async ({ page }) => {
+  const alert = (page: Page) => settingsPage(page).locator('p[role=alert]');
+
+  test('shows the fixed sentence only, still re-reads, keeps the page and focuses Disconnect; a second try clears the line first', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'reject' });
-    await openSettings(page);
+    await openService(page);
     await quiet(page);
     const from = (await calls(page)).length;
 
     await disconnectButton(page).click();
     await confirmButton(page).click();
 
-    const alert = settingsPage(page).locator('p[role=alert]');
-    await expect(alert).toHaveText(DISCONNECT_FAILED);
+    await expect(alert(page)).toHaveText(DISCONNECT_FAILED);
     expect(await settingsPage(page).innerText()).not.toContain('SENTINEL');
     await expect(confirmDialog(page)).toHaveCount(0);
     const relevant = (await since(page, from, ['disconnect_sync_provider', 'read_sync_settings'])).map(call => call.name);
     expect(relevant).toEqual(['disconnect_sync_provider', 'read_sync_settings']);
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'connected');
+    await expect(levelHeading(page, 'Dropbox')).toBeVisible();
     await expect(disconnectButton(page)).toBeFocused();
 
     await page.evaluate(() => { window.__mock.disconnectMode = 'hold'; });
     await disconnectButton(page).click();
     await confirmButton(page).click();
-    await expect(alert).toHaveCount(0);
+    await expect(alert(page)).toHaveCount(0);
     await page.evaluate(() => window.__mock.releaseDisconnect());
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expectDisconnected(page, 'dropbox');
   });
 
-  test('a credential that could not be deleted after the revocation says the provider is disconnected and focuses the provider row', async ({ page }) => {
+  test('a credential that could not be deleted after the revocation says the provider is disconnected and focuses its row', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'reject-after-revoke' });
-    await openSettings(page);
 
-    await disconnectButton(page).click();
-    await confirmButton(page).click();
+    await confirmDisconnect(page);
 
-    const alert = settingsPage(page).locator('p[role=alert]');
-    await expect(alert).toHaveText(DISCONNECT_CREDENTIAL_KEPT);
+    await expect(alert(page)).toHaveText(DISCONNECT_CREDENTIAL_KEPT);
     expect(await settingsPage(page).innerText()).not.toContain('SENTINEL');
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
-    await expect(disconnectButton(page)).toHaveCount(0);
-    await expect(providerRow(page)).toBeFocused();
+    await expectDisconnected(page, 'dropbox');
+    await expect(serviceRow(page, 'dropbox')).toBeFocused();
   });
 
   test('a secure-storage code other than a delete failure still says nothing was changed', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'reject-storage-unavailable' });
-    await openSettings(page);
 
-    await disconnectButton(page).click();
-    await confirmButton(page).click();
+    await confirmDisconnect(page);
 
-    await expect(settingsPage(page).locator('p[role=alert]')).toHaveText(DISCONNECT_FAILED);
+    await expect(alert(page)).toHaveText(DISCONNECT_FAILED);
     await expect(disconnectButton(page)).toBeFocused();
   });
 
   test('the credential-kept line is gone when Settings is reopened', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'reject-after-revoke' });
-    await openSettings(page);
-    await disconnectButton(page).click();
-    await confirmButton(page).click();
-    await expect(settingsPage(page).locator('p[role=alert]')).toHaveText(DISCONNECT_CREDENTIAL_KEPT);
+    await confirmDisconnect(page);
+    await expect(alert(page)).toHaveText(DISCONNECT_CREDENTIAL_KEPT);
 
-    await pageBack(page).click();
-    await openSettings(page);
+    await closeSettings(page);
+    await openSyncMenu(page);
 
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
-    await expect(settingsPage(page).locator('p[role=alert]')).toHaveCount(0);
+    await expect(serviceRow(page, 'dropbox')).toBeVisible();
+    await expect(alert(page)).toHaveCount(0);
   });
 
-  test('the credential-kept line is gone after the setup sub-page is entered and left', async ({ page }) => {
+  test('the credential-kept line is gone after a connect page is entered and left', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'reject-after-revoke' });
-    await openSettings(page);
-    await disconnectButton(page).click();
-    await confirmButton(page).click();
-    await expect(settingsPage(page).locator('p[role=alert]')).toHaveText(DISCONNECT_CREDENTIAL_KEPT);
+    await confirmDisconnect(page);
+    await expect(alert(page)).toHaveText(DISCONNECT_CREDENTIAL_KEPT);
 
-    await providerRow(page).click();
+    await serviceRow(page, 'dropbox').click();
     await pageBack(page).click();
 
-    await expect(providerRow(page)).toBeFocused();
-    await expect(settingsPage(page).locator('p[role=alert]')).toHaveCount(0);
+    await expect(serviceRow(page, 'dropbox')).toBeFocused();
+    await expect(alert(page)).toHaveCount(0);
   });
 
-  test('a failed re-read replaces the rows by the unreadable sentence and focuses the page Back button', async ({ page }) => {
+  test('a failed re-read replaces the clouds by the unreadable sentence and focuses the page Back button', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
+    await openService(page);
     await page.evaluate(() => { window.__mock.readMode = 'fail'; });
 
     await disconnectButton(page).click();
     await confirmButton(page).click();
 
-    await expect(settingsPage(page).getByText(UNREADABLE, { exact: true })).toBeVisible();
-    await expectOnlyRemovedBooksRow(page);
+    await expect(settingsPage(page).getByText(SYNC.overview.unreadable, { exact: true })).toBeVisible();
+    await expectNoService(page);
     await expect(pageBack(page)).toBeFocused();
   });
 });
 
-test.describe('the setup sub-page', () => {
+test.describe('the connect and sign-in pages', () => {
   for (const [label, activate] of [
     ['a pointer click', (row: Locator) => row.click()],
     ['Enter', async (row: Locator) => { await row.focus(); await row.press('Enter'); }],
     ['Space', async (row: Locator) => { await row.focus(); await row.press('Space'); }],
   ] as const) {
-    test('the provider row opens the sub-page with ' + label + ', focus on Back and no Close button', async ({ page }) => {
+    test('the Synchronization row opens the menu and a cloud its connect page with ' + label + ', focus on Back and no Close button', async ({ page }) => {
       await start(page, { snapshot: NONE });
       await openSettings(page);
 
-      await activate(providerRow(page));
+      await activate(syncSettingsRow(page));
+      await expect(levelHeading(page, 'Synchronization')).toBeVisible();
+      await expect(pageBack(page)).toBeFocused();
 
+      await activate(serviceRow(page, 'dropbox'));
       await expect(syncPanel(page)).toBeVisible();
-      await expect(settingsPage(page).getByRole('heading', { level: 2 })).toHaveText('Synchronization');
+      await expect(levelHeading(page, 'Connect Dropbox')).toBeVisible();
       await expect(pageBack(page)).toBeFocused();
       await expect(settingsPage(page).getByRole('button', { name: /^close$/i })).toHaveCount(0);
-      await expect(providerRow(page)).toHaveCount(0);
+      await expect(serviceRow(page, 'dropbox')).toHaveCount(0);
       await expectTabStaysInside(page, settingsPage(page));
     });
   }
 
-  test('with no provider the form shows the choice, the app key, the five categories in order and Connect', async ({ page }) => {
+  test('connecting Dropbox shows the app key, the five categories in order and Connect', async ({ page }) => {
     await start(page, { snapshot: NONE });
 
-    await openSyncSetup(page);
+    await openConnect(page, 'dropbox');
 
-    await expect(syncPanel(page).getByLabel('Provider', { exact: true })).toBeVisible();
     await expect(syncPanel(page).getByLabel('Dropbox app key', { exact: true })).toBeVisible();
+    await expect(syncPanel(page).getByLabel(SYNC.webdavFolder, { exact: true })).toHaveCount(0);
     const categories = syncPanel(page).locator('[data-sync-disclosure] [data-disclosure-category]');
     expect(await categories.evaluateAll(items => items.map(item => item.getAttribute('data-disclosure-category')))).toEqual(CATEGORIES);
     await expect(categories.last()).toHaveText('Cover images of your books');
-    await expect(syncPanel(page).getByRole('button', { name: 'Connect', exact: true })).toBeVisible();
+    await expect(connectButton(page)).toBeVisible();
+    await expect(syncPanel(page).locator('[data-sync-replaces]')).toHaveCount(0);
   });
 
-  test('a connected WebDAV setup offers Reauthorize and Switch, shows the WebDAV fields only and no disclosure', async ({ page }) => {
+  test('signing in again to WebDAV asks for the credential only: no folder and no disclosure', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('webdav') });
 
-    await openSyncSetup(page);
+    await openSignIn(page);
 
-    await expect(syncPanel(page).getByRole('button', { name: 'Reauthorize', exact: true })).toBeVisible();
-    await expect(syncPanel(page).getByRole('button', { name: 'Switch provider or destination', exact: true })).toBeVisible();
-    await expect(syncPanel(page).getByLabel('WebDAV folder', { exact: true })).toBeVisible();
-    await expect(syncPanel(page).getByLabel('Dropbox app key', { exact: true })).toHaveCount(0);
+    await expect(levelHeading(page, 'Sign in to WebDAV')).toBeVisible();
+    await expect(syncPanel(page).getByLabel(SYNC.webdavUser, { exact: true })).toBeVisible();
+    await expect(syncPanel(page).getByLabel(SYNC.webdavPassword, { exact: true })).toBeVisible();
+    await expect(syncPanel(page).getByLabel(SYNC.webdavFolder, { exact: true })).toHaveCount(0);
     await expect(syncPanel(page).locator('[data-sync-disclosure]')).toHaveCount(0);
+    await expect(signInButton(page)).toBeVisible();
   });
 
-  test('the provider choice follows the configured kind and the new kind after a switch', async ({ page }) => {
+  test('only a WebDAV folder can be changed, with the disclosure before it', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('webdav') });
-    await openSyncSetup(page);
-    const choice = syncPanel(page).getByLabel('Provider', { exact: true });
-    await expect(choice).toHaveValue('webdav');
 
-    await choice.selectOption('dropbox');
+    await openConnect(page, 'webdav');
+
+    await expect(syncPanel(page).locator('[data-sync-replaces]')).toHaveText(SYNC.replacesFolder);
+    await expect(syncPanel(page).locator('[data-disclosure-category]')).toHaveCount(CATEGORIES.length);
+  });
+
+  test('the page of Dropbox offers no other folder', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('dropbox') });
+
+    await openService(page);
+
+    await expect(settingsPage(page).locator('[data-opener="sign-in"]')).toBeVisible();
+    await expect(settingsPage(page).locator('[data-opener="folder"]')).toHaveCount(0);
+  });
+
+  test('another cloud says what it takes the place of, and is the one in use after it is connected', async ({ page }) => {
+    await start(page, { snapshot: snapshotOf('webdav') });
+    await openConnect(page, 'dropbox');
+    await expect(syncPanel(page).locator('[data-sync-replaces]')).toHaveText(SYNC.replaces('WebDAV'));
+
     await syncPanel(page).getByLabel('Dropbox app key', { exact: true }).fill('demo-app-key');
-    await syncPanel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await syncPanel(page).getByRole('button', { name: 'Confirm switch', exact: true }).click();
+    await connectButton(page).click();
 
-    await expect(choice).toHaveValue('dropbox');
-    await expect(syncPanel(page).getByLabel('Dropbox app key', { exact: true })).toBeVisible();
-    await expect(syncPanel(page).getByLabel('WebDAV folder', { exact: true })).toHaveCount(0);
-    await expect(syncPanel(page).locator('[data-sync-disclosure]')).toHaveCount(0);
-    await pageBack(page).click();
-    await expect(providerRow(page).locator('.settings-detail')).toHaveText('Connected · its own folder in Dropbox (Apps)');
+    await expect(serviceRow(page, 'dropbox')).toHaveAttribute('aria-current', 'true');
+    await expect(serviceRow(page, 'dropbox')).toBeFocused();
+    await expect(serviceRow(page, 'webdav')).not.toHaveAttribute('aria-current', 'true');
+    await expect(serviceRow(page, 'dropbox').locator('.settings-detail')).toHaveText('In use · ' + PLACE.dropbox);
   });
 });
 
@@ -1103,154 +1159,152 @@ test.describe('the change lifecycle of the setup actions', () => {
   for (const mode of ['ok', 'reject'] as const) {
     test('Connect ' + (mode === 'ok' ? 'succeeding' : 'failing natively') + ' calls native with the credential cleared, then re-reads', async ({ page }) => {
       await start(page, { snapshot: NONE, connectMode: mode });
-      await openSyncSetup(page);
+      await openConnect(page, 'webdav');
       await fillWebdav(page);
       await quiet(page);
       const from = (await calls(page)).length;
 
-      await syncPanel(page).getByRole('button', { name: 'Connect', exact: true }).click();
+      await connectButton(page).click();
 
       await expectBracketed(page, from, ['connect_sync_provider', 'read_sync_settings']);
-      await expect(syncPanel(page).getByLabel('WebDAV password', { exact: true })).toHaveValue('');
-      if (mode === 'reject') await expect(syncPanel(page).getByRole('alert')).toHaveText('The provider request failed; check the connection and retry.');
+      if (mode === 'ok') {
+        await expect(serviceRow(page, 'webdav')).toHaveAttribute('aria-current', 'true');
+        return;
+      }
+      await expect(syncPanel(page).getByRole('alert')).toHaveText('The provider request failed; check the connection and retry.');
+      await expect(syncPanel(page).getByLabel(SYNC.webdavPassword, { exact: true })).toHaveValue('');
+      await expect(connectButton(page)).toBeFocused();
     });
   }
 
   test('a failed verification shows the same sentence once, not twice', async ({ page }) => {
     await start(page, { snapshot: NONE, connectMode: 'verification-failed' });
-    await openSyncSetup(page);
+    await openConnect(page, 'dropbox');
     await syncPanel(page).getByLabel('Dropbox app key', { exact: true }).fill('demo-app-key');
-    await syncPanel(page).getByRole('button', { name: 'Connect', exact: true }).click();
+    await connectButton(page).click();
 
     const sentence = 'Provider verification failed; reconnect the provider to retry.';
     await expect(syncPanel(page).getByRole('alert')).toHaveText(sentence);
-    await expect(syncPanel(page).getByText(sentence, { exact: true })).toHaveCount(1);
+    await expect(settingsPage(page).getByText(sentence, { exact: true })).toHaveCount(1);
   });
 
   for (const mode of ['ok', 'reject'] as const) {
-    test('Reauthorize ' + (mode === 'ok' ? 'succeeding' : 'failing natively') + ' gates the foreground action around the call and offers it again after the re-read', async ({ page }) => {
+    test('Sign in ' + (mode === 'ok' ? 'succeeding' : 'failing natively') + ' gates the foreground action around the call and offers it again after the re-read', async ({ page }) => {
       await start(page, { snapshot: snapshotOf('webdav'), reauthorizeMode: mode });
-      await openSyncSetup(page);
-      await syncPanel(page).getByLabel('WebDAV user name', { exact: true }).fill('reader');
-      await syncPanel(page).getByLabel('WebDAV password', { exact: true }).fill('local-only-password');
+      await openSignIn(page);
+      await fillCredential(page);
       await quiet(page);
       const from = (await calls(page)).length;
 
-      await syncPanel(page).getByRole('button', { name: 'Reauthorize', exact: true }).click();
+      await signInButton(page).click();
 
       await expectBracketed(page, from, ['reauthorize_sync_provider', 'read_sync_settings']);
-      expect((await since(page, from, ['reauthorize_sync_provider']))[0].reason).toBe(true);
-      await expect(syncPanel(page).getByLabel('WebDAV password', { exact: true })).toHaveValue('');
-      await openSyncPanel(page);
-      await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeEnabled();
+      expect((await since(page, from, ['reauthorize_sync_provider']))[0].gated).toBe(true);
+      if (mode === 'ok') await expect(serviceRow(page, 'webdav')).toBeFocused();
+      else await expect(syncPanel(page).getByLabel(SYNC.webdavPassword, { exact: true })).toHaveValue('');
+      await closeSettings(page);
+      await expect(syncNow(page)).toHaveAttribute('aria-disabled', 'false');
     });
   }
 
-  test('Switch disconnects the former provider, connects the new one and re-reads, with the gate on and the credential cleared', async ({ page }) => {
+  test('connecting another cloud disconnects the former one, connects the new one and re-reads, with the gate on and the credential cleared', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
     await fillWebdav(page);
     await quiet(page);
     const from = (await calls(page)).length;
 
-    await syncPanel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await syncPanel(page).getByRole('button', { name: 'Confirm switch', exact: true }).click();
+    await connectButton(page).click();
 
     await expectBracketed(page, from, ['disconnect_sync_provider', 'connect_sync_provider', 'read_sync_settings']);
-    expect((await since(page, from, ['disconnect_sync_provider']))[0].reason).toBe(true);
+    expect((await since(page, from, ['disconnect_sync_provider']))[0].gated).toBe(true);
   });
 
-  test('Disconnect from the page calls native once and re-reads', async ({ page }) => {
+  test('Disconnect calls native once and re-reads', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('webdav') });
-    await openSettings(page);
+    await openService(page);
     await quiet(page);
     const from = (await calls(page)).length;
 
-    await confirmDisconnect(page);
+    await disconnectButton(page).click();
+    await confirmButton(page).click();
 
     await expectBracketed(page, from, ['disconnect_sync_provider', 'read_sync_settings']);
   });
 });
 
 test.describe('Back and Escape, one layer at a time', () => {
-  test('the Back arrows step sub-page, page, library, with the focus on the provider row and then the gear', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 600 });
-    await start(page, { snapshot: snapshotOf('dropbox'), localBooks: 40 });
-    await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
-    await page.evaluate(() => window.scrollTo(0, 150));
-    const scrolled = await page.evaluate(() => window.scrollY);
-    await openSyncSetup(page);
+  for (const [way, step] of [
+    ['the Back arrows', (page: Page) => pageBack(page).click()],
+    ['Escape alone', (page: Page) => page.keyboard.press('Escape')],
+  ] as const) {
+    test(way + ' step from the sign-in page to the cloud, the menu, the page and the library, each time on what opened it', async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 600 });
+      await start(page, { snapshot: snapshotOf('dropbox'), localBooks: 40 });
+      await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, 150));
+      const scrolled = await page.evaluate(() => window.scrollY);
+      await openSignIn(page);
 
-    await pageBack(page).click();
-    await expect(settingsPage(page)).toBeVisible();
-    await expect(syncPanel(page)).toBeHidden();
-    await expect(providerRow(page)).toBeFocused();
+      await step(page);
+      await expect(syncPanel(page)).toBeHidden();
+      await expect(settingsPage(page).locator('[data-opener="sign-in"]')).toBeFocused();
 
-    await pageBack(page).click();
-    await expect(settingsPage(page)).toBeHidden();
-    await expect(gear(page)).toBeFocused();
-    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
-    await expect(page.locator('dialog[open]')).toHaveCount(0);
-  });
+      await step(page);
+      await expect(levelHeading(page, 'Synchronization')).toBeVisible();
+      await expect(serviceRow(page, 'dropbox')).toBeFocused();
 
-  test('Escape alone steps sub-page, page, library with the same focus targets', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSyncSetup(page);
+      await step(page);
+      await expect(levelHeading(page, 'Settings')).toBeVisible();
+      await expect(syncSettingsRow(page)).toBeFocused();
 
-    await page.keyboard.press('Escape');
-    await expect(settingsPage(page)).toBeVisible();
-    await expect(syncPanel(page)).toBeHidden();
-    await expect(providerRow(page)).toBeFocused();
-
-    await page.keyboard.press('Escape');
-    await expect(settingsPage(page)).toBeHidden();
-    await expect(gear(page)).toBeFocused();
-  });
+      await step(page);
+      await expect(settingsPage(page)).toBeHidden();
+      await expect(gear(page)).toBeFocused();
+      expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
+    });
+  }
 
   test('a dialog over the page closes first on Escape, then the page on the next Escape', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
+    await openService(page);
     await disconnectButton(page).click();
 
     await page.keyboard.press('Escape');
     await expect(confirmDialog(page)).toHaveCount(0);
-    await expect(settingsPage(page)).toBeVisible();
     await expect(disconnectButton(page)).toBeFocused();
 
     await page.keyboard.press('Escape');
-    await expect(settingsPage(page)).toBeHidden();
-    await expect(gear(page)).toBeFocused();
+    await expect(disconnectButton(page)).toHaveCount(0);
+    await expect(serviceRow(page, 'dropbox')).toBeFocused();
   });
 
-  test('Escape with a pending switch declines only the switch, then leaves the sub-page', async ({ page }) => {
+  test('leaving the connect page of another cloud changes nothing', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
     await fillWebdav(page);
-    await syncPanel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await expect(syncPanel(page).locator('[data-switch-confirmation]')).toBeVisible();
 
     await page.keyboard.press('Escape');
-    await expect(syncPanel(page).locator('[data-switch-confirmation]')).toHaveCount(0);
-    await expect(syncPanel(page)).toBeVisible();
-    expect(await names(page)).not.toContain('disconnect_sync_provider');
 
-    await page.keyboard.press('Escape');
     await expect(syncPanel(page)).toBeHidden();
-    await expect(providerRow(page)).toBeFocused();
+    await expect(serviceRow(page, 'webdav')).toBeFocused();
+    await expect(serviceRow(page, 'dropbox')).toHaveAttribute('aria-current', 'true');
+    expect(await names(page)).not.toContain('disconnect_sync_provider');
   });
 
   test('Escape from a text field applies the step and discards what was typed with the unmounted form', async ({ page }) => {
     await start(page, { snapshot: NONE });
-    await openSyncSetup(page);
+    await openConnect(page, 'dropbox');
     const appKey = syncPanel(page).getByLabel('Dropbox app key', { exact: true });
     await appKey.fill('typed-app-key');
     await expect(appKey).toBeFocused();
 
     await page.keyboard.press('Escape');
     await expect(syncPanel(page)).toBeHidden();
-    await expect(providerRow(page)).toBeFocused();
+    await expect(serviceRow(page, 'dropbox')).toBeFocused();
 
-    await providerRow(page).click();
+    await serviceRow(page, 'dropbox').click();
     await expect(syncPanel(page).getByLabel('Dropbox app key', { exact: true })).toHaveValue('');
   });
 
@@ -1272,12 +1326,16 @@ test.describe('Back and Escape, one layer at a time', () => {
     await start(page, { snapshot: snapshotOf('dropbox') });
 
     for (let visit = 0; visit < 2; visit += 1) {
-      await openSyncSetup(page);
+      await openSignIn(page);
       await page.keyboard.press('Escape');
       await disconnectButton(page).click();
       await expect(confirmDialog(page)).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(confirmDialog(page)).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(serviceRow(page, 'dropbox')).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(syncSettingsRow(page)).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(settingsPage(page)).toBeHidden();
       await expect(gear(page)).toBeFocused();
@@ -1295,18 +1353,19 @@ test.describe('Android Back through the Tauri mock', () => {
 
     await openSettings(page);
     await expect.poll(() => page.evaluate(() => window.__mock.registered)).toBe(1);
-    await providerRow(page).click();
-    await expect(syncPanel(page)).toBeVisible();
-    await pressBack(page);
-    await expect(syncPanel(page)).toBeHidden();
-    await expect(providerRow(page)).toBeFocused();
+    await openService(page);
     await disconnectButton(page).click();
     await expect(confirmDialog(page)).toBeVisible();
 
     await pressBack(page);
     await expect(confirmDialog(page)).toHaveCount(0);
-    await expect(settingsPage(page)).toBeVisible();
     await expect(disconnectButton(page)).toBeFocused();
+
+    await pressBack(page);
+    await expect(serviceRow(page, 'dropbox')).toBeFocused();
+
+    await pressBack(page);
+    await expect(syncSettingsRow(page)).toBeFocused();
 
     await pressBack(page);
     await expect(settingsPage(page)).toBeHidden();
@@ -1316,12 +1375,12 @@ test.describe('Android Back through the Tauri mock', () => {
     await expect(page.locator('dialog[open]')).toHaveCount(0);
   });
 
-  test('holds during a pending connect and leaves the sub-page once the change has settled', async ({ page }) => {
+  test('holds during a pending connect and leaves the page once the change has settled', async ({ page }) => {
     await start(page, { snapshot: NONE, android: true, connectMode: 'hold' });
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
     await fillWebdav(page);
-    await syncPanel(page).getByRole('button', { name: 'Connect', exact: true }).click();
-    await expect(syncPanel(page).getByRole('status')).toHaveText('Connecting to the provider…');
+    await connectButton(page).click();
+    await expect(syncPanel(page).getByRole('status')).toContainText(SETTINGS.service.webdav.waiting);
 
     await pressBack(page);
     await expect(syncPanel(page)).toBeVisible();
@@ -1330,23 +1389,22 @@ test.describe('Android Back through the Tauri mock', () => {
 
     await pressBack(page);
     await expect(syncPanel(page)).toBeHidden();
-    await expect(providerRow(page)).toBeFocused();
+    await expect(serviceRow(page, 'webdav')).toBeFocused();
   });
 });
 
 test.describe('hold during a change', () => {
   test('Escape and Back close nothing while a connect is pending; Cancel settles it and Escape works again', async ({ page }) => {
     await start(page, { snapshot: NONE, connectMode: 'hold' });
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
     await fillWebdav(page);
 
-    await syncPanel(page).getByRole('button', { name: 'Connect', exact: true }).click();
-    await expect(syncPanel(page).getByRole('status')).toHaveText('Connecting to the provider…');
+    await connectButton(page).click();
+    await expect(syncPanel(page).getByRole('status')).toContainText(SETTINGS.service.webdav.waiting);
+    await expect(syncPanel(page).getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
 
     await page.keyboard.press('Escape');
     await pageBack(page).click();
-    await expect(settingsPage(page)).toBeVisible();
-    await expect(syncPanel(page)).toBeVisible();
     await expect(syncPanel(page).getByRole('status')).toBeVisible();
     await expect(page.locator('dialog.settings-page[open]')).toHaveCount(1);
 
@@ -1356,24 +1414,22 @@ test.describe('hold during a change', () => {
 
     await page.keyboard.press('Escape');
     await expect(syncPanel(page)).toBeHidden();
-    await expect(providerRow(page)).toBeFocused();
+    await expect(serviceRow(page, 'webdav')).toBeFocused();
   });
 
   test('Escape and Back close nothing while a confirmed Disconnect is pending', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'hold' });
-    await openSettings(page);
-    await disconnectButton(page).click();
-    await confirmButton(page).click();
+    await confirmDisconnect(page);
     await expect(disconnectButton(page)).toBeDisabled();
 
     await page.keyboard.press('Escape');
     await pageBack(page).click();
-    await expect(settingsPage(page)).toBeVisible();
+    await expect(levelHeading(page, 'Dropbox')).toBeVisible();
 
     await page.evaluate(() => window.__mock.releaseDisconnect());
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expectDisconnected(page, 'dropbox');
     await page.keyboard.press('Escape');
-    await expect(settingsPage(page)).toBeHidden();
+    await expect(levelHeading(page, 'Settings')).toBeVisible();
   });
 });
 
@@ -1430,51 +1486,48 @@ test.describe('privacy sweep', () => {
     expect(haystack).not.toContain(TOKEN);
   }
 
-  test('no password or token sentinel survives connect, reauthorize, switch or disconnect, failing or not', async ({ page }) => {
+  test('no password or token sentinel survives connect, sign-in, a change of folder or disconnect, failing or not', async ({ page }) => {
     const consoleLines: string[] = [];
     page.on('console', message => consoleLines.push(message.text()));
     page.on('pageerror', error => consoleLines.push(error.message));
     await start(page, { snapshot: NONE, connectMode: 'reject' });
 
     // A failing Connect with a bearer token.
-    await openSyncSetup(page);
-    await syncPanel(page).getByLabel('Provider', { exact: true }).selectOption('webdav');
-    await syncPanel(page).getByLabel('WebDAV folder', { exact: true }).fill(DESTINATION);
-    await syncPanel(page).getByLabel('WebDAV authentication', { exact: true }).selectOption('bearer');
-    await syncPanel(page).getByLabel('WebDAV bearer token', { exact: true }).fill(TOKEN);
-    await syncPanel(page).getByRole('button', { name: 'Connect', exact: true }).click();
+    await openConnect(page, 'webdav');
+    await syncPanel(page).getByLabel(SYNC.webdavFolder, { exact: true }).fill(DESTINATION);
+    await syncPanel(page).getByRole('button', { name: SYNC.useToken, exact: true }).click();
+    await syncPanel(page).getByLabel(SYNC.webdavToken, { exact: true }).fill(TOKEN);
+    await connectButton(page).click();
     await expect(syncPanel(page).getByRole('alert')).toBeVisible();
     await sweep(page, consoleLines);
 
     // A successful Connect with a password.
     await page.evaluate(() => { window.__mock.connectMode = 'ok'; });
-    await syncPanel(page).getByLabel('WebDAV authentication', { exact: true }).selectOption('basic');
-    await syncPanel(page).getByLabel('WebDAV user name', { exact: true }).fill('reader');
-    await syncPanel(page).getByLabel('WebDAV password', { exact: true }).fill(PASSWORD);
-    await syncPanel(page).getByRole('button', { name: 'Connect', exact: true }).click();
-    await expect(syncPanel(page).getByRole('button', { name: 'Reauthorize', exact: true })).toBeVisible();
+    await syncPanel(page).getByRole('button', { name: SYNC.usePassword, exact: true }).click();
+    await fillCredential(page, PASSWORD);
+    await connectButton(page).click();
+    await expect(serviceRow(page, 'webdav')).toHaveAttribute('aria-current', 'true');
     await sweep(page, consoleLines);
 
-    // Reauthorize with a password, failing.
+    // A sign-in with a password, failing.
     await page.evaluate(() => { window.__mock.reauthorizeMode = 'reject'; });
-    await syncPanel(page).getByLabel('WebDAV user name', { exact: true }).fill('reader');
-    await syncPanel(page).getByLabel('WebDAV password', { exact: true }).fill(PASSWORD);
-    await syncPanel(page).getByRole('button', { name: 'Reauthorize', exact: true }).click();
+    await openSignIn(page);
+    await fillCredential(page, PASSWORD);
+    await signInButton(page).click();
     await expect(syncPanel(page).getByRole('alert')).toBeVisible();
     await sweep(page, consoleLines);
 
-    // Switch to another destination with a password.
-    await syncPanel(page).getByLabel('WebDAV folder', { exact: true }).fill('https://other.example.test/books');
-    await syncPanel(page).getByLabel('WebDAV user name', { exact: true }).fill('reader');
-    await syncPanel(page).getByLabel('WebDAV password', { exact: true }).fill(PASSWORD);
-    await syncPanel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await syncPanel(page).getByRole('button', { name: 'Confirm switch', exact: true }).click();
-    await expect(syncPanel(page).getByRole('button', { name: 'Switch provider or destination', exact: true })).toBeEnabled();
+    // Another folder with a password.
+    await openConnect(page, 'webdav');
+    await syncPanel(page).getByLabel(SYNC.webdavFolder, { exact: true }).fill('https://other.example.test/books');
+    await fillCredential(page, PASSWORD);
+    await connectButton(page).click();
+    await expect(serviceRow(page, 'webdav')).toContainText('other.example.test/books');
     await sweep(page, consoleLines);
 
     // Disconnect.
     await confirmDisconnect(page);
-    await expect(providerRow(page)).toHaveAttribute('data-provider-state', 'inactive');
+    await expectDisconnected(page, 'webdav');
     await sweep(page, consoleLines);
   });
 });
@@ -1484,80 +1537,69 @@ const ALPHA: RemovedSeed = { title: 'Alpha journal', author: 'Al Writer', filena
 const BETA: RemovedSeed = { title: 'Beta native', author: 'Bea Writer', filename: 'beta.epub', source: 'native' };
 const UNTITLED: RemovedSeed = { title: '', author: '', filename: 'untitled-book.epub', source: 'journal' };
 
-const removedRow = (page: Page) => settingsPage(page).getByRole('button', { name: REMOVED_BOOKS_ROW });
 const restoreOf = (page: Page, seed: RemovedSeed) =>
   removedBookRows(page).filter({ hasText: seed.title }).getByRole('button', { name: SETTINGS.restore, exact: true });
 const restoreRequests = (page: Page) => page.evaluate(() => window.__mock.restores);
 const alertOf = (page: Page) => settingsPage(page).getByRole('alert');
 const statusOf = (page: Page) => settingsPage(page).getByRole('status');
 
-test.describe('the Removed books row', () => {
-  test('sits after Last synchronized and before Disconnect', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
+test.describe('the row of the books', () => {
+  const detail = (page: Page) => cloudRow(page).locator('.settings-detail');
 
-    const order = await settingsPage(page).locator('.settings-row, .settings-danger').evaluateAll(elements => elements.map(element =>
-      element.hasAttribute('data-provider-state') ? 'provider'
-        : element.hasAttribute('data-last-synchronized') ? 'last synchronized'
-          : element.classList.contains('settings-danger') ? 'disconnect' : (element.textContent ?? '').trim()));
-
-    expect(order).toEqual(['provider', 'last synchronized', SETTINGS.removedBooks, SETTINGS.cloudContent, 'disconnect']);
-  });
-
-  test('has no detail line when nothing is removed', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox') });
-    await openSettings(page);
-
-    await expect(removedRow(page).locator('.settings-detail')).toHaveCount(0);
-  });
-
-  test('says 1 book for one removed book', async ({ page }) => {
+  test('sits before the clouds and is called after the cloud while one is in use', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
-    await openSettings(page);
+    await openSyncMenu(page);
 
-    await expect(removedRow(page).locator('.settings-detail')).toHaveText(SETTINGS.removedBookCount(1));
-    expect(SETTINGS.removedBookCount(1)).toBe('1 book');
+    const order = await settingsPage(page).locator('.settings-row').evaluateAll(rows => rows.map(row => row.querySelector('.settings-row-text > span')?.textContent));
+
+    expect(order).toEqual([SETTINGS.cloudBooks, 'Dropbox', 'WebDAV']);
   });
 
-  test('says N books for several removed books', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA, UNTITLED] });
-    await openSettings(page);
-
-    await expect(removedRow(page).locator('.settings-detail')).toHaveText('3 books');
-  });
-
-  test('is drawn with no provider and offers no Disconnect', async ({ page }) => {
+  test('is absent with no cloud and nothing removed', async ({ page }) => {
     await start(page, { snapshot: NONE });
-    await openSettings(page);
+    await openSyncMenu(page);
 
-    await expect(removedRow(page)).toBeVisible();
-    await expect(disconnectButton(page)).toHaveCount(0);
+    await expect(serviceRow(page, 'dropbox')).toBeVisible();
+    await expect(cloudRow(page)).toHaveCount(0);
   });
+
+  for (const [text, removed] of [['1 book', [ALPHA]], ['3 books', [ALPHA, BETA, UNTITLED]]] as const) {
+    test('with no cloud it is the removed books, and says ' + text, async ({ page }) => {
+      await start(page, { snapshot: NONE, removed: [...removed] });
+      await openSyncMenu(page);
+
+      await expect(cloudRow(page).locator('.settings-row-text > span')).toHaveText([SETTINGS.removedBooks, text]);
+    });
+  }
 
   test('is drawn with its count while the settings read is still held', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'hold', removed: [ALPHA, BETA] });
     await openSettings(page);
+    await syncRow(page).click();
 
-    await expect(removedRow(page).locator('.settings-detail')).toHaveText('2 books');
-    await expect(providerRow(page)).toHaveCount(0);
+    await expect(detail(page)).toHaveText('2 books');
+    await expectNoService(page);
   });
 
   test('is drawn with its count after a failed settings read', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'fail', removed: [ALPHA] });
     await openSettings(page);
+    await syncRow(page).click();
 
-    await expect(settingsPage(page).getByText(UNREADABLE, { exact: true })).toBeVisible();
-    await expect(removedRow(page).locator('.settings-detail')).toHaveText('1 book');
+    await expect(settingsPage(page).getByText(SYNC.overview.unreadable, { exact: true })).toBeVisible();
+    await expect(detail(page)).toHaveText('1 book');
   });
 });
 
 test.describe('the Removed books level', () => {
-  test('opens as a third level of the one dialog, with Back focused and the heading', async ({ page }) => {
+  test('opens as a level of the one dialog, with Back focused and the heading of the cloud', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
 
     await openRemovedBooks(page);
 
     await expect(page.locator('dialog[open]')).toHaveCount(1);
+    await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeVisible();
+    await expect(settingsPage(page).getByRole('heading', { level: 3, name: SETTINGS.cloudRemoved(1), exact: true })).toBeVisible();
     await expect(pageBack(page)).toBeFocused();
   });
 
@@ -1587,25 +1629,28 @@ test.describe('the Removed books level', () => {
     expect(sizes.filter(size => size < 47.5)).toEqual([]);
   });
 
-  test('with nothing removed shows the one muted note', async ({ page }) => {
+  test('with a cloud and nothing removed lists no removed book', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openRemovedBooks(page);
 
-    await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
+    await expect(settingsPage(page).getByText(SETTINGS.cloudBooksEmpty, { exact: true })).toBeVisible();
     await expect(removedBookRows(page)).toHaveCount(0);
   });
 
-  test('with nothing removed leaves Back as the only focusable element', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox') });
+  test('with no cloud and nothing left shows the one muted note and only Back to focus', async ({ page }) => {
+    await start(page, { snapshot: NONE, removed: [ALPHA] });
     await openRemovedBooks(page);
+    await expect(levelHeading(page, SETTINGS.removedBooks)).toBeVisible();
 
+    await restoreRemoved(page, ALPHA.title);
+
+    await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
     const focusable = await settingsPage(page).locator('button, a[href], input, select, textarea, [tabindex]').evaluateAll(
       elements => elements.map(element => element.getAttribute('aria-label')));
-
     expect(focusable).toEqual([SETTINGS.back]);
   });
 
-  test('lists the rows while the settings read is held, with no provider row behind it', async ({ page }) => {
+  test('lists the rows while the settings read is held', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), readMode: 'hold', removed: [ALPHA] });
 
     await openRemovedBooks(page);
@@ -1621,18 +1666,18 @@ test.describe('the Removed books level', () => {
     await expect(removedBookRows(page)).toHaveCount(2);
   });
 
-  test('opening the level and stepping back adds no call but the export reads and no provider request (NFR-01)', async ({ page }) => {
+  test('opening the level and stepping back reads this device only (NFR-01)', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
     await expect(page.getByRole('button', { name: /^Local 0 / })).toBeVisible();
     await quiet(page);
-    const before = (await callsBeyondExport(page)).length;
+    const before = (await calls(page)).length;
 
     await openRemovedBooks(page);
     await expect(removedBookRows(page)).toHaveCount(2);
     await pageBack(page).click();
     await closeSettings(page);
 
-    expect((await callsBeyondExport(page)).length).toBe(before);
+    expect((await names(page)).slice(before).filter(name => !LOCAL_READS.includes(name))).toEqual([]);
   });
 });
 
@@ -1671,7 +1716,7 @@ test.describe('Restore', () => {
     await restoreRemoved(page, ALPHA.title);
 
     await expect(pageBack(page)).toBeFocused();
-    await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
+    await expect(removedBookRows(page)).toHaveCount(0);
   });
 
   test('sends one guarded request for the displayed tombstone and asks no confirmation', async ({ page }) => {
@@ -1698,15 +1743,15 @@ test.describe('Restore', () => {
     await expect(page.getByRole('button', { name: new RegExp('^' + BETA.title) })).toBeVisible();
   });
 
-  test('lowers the count on the Removed books row once the level is left', async ({ page }) => {
-    await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA, BETA] });
+  test('lowers the count on the row once the level is left', async ({ page }) => {
+    await start(page, { snapshot: NONE, removed: [ALPHA, BETA] });
     await openRemovedBooks(page);
     await restoreRemoved(page, ALPHA.title);
     await expect(statusOf(page)).toHaveText(SETTINGS.restoreSuccess);
 
     await pageBack(page).click();
 
-    await expect(removedRow(page).locator('.settings-detail')).toHaveText('1 book');
+    await expect(cloudRow(page).locator('.settings-detail')).toHaveText('1 book');
   });
 
   test('calls no provider and lists nothing', async ({ page }) => {
@@ -1788,7 +1833,7 @@ test.describe('a Restore in flight (FR-03)', () => {
 
     await pageBack(page).click();
 
-    await expect(removedBooksLevel(page)).toBeVisible();
+    await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeVisible();
   });
 
   test('holds Escape', async ({ page }) => {
@@ -1796,7 +1841,7 @@ test.describe('a Restore in flight (FR-03)', () => {
 
     await page.keyboard.press('Escape');
 
-    await expect(removedBooksLevel(page)).toBeVisible();
+    await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeVisible();
   });
 
   test('holds Android Back', async ({ page }) => {
@@ -1804,7 +1849,7 @@ test.describe('a Restore in flight (FR-03)', () => {
 
     await page.evaluate(() => window.__mock.backPress());
 
-    await expect(removedBooksLevel(page)).toBeVisible();
+    await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeVisible();
   });
 
   test('lets the level step back once the Restore has settled', async ({ page }) => {
@@ -1814,45 +1859,48 @@ test.describe('a Restore in flight (FR-03)', () => {
 
     await page.keyboard.press('Escape');
 
-    await expect(removedBooksLevel(page)).toBeHidden();
+    await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeHidden();
     await expect(settingsPage(page)).toBeVisible();
   });
 });
 
-test.describe('Back, Escape and Android Back from the Removed books level', () => {
-  test('the Back arrow steps from the level to the page, not to the library', async ({ page }) => {
+test.describe('Back, Escape and Android Back from the books in the cloud', () => {
+  test('the Back arrow steps from the level to the menu, not to the library', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
     await openRemovedBooks(page);
 
     await pageBack(page).click();
 
-    await expect(removedBooksLevel(page)).toBeHidden();
-    await expect(settingsPage(page).getByRole('heading', { level: 2, name: SETTINGS.pageTitle })).toBeVisible();
+    await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeHidden();
+    await expect(settingsPage(page).getByRole('heading', { level: 2, name: SETTINGS.syncSection })).toBeVisible();
   });
 
-  test('the Back arrow returns the focus to the Removed books row', async ({ page }) => {
+  test('the Back arrow returns the focus to the row of the books', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
     await openRemovedBooks(page);
 
     await pageBack(page).click();
 
-    await expect(removedRow(page)).toBeFocused();
+    await expect(cloudRow(page)).toBeFocused();
   });
 
-  test('Escape steps from the level to the page and focuses the Removed books row', async ({ page }) => {
+  test('Escape steps from the level to the menu and focuses the row of the books', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
     await openRemovedBooks(page);
 
     await page.keyboard.press('Escape');
 
-    await expect(removedBooksLevel(page)).toBeHidden();
-    await expect(removedRow(page)).toBeFocused();
+    await expect(levelHeading(page, SETTINGS.cloudBooks)).toBeHidden();
+    await expect(cloudRow(page)).toBeFocused();
   });
 
-  test('a second Escape leaves Settings and focuses the gear', async ({ page }) => {
+  test('two more Escapes leave Settings and focus the gear', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
     await openRemovedBooks(page);
     await page.keyboard.press('Escape');
+    await expect(cloudRow(page)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(syncSettingsRow(page)).toBeFocused();
 
     await page.keyboard.press('Escape');
 
@@ -1865,20 +1913,22 @@ test.describe('Back, Escape and Android Back from the Removed books level', () =
     await openRemovedBooks(page);
 
     await page.evaluate(() => window.__mock.backPress());
-    await expect(removedBooksLevel(page)).toBeHidden();
-    await expect(settingsPage(page)).toBeVisible();
+    await expect(levelHeading(page, SETTINGS.syncSection)).toBeVisible();
+
+    await page.evaluate(() => window.__mock.backPress());
+    await expect(levelHeading(page, SETTINGS.pageTitle)).toBeVisible();
 
     await page.evaluate(() => window.__mock.backPress());
     await expect(settingsPage(page)).toBeHidden();
   });
 
-  test('Android Back from the level returns the focus to the Removed books row', async ({ page }) => {
+  test('Android Back from the level returns the focus to the row of the books', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA], android: true });
     await openRemovedBooks(page);
 
     await page.evaluate(() => window.__mock.backPress());
 
-    await expect(removedRow(page)).toBeFocused();
+    await expect(cloudRow(page)).toBeFocused();
   });
 });
 
@@ -1890,19 +1940,19 @@ test.describe('the export sections', () => {
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
   });
 
-  test('add only their resets to the buttons: Back, the provider row, Removed books, Cloud content, Disconnect and the three template resets only', async ({ page }) => {
+  test('add only their resets to the buttons: Back, the Synchronization row and the three template resets only', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(8);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(5);
   });
 
-  test('are drawn with no provider, in the same order, with only Back, the provider row, Removed books and the three template resets to focus', async ({ page }) => {
+  test('are drawn with no provider, in the same order, with only Back, the Synchronization row and the three template resets to focus', async ({ page }) => {
     await start(page, { snapshot: NONE });
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(6);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(5);
   });
 
   test('are drawn before the settings read has finished', async ({ page }) => {
@@ -1925,15 +1975,14 @@ test.describe('the export sections', () => {
     expect((await names(page)).slice(before).sort()).toEqual(['read_vault', 'settings_load']);
   });
 
-  test('store no setting through the Removed books level and the sub-page', async ({ page }) => {
+  test('store no setting through the Synchronization menu and its pages', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), removed: [ALPHA] });
     await quiet(page);
     const before = (await calls(page)).length;
 
     await openRemovedBooks(page);
-    await pageBack(page).click();
-    await openSyncSetup(page);
-    await pageBack(page).click();
+    await openSignIn(page);
+    await closeSettings(page);
 
     expect((await names(page)).slice(before).filter(name => /^settings_(save|reset)$/.test(name))).toEqual([]);
   });

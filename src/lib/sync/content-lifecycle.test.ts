@@ -200,13 +200,13 @@ describe('content lifecycle confirmation plans', () => {
     expect(removal).toMatchObject({plan:{title:'Remove “Book” from the library on all devices?'}});
     expect(removal).toMatchObject({plan:{confirmLabel:'Remove'}});
     expect(removal).toMatchObject({plan:{consequence:
-      'Your highlights and notes stay. You can restore it in Settings → Synchronization → Removed books.'}});
+      'Your highlights and notes stay. You can restore it in Settings → Synchronization.'}});
     expect(removal).toMatchObject({plan:{consequence:strings.removeBody}});
   });
 
   it('keeps removal success copy distinct and pointing to Restore', () => {
     expect(strings.removedSuccess).toBe(
-      'Book removed. You can restore it in Settings → Synchronization → Removed books.',
+      'Book removed. You can restore it in Settings → Synchronization.',
     );
     expect(strings.removedSuccess).toContain('removed');
     expect(strings.removedSuccess).toContain('restore');

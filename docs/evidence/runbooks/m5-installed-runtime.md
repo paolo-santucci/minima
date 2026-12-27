@@ -64,7 +64,7 @@ Every scenario below is blocked on the prerequisites above and has not been run.
 
 | Scenario | Steps | Expected observation |
 | --- | --- | --- |
-| Settings: Removed books and Restore | Remove a book from the library, open Settings, Synchronization, Removed books, choose Restore | The book returns with its highlights and notes; no remote object was deleted by the removal. |
+| Settings: Removed books and Restore | Remove a book from the library, open Settings, Synchronization, Books in the cloud, choose Restore | The book returns with its highlights and notes; no remote object was deleted by the removal. |
 | Settings: export sections | Choose a vault, type a folder and a template in Obsidian, Book map and Quote export, then restart the app | Each value is still there; an invalid one is named under its field and was not stored. |
 | Book actions sheet on a local card | Open the sheet on a book held on this device | Local actions are offered; actions that do not apply are left out, not disabled. |
 | Book actions sheet on a cloud card | Open the sheet on a cloud card | Only the actions that apply to a book not on this device are offered. |

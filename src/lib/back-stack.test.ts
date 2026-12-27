@@ -11,16 +11,16 @@ import {
   type SettingsBackState,
 } from './back-stack';
 
-const ORDER = ['settings', 'exportSheet', 'confirmation', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
-const IDS = ['settings', 'export', 'confirmation', 'book-actions', 'review', 'view-sheet', 'series-folder', 'sync-panel'] as const;
+const ORDER = ['confirmation', 'settings', 'exportSheet', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
+const IDS = ['confirmation', 'settings', 'export', 'book-actions', 'review', 'view-sheet', 'series-folder', 'sync-panel'] as const;
 const ALL = (1 << ORDER.length) - 1;
 
 function layersFromMask(mask: number): LibraryLayers {
   const on = (i: number) => (mask & (1 << i)) !== 0;
   return {
-    settings: on(0),
-    exportSheet: on(1),
-    confirmation: on(2),
+    confirmation: on(0),
+    settings: on(1),
+    exportSheet: on(2),
     bookActions: on(3),
     review: on(4),
     viewSheet: on(5),
@@ -58,8 +58,8 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
     expect(topLibraryLayer(layersFromMask(1 << i))).toBe(id);
   });
 
-  it('returns settings when all layers are open', () => {
-    expect(topLibraryLayer(layersFromMask(ALL))).toBe('settings');
+  it('returns the confirmation when all layers are open, because one can ask over Settings', () => {
+    expect(topLibraryLayer(layersFromMask(ALL))).toBe('confirmation');
   });
 
   it('closes exactly one layer per press in the fixed order', () => {
@@ -125,25 +125,24 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
 });
 
 describe('settingsBack (spec 5.1.5)', () => {
-  const LEVELS = ['page', 'sync-setup', 'removed-books', 'cloud-content'] as const;
   const CONFIRMING = [null, 'disconnect', 'cleanup'] as const;
   const cases: [SettingsBackState, SettingsBack][] = [];
-  for (const level of LEVELS) {
+  for (const nested of [false, true]) {
     for (const confirming of CONFIRMING) {
       for (const transition of [false, true]) {
         for (const restoring of [false, true]) {
           const expected: SettingsBack =
             confirming !== null ? 'close-confirmation'
               : transition || restoring ? 'hold'
-                : level === 'page' ? 'leave' : level;
-          cases.push([{ level, confirming, transition, restoring }, expected]);
+                : nested ? 'up' : 'leave';
+          cases.push([{ nested, confirming, transition, restoring }, expected]);
         }
       }
     }
   }
 
-  it('has all 48 combinations of level, confirming, transition and restoring', () => {
-    expect(cases).toHaveLength(4 * 3 * 2 * 2);
+  it('has all 24 combinations of nested, confirming, transition and restoring', () => {
+    expect(cases).toHaveLength(2 * 3 * 2 * 2);
   });
 
   it.each(cases)('%j -> %s', (state, expected) => {
@@ -151,23 +150,23 @@ describe('settingsBack (spec 5.1.5)', () => {
   });
 
   it('lets an open confirmation win over a transition or a pending Restore', () => {
-    for (const level of LEVELS) {
+    for (const nested of [false, true]) {
       for (const transition of [false, true]) {
         for (const restoring of [false, true]) {
-          expect(settingsBack({ level, confirming: 'disconnect', transition, restoring })).toBe('close-confirmation');
+          expect(settingsBack({ nested, confirming: 'disconnect', transition, restoring })).toBe('close-confirmation');
         }
       }
     }
   });
 
   it('does not mutate a frozen input and is repeatable', () => {
-    const input = Object.freeze({ level: 'removed-books', confirming: null, transition: false, restoring: true } as const);
+    const input = Object.freeze({ nested: true, confirming: null, transition: false, restoring: true } as const);
     expect(settingsBack(input)).toBe('hold');
     expect(settingsBack(input)).toBe('hold');
   });
 
   it('drives the Android Back sequence of FR-33 through every settings layer', () => {
-    let state: SettingsBackState = { level: 'sync-setup', confirming: 'disconnect', transition: true, restoring: true };
+    let state: SettingsBackState = { nested: true, confirming: 'disconnect', transition: true, restoring: true };
     let open = true;
     const results: (SettingsBack | null)[] = [];
     for (let press = 0; press < 8; press++) {
@@ -176,19 +175,19 @@ describe('settingsBack (spec 5.1.5)', () => {
       results.push(action);
       if (action === 'close-confirmation') state = { ...state, confirming: null };
       else if (action === 'hold') state = state.transition ? { ...state, transition: false } : { ...state, restoring: false };
-      else if (action === 'sync-setup' || action === 'removed-books') state = { ...state, level: 'page' };
+      else if (action === 'up') state = { ...state, nested: false };
       else if (action === 'leave') open = false;
     }
-    expect(results).toEqual(['close-confirmation', 'hold', 'hold', 'sync-setup', 'leave', null, null, null]);
+    expect(results).toEqual(['close-confirmation', 'hold', 'hold', 'up', 'leave', null, null, null]);
   });
 
-  it('holds while a Restore is pending and then returns the removed-books layer', () => {
-    let state: SettingsBackState = { level: 'removed-books', confirming: null, transition: false, restoring: true };
+  it('holds while a Restore is pending and then goes up one level', () => {
+    let state: SettingsBackState = { nested: true, confirming: null, transition: false, restoring: true };
     const results: SettingsBack[] = [settingsBack(state)];
     state = { ...state, restoring: false };
     results.push(settingsBack(state));
-    state = { ...state, level: 'page' };
+    state = { ...state, nested: false };
     results.push(settingsBack(state));
-    expect(results).toEqual(['hold', 'removed-books', 'leave']);
+    expect(results).toEqual(['hold', 'up', 'leave']);
   });
 });

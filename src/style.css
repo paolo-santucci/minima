@@ -202,34 +202,34 @@ main[data-appearance="eink"] .appearance-panel .size button[aria-disabled=true] 
 .appearance-panel .range { display: grid; gap: .25rem; margin-bottom: .75rem; }
 .appearance-panel summary { display: flex; align-items: center; min-height: var(--minima-touch-target); margin-bottom: .5rem; font-weight: 600; color: var(--page-accent); cursor: pointer; }
 
-/* Foreground synchronization status. It reuses the existing palette, border and
-   spacing values; no new token is introduced for this surface. */
-.sync-status { margin-top: 1.5rem; display: grid; gap: .5rem; }
-/* The sync details (bible §6.6): a card that floats under the sync line, status only; the shelf keeps its place. A plain
+/* The sync details (bible §6.6): a card that floats under the sync line; the shelf keeps its place. A plain
    `display` would beat the UA rule for `hidden`, so it applies only while shown. */
 .sync-panel:not([hidden]) { display: grid; gap: .75rem; position: absolute; z-index: 2; width: min(100% - 2rem, 24rem); max-height: max(12rem, 100dvh - 11rem); overflow-y: auto; overscroll-behavior: contain; padding: 1rem; background: var(--page-card); border: 1px solid var(--page-ink-muted); border-radius: 1rem; }
 main[data-appearance="eink"] .sync-panel:not([hidden]) { border: var(--page-edge); }
 /* Covers the shelf, not the header or the sync line, while the details are open. */
 .sync-dismiss { position: fixed; inset: 0; z-index: 1; }
 .library:has(> .sync-dismiss) > :is(header, .sync-line) { position: relative; z-index: 2; }
-.sync-panel .sync-status { margin-top: 0; }
-/* Grid items default to min-width: auto, so one unbroken token (a timestamp) would stretch the card past the viewport at 200 % text. */
-.sync-panel > *, .sync-panel .sync-status > * { min-width: 0; overflow-wrap: anywhere; }
-.sync-panel .sync-materialization > div, .sync-panel .sync-outcomes > div { flex-wrap: wrap; }
-.sync-status p { margin: 0; }
-.sync-reason, .sync-detail, .sync-progress, .sync-retention, .sync-last-success { color: var(--page-ink-muted); font-size: .9rem; }
-.sync-outcomes { margin: 0; display: grid; gap: .3rem; }
-.sync-outcomes > div { display: flex; justify-content: space-between; gap: 1rem; }
-.sync-outcomes dt { color: var(--page-ink-muted); }
-.sync-outcomes dd { margin: 0; text-align: right; }
-.sync-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-
-/* The additive materialization region. It reuses the existing palette, border and
-   spacing values of the outcome rows; no new token is introduced for it. */
-.sync-materialization { margin: 0; display: grid; gap: .3rem; }
-.sync-materialization > div { display: flex; justify-content: space-between; gap: 1rem; }
-.sync-materialization dt { color: var(--page-ink-muted); }
-.sync-materialization dd { margin: 0; text-align: right; }
+/* The state, its facts and its one action, drawn alike in the sync details and on the Synchronization page (bible §6.6, §6.8). */
+.sync-details { display: grid; min-width: 0; }
+/* Grid items default to min-width: auto, so one unbroken word would stretch the card past the viewport at 200 % text. */
+.sync-details > * { min-width: 0; }
+.sync-state { display: flex; gap: .875rem; align-items: flex-start; }
+.sync-state > svg { flex: none; width: 1.75rem; height: 1.75rem; }
+.sync-state > div { min-width: 0; }
+.sync-title { margin: 0; font: 600 1.25rem/1.4 var(--page-serif); overflow-wrap: anywhere; }
+.sync-text { margin: .125rem 0 0; font-size: .875rem; line-height: 1.45; color: var(--page-ink-muted); overflow-wrap: anywhere; }
+.sync-action { width: 100%; min-height: var(--minima-touch-target); margin-top: 1rem; border-radius: 1rem; }
+.sync-facts { margin: 0; font-size: .875rem; }
+.sync-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding-block: .3125rem; }
+.sync-facts dt { color: var(--page-ink-muted); }
+.sync-facts dd { margin: 0 0 0 auto; min-width: 0; text-align: end; overflow-wrap: anywhere; }
+.sync-details > :is(.sync-facts, .sync-choices, .sync-manage, .sync-cancel) { margin-top: .875rem; border-top: var(--page-rule-width) solid var(--page-rule); }
+.sync-details > :is(.sync-facts, .sync-choices) { padding-top: .5rem; }
+.sync-details > :is(.sync-choices, .sync-manage) .settings-row, .sync-details > .sync-manage { width: 100%; margin-inline: 0; padding-inline: 0; }
+/* The last row reaches into the card's own padding, so it ends the card without a gap. */
+.sync-details > .sync-manage, .sync-details > .sync-cancel { margin-bottom: -.5rem; border-radius: 0; }
+.sync-details > .sync-cancel { justify-self: stretch; padding-inline: 0; text-align: start; }
+.sync-choices:focus { outline: none; }
 
 .reader:focus { outline: none; }
 
@@ -303,6 +303,42 @@ main[data-appearance="eink"] .cloud-disc.downloading .download-percent { display
 .settings-page .folder-subtitle { margin-bottom: 1rem; }
 .settings-section { border-top: var(--page-rule-width) solid var(--page-rule); }
 .settings-section-label { scroll-margin-top: calc(var(--inset-top) + 1rem); margin: 1rem 0 .5rem; font-size: .875rem; font-weight: 600; text-transform: uppercase; color: var(--page-ink-muted); }
+/* The labels of the Synchronization pages, as drawn in their mockups: sentence case, closer to their rows. */
+.settings-label { margin: 1.25rem 0 .25rem; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); overflow-wrap: anywhere; }
+.settings-entry { padding-block: 1rem; }
+.settings-entry .settings-row > svg:first-child { color: var(--page-ink); width: 1.75rem; height: 1.75rem; }
+.settings-row > svg:first-child + .settings-row-text, .service-mark + .settings-row-text, .cloud-cover + .settings-row-text { flex: 1; }
+.settings-section:is(.sync-overview) { padding-block: 1.25rem; }
+.settings-section:has(> .settings-label) { padding-bottom: .75rem; }
+.settings-title + .settings-section { margin-top: .75rem; }
+/* The place of the check is kept in every row, so the names line up. */
+.service-mark { flex: none; width: 1.5rem; }
+.service-in-use .service-name { font-weight: 600; }
+.sync-categories { margin: .5rem 0; padding-inline-start: 1.25rem; font-size: .875rem; line-height: 1.75; color: var(--page-ink-muted); }
+.sync-connect { padding-block: 1rem; }
+.sync-connect p:not(.settings-note, .settings-failure) { margin: 0 0 1.25rem; line-height: 1.5; }
+.sync-connect h3 { margin: 1.25rem 0 0; font-size: 1rem; font-weight: 600; }
+.sync-connect .settings-field > .settings-note { margin-bottom: 0; }
+.sync-nothing-yet { text-align: center; }
+.sync-wait { display: grid; justify-items: center; gap: 1rem; padding-block: 18vh 2rem; text-align: center; }
+.sync-wait [role=status] { max-width: 22rem; color: var(--page-ink-muted); }
+.sync-wait svg { display: block; width: 3.5rem; height: 3.5rem; margin: 0 auto 1rem; color: var(--page-ink); }
+.sync-connect .sync-title { margin: 0 0 .25rem; color: var(--page-ink); }
+.sync-technical summary { display: flex; align-items: center; justify-content: space-between; min-height: var(--minima-touch-target); margin-block: .75rem; list-style: none; cursor: pointer; }
+.sync-technical summary::-webkit-details-marker { display: none; }
+.sync-technical summary svg { transform: rotate(90deg); color: var(--page-ink-muted); }
+.sync-technical[open] summary svg { transform: rotate(-90deg); }
+.sync-technical summary:focus-visible { outline: 2px solid var(--page-accent); outline-offset: -2px; }
+.sync-technical-label { margin: 1rem 0 0; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); }
+/* A book in a list: a small cover, the title and the author (bible §6.8). */
+.settings-row.cloud-row { justify-content: flex-start; align-items: flex-start; gap: .875rem; padding-block: .5rem; }
+.cloud-row > .settings-row-text { align-self: center; }
+.cloud-cover { flex: none; display: grid; place-items: center; width: 2.25rem; height: 3.375rem; overflow: hidden; border: 1px solid var(--page-ink-muted); border-radius: .25rem; font: 600 1rem/1 var(--page-serif); color: var(--page-accent); }
+.cloud-cover:has(img) { border: 0; }
+.cloud-cover img { width: 100%; height: 100%; object-fit: cover; }
+.cloud-actions { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.cloud-actions .text-button { padding-inline: 0; }
+.cloud-actions .danger { color: var(--page-danger); }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: calc(100% + 2rem); min-height: var(--minima-touch-target); margin-inline: -1rem; padding: .75rem 1rem; border-radius: var(--radius-control); text-align: start; font: inherit; color: var(--page-ink); }
 .settings-row-text { display: grid; gap: .25rem; min-width: 0; overflow-wrap: anywhere; }
 .settings-detail { font-size: .875rem; color: var(--page-ink-muted); }

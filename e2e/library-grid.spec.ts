@@ -898,6 +898,21 @@ async function seedView(page: Page, view: { groupBy?: string; sortBy?: string })
   await page.addInitScript(value => localStorage.setItem('minima.library-view.v1', value), JSON.stringify(view));
 }
 
+/** One author: a book and a series whose names need more than two lines, and a short title. */
+const LONG_TITLES: Book[] = [
+  row(1, 'Il mestiere di scrivere. Esercizi, lezioni, saggi di scrittura creativa', 'Raymond Carver', '1997'),
+  row(2, 'Cathedral', 'Raymond Carver', '1983'),
+  ...[1, 2].map(index => row(index + 2, 'Volume ' + index, 'Raymond Carver', '199' + index,
+    { series: 'The Collected Stories, Essays and Poems of Raymond Carver', seriesIndex: index })),
+];
+
+/** The line under the title of every book card; a folder card has its count there. */
+const authorLines = (page: Page) => shelf(page).locator('.book:not(.series-card) > strong + span');
+
+/** The titles the shelf does not show to the end. */
+const cutTitles = (page: Page) => shelf(page).locator('.book > strong').evaluateAll(titles =>
+  titles.filter(title => title.scrollHeight > title.clientHeight + 1).map(title => title.textContent));
+
 test.describe('grouped shelf', () => {
   test('by default books are grouped by author sort name and sorted by publication date', async ({ page }) => {
     await installNativeMock(page, { books: SHELF });
@@ -928,6 +943,42 @@ test.describe('grouped shelf', () => {
       ['Unknown author', ['Anonymous Tales']],
     ]);
     await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('grouped by author a card leaves the author to the heading and shows its whole title', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installNativeMock(page, { books: LONG_TITLES });
+    await page.goto('/');
+    await expect(shelf(page).locator('.book')).toHaveCount(3);
+    await expect(authorLines(page)).toHaveCount(0);
+    expect(await cutTitles(page)).toEqual([]);
+    // The folder keeps its count, and covers of one row stay level under titles of different length.
+    await expect(shelf(page).locator('.series-card strong + span')).toHaveText('2 books');
+    const tops = await shelf(page).locator('.cover-slot').evaluateAll(slots => slots.map(slot => slot.getBoundingClientRect().top));
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(0.5);
+  });
+
+  for (const groupBy of ['year', 'title']) {
+    test('grouped by ' + groupBy + ' a card keeps its author and shows its whole title', async ({ page }) => {
+      await seedView(page, { groupBy });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await installNativeMock(page, { books: LONG_TITLES });
+      await page.goto('/');
+      await expect(shelf(page).locator('.book')).toHaveCount(3);
+      await expect(authorLines(page)).toHaveText(['Raymond Carver', 'Raymond Carver']);
+      expect(await cutTitles(page)).toEqual([]);
+    });
+  }
+
+  test('a book in a series folder shows its whole title', async ({ page }) => {
+    const long = 'What We Talk About When We Talk About Love, and Other Stories of Marriage';
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installNativeMock(page, { books: LONG_TITLES.map(book => book.title === 'Volume 1' ? { ...book, title: long } : book) });
+    await page.goto('/');
+    await shelf(page).locator('.series-card').click();
+    const title = page.locator('dialog.series-folder .book > strong', { hasText: long });
+    await expect(title).toBeVisible();
+    expect(await title.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
   });
 
   test('a stored year grouping puts the newest year first and 0101 under Unknown year', async ({ page }) => {
@@ -1370,6 +1421,7 @@ test.describe('series folder', () => {
   });
 
   test('a book outside a folder keeps its author line', async ({ page }) => {
+    await seedView(page, { groupBy: 'title' });
     await installNativeMock(page, { books: [row(1, 'Emma', 'Jane Austen', '1815')] });
     await page.goto('/');
     await expect(shelf(page).locator('.book strong + span')).toHaveText('Jane Austen');

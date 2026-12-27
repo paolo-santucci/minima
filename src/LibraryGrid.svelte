@@ -55,6 +55,9 @@
     return listed?.origin === 'local' ? listed.entry.language ?? undefined : undefined;
   }
 
+  // The heading already names the author, so the cards leave the line out (bible §6.6).
+  const byAuthor = $derived(groupBy === 'author');
+
   const sections = $derived.by(() => {
     const seen = new Map<string, number>();
     return groups.map(group => {
@@ -68,7 +71,7 @@
         key: repeat + ':' + name,
         heading: group.label ?? unknown,
         // An author's name is shown in the book's language (bible §10).
-        language: groupBy === 'author' && group.label !== null ? languageOf(lead.id) : undefined,
+        language: byAuthor && group.label !== null ? languageOf(lead.id) : undefined,
         cards: group.cards,
       };
     });
@@ -107,7 +110,7 @@
             </li>
           {:else}
             {@const entry = entries.get(card.book.id)}
-            {#if entry}{@render book(entry, null)}{/if}
+            {#if entry}{@render book(entry, byAuthor ? '' : null)}{/if}
           {/if}
         {/each}
       </ul>

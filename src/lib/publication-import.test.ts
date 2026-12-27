@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BookRecord } from './model';
 import {
+  importFiles,
   importSelection,
   PublicationImportFailure,
   type ImportPorts,
@@ -14,14 +15,16 @@ const FILE = new File([BYTES], 'sample.epub');
 
 function ports(overrides: Partial<ImportPorts> = {}) {
   const destroy = vi.fn();
+  const cover = vi.fn(async () => null);
   const value = {
-    open: vi.fn(async () => ({ title: 'Title', author: 'Author', destroy })),
+    open: vi.fn(async (_file: File) => ({ title: 'Title', author: 'Author', cover, destroy })),
     read: vi.fn(async () => BYTES),
     fingerprint: vi.fn(async () => ID),
     store: vi.fn(async (_record: BookRecord): Promise<'imported' | 'duplicate'> => 'imported'),
+    keepCover: vi.fn(async () => {}),
     ...overrides,
   } satisfies ImportPorts;
-  return { ports: value, destroy };
+  return { ports: value, cover, destroy };
 }
 
 function domError(name: string): Error {
@@ -51,6 +54,24 @@ describe('importSelection', () => {
     const outcome = await importSelection(FILE, p);
     expect(outcome.kind).toBe('duplicate');
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['imported', 'duplicate'] as const)('keeps the cover of a book stored as %s before the handle is released', async status => {
+    const steps: string[] = [];
+    const { ports: p, cover, destroy } = ports({
+      store: vi.fn(async () => { steps.push('store'); return status; }),
+      keepCover: vi.fn(async () => { steps.push('cover'); }),
+    });
+    destroy.mockImplementation(() => { steps.push('destroy'); });
+    await importSelection(FILE, p);
+    expect(p.keepCover).toHaveBeenCalledWith(ID, cover);
+    expect(steps).toEqual(['store', 'cover', 'destroy']);
+  });
+
+  it('keeps no cover of a refused book', async () => {
+    const { ports: p } = ports({ store: vi.fn(async () => { throw new PublicationImportFailure('protected'); }) });
+    await importSelection(FILE, p);
+    expect(p.keepCover).not.toHaveBeenCalled();
   });
 
   it('refuses an unparsable file and never reads or stores it', async () => {
@@ -106,5 +127,56 @@ describe('importSelection', () => {
     const failure = new PublicationImportFailure('malformed');
     expect(failure).toBeInstanceOf(Error);
     expect(failure.code).toBe('malformed');
+  });
+});
+
+describe('importFiles', () => {
+  const files = ['a.epub', 'b.epub', 'c.epub'].map(name => new File([BYTES], name));
+
+  it('imports nothing from an empty selection', async () => {
+    const { ports: p } = ports();
+    const progress = vi.fn();
+    await expect(importFiles([], p, progress)).resolves.toEqual({ added: 0, duplicates: 0, failures: [] });
+    expect(progress).not.toHaveBeenCalled();
+  });
+
+  it('imports one file at a time, in the order chosen, and announces each', async () => {
+    let open = 0;
+    let most = 0;
+    const stored: string[] = [];
+    const { ports: p } = ports({
+      open: async () => {
+        most = Math.max(most, ++open);
+        return { title: 'Title', author: 'Author', cover: async () => null, destroy: () => { open -= 1; } };
+      },
+      store: async ({ filename }) => { stored.push(filename); return 'imported'; },
+    });
+    const progress = vi.fn();
+    await expect(importFiles(files, p, progress)).resolves.toEqual({ added: 3, duplicates: 0, failures: [] });
+    expect(stored).toEqual(['a.epub', 'b.epub', 'c.epub']);
+    expect(progress.mock.calls).toEqual([[1, 3], [2, 3], [3, 3]]);
+    expect(most).toBe(1);
+  });
+
+  it('goes on after every kind of failure and names the files that were not added', async () => {
+    const failure = new Error('Local storage is unavailable.');
+    const five = ['good', 'protected', 'unreadable', 'broken-store', 'known'].map(name => new File([BYTES], name + '.epub'));
+    const { ports: p } = ports({
+      read: vi.fn(async (file: File) => { if (file.name === 'unreadable.epub') throw domError('NotReadableError'); return BYTES; }),
+      store: vi.fn(async ({ filename }: BookRecord) => {
+        if (filename === 'protected.epub') throw new PublicationImportFailure('protected');
+        if (filename === 'broken-store.epub') throw failure;
+        return filename === 'known.epub' ? 'duplicate' : 'imported';
+      }),
+    });
+    await expect(importFiles(five, p, () => {})).resolves.toEqual({
+      added: 1,
+      duplicates: 1,
+      failures: [
+        { filename: 'protected.epub', cause: { kind: 'refused', reason: 'protected' } },
+        { filename: 'unreadable.epub', cause: { kind: 'unavailable', reason: 'file-unreadable' } },
+        { filename: 'broken-store.epub', cause: { kind: 'failed', error: failure } },
+      ],
+    });
   });
 });

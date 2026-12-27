@@ -4,6 +4,7 @@ import { bookActionsSheet, closeSyncPanel, confirmButton, confirmDialog, confirm
 import { BOOK_ACTIONS, REVIEWS } from './support/names';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
+import { chooseFiles } from './support/import';
 
 /**
  * Library grid on the native surface (LIB-003, bible §6.6). The native side is a fake
@@ -670,7 +671,7 @@ async function closeReader(page: Page, shelfShown = true) {
 }
 
 async function importBook(page: Page) {
-  await page.locator('.library > input[type="file"]').setInputFiles({ name: 'imported.epub', mimeType: 'application/epub+zip', buffer: FIXTURE });
+  await chooseFiles(page, { name: 'imported.epub', buffer: FIXTURE });
 }
 
 /** The first book has the fixture's identity, so the reader can open it. */
@@ -737,17 +738,13 @@ test.describe('library refresh', () => {
     await expect(title(page, 'Bravo')).toBeVisible();
   });
 
-  test('an imported book is filled after its reader lease is released', async ({ page }) => {
+  test('an imported book is filled without being opened', async ({ page }) => {
     await installNativeMock(page);
     await page.goto('/');
     await expect.poll(() => count(page, 'backfill_catalog_metadata')).toBe(1);
     await importBook(page);
-    await closeReader(page);
     await expect(title(page, 'Imported Book (filled)')).toBeVisible();
-    const commands = await page.evaluate(() => window.__mock.commands);
-    const imported = commands.slice(commands.indexOf('import_local_publication'));
-    expect(imported.indexOf('release_book_lease')).toBeGreaterThan(-1);
-    expect(imported.indexOf('release_book_lease')).toBeLessThan(imported.indexOf('backfill_catalog_metadata'));
+    expect(await count(page, 'acquire_book_lease')).toBe(0);
   });
 
   test('a book brought by a synchronization run is filled', async ({ page }) => {
@@ -835,7 +832,7 @@ test.describe('library refresh', () => {
     await expect.poll(() => focusIsConnected(page)).toBe(true);
   });
 
-  test('a superseded import opens the book only after the newer list', async ({ page }) => {
+  test('a superseded import ends only after the newer list', async ({ page }) => {
     await installNativeMock(page, { books: [{ ...BOOKS[0], unfilled: true }], held: ['backfill_catalog_metadata'] });
     await page.goto('/');
     await expect.poll(() => pending(page, 'backfill_catalog_metadata')).toBe(1);
@@ -846,11 +843,10 @@ test.describe('library refresh', () => {
     await release(page, 'backfill_catalog_metadata');
     await expect.poll(() => pending(page, 'list_library')).toBe(2);
     await release(page, 'list_library', 0);
-    await expect(page.getByRole('status').filter({ hasText: 'Opening book' })).toBeVisible();
-    expect(await count(page, 'acquire_book_lease')).toBe(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Importing book' })).toBeVisible();
     await unhold(page, 'list_library');
     await release(page, 'list_library', 0);
-    await closeReader(page);
+    await expect(page.getByRole('status').filter({ hasText: '1 book added to the library.' })).toBeVisible();
     await expect(title(page, 'Imported Book (filled)')).toBeVisible();
   });
 
@@ -1017,7 +1013,6 @@ test.describe('grouped shelf', () => {
     await expect(page.locator('.shelf-heading')).toHaveCount(0);
     await expect(page.locator('.library').getByRole('heading', { level: 2 })).toHaveCount(0);
     await importBook(page);
-    await closeReader(page);
     await expect(page.getByText('Library · 1 book', { exact: true })).toBeVisible();
   });
 
@@ -1055,10 +1050,7 @@ test('the browser preview groups an imported book by its plain author, with no p
   }));
   await page.addInitScript(() => { Object.assign(window, { __mock: { unknown: [] } }); });
   await page.goto('/');
-  await page.locator('.library > input[type="file"]').setInputFiles({ name: 'persuasion.epub', mimeType: 'application/epub+zip', buffer: epub });
-  await expect(page.getByRole('region', { name: 'Reader' })).toBeVisible();
-  await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
-  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await chooseFiles(page, { name: 'persuasion.epub', buffer: epub });
   await expect(shelf(page).locator('.book')).toHaveCount(1);
   expect(await groups(page)).toEqual([['Jane Austen', ['Persuasion']]]);
 

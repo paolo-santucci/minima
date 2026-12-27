@@ -4,6 +4,7 @@
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { highlightSelection, readNote, selectionBar, selectRange, tapHighlight } from './support/annotation';
+import { importAndOpen } from './support/import';
 
 const sentence = 'The quiet reader turns another page and finds the story waiting exactly where it was left. ';
 const fixture = () => Buffer.from(zipSync({
@@ -52,7 +53,7 @@ const savedNotes = (page: Page): Promise<string[]> => page.evaluate(() => {
 async function open(page: Page) {
   await recordStateWrites(page);
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name: 'note.epub', mimeType: 'application/epub+zip', buffer: fixture() });
+  await importAndOpen(page, 'note.epub', fixture());
   await frameOf(page);
   await expect(page.getByRole('button', { name: /min left in chapter/ })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);

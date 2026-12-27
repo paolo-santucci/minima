@@ -6,6 +6,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { selectionBar, selectRange, tapHighlight } from './support/annotation';
 import { EXPORT, SETTINGS } from './support/names';
 import { settingsPage } from './support/sync-ui';
+import { chooseFiles } from './support/import';
 
 /**
  * Import and export outcomes at the UI boundary (spec M5 FR-01, FR-02, FR-03, FR-08, FR-09, NFR-03).
@@ -35,9 +36,9 @@ const readerStatus = (page: Page) => page.getByRole('button', { name: STATUS_NAM
 /** The keyboard way into the reading controls (bible §6.2); the status line itself switches time and pages. */
 const openControls = (page: Page) => page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
 
-async function epubInput(page: Page, name: string, buffer: Buffer) {
-  await page.locator('.library input[type=file]').setInputFiles({ name, mimeType: 'application/epub+zip', buffer });
-}
+const epubInput = (page: Page, name: string, buffer: Buffer) => chooseFiles(page, { name, buffer });
+/** The passing notice of an import; the alert of a failed one is `.notice.error`. */
+const toast = (page: Page) => page.locator('.notice[role="status"]');
 
 /** Counts rows of the browser-preview store; the app has opened the database before the first call. */
 async function storedBooks(page: Page): Promise<number> {
@@ -53,11 +54,10 @@ async function storedBooks(page: Page): Promise<number> {
   }));
 }
 
-async function openReaderAndReturnToLibrary(page: Page) {
-  await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
-  await openControls(page);
-  await page.getByRole('button', { name: 'Library', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeVisible();
+/** An import never leaves the library (LIB-017): the shelf is there and no reader opened. */
+async function expectInLibrary(page: Page) {
+  await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeEnabled();
+  await expect(page.getByRole('region', { name: 'Reader' })).toHaveCount(0);
 }
 
 test.describe('browser-preview import', () => {
@@ -67,14 +67,55 @@ test.describe('browser-preview import', () => {
     expect(await storedBooks(page)).toBe(0);
 
     await epubInput(page, 'fixture.epub', FIXTURE);
-    await openReaderAndReturnToLibrary(page);
+    await expect(toast(page)).toHaveText('1 book added to the library.');
+    await expectInLibrary(page);
+    await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeFocused();
     await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
     expect(await storedBooks(page)).toBe(1);
 
     await epubInput(page, 'renamed-copy.epub', FIXTURE);
-    await openReaderAndReturnToLibrary(page);
+    await expect(toast(page)).toHaveText('1 book was already in the library.');
+    await expectInLibrary(page);
     await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
     expect(await storedBooks(page)).toBe(1);
+  });
+
+  test('several files are imported together and the library lists them all', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.library > input[type=file]')).toHaveAttribute('multiple', '');
+    await chooseFiles(page, ...['one', 'two', 'three'].map(name => ({ name: name + '.epub', buffer: fixture(name) })));
+    await expect(toast(page)).toHaveText('3 books added to the library.');
+    await expectInLibrary(page);
+    await expect(page.locator('.shelf .book')).toHaveCount(3);
+    expect(await storedBooks(page)).toBe(3);
+  });
+
+  test('a bad file does not stop the others, and the notice names it with the reason', async ({ page }) => {
+    await page.goto('/');
+    await chooseFiles(page,
+      { name: 'one.epub', buffer: fixture('one') },
+      { name: 'not-a-book.epub', buffer: Buffer.from('plain text, not a zip archive') },
+      { name: 'two.epub', buffer: fixture('two') });
+    const alert = page.locator('.notice.error[role="alert"]');
+    await expect(alert).toContainText('2 books added to the library.');
+    await expect(alert).toContainText('1 file was not imported:');
+    await expect(alert).toContainText('not-a-book.epub: This file could not be opened as an EPUB.');
+    await expect(toast(page)).toHaveCount(0);
+    await expect(page.locator('.shelf .book')).toHaveCount(2);
+    await alert.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(alert).toHaveCount(0);
+  });
+
+  test('many failures scroll inside the notice and leave Dismiss in view', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto('/');
+    await chooseFiles(page, ...Array.from({ length: 30 }, (_, n) => ({ name: 'a-rather-long-file-name-without-spaces-' + n + '.epub', buffer: Buffer.from('no book ' + n) })));
+    const alert = page.locator('.notice.error[role="alert"]');
+    await expect(alert).toContainText('30 files were not imported:');
+    const box = (await alert.boundingBox())!;
+    expect(box.y + box.height).toBeLessThan(640);
+    expect(await alert.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(alert.getByRole('button', { name: 'Dismiss' })).toBeInViewport({ ratio: 1 });
   });
 
   test('a text file renamed .epub is refused with a category and stores nothing', async ({ page }) => {
@@ -94,8 +135,11 @@ test.describe('browser-preview import', () => {
   async function seededLibrary(page: Page) {
     await page.goto('/');
     await epubInput(page, 'fixture.epub', FIXTURE);
-    await openReaderAndReturnToLibrary(page);
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeEnabled();
     expect(await storedBooks(page)).toBe(1);
+    // A reload takes the import's own toast away, so any later notice belongs to the cancelled choice.
+    await page.reload();
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeEnabled();
   }
   async function expectUnchanged(page: Page) {
     await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
@@ -244,27 +288,27 @@ test.describe('native-mocked import', () => {
     await expect(page.locator('input[type=file]')).not.toHaveAttribute('accept');
   });
 
-  test('imported opens the new book', async ({ page }) => {
+  test('an imported book is listed and not opened', async ({ page }) => {
     await installNativeMock(page, { importResult: 'imported' });
     await page.goto('/');
     await expect(page.getByText('Nothing but the book')).toBeVisible();
     await epubInput(page, 'fixture.epub', FIXTURE);
-    await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
+    await expect(page.getByRole('button', { name: /Minima Fixture/ })).toBeEnabled();
+    await expectInLibrary(page);
     const imports = await callsOf(page, 'import_local_publication');
     expect(imports).toHaveLength(1);
     expect(imports[0].book).toMatchObject({ id: FINGERPRINT, title: 'Minima Fixture', filename: 'fixture.epub' });
-    expect(await callsOf(page, 'acquire_book_lease')).toHaveLength(1);
+    expect(await callsOf(page, 'acquire_book_lease')).toHaveLength(0);
   });
 
-  test('duplicate opens the existing record without adding a second row', async ({ page }) => {
+  test('a duplicate says so and adds no second row', async ({ page }) => {
     await installNativeMock(page, { importResult: 'duplicate', library: [{ id: FINGERPRINT, ...METADATA }] });
     await page.goto('/');
     await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
     await epubInput(page, 'another-name.epub', FIXTURE);
-    await expect(readerStatus(page)).toBeVisible({ timeout: 20000 });
+    await expect(toast(page)).toHaveText('1 book was already in the library.');
+    await expectInLibrary(page);
     expect(await callsOf(page, 'import_local_publication')).toHaveLength(1);
-    await openControls(page);
-    await page.getByRole('button', { name: 'Library', exact: true }).click();
     await expect(page.getByRole('button', { name: /Minima Fixture/ })).toHaveCount(1);
   });
 

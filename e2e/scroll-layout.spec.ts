@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Frame, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
+import { importAndOpen } from './support/import';
 
 /**
  * The Scroll layout and the volume keys (bible §4.4, §6.5, §9). Browser preview only: the shell's
@@ -64,7 +65,7 @@ async function open(page: Page, stored: { appearance?: string; typography?: obje
     if (shell) Object.assign(window, { captured: false, MinimaVolumeKeys: { capture: (on: boolean) => Object.assign(window, { captured: on }) } });
   }, stored);
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles({ name: 'scroll.epub', mimeType: 'application/epub+zip', buffer: book() });
+  await importAndOpen(page, 'scroll.epub', book());
   await frameOf(page);
   await expect(page.getByRole('button', { name: /min left in chapter/ })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);

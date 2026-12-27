@@ -146,7 +146,8 @@
   import { ReaderSession, type SaveStatus } from './lib/reader-session';
   import { answeredPositions, rememberAnswer } from './lib/resume-answers';
   import { planResume, ResumeLocator, startLocator, type ResumePlan } from './lib/reader-resume';
-  import { importSelection, type ImportPorts } from './lib/publication-import';
+  import { importFiles, type ImportPorts, type ImportReport } from './lib/publication-import';
+  import { importSummary } from './lib/import-summary';
   import { ReadingPace } from './lib/reading-pace';
   import { chapterOpenings } from './lib/chapter-openings';
   import { noteKey } from './lib/input-modality';
@@ -224,6 +225,11 @@
     if (destroyed) return;
     coverUrls = { ...coverUrls, [key]: url ?? coverUrls[key] ?? null };
   }
+  /** Makes the library thumbnail of a book that has none; a failure keeps the typographic cover. */
+  async function rememberCover(id: string, cover: () => Promise<Blob | null>): Promise<void> {
+    const made = await covers.remember(id, cover);
+    if (made && !destroyed) await loadCover(id);
+  }
   const askedCovers = new Set<string>();
   $effect(() => {
     for (const item of shelfEntries) {
@@ -238,6 +244,8 @@
     journal: nativeJournalRepository() ?? { loadObserved: async () => ({ revision: 0, journal: emptyJournal(), observed: {}, pending: false }) },
   });
   let busy = $state(false);
+  /** Which file of an import is being read; empty when none is. */
+  let importProgress = $state('');
   let error = $state('');
   let exportOutcome = $state<ExportOutcome | null>(null);
   let exportBusy = $state(false);
@@ -345,8 +353,8 @@
   let cloud: CloudDownloads | null = null;
   /** Counts its state changes, so the cards read them again. */
   let cloudRevision = $state(0);
-  /** A download's toast (bible §6.6, §6.7); one at a time. */
-  let cloudToast = $state('');
+  /** The toast of a download or an import (bible §6.6, §6.7); one at a time. */
+  let libraryToast = $state('');
   const admitDownload = downloadAdmission({
     isAvailable: () => !!syncSnapshot?.provider?.active && !syncTransition && navigator.onLine,
     nextRequestId: nextAdmissionRequestId,
@@ -364,8 +372,8 @@
   }
 
   function cloudNotice(notice: CloudNotice): void {
-    if (typeof notice === 'object') { cloudToast = REASON_MESSAGES[notice.deferred]; return; }
-    cloudToast = {
+    if (typeof notice === 'object') { libraryToast = REASON_MESSAGES[notice.deferred]; return; }
+    libraryToast = {
       'download-cancelled': strings.downloadCancelled,
       'another-downloading': strings.anotherDownloading,
       offline: strings.offlineNotOnDevice,
@@ -397,7 +405,7 @@
   }
 
   function tapCloudBook(item: Exclude<ShelfEntry, { origin: 'local' }>): void {
-    cloudToast = '';
+    libraryToast = '';
     cloudDownloads().tap(item);
   }
 
@@ -464,12 +472,14 @@
       return {
         title: metadataText(publication.metadata?.title) || file.name.replace(/\.epub$/i, ''),
         author: metadataText(publication.metadata?.author),
+        cover: async () => await publication.getCover?.() ?? null,
         destroy: () => publication.destroy?.(),
       };
     },
     read: file => file.arrayBuffer(),
     fingerprint: bytes => fingerprint(new Blob([bytes])),
     store: importLocalBook,
+    keepCover: rememberCover,
   };
 
   // The application-owned foreground session of this library lives above the
@@ -695,8 +705,8 @@
     return () => clearTimeout(timer);
   });
   $effect(() => {
-    if (!cloudToast) return;
-    const timer = setTimeout(() => { cloudToast = ''; }, 6000);
+    if (!libraryToast) return;
+    const timer = setTimeout(() => { libraryToast = ''; }, 6000);
     return () => clearTimeout(timer);
   });
   /** The page-turn slide follows the same choice, in an open book as in the next one. */
@@ -1103,22 +1113,31 @@
     mapFilter = filter; panel = 'toc';
   }
   /** Handles both `change` and `cancel` of the file chooser: an empty selection is the cancel path. */
-  async function importFile(event: Event) {
+  async function importChosen(event: Event) {
     const chooser = event.currentTarget as HTMLInputElement;
-    const file = chooser.files?.[0] ?? null;
+    const files = [...chooser.files ?? []];
     chooser.value = '';
-    if (busy || closingReader || resume) return;
-    busy = true; error = '';
+    if (files.length === 0 || busy || closingReader || resume) return;
+    busy = true; error = ''; libraryToast = '';
     try {
-      const outcome = await importSelection(file, importPorts);
-      if (outcome.kind === 'cancelled') return;
-      if (outcome.kind === 'refused') { error = strings.importRefused[outcome.reason]; return; }
-      if (outcome.kind === 'unavailable') { error = strings.importUnavailable; return; }
-      // Imported and duplicate both open the stored record: no second one exists.
-      await shelfRefresh.reload();
-      await showBook(books.find(book => book.id === outcome.book.id) ?? outcome.book);
+      const report = await importFiles(files, importPorts, (position, total) => { importProgress = strings.importing(position, total); });
+      await showImported(report);
     } catch (e) { fail(e); }
-    finally { busy = false; }
+    finally { busy = false; importProgress = ''; }
+    // The disabled Import button dropped the focus; it goes back unless the reader moved it.
+    await tick();
+    if (document.activeElement === document.body) importButton?.focus({ preventScroll: true });
+  }
+  /** The library stays open after an import (LIB-017): it lists the books and says what happened. */
+  async function showImported(report: ImportReport): Promise<void> {
+    for (const { cause } of report.failures) if (cause.kind === 'failed') console.error('Minima:', cause.error);
+    if (report.added + report.duplicates > 0) {
+      await shelfRefresh.reload();
+      void shelfRefresh.requestFill();
+    }
+    const summary = importSummary(report, strings);
+    if (summary?.tone === 'error') error = summary.text;
+    else libraryToast = summary?.text ?? '';
   }
   async function showBook(book: BookMetadata) {
     error = '';
@@ -1157,9 +1176,9 @@
       resumeFallback = plan.kind === 'fallback';
       const publication = await openPublication(new File([bytes], book.filename, { type: 'application/epub+zip' }));
       if (destroyed) { publication.destroy?.(); return; }
-      // First open on this device makes the library thumbnail; a failure keeps the typographic cover.
-      void covers.remember(book.id, () => publication.getCover?.() ?? null).then(made => { if (made && !destroyed) void loadCover(book.id); });
       openCover = async () => await publication.getCover?.() ?? null;
+      // A book that came from the cloud, or was imported without one, gets its library thumbnail now.
+      void rememberCover(book.id, openCover);
       toc = publication.toc ?? [];
       openSections = tocSections(publication);
       openings = new Map();
@@ -1184,7 +1203,7 @@
           // The estimate of this location arrives below; until then the card keeps the last one of this chapter.
           lastRead = relocatedLastRead(lastRead, book.id, chapterLabel);
           if (exportView?.success) exportOutcome = null; // a toast ends with the next page turn (bible §6.7)
-          cloudToast = '';
+          libraryToast = '';
           try { saveLastRead(lastRead); } catch { /* the card is a convenience; reading goes on without it */ }
           bookFraction = location.fraction ?? 0;
           const version = ++locationVersion;
@@ -2452,9 +2471,9 @@
   {@render appNotices()}
 {/snippet}
 {#snippet appNotices()}
-  {#if busy}<div class="notice" role="status">{strings.openingBook}</div>{/if}
-  {#if cloudToast && !current}<div class="notice" role="status">{cloudToast}</div>{/if}
-  {#if error}<div class="notice error" role="alert">{error}<button class="text-button" onclick={() => error = ''}>{strings.dismiss}</button></div>{/if}
+  {#if busy}<div class="notice" role="status">{importProgress || strings.openingBook}</div>{/if}
+  {#if libraryToast && !current}<div class="notice" role="status">{libraryToast}</div>{/if}
+  {#if error}<div class="notice error" role="alert"><span class="error-text">{error}</span><button class="text-button" onclick={() => error = ''}>{strings.dismiss}</button></div>{/if}
 {/snippet}
 
 <main data-appearance={appearance} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
@@ -2479,7 +2498,7 @@
         {#if syncPanelOpen}{@render syncStatus()}{/if}
         {#if isTauri()}<div hidden={!syncPanelOpen}><RemoteCatalog bind:this={remoteCatalog} load={loadCatalog} resolve={resolveCatalogConflict} resolveRemote={resolveRemoteCatalogConflict} request={requestLifecycle} oncatalog={value => { catalog = value; }} {annotationConflicts} {annotationFlow} shelf={shelfFacts} disabled={busy || closingReader || lifecycleBusy || lifecyclePlan !== null || syncTransition || resume !== null} /></div>{/if}
       </div>
-      <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} onchange={importFile} oncancel={importFile} hidden />
+      <input type="file" accept={isTauri() ? undefined : '.epub,application/epub+zip'} bind:this={input} multiple onchange={importChosen} oncancel={importChosen} hidden />
       {#if shelfEntries.length === 0}
         <p class="empty">{strings.emptyLibrary}</p>
       {/if}

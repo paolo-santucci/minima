@@ -7,6 +7,7 @@ import { writeFile } from 'node:fs/promises';
 import { zipSync, strToU8 } from 'fflate';
 // @ts-expect-error plain ESM script without declarations; validated at runtime.
 import { validateMeasurement } from '../scripts/measurement-record.mjs';
+import { chooseFiles, openFromShelf } from './support/import';
 
 const PAGE_TURN_ROUND_TRIPS = 5;
 // The engine ignores a turn requested while the previous one is still settling, so each timed
@@ -64,11 +65,15 @@ async function collectMeasurement(page: Page, browserName: string): Promise<Reco
   await page.goto('/');
 
   const importStart = performance.now();
-  await page.locator('input[type=file]').setInputFiles({ name: 'measurement.epub', mimeType: 'application/epub+zip', buffer: bytes });
+  await chooseFiles(page, { name: 'measurement.epub', buffer: bytes });
+  await expect(page.locator('.shelf .book')).toBeEnabled({ timeout: 15000 });
+  const importMs = performance.now() - importStart;
+
+  const openStart = performance.now();
+  await openFromShelf(page);
   const status = page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
   await status.waitFor({ timeout: 15000 });
-  const importMs = performance.now() - importStart;
-  const openMs = await elapsedUntilInViewport(page, 'First measured page.', importStart) - importMs;
+  const openMs = await elapsedUntilInViewport(page, 'First measured page.', openStart);
   heapSamples.push(await heapBytes(page));
 
   const turns: number[] = [];
@@ -96,7 +101,7 @@ async function collectMeasurement(page: Page, browserName: string): Promise<Reco
     device: false,
     fixture: { sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length },
     importMs,
-    openMs: Math.max(0, openMs),
+    openMs,
     reflowMs,
     pageTurnMs: { samples: sorted.length, p50: percentile(sorted, 0.5), p95: percentile(sorted, 0.95) },
     peakMemoryBytes: readings.length ? Math.max(...readings) : null,

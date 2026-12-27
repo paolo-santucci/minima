@@ -6,6 +6,7 @@ import {
   removedBooksLevel, restoreRemoved, settingsPage, syncPanel, syncNow,
 } from './support/sync-ui';
 import { EXPORT, REMOVED_BOOKS_ROW, SETTINGS, SETTINGS_SECTIONS } from './support/names';
+import { importAndOpen } from './support/import';
 
 /**
  * The Settings page, slice 1 (bible §6.8, spec 7.2 and 7.3): the gear, the page and its rows, Disconnect and its
@@ -518,7 +519,7 @@ test.describe('the gear', () => {
     await page.goto('/');
     await expect(gear(page)).toBeVisible();
 
-    await page.locator('input[type=file]').setInputFiles({ name: 'gear.epub', mimeType: 'application/epub+zip', buffer: fixture });
+    await importAndOpen(page, 'gear.epub', fixture);
     const status = page.getByRole('button', { name: /(min left in chapter|End of chapter|Chapter time unavailable)/ });
     await expect(status).toBeVisible({ timeout: 15000 });
     await expect(gear(page)).toHaveCount(0);

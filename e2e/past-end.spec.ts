@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Frame, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
+import { importAndOpen } from './support/import';
 
 /**
  * Variants of turning past the last page (spec FR-10, FR-11, EC-25 to EC-29), in the browser
@@ -78,7 +79,7 @@ const expectShown = (page: Page, title: string) =>
 
 async function open(page: Page, book: Buffer, first: string) {
   await page.goto('/');
-  await page.locator('input[type=file]').first().setInputFiles({ name: 'alpha.epub', mimeType: 'application/epub+zip', buffer: book });
+  await importAndOpen(page, 'alpha.epub', book);
   await expect(page.locator('section.reader')).toBeVisible();
   await expectShown(page, first);
   await settle(page);

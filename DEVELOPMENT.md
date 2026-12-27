@@ -69,7 +69,7 @@ Follow-ups:
 ## Owner decision (2026-12-18) — library cover thumbnails
 
 - Covers are a device-local cache (LIB-003): table `cover_thumbnails` (fingerprint, MIME, ≤ 256 KiB bytes) applied by `CoverStore::open` with `CREATE TABLE IF NOT EXISTS`, no migration version and no sync trigger. Commands `read_cover_thumbnail` / `write_cover_thumbnail` (base64 `{ mime, encoded }`, JPEG/PNG/WebP checked by magic bytes, visible catalog books only).
-- The WebView makes the thumbnail (`src/lib/cover-thumbnails.ts`, ≤ 240 × 360 JPEG) from `publication.getCover()` the first time a book opens on the device; import opens the book, so it is covered too. Browser preview keeps them in IndexedDB `minima-poc` version 2, store `covers`.
+- The WebView makes the thumbnail (`src/lib/cover-thumbnails.ts`, ≤ 240 × 360 JPEG) from `publication.getCover()` when a book is imported (since 2026-12-27) and when a book without one opens on the device. Browser preview keeps them in IndexedDB `minima-poc` version 2, store `covers`.
 - No installed-runtime or physical-device evidence is claimed.
 
 ## Owner decision (2026-12-18) — remote library, canvas and quote export, Settings
@@ -495,3 +495,7 @@ Reported from the first real use with Dropbox, an Android phone and the desktop 
 ### Increment: a cloud book downloads with local edits staged (2026-12-26)
 
 Reported from an Android e-ink device, build 31: a tap on a cloud book sometimes ended with "Some changes are not synchronized yet", and worked after a synchronization. The native install requires an empty outbox, any reading or import stages a row in it, and the tapped download was the one install path that did not capture first. `nativeCloudDownloadParts` now drains the outbox into the local journal before its review and reviews again, up to three times, when an edit arrives during the install. The native guard is unchanged. The bounded drain is shared with the synchronization cycle (`drainCapture` in `coordinator.ts`). Reproduced and covered by unit tests over a native double; not run on a device.
+
+### Increment: import several books and stay in the library (2026-12-27)
+
+Owner request. The file input accepts several files (`multiple`), and an import no longer opens the book (LIB-017): the shelf lists the new books, a toast counts them, and the failed files are listed with their reasons. `importFiles` runs the existing `importSelection` over the selection one file at a time, so memory stays bounded by one book, and a failure does not stop the files after it. The thumbnail used to be made by the opening that followed an import; the new `keepCover` port makes it from the publication the import has already parsed, so covers show at once and the next synchronization can upload them. The refusal texts in `strings.ts` now hold the reason alone; `importSummary` composes the notice. No native command changed: on Android wry's file chooser already returns several files when the input asks for them (read in its source, not run on a device). E2E specs open an imported book through `e2e/support/import.ts`; in `measurement.spec.ts`, `importMs` now ends when the book is on the shelf and `openMs` starts from there, so neither compares with earlier records.

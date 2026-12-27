@@ -103,7 +103,7 @@ async function backTo(page: Page, name: string): Promise<void> {
 /** Shows the Synchronization menu, from the library or from any level of Settings. */
 export async function openSyncMenu(page: Page): Promise<void> {
   await openSettings(page);
-  if (await levelHeading(page, SETTINGS.pageTitle).isVisible()) await syncSettingsRow(page).click();
+  if (await levelHeading(page, SETTINGS.pageTitle).isVisible()) await settingsDialog(page).locator('button[data-opener="sync"]').click();
   else await backTo(page, SETTINGS.syncSection);
   await expect(levelHeading(page, SETTINGS.syncSection)).toBeVisible();
 }

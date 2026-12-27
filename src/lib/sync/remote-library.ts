@@ -71,6 +71,16 @@ export interface CoverObjectsPort {
   downloadCover(bookId: string): Promise<RemoteReply<CoverDownload>>;
 }
 
+export type CloudDeletion = 'deleted' | 'missing';
+const CLOUD_DELETIONS: readonly CloudDeletion[] = ['deleted', 'missing'];
+
+function decodeCloudDeletion(value: unknown): CloudDeletion | undefined {
+  return isRecord(value) ? CLOUD_DELETIONS.find((status) => status === value.status) : undefined;
+}
+
+/** Deletes the EPUB and the cover of a book from the folder for good (LIB-018); only a confirmed cleanup calls it. */
+export type DeleteCloudBook = (bookId: string) => Promise<RemoteReply<CloudDeletion>>;
+
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** Decodes one reply; `undefined` rejects the shape. */
@@ -176,6 +186,13 @@ export function nativeCoverObjects(session: ProviderSession): CoverObjectsPort |
     uploadCover: (bookId) => call('upload_cover_object', { ...approved, bookId }, decodeCoverUpload),
     downloadCover: (bookId) => call('download_cover_object', { ...approved, bookId }, decodeCoverDownload),
   };
+}
+
+/** The deletion for one approved provider session, or `undefined` in the browser preview. */
+export function nativeCloudDeletion(session: ProviderSession): DeleteCloudBook | undefined {
+  if (!isTauri()) return undefined;
+  const { kind, destination } = session;
+  return (bookId) => call('delete_cloud_book', { kind, session: session.session, destination, bookId }, decodeCloudDeletion);
 }
 
 /**

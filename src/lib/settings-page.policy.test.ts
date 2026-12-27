@@ -311,12 +311,12 @@ const blockDepthAt = (source: string, index: number): number => {
 /** Every level is its own branch: no `{:else}` can swallow a level that was added later (bible §6.8). */
 const checkSettingsLevels: Checker = (source) => {
   const problems: string[] = [];
-  for (const level of ['page', 'sync-setup', 'removed-books']) {
+  for (const level of ['page', 'sync-setup', 'removed-books', 'cloud-content']) {
     const opener = level === 'page' ? '{#if level === \'page\'}' : `{:else if level === '${level}'}`;
     if (!source.includes(opener)) problems.push(`no explicit branch for the ${level} level`);
   }
-  if (!/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'>/.test(source)) problems.push('level is not the three-level union');
-  if (!/confirming\s*=\s*\$state<'disconnect'\s*\|\s*null>\(null\)/.test(source)) problems.push('confirming is not typed disconnect | null');
+  if (!/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'\s*\|\s*'cloud-content'>/.test(source)) problems.push('level is not the four-level union');
+  if (!/confirming\s*=\s*\$state<'disconnect'\s*\|\s*'cleanup'\s*\|\s*null>\(null\)/.test(source)) problems.push('confirming is not typed disconnect | cleanup | null');
   if (!/restoringId\s*=\s*\$state<string\s*\|\s*null>\(null\)/.test(source)) problems.push('the page does not own restoringId');
   if (!/settingsBack\(\{[^}]*restoring:/.test(source)) problems.push('settingsBack is not given the restore state');
   if (!/<RemovedBooks\b/.test(source)) problems.push('the Removed books level is not rendered');
@@ -377,8 +377,8 @@ const checkRemovedBooksComponent: Checker = (source) => {
 
 const SETTINGS_FIXTURE = [
   '<script lang="ts">',
-  "  let level = $state<'page' | 'sync-setup' | 'removed-books'>('page');",
-  "  let confirming = $state<'disconnect' | null>(null);",
+  "  let level = $state<'page' | 'sync-setup' | 'removed-books' | 'cloud-content'>('page');",
+  "  let confirming = $state<'disconnect' | 'cleanup' | null>(null);",
   '  let restoringId = $state<string | null>(null);',
   '  settingsBack({ level, confirming, transition: false, restoring: restoringId !== null });',
   '</script>',
@@ -395,6 +395,7 @@ const SETTINGS_FIXTURE = [
   "{:else if level === 'sync-setup'}",
   '{:else if level === \'removed-books\'}',
   '  <RemovedBooks />',
+  '{:else if level === \'cloud-content\'}',
   '{/if}',
 ].join('\n');
 
@@ -416,7 +417,7 @@ describe('settings levels source policy: checkers fail on a seeded violation', (
 
   it.each([
     ['a removed-books fallthrough', checkSettingsLevels, SETTINGS_FIXTURE.replace("{:else if level === 'removed-books'}", '{:else}')],
-    ['a boolean confirming', checkSettingsLevels, SETTINGS_FIXTURE.replace("$state<'disconnect' | null>(null)", '$state(false)')],
+    ['a boolean confirming', checkSettingsLevels, SETTINGS_FIXTURE.replace("$state<'disconnect' | 'cleanup' | null>(null)", '$state(false)')],
     ['no restore state for settingsBack', checkSettingsLevels, SETTINGS_FIXTURE.replace('restoring: restoringId !== null', 'x: 1')],
     ['a Row behind the snapshot', checkRemovedRow, SETTINGS_FIXTURE.replace('{:else if row}', '{:else if row}<b>{strings.removedBooks}</b>').replace(/<button class="settings-row">[\s\S]*?<\/button>\n/, '')],
     ['a Row after Disconnect', checkRemovedRow, SETTINGS_FIXTURE.replace(/<button class="settings-row">[\s\S]*?<\/button>\n/, '').replace('<button class="settings-danger">{strings.disconnect}</button>', '<button class="settings-danger">{strings.disconnect}</button><b>{strings.removedBooks}</b>')],
@@ -437,7 +438,7 @@ describe('settings levels source policy: checkers fail on a seeded violation', (
 });
 
 describe('settings levels source policy: real tree', () => {
-  it('SettingsPage renders the three levels explicitly and holds Restore through settingsBack', () => {
+  it('SettingsPage renders the four levels explicitly and holds Restore through settingsBack', () => {
     expect(checkSettingsLevels(read('src/SettingsPage.svelte'))).toEqual([]);
   });
 
@@ -860,10 +861,10 @@ describe('App Settings integration source policy: real tree', () => {
     expect(checkAppSettingsIntegration(read('src/App.svelte'))).toEqual([]);
   });
 
-  it('SettingsPage routes its three levels and a pending Restore through settingsBack', () => {
+  it('SettingsPage routes its four levels and a pending Restore through settingsBack', () => {
     const source = read('src/SettingsPage.svelte');
     expect(source).toMatch(/settingsBack\(\{[^}]*restoring:\s*restoringId\s*!==\s*null/);
-    expect(source).toMatch(/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'>/);
+    expect(source).toMatch(/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'\s*\|\s*'cloud-content'>/);
   });
 });
 

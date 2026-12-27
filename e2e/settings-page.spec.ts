@@ -1501,7 +1501,7 @@ test.describe('the Removed books row', () => {
         : element.hasAttribute('data-last-synchronized') ? 'last synchronized'
           : element.classList.contains('settings-danger') ? 'disconnect' : (element.textContent ?? '').trim()));
 
-    expect(order).toEqual(['provider', 'last synchronized', SETTINGS.removedBooks, 'disconnect']);
+    expect(order).toEqual(['provider', 'last synchronized', SETTINGS.removedBooks, SETTINGS.cloudContent, 'disconnect']);
   });
 
   test('has no detail line when nothing is removed', async ({ page }) => {
@@ -1890,11 +1890,11 @@ test.describe('the export sections', () => {
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
   });
 
-  test('add only their resets to the buttons: Back, the provider row, Removed books, Disconnect and the three template resets only', async ({ page }) => {
+  test('add only their resets to the buttons: Back, the provider row, Removed books, Cloud content, Disconnect and the three template resets only', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(7);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(8);
   });
 
   test('are drawn with no provider, in the same order, with only Back, the provider row, Removed books and the three template resets to focus', async ({ page }) => {

@@ -23,13 +23,16 @@
 
   const labels = $derived<Record<Exclude<BookMenuRow, 'divider'>, string>>({
     finish: strings.bookMenuFinish, unfinish: strings.bookMenuUnfinish, evict: strings.bookMenuEvict,
+    merge: strings.bookMenuMerge(model.copies),
     export: strings.bookMenuExport,
     clear: strings.bookMenuClear, remove: strings.bookMenuRemove,
   });
   /** No icon of its own marks "unfinished": it undoes the check, so it wears it too (bible §6.6, LIB-015). */
   const icons: Record<Exclude<BookMenuRow, 'divider'>, IconName> = {
-    finish: 'check', unfinish: 'check', evict: 'cloud-off', export: 'export', clear: 'clear', remove: 'trash',
+    finish: 'check', unfinish: 'check', merge: 'merge', evict: 'cloud-off', export: 'export', clear: 'clear', remove: 'trash',
   };
+  /** What a row keeps, said under its label. */
+  const hints: Partial<Record<BookMenuRow, string>> = $derived({ evict: strings.bookMenuEvictHint, merge: strings.bookMenuMergeHint });
   const copyState = $derived(model.state === 'on-device' ? strings.bookStateOnDevice : strings.bookStateNotOnDevice);
   const { highlights, notes } = $derived(model.annotations);
   const subtitle = $derived([model.author, copyState, highlights > 0 && strings.annotationCount(highlights, notes)].filter(Boolean).join(' · '));
@@ -43,10 +46,10 @@
       {:else}
         <!-- The hint describes the row; its name stays the label alone. -->
         <button class="sheet-row" class:danger={row === 'clear' || row === 'remove'}
-          aria-label={row === 'evict' ? labels[row] : undefined} aria-describedby={row === 'evict' ? 'evict-hint' : undefined} onclick={event => onaction(row, event.currentTarget)}>
+          aria-label={hints[row] ? labels[row] : undefined} aria-describedby={hints[row] ? row + '-hint' : undefined} onclick={event => onaction(row, event.currentTarget)}>
           <Icon name={icons[row]} />
-          {#if row === 'evict'}
-            <span class="settings-row-text"><span>{labels[row]}</span><span class="settings-detail" id="evict-hint">{strings.bookMenuEvictHint}</span></span>
+          {#if hints[row]}
+            <span class="settings-row-text"><span>{labels[row]}</span><span class="settings-detail" id={row + '-hint'}>{hints[row]}</span></span>
           {:else}{labels[row]}{/if}
         </button>
       {/if}

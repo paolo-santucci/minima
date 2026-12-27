@@ -414,6 +414,16 @@ impl BookLeaseRegistry {
         Ok(state.owners.contains_key(book_id))
     }
 
+    /// Whether any book is owned, for a change to the whole library.
+    ///
+    /// # Errors
+    ///
+    /// Returns `storage-error` when the registry lock is poisoned.
+    pub(crate) fn any_owned(&self) -> Result<bool, SyncError> {
+        let state = self.state.lock().map_err(|_| storage_error())?;
+        Ok(!state.owners.is_empty())
+    }
+
     /// Revoke every token owned by one window, without waiting.
     ///
     /// Returns the number of tokens revoked. An idle book is free on return; a

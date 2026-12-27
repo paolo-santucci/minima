@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { decodeJournal, encodeJournal, emptyJournal, mergeJournals, type Journal } from './journal';
+import { decodeJournal, decodeRemoteJournal, encodeJournal, encodeRemoteJournal, emptyJournal, mergeJournals, type Journal, type RemoteJournal } from './journal';
 
 export interface RemoteSnapshot { content: string; revision: string }
 export interface JournalProvider {
@@ -15,6 +15,10 @@ export interface JournalRepository {
   load(): Promise<Journal>;
   /** Atomically union with local operations, never replace the local journal. */
   merge(incoming: Journal): Promise<Journal>;
+  /** The history the local journal belongs to (see `RemoteJournal`); absent means it has none. */
+  epoch?(): Promise<string | null>;
+  /** Joins `epoch` when nothing would be mixed: false, with nothing written, when the local journal holds operations. */
+  adoptEpoch?(epoch: string | null): Promise<boolean>;
 }
 /** Cooperative control for a foreground cycle. `checkpoint` throws the caller's
  *  private cancellation sentinel; the engine only propagates it, so a cancelled run
@@ -46,6 +50,15 @@ export class JournalContentionError extends Error {
   }
 }
 
+/** The folder holds another history than this device's: merging them would bring back what a restart removed. */
+export class CloudRestartedError extends Error {
+  readonly code = 'cloud-restarted' as const;
+  constructor() {
+    super('The sync folder was started over; choose what this device keeps');
+    this.name = 'CloudRestartedError';
+  }
+}
+
 export class SyncEngine {
   constructor(private local: JournalRepository, private remote: JournalProvider, private maxAttempts = 4, private publications?: PublicationPreparation) {}
 
@@ -56,18 +69,22 @@ export class SyncEngine {
       control?.checkpoint();
       // v2 absent: fall back to v1 for its content only. The write below still uses the
       // v2 snapshot (null), so the upgrade is a create-only publish and v1 stays untouched.
-      let legacy: RemoteSnapshot | null = null;
-      if (!snapshot) {
-        legacy = await this.remote.readLegacy();
+      // A history that was started over never takes v1 back: it holds what the restart removed.
+      const local = await this.local.epoch?.() ?? null;
+      let source: RemoteJournal = { journal: emptyJournal(), epoch: local };
+      if (snapshot) source = decodeRemoteJournal(snapshot.content);
+      else if (local === null) {
+        const legacy = await this.remote.readLegacy();
         control?.checkpoint();
+        if (legacy) source.journal = decodeJournal(legacy.content);
       }
-      const source = snapshot ?? legacy;
-      const remote = source ? decodeJournal(source.content) : emptyJournal();
+      const { journal: remote, epoch } = source;
+      if (epoch !== local && !await this.local.adoptEpoch?.(epoch)) throw new CloudRestartedError();
       // Store fetched operations before publishing: interruption cannot discard a fetched edit.
       const merged = await this.local.merge(remote);
       control?.checkpoint();
-      const content = encodeJournal(merged);
-      if (snapshot && content === encodeJournal(remote))
+      const content = encodeRemoteJournal({ journal: merged, epoch });
+      if (snapshot && content === encodeRemoteJournal(source))
         return { attempts: attempt, uploaded: false, operationCount: merged.operations.length };
       if (!snapshot && merged.operations.length === 0)
         return { attempts: attempt, uploaded: false, operationCount: 0 };

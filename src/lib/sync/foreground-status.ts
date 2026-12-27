@@ -66,6 +66,7 @@ export const STATUS_REASONS = [
   'storage-error',
   'offline',
   'journal-contention',
+  'cloud-restarted',
   'runtime-unavailable',
   'capture-budget',
   'foreground-cancelled',

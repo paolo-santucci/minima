@@ -170,6 +170,18 @@ function statusOf(outcome: ForegroundOutcome) {
 }
 
 describe('single flight and application ownership', () => {
+  it('runs a cycle given to one start for that run only, and never coalesces it', async () => {
+    const { owner, cycle } = setup();
+    const own = vi.fn(cycle.getMockImplementation()!);
+    const running = owner.start(own);
+    await expect(owner.start(own)).rejects.toThrow('busy');
+    expect((await running).terminal).toBe('reconciled');
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(cycle).not.toHaveBeenCalled();
+    await owner.start();
+    expect(cycle).toHaveBeenCalledTimes(1);
+  });
+
   it('coalesces duplicate starts onto one acquisition and one cycle', async () => {
     const gate = deferred<AcquiredRun>();
     const { owner, acquisition, cycle, finalization, sessions } = setup({

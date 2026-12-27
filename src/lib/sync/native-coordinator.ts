@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import type { ForegroundSessionPorts } from './foreground-session';
+import type { ForegroundCycle, ForegroundSessionPorts } from './foreground-session';
+import { cloudCleanup, type CloudCleanup } from './cloud-cleanup';
+import type { JournalProvider } from './engine';
 import { runCoverPass, type CoverPassControl, type CoverPassReport } from './cover-pass';
 import { remoteCatalog } from './remote-catalog';
 import {
   admissionRequestIds,
+  syncFailure,
   syncForeground,
   type ProviderSession,
 } from './provider-session';
@@ -16,11 +19,25 @@ import { drainCapture, SyncCoordinator, type CaptureRepository } from './coordin
 import { DropboxJournalProvider } from './dropbox';
 import { WebDavJournalProvider } from './webdav';
 import { DropboxPublicationObjects, WebDavPublicationObjects } from './publication-providers';
-import { PublicationTransfer } from './publications';
+import { PublicationTransfer, type PublicationObjects } from './publications';
 import { nativeBinaryTransport, nativeHttpTransport } from './native-http';
 import { nativeJournalRepository, nativeMaterializationIpc } from './native-repository';
-import { nativeCoverObjects, nativeRemoteLibrary } from './remote-library';
+import { nativeCloudDeletion, nativeCoverObjects, nativeRemoteLibrary } from './remote-library';
 import type { SelectedTransferResult, TransferFlowControl } from './selected-book';
+
+function publicationObjects(session: ProviderSession): PublicationObjects {
+  const binary = nativeBinaryTransport(session);
+  return session.kind === 'dropbox'
+    ? new DropboxPublicationObjects(binary,session.destination)
+    : new WebDavPublicationObjects(binary,session.destination);
+}
+
+function journalProvider(session: ProviderSession): JournalProvider {
+  const http = nativeHttpTransport(session);
+  return session.kind === 'dropbox'
+    ? new DropboxJournalProvider(http,session.destination)
+    : new WebDavJournalProvider(http,session.destination);
+}
 
 /**
  * The immutable publication objects of one approved session, fed by the local library. A book
@@ -30,11 +47,7 @@ import type { SelectedTransferResult, TransferFlowControl } from './selected-boo
 function nativePublicationTransfer(session: ProviderSession): PublicationTransfer {
   const library = nativeLibrary();
   if (!library) throw new Error('Native sync unavailable');
-  const binary = nativeBinaryTransport(session);
-  const objects = session.kind === 'dropbox'
-    ? new DropboxPublicationObjects(binary,session.destination)
-    : new WebDavPublicationObjects(binary,session.destination);
-  return new PublicationTransfer(library, objects, async () => new Set((await library.list()).map(({ id }) => id)));
+  return new PublicationTransfer(library, publicationObjects(session), async () => new Set((await library.list()).map(({ id }) => id)));
 }
 
 /**
@@ -50,6 +63,8 @@ function describingRepository(): CaptureRepository {
   return {
     load: () => local.load(),
     merge: incoming => local.merge(incoming),
+    epoch: () => local.epoch(),
+    adoptEpoch: epoch => local.adoptEpoch(epoch),
     capture: (maxSnapshots, control) => local.capture(maxSnapshots, control),
     describe: async control => {
       try {
@@ -69,12 +84,32 @@ function describingRepository(): CaptureRepository {
  * settings. Construction performs no provider traffic.
  */
 export function nativeSyncCoordinator(session: ProviderSession): SyncCoordinator {
-  const local = describingRepository();
-  const http = nativeHttpTransport(session);
-  const journal = session.kind === 'dropbox'
-    ? new DropboxJournalProvider(http,session.destination)
-    : new WebDavJournalProvider(http,session.destination);
-  return new SyncCoordinator(local,journal,nativePublicationTransfer(session));
+  return new SyncCoordinator(describingRepository(),journalProvider(session),nativePublicationTransfer(session));
+}
+
+/** Names a folder in the notes of the files deleted from it (LIB-018). */
+export function cleanupScope({ kind, destination }: Pick<ProviderSession, 'kind' | 'destination'>): string {
+  return kind + ' ' + destination;
+}
+
+/** One confirmed cleanup of the folder of an approved session. Construction performs no traffic. */
+export function nativeCloudCleanup(session: ProviderSession, cleanup: CloudCleanup): ForegroundCycle {
+  const local = nativeJournalRepository();
+  const library = nativeLibrary();
+  const deletion = nativeCloudDeletion(session);
+  if (!local || !library || !deletion) throw new Error('Native sync unavailable');
+  return cloudCleanup({
+    local, library,
+    remote: journalProvider(session),
+    objects: publicationObjects(session),
+    synchronize: nativeSyncCoordinator(session),
+    scope: cleanupScope(session),
+    delete: async bookId => {
+      const reply = await deletion(bookId);
+      if (!reply.ok) throw syncFailure(reply.code);
+    },
+    createId: () => crypto.randomUUID(),
+  }, cleanup);
 }
 
 /**

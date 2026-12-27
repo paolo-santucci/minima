@@ -130,6 +130,28 @@ impl CoverObjectStore {
         record_in(&self.0, kind, scope, book_id, state, now)
     }
 
+    /// Forget what is recorded about the objects of a book that were deleted from the
+    /// scope: the cover, and the proof that the EPUB can be downloaded again.
+    pub(crate) fn forget_book(
+        &mut self,
+        kind: ProviderKind,
+        scope: &str,
+        book_id: &str,
+    ) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM cover_objects WHERE provider = ?1 AND scope = ?2 AND book_id = ?3",
+            params![kind.as_str(), scope, book_id],
+        )?;
+        tx.execute(
+            "DELETE FROM content_recoverability WHERE book_id = ?1",
+            [book_id],
+        )?;
+        tx.commit()
+    }
+
     /// The thumbnail this device holds for `book_id`: its content type and bytes.
     pub(crate) fn thumbnail(&self, book_id: &str) -> rusqlite::Result<Option<(String, Vec<u8>)>> {
         self.0

@@ -8,3 +8,7 @@ declare module '@foliate/overlayer.js' {
     static underline(rects: unknown, options?: { color?: string, width?: number }): SVGGElement
   }
 }
+declare module '@foliate/epubcfi.js' {
+  export const joinIndir: (...parts: string[]) => string;
+  export const fromRange: (range: Range) => string;
+}

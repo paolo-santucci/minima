@@ -29,6 +29,9 @@
     type JournalRemovedBook,
     type RemovedBookRow,
   } from './lib/sync/removed-books';
+  import type { CloudCleanup } from './lib/sync/cloud-cleanup';
+  import { cloudContents } from './lib/sync/cloud-contents';
+  import { remoteCatalog as journalCatalog, type RemoteCatalogEntry } from './lib/sync/remote-catalog';
   import SyncStatus from './SyncStatus.svelte';
   import { openPublication, ReaderEngine, FoliateLocatorValidator, metadataText, type Selection } from './lib/engine';
   import { nativeLibrary } from './lib/native-library';
@@ -71,13 +74,14 @@
     ForegroundSessionOwner,
     type ForegroundStateSnapshot,
   } from './lib/sync/foreground-session';
-  import { nativeCloudDownloadParts, nativeCoverPass, nativeForegroundPorts } from './lib/sync/native-coordinator';
+  import { cleanupScope, nativeCloudCleanup, nativeCloudDownloadParts, nativeCoverPass, nativeForegroundPorts } from './lib/sync/native-coordinator';
   import { CloudDownloads, type CloudCardState, type CloudDownloadPorts, type CloudNotice } from './lib/sync/cloud-download';
   import { REASON_MESSAGES } from './lib/sync/materialization-contract';
   import { projectForeground, projectReceived, type ForegroundProjectionPorts, type LendBook, type ProjectionControl } from './lib/sync/foreground-projection';
   import { changedMarks, withReceived, type ReceivedHighlights } from './lib/received-highlights';
   import {
     currentJournalSuccess,
+    foregroundReasonMessage,
     mapForegroundStatus,
     type ForegroundProviderView,
     type ForegroundRunView,
@@ -92,9 +96,11 @@
   import { libraryRefresh } from './lib/library-refresh';
   import { shelfLoader } from './lib/shelf-loader';
   import type { ShelfEntry, ShelfKey } from './lib/shelf';
+  import { copiesOf } from './lib/duplicate-books';
+  import type { MergeOutcome } from './lib/merge-copies';
   import { emptyJournal } from './lib/sync/journal';
   import { metadataOf } from './lib/library-repository';
-  import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver, readingMarks, bookActions, settings } from './lib/storage';
+  import { backfillCatalogMetadata, coverShelf, fingerprint, listBooks, importLocalBook, openReaderSession, nativeCatalogAvailability, nativeMaterializationSession, nativeLocalBookConflictResolver, nativeRemoteBookConflictResolver, readingMarks, bookActions, nativeMergeCopies, settings } from './lib/storage';
   import { bookActionModel, type BookActionOutcome, type BookMenuRow, type ClearPlan } from './lib/book-actions';
   import { storedFraction, type BookMarks } from './lib/reading-marks';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
@@ -444,7 +450,7 @@
     if (dissolved) {
       void tick().then(() => {
         // A pending question is a modal dialog: it keeps the focus, wherever the folder went.
-        if (!lifecyclePlan && !pendingClear && !resume) focusBook(lastFolderMembers.find(id => listed.has(id)) ?? '', { preventScroll: true });
+        if (!lifecyclePlan && !pendingClear && !pendingMerge && !resume) focusBook(lastFolderMembers.find(id => listed.has(id)) ?? '', { preventScroll: true });
       });
     } else if (sheetGone && openSeries === null && !viewOpen) {
       void tick().then(() => {
@@ -553,6 +559,12 @@
   let journalCapturePending = false;
   /** The Removed books list: retained native rows of the loaded catalog plus journal-only tombstones. */
   const removedRows = $derived(buildRemovedBooks({ entries: shelvedCatalog?.entries ?? null, journalRemoved: removedJournal }));
+  /** The book entities of the journal and the removed books without files in the cloud, read with the catalog. */
+  let cloudEntries = $state.raw<RemoteCatalogEntry[]>([]);
+  let purgedBooks = $state.raw<ReadonlySet<string>>(new Set());
+  const cloudView = $derived(cloudContents({
+    entries: cloudEntries, held: new Set(books.map(({ id }) => id)), removed: removedRows, purged: purgedBooks,
+  }));
   let readerSurface = $state<HTMLElement>();
   /** The library rows, so the focus can move to the row that survived a refresh. */
   const libraryRows: Record<string, HTMLElement | undefined> = {};
@@ -566,6 +578,9 @@
   let clearTrigger: HTMLElement | null = null;
   /** The confirmed clear is writing: its dialog holds (bible §6.7). */
   let clearing = $state(false);
+  /** The merge the reader is asked to confirm: the book kept and the copies that would go. */
+  let pendingMerge = $state.raw<{ keptId: string; copyIds: string[]; title: string } | null>(null);
+  let mergeTrigger: HTMLElement | null = null;
   let lastRead = $state<LastRead | null>(loadLastRead());
   /** False from opening a book until its first relocation: the minutes reset to null then, which must not overwrite the card's saved estimate. */
   let relocated = false;
@@ -859,6 +874,33 @@
       // the session was disposed, so the surface keeps its last snapshot.
       console.error('Minima:', reason);
     });
+  }
+
+  /**
+   * One cleanup of the cloud the reader confirmed in Settings (LIB-018, LIB-019): a run of the
+   * foreground session with a cycle of its own. No book may be open, because its place on the
+   * shelf can go. The library is reread whatever the end was: a run that stopped halfway may
+   * have changed it.
+   */
+  async function cleanCloud(cleanup: CloudCleanup): Promise<{ applied: boolean; message: string }> {
+    if (current || openingReader) return { applied: false, message: settingsStrings.cloudBookOpen };
+    const owner = foregroundOwner;
+    if (!owner || foregroundState?.phase === 'admitted' || lifecycleBusy || lifecyclePlan || syncTransition) {
+      return { applied: false, message: settingsStrings.cloudBusy };
+    }
+    lifecycleReport = null;
+    const outcome = await owner.start(session => nativeCloudCleanup(session, cleanup));
+    try {
+      await refreshLibrary();
+    } catch (reason) {
+      console.error('Minima:', reason);
+      lifecycleMessage = MATERIALIZATION_REFRESH_MESSAGE;
+    }
+    if (outcome.terminal !== 'reconciled') {
+      return { applied: false, message: settingsStrings.cloudFailed(foregroundReasonMessage(outcome.reason)) };
+    }
+    const done = { purge: settingsStrings.cloudPurged, restart: settingsStrings.cloudRestarted, rejoin: settingsStrings.cloudRejoined };
+    return { applied: true, message: done[cleanup.kind] };
   }
 
   /**
@@ -1295,6 +1337,9 @@
     const local = await journal.loadObserved();
     annotationConflicts = conflictedHighlights(local.journal);
     removedJournal = journalRemovedBooks(local.journal);
+    cloudEntries = journalCatalog(local.journal, local.observed);
+    const provider = syncSnapshot?.provider;
+    purgedBooks = provider ? await journal.purgedBooks(cleanupScope(provider)) : new Set();
     journalCapturePending = local.pending;
     return (await nativeCatalogAvailability()) ?? null;
   }
@@ -1327,6 +1372,15 @@
       content,
       removed: entry.removed,
     };
+  }
+
+  /** The expected native row with the stored reading state, which the guarded mutations compare. */
+  async function expectedWithState(entry: CatalogAvailabilityEntry): Promise<Expected> {
+    const expected = expectedOf(entry);
+    if (entry.local !== 'native') return expected;
+    const state = nativeStateRepository();
+    if (!state) throw new Error('Native state unavailable');
+    return { ...expected, state: (await state.getV2(entry.bookId)) ?? null };
   }
 
   /**
@@ -1418,12 +1472,7 @@
     lifecycleBusy = true;
     let expected: Expected;
     try {
-      expected = expectedOf(request.entry);
-      if (request.entry.local === 'native') {
-        const state = nativeStateRepository();
-        if (!state) throw new Error('Native state unavailable');
-        expected = {...expected, state: (await state.getV2(request.entry.bookId)) ?? null};
-      }
+      expected = await expectedWithState(request.entry);
     } catch {
       lifecycleMessage = syncStrings.bookStateUnreadable;
       void closeBookActions();
@@ -1476,11 +1525,19 @@
     return evict || remove || cloudRemove ? { evict, remove: remove || cloudRemove } : null;
   }
 
+  /**
+   * The other copies of a book. Unlike the lifecycle rows this waits for no catalog, which is absent while
+   * an edit is staged: the merge captures the edits first. The preview has no removal, so it offers none.
+   */
+  function mergeableCopies(item: ShelfEntry): string[] {
+    return isTauri() ? copiesOf(item.book, shelfEntries.map(entry => entry.book)).map(book => book.id) : [];
+  }
+
   /** The rows of the open sheet, derived live from the shelf, the marks and the loaded catalog. */
   const sheetModel = $derived.by(() => {
     const item = bookActionsKey === null ? undefined : entriesByKey.get(bookActionsKey);
     if (!item) return null;
-    return bookActionModel({ entry: item, marks: marks.get(item.key) ?? null, lifecycle: libraryActions(item.bookId) });
+    return bookActionModel({ entry: item, marks: marks.get(item.key) ?? null, lifecycle: libraryActions(item.bookId), copies: mergeableCopies(item).length });
   });
 
   /**
@@ -1488,7 +1545,7 @@
    * review, a confirmation or a transition holds the sheet back (FR-23). It reads nothing (NFR-02).
    */
   function openBookActions(key: string, trigger: HTMLElement): void {
-    if (bookActionsKey !== null || settingsOpen || resume !== null || lifecyclePlan !== null || pendingClear !== null
+    if (bookActionsKey !== null || settingsOpen || resume !== null || lifecyclePlan !== null || pendingClear !== null || pendingMerge !== null
       || syncTransition || lifecycleBusy || viewOpen || busy || closingReader || openingReader || current) return;
     if (!entriesByKey.has(key)) return;
     bookActionsKey = key;
@@ -1518,6 +1575,7 @@
     if (!item) return;
     if (row === 'evict' || row === 'remove') requestLibraryLifecycle(row, item.bookId, trigger);
     else if (row === 'export') { if (item.origin === 'local') void exportFromSheet(item.entry); }
+    else if (row === 'merge') requestMerge(item, trigger);
     else if (row === 'clear') void requestClear(item.key, item.book.title, trigger);
     else void markFromSheet(item.key, item.book.title, row === 'finish');
   }
@@ -1568,6 +1626,78 @@
     finally { clearing = false; pendingClear = null; clearTrigger = null; }
     await closeBookActions();
     await reportMark(outcome, pending.title);
+  }
+
+  /** Asks before the copies are merged. Nothing is read or written until the reader confirms. */
+  function requestMerge(item: ShelfEntry, trigger: HTMLElement): void {
+    const copyIds = mergeableCopies(item);
+    if (copyIds.length === 0 || lifecycleBusy || syncTransition) return;
+    lifecycleMessage = '';
+    pendingMerge = { keptId: item.bookId, copyIds, title: item.book.title };
+    mergeTrigger = trigger;
+  }
+
+  /** Cancelling returns to the sheet row that asked; the sheet stays open under the question. */
+  async function cancelMerge(): Promise<void> {
+    if (!pendingMerge || lifecycleBusy) return;
+    const { keptId } = pendingMerge;
+    const trigger = mergeTrigger;
+    pendingMerge = null;
+    mergeTrigger = null;
+    await tick();
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    else focusBook(keptId, { preventScroll: true });
+  }
+
+  /** Removes one copy after its highlights were moved, over the catalog as it is now. */
+  async function removeCopy(bookId: string): Promise<boolean> {
+    const session = materializationSession();
+    const loaded = await loadCatalog();
+    const entry = loaded?.entries.find(candidate => candidate.bookId === bookId);
+    if (!session || !loaded || !entry) return false;
+    const decision = planLifecycleConfirmation('remove', { entry, revision: loaded.revision, expected: await expectedWithState(entry) });
+    if (decision.kind !== 'confirm') return decision.kind === 'unchanged';
+    const result = await session.confirmLifecycle({ plan: decision.plan });
+    return result.kind === 'outcome' && (result.outcome.kind === 'applied' || result.outcome.kind === 'unchanged');
+  }
+
+  function mergeMessage(outcome: MergeOutcome, title: string): string {
+    if (outcome.kind === 'merged') return strings.merged(title);
+    if (outcome.kind === 'not-removed') return strings.mergeNotRemoved;
+    switch (outcome.reason) {
+      case 'unplaced': return strings.mergeUnplaced(outcome.count);
+      case 'conflict': return strings.mergeConflict;
+      case 'busy': return strings.actionBusy(title);
+      case 'storage': return strings.actionFailed;
+    }
+  }
+
+  async function confirmMerge(): Promise<void> {
+    const pending = pendingMerge;
+    const merge = nativeMergeCopies(removeCopy);
+    if (!pending || !merge || lifecycleBusy || syncTransition) return;
+    // Held like a lifecycle action: no synchronization or settings change starts meanwhile, and one waits for it.
+    lifecycleBusy = true;
+    let settle: () => void = () => {};
+    lifecycleSettled = new Promise<void>(resolve => { settle = resolve; });
+    let message = '';
+    try {
+      // Highlights that already reached this device belong to the kept copy before others join them.
+      await applyReceived(pending.keptId);
+      message = mergeMessage(await merge.merge(pending.keptId, pending.copyIds), pending.title);
+      await refreshLibrary();
+    } catch (reason) {
+      console.error('Minima:', reason);
+      message += (message ? ' ' : '') + MATERIALIZATION_REFRESH_MESSAGE;
+    } finally {
+      lifecycleBusy = false;
+      pendingMerge = null;
+      mergeTrigger = null;
+      await closeBookActions();
+      lifecycleMessage = message;
+      settle();
+      lifecycleSettled = null;
+    }
   }
 
   async function setFinished(key: string, title: string, finished: boolean): Promise<void> {
@@ -2258,7 +2388,7 @@
     settings: settingsOpen,
     exportSheet: exportOpen,
     // An eviction runs without a question, so its plan is no layer.
-    confirmation: pendingClear !== null || (lifecyclePlan !== null && lifecyclePlan.action !== 'evict'),
+    confirmation: pendingClear !== null || pendingMerge !== null || (lifecyclePlan !== null && lifecyclePlan.action !== 'evict'),
     bookActions: sheetModel !== null,
     review: resume !== null,
     viewSheet: viewOpen,
@@ -2325,7 +2455,7 @@
       switch (topLibraryLayer(libraryLayers)) {
         case 'settings': if (!settingsPage?.back()) void closeSettings(); break;
         case 'export': closeExport(); break;
-        case 'confirmation': if (pendingClear) void cancelClear(); else void cancelLifecycle(); break;
+        case 'confirmation': if (pendingClear) void cancelClear(); else if (pendingMerge) void cancelMerge(); else void cancelLifecycle(); break;
         case 'book-actions': void closeBookActions(); break;
         case 'review': escapeInner(); break;
         case 'view-sheet': void closeView(); break;
@@ -2531,6 +2661,11 @@
           body={isTauri() ? strings.clearBody(title, plan.highlights) : strings.clearBodyLocal(title, plan.highlights)}
           cancelLabel={strings.cancel} confirmLabel={strings.clearConfirm} pending={clearing} oncancel={cancelClear} onconfirm={confirmClear} />
       {/if}
+      {#if pendingMerge}
+        {@const { title, copyIds } = pendingMerge}
+        <ConfirmDialog title={strings.mergeTitle(title)} body={strings.mergeBody(copyIds.length)} cancelLabel={strings.cancel}
+          confirmLabel={strings.mergeConfirm} tone="primary" pending={lifecycleBusy} oncancel={cancelMerge} onconfirm={confirmMerge} />
+      {/if}
       <!-- The one question of the lifecycle (bible §6.7): a modal dialog above the sheet and the folder. Eviction asks nothing. -->
       {#if lifecyclePlan && lifecyclePlan.action !== 'evict'}
         <ConfirmDialog title={lifecyclePlan.title} body={lifecyclePlan.consequence} cancelLabel={lifecyclePlan.cancelLabel}
@@ -2659,6 +2794,8 @@
       lastSuccess={currentSuccess} counts={shelfCounts(shelfEntries)} {now} transition={syncTransition}
       foregroundReason={syncDisabledReason} onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange}
       removed={removedRows} onrestore={restoreRemoved}
+      cloud={cloudView} cloudRestarted={foregroundState?.outcome?.reason === 'cloud-restarted'}
+      oncloudopen={() => { void refreshCatalog(); }} oncleanup={cleanCloud} oncleanupcancel={cancelForegroundSync}
       onclose={closeSettings} notices={appNotices} obsidian={obsidianSettings} bookMap={mapSettings} quotes={quoteSettings} />
   {/if}
   <!-- Rendered once: inside the View sheet while it is open. -->

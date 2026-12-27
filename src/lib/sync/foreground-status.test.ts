@@ -747,6 +747,7 @@ describe('fixed foreground copy', () => {
     const foregroundOnly = [
       'offline',
       'journal-contention',
+      'cloud-restarted',
       'runtime-unavailable',
       'capture-budget',
       'foreground-cancelled',

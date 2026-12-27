@@ -47,7 +47,7 @@ function close(state: DriverState, step: Step): DriverState {
   if (step === 'hold' || step === null) return state;
   if (step === 'leave') return { ...state, layers: { ...state.layers, settings: false } };
   if (step === 'close-confirmation') return { ...state, settings: { ...state.settings, confirming: null } };
-  if (step === 'sync-setup' || step === 'removed-books') {
+  if (step === 'sync-setup' || step === 'removed-books' || step === 'cloud-content') {
     return { ...state, settings: { ...state.settings, level: 'page' } };
   }
   switch (step) {

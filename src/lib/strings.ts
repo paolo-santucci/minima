@@ -52,6 +52,19 @@ export interface LibraryStrings {
   /** Book-actions sheet heading, also the accessible name of its focus-only trigger. */
   bookActions: string;
   bookMenuEvict: string; bookMenuRemove: string;
+  /** Folds the other copies of the book, `count` of them, into this one. */
+  bookMenuMerge(count: number): string;
+  /** Line under `bookMenuMerge`: which copy is kept. */
+  bookMenuMergeHint: string;
+  mergeTitle(title: string): string;
+  mergeBody(count: number): string;
+  mergeConfirm: string;
+  merged(title: string): string;
+  /** Every refusal says that nothing was changed. */
+  mergeUnplaced(count: number): string;
+  mergeConflict: string;
+  /** The highlights were moved and a copy could not be removed. */
+  mergeNotRemoved: string;
   /** Line under `bookMenuEvict`: what the eviction keeps. */
   bookMenuEvictHint: string;
   /** Sheet header, after the copy's state; the notes part is left out when there are none. */
@@ -175,6 +188,17 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookMenuEvictHint: 'Highlights and notes stay. It downloads again when opened.',
     annotationCount: (highlights, notes) => englishHighlights(highlights) + (notes === 0 ? '' : `, ${englishNotes(notes)}`),
     bookMenuRemove: 'Remove from library',
+    bookMenuMerge: (count) => count === 1 ? 'Merge with the other copy' : `Merge with the other ${count} copies`,
+    bookMenuMergeHint: 'Highlights and notes come together in this one.',
+    mergeTitle: (title) => `Merge the copies of “${title}”?`,
+    mergeBody: (count) =>
+      `Highlights and notes move to this copy. ${count === 1 ? 'The other copy is' : `The other ${count} copies are`} removed on all devices; you can restore ${count === 1 ? 'it' : 'them'} in Settings → Synchronization → Removed books. If another device has newer highlights, synchronize it first.`,
+    mergeConfirm: 'Merge',
+    merged: (title) => `The copies of “${title}” are now one book.`,
+    mergeUnplaced: (count) =>
+      `${count === 1 ? '1 highlight has' : `${count} highlights have`} no matching passage in this copy. Nothing was changed. It may be a different edition.`,
+    mergeConflict: 'A highlight in the other copy has two versions. Choose one in the sync details, then merge again. Nothing was changed.',
+    mergeNotRemoved: 'The highlights are in this copy, but another copy is still in the library. Try again.',
     bookStateOnDevice: 'On this device',
     bookStateNotOnDevice: 'Not on this device',
     removeTitle: (title) => `Remove “${title}” from the library on all devices?`,
@@ -298,6 +322,17 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     bookMenuEvictHint: 'Evidenziazioni e note restano. Si scarica di nuovo quando lo apri.',
     annotationCount: (highlights, notes) => italianHighlights(highlights) + (notes === 0 ? '' : `, ${italianNotes(notes)}`),
     bookMenuRemove: 'Rimuovi dalla libreria',
+    bookMenuMerge: (count) => count === 1 ? 'Unisci con l’altra copia' : `Unisci con le altre ${count} copie`,
+    bookMenuMergeHint: 'Evidenziazioni e note si riuniscono in questa.',
+    mergeTitle: (title) => `Unire le copie di “${title}”?`,
+    mergeBody: (count) =>
+      `Evidenziazioni e note passano a questa copia. ${count === 1 ? 'L’altra copia viene rimossa' : `Le altre ${count} copie vengono rimosse`} da tutti i dispositivi; puoi ${count === 1 ? 'ripristinarla' : 'ripristinarle'} in Impostazioni → Sincronizzazione → Libri rimossi. Se un altro dispositivo ha evidenziazioni più recenti, sincronizzalo prima.`,
+    mergeConfirm: 'Unisci',
+    merged: (title) => `Le copie di “${title}” ora sono un solo libro.`,
+    mergeUnplaced: (count) =>
+      `${count === 1 ? '1 evidenziazione non trova' : `${count} evidenziazioni non trovano`} il passaggio in questa copia. Non è stato modificato nulla. Potrebbe essere un’altra edizione.`,
+    mergeConflict: 'Un’evidenziazione dell’altra copia ha due versioni. Scegline una nei dettagli della sincronizzazione, poi unisci di nuovo. Non è stato modificato nulla.',
+    mergeNotRemoved: 'Le evidenziazioni sono in questa copia, ma un’altra copia è ancora nella libreria. Riprova.',
     bookStateOnDevice: 'Su questo dispositivo',
     bookStateNotOnDevice: 'Non su questo dispositivo',
     removeTitle: (title) => `Rimuovere “${title}” dalla libreria su tutti i dispositivi?`,
@@ -441,7 +476,44 @@ export interface SettingsStrings {
   restoreSuccess: string;
   /** Fixed alert when a Restore cannot be applied; nothing changed. */
   restoreFailed: string;
-  /** Inert sections shown until their increment is built. */
+  /** The Cloud content level and its cleanups (LIB-018, LIB-019). */
+  cloudContent: string;
+  cloudAsOf: string;
+  cloudBooks: string;
+  cloudBooksEmpty: string;
+  cloudOnDevice: string;
+  cloudOnly: string;
+  cloudDelete: string;
+  /** Drawn only for two books or more. */
+  cloudDeleteAll(count: number): string;
+  cloudDeleted: string;
+  cloudDeleteTitle(count: number, title: string): string;
+  cloudDeleteBody(count: number): string;
+  cloudWorst: string;
+  cloudRestartNote: string;
+  cloudRestart: string;
+  cloudRestartTitle: string;
+  cloudRestartBody(onlyInCloud: number, removed: number): string;
+  cloudRestartConfirm: string;
+  cloudRejoin: string;
+  cloudRejoinNote: string;
+  cloudRejoinDevice: string;
+  cloudRejoinDeviceDetail: string;
+  cloudRejoinCloud: string;
+  cloudRejoinCloudDetail: string;
+  cloudRejoinDeviceTitle: string;
+  cloudRejoinDeviceBody: string;
+  cloudRejoinCloudTitle: string;
+  cloudRejoinCloudBody: string;
+  cloudRejoinDeviceConfirm: string;
+  cloudRejoinCloudConfirm: string;
+  cloudWorking: string;
+  cloudPurged: string;
+  cloudRestarted: string;
+  cloudRejoined: string;
+  cloudBookOpen: string;
+  cloudBusy: string;
+  cloudFailed(reason: string | null): string;
 }
 
 export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
@@ -485,6 +557,42 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restore: 'Restore',
     restoreSuccess: 'Book restored. It will appear on all devices after the next synchronization.',
     restoreFailed: 'Couldn’t restore. Nothing was changed.',
+    cloudContent: 'Cloud content',
+    cloudAsOf: 'As of the last synchronization.',
+    cloudBooks: 'Books in the cloud',
+    cloudBooksEmpty: 'No books in the cloud.',
+    cloudOnDevice: 'On this device',
+    cloudOnly: 'Only in the cloud',
+    cloudDelete: 'Delete forever',
+    cloudDeleteAll: (count) => `Delete forever ${count} removed books`,
+    cloudDeleted: 'Files deleted from the cloud',
+    cloudDeleteTitle: (count, title) => count === 1 ? `Delete “${title}” from the cloud forever?` : `Delete ${englishBooks(count)} from the cloud forever?`,
+    cloudDeleteBody: (count) => `${count === 1 ? 'Its files are' : 'Their files are'} deleted from the sync folder. After this, ${count === 1 ? 'it' : 'each'} can be restored only from a device that still has a copy.`,
+    cloudWorst: 'If nothing else helps',
+    cloudRestartNote: 'Rebuilds the cloud from the books of this device. Update minima on every device first.',
+    cloudRestart: 'Start over from this device',
+    cloudRestartTitle: 'Start the cloud over from this device?',
+    cloudRestartBody: (onlyInCloud, removed) => `The cloud keeps only the books, highlights and notes of this device. ${onlyInCloud === 0 ? '' : `${englishBooks(onlyInCloud)} that ${onlyInCloud === 1 ? 'is' : 'are'} only in the cloud will be deleted. `}${removed === 0 ? '' : `${englishBooks(removed)} you removed can no longer be restored. `}What other devices have not synchronized here is not included. Each of them will ask what to keep.`,
+    cloudRestartConfirm: 'Start over',
+    cloudRejoin: 'This cloud has a different history',
+    cloudRejoinNote: 'Another device may have started it over. Choose what this device keeps; until then it doesn’t synchronize.',
+    cloudRejoinDevice: 'Add the books of this device',
+    cloudRejoinDeviceDetail: 'Keeps the books here and adds them to the cloud.',
+    cloudRejoinCloud: 'Use the books of the cloud',
+    cloudRejoinCloudDetail: 'Removes from this device what the cloud doesn’t have.',
+    cloudRejoinDeviceTitle: 'Add the books of this device to the cloud?',
+    cloudRejoinDeviceBody: 'The books, highlights and notes of this device join those in the cloud. Books removed when the cloud was started over come back if this device has them.',
+    cloudRejoinCloudTitle: 'Use the books of the cloud on this device?',
+    cloudRejoinCloudBody: 'Books that are not in the cloud are deleted from this device, with their highlights and notes. For the other books, the highlights and notes of the cloud replace those here. This can’t be undone.',
+    cloudRejoinDeviceConfirm: 'Add',
+    cloudRejoinCloudConfirm: 'Use the cloud',
+    cloudWorking: 'Working on the cloud… Keep minima open.',
+    cloudPurged: 'Files deleted from the cloud.',
+    cloudRestarted: 'Done. The cloud now holds the books of this device.',
+    cloudRejoined: 'Done. This device synchronizes with the cloud again.',
+    cloudBookOpen: 'Close the book first, then try again.',
+    cloudBusy: 'A synchronization is running. Try again when it ends.',
+    cloudFailed: (reason) => `Not finished. ${reason ?? 'Try again.'}`,
   },
   it: {
     settings: 'Impostazioni',
@@ -526,6 +634,42 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     restore: 'Ripristina',
     restoreSuccess: 'Libro ripristinato. Comparirà su tutti i dispositivi dopo la prossima sincronizzazione.',
     restoreFailed: 'Impossibile ripristinare. Non è stato modificato nulla.',
+    cloudContent: 'Contenuto del cloud',
+    cloudAsOf: 'Aggiornato all’ultima sincronizzazione.',
+    cloudBooks: 'Libri nel cloud',
+    cloudBooksEmpty: 'Nessun libro nel cloud.',
+    cloudOnDevice: 'Su questo dispositivo',
+    cloudOnly: 'Solo nel cloud',
+    cloudDelete: 'Elimina per sempre',
+    cloudDeleteAll: (count) => `Elimina per sempre ${count} libri rimossi`,
+    cloudDeleted: 'File eliminati dal cloud',
+    cloudDeleteTitle: (count, title) => count === 1 ? `Eliminare per sempre «${title}» dal cloud?` : `Eliminare per sempre ${italianBooks(count)} dal cloud?`,
+    cloudDeleteBody: (count) => `${count === 1 ? 'I suoi file vengono eliminati' : 'I loro file vengono eliminati'} dalla cartella di sincronizzazione. Dopo potrai ${count === 1 ? 'ripristinarlo' : 'ripristinarli'} solo da un dispositivo che ne ha ancora una copia.`,
+    cloudWorst: 'Se non basta',
+    cloudRestartNote: 'Ricrea il cloud dai libri di questo dispositivo. Prima aggiorna minima su tutti i dispositivi.',
+    cloudRestart: 'Ricomincia da questo dispositivo',
+    cloudRestartTitle: 'Ricominciare il cloud da questo dispositivo?',
+    cloudRestartBody: (onlyInCloud, removed) => `Nel cloud restano solo i libri, le evidenziazioni e le note di questo dispositivo. ${onlyInCloud === 0 ? '' : onlyInCloud === 1 ? '1 libro che è solo nel cloud verrà eliminato. ' : `${italianBooks(onlyInCloud)} che sono solo nel cloud verranno eliminati. `}${removed === 0 ? '' : removed === 1 ? '1 libro rimosso non si potrà più ripristinare. ' : `${italianBooks(removed)} rimossi non si potranno più ripristinare. `}Ciò che gli altri dispositivi non hanno ancora sincronizzato qui non è incluso. Ognuno ti chiederà che cosa tenere.`,
+    cloudRestartConfirm: 'Ricomincia',
+    cloudRejoin: 'Questo cloud ha una storia diversa',
+    cloudRejoinNote: 'Forse un altro dispositivo ha ricominciato da capo. Scegli che cosa tenere su questo dispositivo: fino ad allora non si sincronizza.',
+    cloudRejoinDevice: 'Aggiungi i libri di questo dispositivo',
+    cloudRejoinDeviceDetail: 'Tiene i libri che sono qui e li aggiunge al cloud.',
+    cloudRejoinCloud: 'Usa i libri del cloud',
+    cloudRejoinCloudDetail: 'Toglie da questo dispositivo ciò che il cloud non ha.',
+    cloudRejoinDeviceTitle: 'Aggiungere al cloud i libri di questo dispositivo?',
+    cloudRejoinDeviceBody: 'I libri, le evidenziazioni e le note di questo dispositivo si aggiungono a quelli del cloud. I libri tolti ricominciando da capo tornano, se questo dispositivo li ha.',
+    cloudRejoinCloudTitle: 'Usare i libri del cloud su questo dispositivo?',
+    cloudRejoinCloudBody: 'I libri che non sono nel cloud vengono eliminati da questo dispositivo, con evidenziazioni e note. Per gli altri libri, le evidenziazioni e le note del cloud sostituiscono quelle che sono qui. Non si può annullare.',
+    cloudRejoinDeviceConfirm: 'Aggiungi',
+    cloudRejoinCloudConfirm: 'Usa il cloud',
+    cloudWorking: 'Lavoro sul cloud in corso… Tieni aperta minima.',
+    cloudPurged: 'File eliminati dal cloud.',
+    cloudRestarted: 'Fatto. Il cloud ora contiene i libri di questo dispositivo.',
+    cloudRejoined: 'Fatto. Questo dispositivo si sincronizza di nuovo con il cloud.',
+    cloudBookOpen: 'Prima chiudi il libro, poi riprova.',
+    cloudBusy: 'È in corso una sincronizzazione. Riprova quando finisce.',
+    cloudFailed: (reason) => `Non completato. ${reason ?? 'Riprova.'}`,
   },
 };
 

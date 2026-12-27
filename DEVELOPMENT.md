@@ -496,6 +496,20 @@ Reported from the first real use with Dropbox, an Android phone and the desktop 
 
 Reported from an Android e-ink device, build 31: a tap on a cloud book sometimes ended with "Some changes are not synchronized yet", and worked after a synchronization. The native install requires an empty outbox, any reading or import stages a row in it, and the tapped download was the one install path that did not capture first. `nativeCloudDownloadParts` now drains the outbox into the local journal before its review and reviews again, up to three times, when an edit arrives during the install. The native guard is unchanged. The bounded drain is shared with the synchronization cycle (`drainCapture` in `coordinator.ts`). Reproduced and covered by unit tests over a native double; not run on a device.
 
+### Increment: merging the copies of a book (2026-12-26)
+
+Reported from two devices: a device with books of its own was connected, and two books then showed twice. The identity is already the SHA-256 of the file, so the files differed; the owner thinks their metadata did. `Merge with the other copy` in the book actions folds the other copies into the one on this device (LIB-020). No new native command, journal format or provider request. A cloud copy is never downloaded for it: its highlights come from the journal. Removed copies leave their EPUB object in the sync folder, as every removal does (OD-3). Unit tests cover the matching, the text search, the journal read and the order of the merge; `e2e/merge-copies.spec.ts` covers the real EPUB reading over a mocked native layer. Not run on a device or with a live provider. Known limit, not new: `Remove from library` is missing from the sheet while a local edit awaits capture; the merge captures first and is not affected.
+
+### Increment: cleaning up the cloud (2026-12-27)
+
+The owner asked for a way to clean up "when the worst happens" and chose both a list by title and a restart, which amends OD-3: a confirmed cleanup may delete remote objects. The folder is still never listed (D18).
+
+- `Cloud content` in Settings lists the books of the cloud by title and deletes the files of removed ones for good (LIB-018).
+- `Start over from this device` rebuilds the cloud from the books held here (LIB-019). The danger is the other devices: they would merge their old history back. A restarted journal therefore carries an `epoch`. Older apps refuse the unknown key, and newer ones stop until the reader chooses what to keep.
+- Cleanups are cycles of the foreground session, so admission, cancellation and status stay in one place. See [Cleaning up the cloud](docs/sync.md#cleaning-up-the-cloud).
+
+Checked with unit tests over two simulated devices, Rust tests with a fake provider and Chromium with a fake native layer. Not run against Dropbox or a WebDAV server, nor on a device. Rubric v1 unchanged.
+
 ### Increment: import several books and stay in the library (2026-12-27)
 
 Owner request. The file input accepts several files (`multiple`), and an import no longer opens the book (LIB-017): the shelf lists the new books, a toast counts them, and the failed files are listed with their reasons. `importFiles` runs the existing `importSelection` over the selection one file at a time, so memory stays bounded by one book, and a failure does not stop the files after it. The thumbnail used to be made by the opening that followed an import; the new `keepCover` port makes it from the publication the import has already parsed, so covers show at once and the next synchronization can upload them. The refusal texts in `strings.ts` now hold the reason alone; `importSummary` composes the notice. No native command changed: on Android wry's file chooser already returns several files when the input asks for them (read in its source, not run on a device). E2E specs open an imported book through `e2e/support/import.ts`; in `measurement.spec.ts`, `importMs` now ends when the book is on the shelf and `openMs` starts from there, so neither compares with earlier records.

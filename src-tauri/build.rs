@@ -58,6 +58,8 @@ const COMMANDS: &[&str] = &[
     "cancel_remote_download",
     "upload_cover_object",
     "download_cover_object",
+    "delete_cloud_book",
+    "replace_sync_library",
     "read_vault",
     "choose_vault_folder",
     "choose_vault_subfolder",

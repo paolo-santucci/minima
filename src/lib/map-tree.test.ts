@@ -18,14 +18,22 @@ const tree = (highlights: Highlight[], extra: Partial<MapSource> = {}) => mapTre
 const shape = (node: MapNode): unknown => node.children.length === 0 ? node.key : { [node.key]: node.children.map(shape) };
 
 describe('the tree of a book map (OBS-012)', () => {
-  it('keeps the chapters with highlights, nested as in the contents, in reading order', () => {
-    const root = tree([highlight('c', 'Three', 4), highlight('b', 'Part', 3), highlight('a2', 'One', 1, { offset: 9 }), highlight('a1', 'One', 1)]);
-    expect(root.children.map(shape)).toEqual([{ 1: ['a1', 'a2'] }, { 2: [{ 3: ['b'] }] }, { 4: ['c'] }]);
+  it('holds every chapter, nested as in the contents, each with its highlights in reading order', () => {
+    const root = tree([highlight('b', 'Part', 3), highlight('a2', 'One', 1, { offset: 9 }), highlight('a1', 'One', 1)]);
+    expect(root.children.map(shape)).toEqual([{ 1: ['a1', 'a2'] }, { 2: [{ 3: ['b'] }] }, '4']);
   });
 
-  it('is the book alone without highlights', () => {
-    expect(tree([]).children).toEqual([]);
+  it('is the book and its chapters without highlights', () => {
+    expect(tree([]).children.map(shape)).toEqual(['1', { 2: ['3'] }, '4']);
     expect(tree([]).text).toBe('# Emma\n\nJane Austen');
+  });
+
+  it('is the book alone without contents or highlights', () => {
+    expect(tree([], { toc: [] }).children).toEqual([]);
+  });
+
+  it('leaves out an entry without a title that would be an empty card', () => {
+    expect(tree([], { toc: [{ label: ' ', href: '0' }, ...toc] }).children.map(shape)).toEqual(['1', { 2: ['3'] }, '4']);
   });
 
   it('tells chapters with the same title apart by their section', () => {
@@ -43,7 +51,8 @@ describe('the tree of a book map (OBS-012)', () => {
   });
 
   it('keeps a highlight whose chapter is not in the contents', () => {
-    expect(tree([highlight('x', 'Preface'), highlight('y', '')]).children.map(shape)).toEqual([{ 'title Preface': ['x'] }, 'y']);
+    expect(tree([highlight('x', 'Preface'), highlight('y', '')]).children.map(shape))
+      .toEqual(['1', { 2: ['3'] }, '4', { 'title Preface': ['x'] }, 'y']);
   });
 
   it('writes the passage in italics, the note and the origin, without live syntax from the book', () => {

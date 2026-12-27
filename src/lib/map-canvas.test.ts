@@ -79,15 +79,27 @@ describe('a canvas exported again (OBS-013)', () => {
     }
   });
 
-  it('removes unedited cards that no longer belong, with the edges that touch them', async () => {
+  it('removes a highlight’s card with the edges that touch it, and keeps its chapter', async () => {
     const canvas = await first([a, b]);
     canvas.nodes.push({ id: 'note', type: 'text', text: 'mine', x: 0, y: 9000, width: 10, height: 10 });
     canvas.edges.push({ id: 'mine', fromNode: 'note', toNode: nodeOf(canvas, 'hl:b').id });
     const result = await again(canvas, [a]);
-    expect(result.changes).toEqual({ ...NONE, removed: 2 });
+    expect(result.changes).toEqual({ ...NONE, removed: 1 });
     expect(result.canvas.nodes.map((node: Json) => node.text)).toEqual(expect.arrayContaining(['mine']));
-    expect(result.canvas.nodes).toHaveLength(4);
-    expect(result.canvas.edges.map((edge: Json) => edge.id)).toEqual(['minima:edge:toc:one', 'minima:edge:hl:a']);
+    expect(result.canvas.nodes).toHaveLength(5);
+    expect(result.canvas.edges.map((edge: Json) => edge.id)).toEqual(['minima:edge:toc:one', 'minima:edge:toc:two', 'minima:edge:hl:a']);
+  });
+
+  it('adds the chapters a map of an earlier version left out, and moves nothing', async () => {
+    const canvas = await first([a]);
+    const two = nodeOf(canvas, 'toc:two').id;
+    const earlier = {
+      nodes: canvas.nodes.filter((node: Json) => node.id !== two), edges: canvas.edges.filter((edge: Json) => edge.toNode !== two),
+    };
+    const result = await again(earlier, [a]);
+    expect(result.changes).toEqual({ ...NONE, added: 1 });
+    expect(result.canvas.nodes.slice(0, 3)).toEqual(earlier.nodes);
+    expect(result.canvas.edges.at(-1)).toMatchObject({ id: 'minima:edge:toc:two', fromNode: canvas.nodes[0].id, toNode: two });
   });
 
   it('adds new highlights beside their chapter and keeps the rest of the canvas', async () => {
@@ -97,16 +109,16 @@ describe('a canvas exported again (OBS-013)', () => {
     canvas.nodes.unshift(mine);
     canvas.edges.shift(); // the reader deleted the line to the first chapter
     const result = await again(canvas, [a, b]);
-    expect(result.changes).toEqual({ ...NONE, added: 2 });
+    expect(result.changes).toEqual({ ...NONE, added: 1 });
     expect(result.canvas.metadata).toEqual({ version: '1.0' });
-    expect(result.canvas.nodes.slice(0, 4)).toEqual(canvas.nodes);
-    expect(result.canvas.edges.map((edge: Json) => edge.id)).toEqual(['minima:edge:hl:a', 'minima:edge:toc:two', 'minima:edge:hl:b']);
+    expect(result.canvas.nodes.slice(0, 5)).toEqual(canvas.nodes);
+    expect(result.canvas.edges.map((edge: Json) => edge.id)).toEqual(['minima:edge:toc:two', 'minima:edge:hl:a', 'minima:edge:hl:b']);
   });
 
   it('survives damaged positions', async () => {
     const canvas = await first([a]);
     Object.assign(nodeOf(canvas, 'toc:one'), { x: 1e300, y: 'left' });
-    expect((await again(canvas, [a, b])).changes.added).toBe(2);
+    expect((await again(canvas, [a, b])).changes.added).toBe(1);
   });
 
   it('refuses what is not this book’s map alone', async () => {

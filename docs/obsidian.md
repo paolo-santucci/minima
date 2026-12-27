@@ -32,14 +32,15 @@ The export works as on a computer; only the way to the folder differs.
 
 ## The book map
 
-`Export map` writes the book map as an Obsidian canvas (JSON Canvas 1.0, OBS-012) into the canvas folder, named by the canvas title template. It needs a vault and a canvas folder: with no folder set, `Export map` opens Settings → Book map. The book is in the centre with its cover, when the map has a covers folder; the chapters with highlights are around it, clockwise from the top, and each highlight, with your note, is outside its chapter.
+`Export map` writes the book map as an Obsidian canvas (JSON Canvas 1.0, OBS-012) into the canvas folder, named by the canvas title template. It needs a vault and a canvas folder: with no folder set, `Export map` opens Settings → Book map. The book is in the centre with its cover, when the map has a covers folder; all the chapters of the contents, also those without highlights, are around it, clockwise from the top, and each highlight, with your note, is outside its chapter.
 
 Exporting again updates the same canvas (OBS-013), which is found by its centre card, so you can rename it, or move it inside the canvas folder:
 
 - You can move, resize and colour the cards; an update keeps that.
 - A card whose text you edited is never changed again.
 - Your own cards, lines and groups stay. New highlights are placed in free space beside their chapter.
-- A card you did not edit goes away with its highlight. A card you deleted comes back while its highlight exists.
+- A card you did not edit goes away with its highlight. A card you deleted comes back while its highlight or chapter exists.
+- A map exported before every chapter was on it gets the missing ones around the cards already there, which do not move. For a fresh layout, delete the canvas and export again.
 
 The canvas is refused, and left alone, when it is damaged or holds the maps of two books. Move it out of the canvas folder to export a new one. A canvas without its centre card is no longer known as the book's map: the next export makes a new one beside it.
 

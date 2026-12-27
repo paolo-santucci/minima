@@ -3,7 +3,7 @@
  * The radial layout of an exported book map (spec OBS-012, OBS-013). Pure and deterministic.
  *
  * Every card has a direction from the book: the middle of a sector as wide as its share of the
- * highlights. It is placed along that direction at the first free distance from its ring outwards,
+ * highlights, where a chapter without any counts as one. It is placed along that direction at the first free distance from its ring outwards,
  * so no two cards overlap and an update puts new cards around those that are already there.
  */
 import type { MapNode } from './map-tree';
@@ -27,8 +27,9 @@ interface Placing { readonly node: MapNode; readonly parent: Placing | null; rea
 const centreOf = (rect: Rect): Point => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const reach = ({ width, height }: Size): number => Math.hypot(width, height) / 2;
 
+/** A card with nothing outside it counts as one, so a chapter without highlights has a sector too. */
 function weightOf(node: MapNode): number {
-  return node.kind === 'hl' ? 1 : node.children.reduce((total, child) => total + weightOf(child), 0);
+  return node.children.length === 0 ? 1 : node.children.reduce((total, child) => total + weightOf(child), 0);
 }
 
 /** Gives every node its direction, clockwise; the first child of the book is centred on 12 o'clock. */

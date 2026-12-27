@@ -702,12 +702,12 @@ If exactly one note is found, it is merged under the unchanged OBS-003 to OBS-00
 **OBS-012 (new, owner decision 2026-12-18) — Output.** `Export map` writes a JSON Canvas 1.0 file (`.canvas`) into the canvas folder, named by the canvas title template (default `{{title}} - Map`). It is a radial **mind map**:
 
 - **Centre:** one text node holding `![[{{cover}}]]` (when a cover was exported), the title as a heading and the author.
-- **Ring 1:** the top-level TOC entries that contain at least one highlight, in reading order, clockwise from 12 o'clock.
-- **Ring 2 and further:** nested TOC entries with highlights, attached to their parent entry.
+- **Ring 1:** the top-level TOC entries, with or without highlights, in reading order, clockwise from 12 o'clock.
+- **Ring 2 and further:** nested TOC entries, with or without highlights, attached to their parent entry.
 - **Highlights:** one text node per highlight: the passage in italics, then the personal note, then a link back as `minima` text, not a URI. Each is attached to the deepest TOC entry that contains it and placed outward from it.
 - **Edges:** parent → child, `toEnd: "none"`, sides chosen by angle. No preset colours; Obsidian's theme applies.
-- **Layout:** a deterministic radial tree. Each node gets an angular sector proportional to the number of highlights beneath it. Ring radii grow with the widest card on the inner ring. Highlight cards are 400 px wide, with height estimated from text length. A first export has no overlapping Minima nodes.
-- Chapters without highlights are omitted. A book without highlights exports only the centre node.
+- **Layout:** a deterministic radial tree. Each node gets an angular sector proportional to the number of highlights beneath it, where a chapter without any counts as one. Ring radii grow with the widest card on the inner ring. Highlight cards are 400 px wide, with height estimated from text length. A first export has no overlapping Minima nodes.
+- Every TOC entry has a node (owner decision, 2026-12-27; before, chapters without highlights were omitted). Only an entry with neither a title nor anything beneath it is left out. A book without highlights exports the centre node and its chapters.
 
 **OBS-013 (new, owner decision 2026-12-18) — Re-export.** Minima nodes and edges use ids `minima:<kind>:<key>:<h>`. `kind` is `book`, `toc` or `hl`. `key` is the book SHA-256, the TOC href or the highlight UUID. `h` is the first 16 hex digits of SHA-256 over the text Minima generated for that node. On re-export Minima reads the existing file (≤ 8 MiB, valid UTF-8 JSON) and:
 

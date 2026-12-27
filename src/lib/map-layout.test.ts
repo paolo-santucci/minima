@@ -19,6 +19,10 @@ describe('the radial layout (OBS-012)', () => {
     ['uneven chapters', book([chapter('a', cards('a', 150)), chapter('b', cards('b', 1)), chapter('c', cards('c', 1))])],
     ['many chapters', book(Array.from({ length: 80 }, (_, index) => chapter('c' + index, cards(`c${index}-`, index % 4 + 1))))],
     ['nested chapters', book([chapter('p', [...cards('p', 3), chapter('p1', [...cards('q', 4), chapter('p2', cards('r', 5))])]), card('loose')])],
+    ['chapters without highlights', book(Array.from({ length: 40 }, (_, index) => chapter('c' + index, [])))],
+    ['parts without highlights beside a full chapter', book([
+      chapter('full', cards('f', 60)), ...['p', 'q', 'r'].map(key => chapter(key, Array.from({ length: 12 }, (_, index) => chapter(key + index, [])))),
+    ])],
   ])('overlaps nothing and repeats itself: %s', (_label, root) => {
     const rects = [...fresh(root).values()];
     expect(overlaps(rects)).toBe(0);
@@ -37,6 +41,16 @@ describe('the radial layout (OBS-012)', () => {
     expect(west.x).toBeLessThan(0);
     expect(centre(rects.get(chapters[0].children[0])!).y).toBeLessThan(north.y);
     expect(centre(rects.get(chapters[1].children[0])!).x).toBeGreaterThan(east.x);
+  });
+
+  it('gives a chapter without highlights a direction of its own', () => {
+    const chapters = ['n', 'e', 's', 'w'].map(key => chapter(key, []));
+    const rects = fresh(book(chapters));
+    const [north, east, south, west] = chapters.map(node => centre(rects.get(node)!));
+    expect(north.y).toBeLessThan(0);
+    expect(east.x).toBeGreaterThan(0);
+    expect(south.y).toBeGreaterThan(0);
+    expect(west.x).toBeLessThan(0);
   });
 
   it('keeps a lone chapter’s highlights on its side of the book', () => {

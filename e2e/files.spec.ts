@@ -539,12 +539,13 @@ test.describe('export outcomes', () => {
       expect(note).toMatchObject({ kind: 'canvas', bookId: FINGERPRINT, stem: 'Minima Fixture - Map' });
       const canvas = JSON.parse(note.content);
       const texts = canvas.nodes.map((node: { text: string }) => node.text);
-      expect(texts).toHaveLength(3);
+      expect(texts).toHaveLength(4);
       expect(texts[0]).toContain('# Minima Fixture');
       expect(texts[2]).toContain(HIGHLIGHT_TEXT);
+      expect(texts[3]).toBe('**Chapter 2**'); // a chapter without highlights is on the map too
       // The chapter comes from the publication's own contents.
       expect(canvas.nodes[1].id).toMatch(/^minima:toc:[^ ]+:[0-9a-f]{16}$/);
-      expect(canvas.edges).toHaveLength(2);
+      expect(canvas.edges).toHaveLength(3);
     }
   });
 

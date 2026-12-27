@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * What a book map holds when it is exported as a canvas (spec OBS-012): the book, the chapters with
- * highlights and the highlights, each with the text of its card. Pure; `map-layout.ts` places the
- * cards and `map-canvas.ts` writes them.
+ * What a book map holds when it is exported as a canvas (spec OBS-012): the book, every
+ * chapter of its contents and the highlights, each with the text of its card. Pure; `map-layout.ts`
+ * places the cards and `map-canvas.ts` writes them.
  */
 import type { BookMetadata, Highlight, TocItem } from './model';
 
@@ -107,7 +107,7 @@ function chapterOf(highlight: Highlight, byLabel: ReadonlyMap<string, Entry[]>):
   return candidates.filter(entry => entry.section !== null && entry.section <= highlight.section).at(-1) ?? candidates[0] ?? null;
 }
 
-/** Chapters without highlights are left out; a book without highlights is its centre card alone. */
+/** Every entry of the contents has a card, with highlights or not; one without a title only when something hangs from it. */
 export function mapTree(source: MapSource): MapNode {
   const entries = entriesOf(source.toc, source.sections);
   const byLabel = new Map<string, Entry[]>();
@@ -125,7 +125,7 @@ export function mapTree(source: MapSource): MapNode {
 
   const chapters = (list: Entry[]): MapNode[] => list.flatMap(entry => {
     const children = [...(inEntry.get(entry) ?? []).map(highlightNode), ...chapters(entry.children)];
-    return children.length === 0 ? [] : [chapterNode(entry.key, entry.label, children)];
+    return children.length === 0 && entry.label.trim() === '' ? [] : [chapterNode(entry.key, entry.label, children)];
   });
   const others = [...elsewhere].flatMap(([label, highlights]) => {
     const cards = highlights.map(highlightNode);

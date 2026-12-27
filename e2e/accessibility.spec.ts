@@ -16,13 +16,15 @@ import { importAndOpen } from './support/import';
  * src/style.css conventions apply.
  */
 
+/** The archive date is fixed: a test that imports the fixture twice must import the same bytes, one book. */
+const ZIP_DATE = { mtime: new Date(2026, 0, 1) };
 const fixture = () => Buffer.from(zipSync({
   mimetype: [strToU8('application/epub+zip'), { level: 0 }],
   'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
   'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:minima-a11y-fixture</dc:identifier><dc:title>Accessible Fixture</dc:title><dc:language>en</dc:language><dc:creator>Test Author</dc:creator><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>'),
   'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Chapter 1</a></li></ol></nav></body></html>'),
   'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter 1</h1><p>Reading is the quiet beginning.</p><p>' + 'word '.repeat(400) + '</p></body></html>'),
-}));
+}, ZIP_DATE));
 
 /** A book with one short section per title, for lists longer than a screen. */
 const chaptersFixture = (titles: string[]) => {
@@ -36,7 +38,7 @@ const chaptersFixture = (titles: string[]) => {
       + titles.map((title, n) => '<li><a href="s' + n + '.xhtml">' + title + '</a></li>').join('') + '</ol></nav></body></html>'),
   };
   titles.forEach((title, n) => { files['s' + n + '.xhtml'] = strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>' + title + '</title></head><body><h1>' + title + '</h1><p>' + 'word '.repeat(50) + '</p></body></html>'); });
-  return Buffer.from(zipSync(files));
+  return Buffer.from(zipSync(files, ZIP_DATE));
 };
 
 /** One interactive element that failed an accessibility rule, named for the report. */

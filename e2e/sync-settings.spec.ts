@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Page } from '@playwright/test';
 import {
-  closeSettings, confirmDisconnect, openRemovedBooks, openSettings, openSyncPanel, openSyncSetup, removedBookRows,
-  settingsPage, settingsProviderRow, syncPanel, SYNC_PANEL_SELECTOR, syncDetails,
+  closeSettings, confirmDisconnect, levelHeading, openConnect, openService, openSettings, openSignIn, openSyncMenu, openSyncPanel,
+  serviceRow, settingsPage, settingsProviderRow, syncPanel, SYNC_PANEL_SELECTOR, syncDetails, syncSettingsRow,
 } from './support/sync-ui';
-import { EXPORT, SETTINGS, SETTINGS_SECTIONS } from './support/names';
+import { EXPORT, SETTINGS, SETTINGS_SECTIONS, SYNC } from './support/names';
 
 
 /**
@@ -32,7 +32,7 @@ const COVERS_LABEL = 'Cover images of your books';
 /** The canonical WebDAV destination the settings panel accepts. */
 const DESTINATION = 'https://dav.example.test/books';
 
-/** How the provider row names that destination: host and path, no scheme. */
+/** How the services list names that destination: host and path, no scheme. */
 const DESTINATION_LABEL = 'dav.example.test/books';
 
 /**
@@ -392,12 +392,18 @@ function providerRequests(page: Page): Promise<number> {
   );
 }
 
-/** Fills the WebDAV fields of the panel with a local-only credential. */
-async function fillWebdavFields(page: Page, destination: string) {
-  await panel(page).getByLabel('Provider', { exact: true }).selectOption('webdav');
-  await panel(page).getByLabel('WebDAV folder', { exact: true }).fill(destination);
-  await panel(page).getByLabel('WebDAV user name', { exact: true }).fill('reader');
-  await panel(page).getByLabel('WebDAV password', { exact: true }).fill('local-only-password');
+/** Fills the WebDAV fields on screen with a local-only credential; without a destination, the sign-in ones. */
+async function fillWebdavFields(page: Page, destination?: string) {
+  if (destination !== undefined) await panel(page).getByLabel(SYNC.webdavFolder, { exact: true }).fill(destination);
+  await panel(page).getByLabel(SYNC.webdavUser, { exact: true }).fill('reader');
+  await panel(page).getByLabel(SYNC.webdavPassword, { exact: true }).fill('local-only-password');
+}
+
+/** The service row of the connected cloud says where it is, on the Synchronization menu. */
+async function expectInUse(page: Page, kind: 'dropbox' | 'webdav', place: string) {
+  await expect(levelHeading(page, SETTINGS.syncSection)).toBeVisible();
+  await expect(serviceRow(page, kind)).toHaveAttribute('aria-current', 'true');
+  await expect(serviceRow(page, kind)).toContainText(SETTINGS.serviceInUse(place));
 }
 
 test.describe('synchronization preview disclosure', () => {
@@ -413,7 +419,8 @@ test.describe('synchronization preview disclosure', () => {
 
     const settings = settingsPage(page);
     await expect(settings.getByText('Synchronization is available in the minima app, not in this preview.')).toBeVisible();
-    // The fields are the three title templates; the synchronization section has none.
+    await expect(syncSettingsRow(page)).toHaveCount(0);
+    // The fields are the three title templates; synchronization has none.
     await expect(settings.locator('input')).toHaveCount(3);
     await expect(settings.getByLabel(EXPORT.noteTitleTemplate, { exact: true })).toBeVisible();
     await expect(settings.locator('select')).toHaveCount(0);
@@ -437,20 +444,17 @@ test.describe('synchronization preview disclosure', () => {
   });
 });
 
-test.describe('the Removed books level and the inert sections change no native setting (NFR-01)', () => {
-  test('the preview opens an empty Removed books level and the inert sections with no native command', async ({ page }) => {
+test.describe('looking at Settings changes no native setting (NFR-01)', () => {
+  test('the preview shows the sections with no native command', async ({ page }) => {
     await installPreviewCounter(page);
     await page.goto('/');
 
-    await openRemovedBooks(page);
-
-    await expect(settingsPage(page).getByText(SETTINGS.removedBooksEmpty, { exact: true })).toBeVisible();
-    await settingsPage(page).getByRole('button', { name: SETTINGS.back, exact: true }).click();
+    await openSettings(page);
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
     expect(await nativeCommands(page)).toEqual([]);
   });
 
-  test('a native device opens Settings, the setup level and Removed books and only reads the settings', async ({ page }) => {
+  test('a native device opens Settings, the Synchronization menu and a connect page and only reads the settings', async ({ page }) => {
     await installNativeSyncMock(page);
     await page.goto('/');
     await expect(page.getByRole('button', { name: /Local title/ })).toBeVisible();
@@ -463,10 +467,9 @@ test.describe('the Removed books level and the inert sections change no native s
     }
     const before = (await nativeCommands(page)).length;
 
-    await openSyncSetup(page);
-    await settingsPage(page).getByRole('button', { name: SETTINGS.back, exact: true }).click();
-    await openRemovedBooks(page);
-    await expect(removedBookRows(page)).toHaveCount(0);
+    await openConnect(page, 'dropbox');
+    await openConnect(page, 'webdav');
+    await closeSettings(page);
 
     expect((await nativeCommands(page)).slice(before).filter(name => name.startsWith('settings_') && name !== 'settings_load')).toEqual([]);
   });
@@ -477,19 +480,18 @@ test.describe('synchronization invalid input', () => {
     await installNativeSyncMock(page);
     await page.goto('/');
 
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
 
-    await panel(page).getByLabel('Provider', { exact: true }).selectOption('webdav');
-    await panel(page).getByLabel('WebDAV folder', { exact: true }).fill('http://host/folder');
-    await panel(page).getByLabel('WebDAV user name', { exact: true }).fill('reader');
-    await panel(page).getByLabel('WebDAV password', { exact: true }).fill('local-only-password');
+    await panel(page).getByLabel(SYNC.webdavFolder, { exact: true }).fill('http://host/folder');
+    await panel(page).getByLabel(SYNC.webdavUser, { exact: true }).fill('reader');
+    await panel(page).getByLabel(SYNC.webdavPassword, { exact: true }).fill('local-only-password');
     await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
     await expect(panel(page).getByRole('alert')).toContainText(
       'Enter the folder as an HTTPS address with no query, fragment, user name or password.',
     );
     expect(await nativeCommands(page)).not.toContain('connect_sync_provider');
 
-    await panel(page).getByLabel('WebDAV folder', { exact: true }).fill('https://dav.example.test/books?token=1');
+    await panel(page).getByLabel(SYNC.webdavFolder, { exact: true }).fill('https://dav.example.test/books?token=1');
     await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
     await expect(panel(page).getByRole('alert')).toContainText(
       'Enter the folder as an HTTPS address with no query, fragment, user name or password.',
@@ -504,12 +506,11 @@ test.describe('synchronization sanitized rejection', () => {
     await installNativeSyncMock(page, { connectError: 'secure-storage-unavailable' });
     await page.goto('/');
 
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
 
-    await panel(page).getByLabel('Provider', { exact: true }).selectOption('webdav');
-    await panel(page).getByLabel('WebDAV folder', { exact: true }).fill('https://dav.example.test/books');
-    await panel(page).getByLabel('WebDAV user name', { exact: true }).fill('reader-SENTINEL');
-    await panel(page).getByLabel('WebDAV password', { exact: true }).fill('password-SENTINEL');
+    await panel(page).getByLabel(SYNC.webdavFolder, { exact: true }).fill('https://dav.example.test/books');
+    await panel(page).getByLabel(SYNC.webdavUser, { exact: true }).fill('reader-SENTINEL');
+    await panel(page).getByLabel(SYNC.webdavPassword, { exact: true }).fill('password-SENTINEL');
     await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
 
     const alert = panel(page).getByRole('alert');
@@ -520,8 +521,8 @@ test.describe('synchronization sanitized rejection', () => {
     await expect(panel(page).getByRole('button', { name: 'Connect', exact: true })).toBeEnabled();
 
     // The credential is released with the submit; the folder may stay.
-    expect(await panel(page).getByLabel('WebDAV user name', { exact: true }).inputValue()).toBe('');
-    expect(await panel(page).getByLabel('WebDAV password', { exact: true }).inputValue()).toBe('');
+    expect(await panel(page).getByLabel(SYNC.webdavUser, { exact: true }).inputValue()).toBe('');
+    expect(await panel(page).getByLabel(SYNC.webdavPassword, { exact: true }).inputValue()).toBe('');
     const content = await page.content();
     expect(content).not.toContain('SENTINEL');
     const storage = await page.evaluate(() => ({
@@ -537,7 +538,7 @@ test.describe('synchronization connect and cancel', () => {
   test('a phone keyboard leaves the app key, the folder and the user name as typed', async ({ page }) => {
     await installNativeSyncMock(page);
     await page.goto('/');
-    await openSyncSetup(page);
+    await openConnect(page, 'dropbox');
 
     const verbatim = async (label: string) => {
       const field = panel(page).getByLabel(label, { exact: true });
@@ -546,26 +547,28 @@ test.describe('synchronization connect and cancel', () => {
       await expect(field).toHaveAttribute('spellcheck', 'false');
     };
     await verbatim('Dropbox app key');
-    await panel(page).getByLabel('Provider', { exact: true }).selectOption('webdav');
-    await verbatim('WebDAV folder');
-    await verbatim('WebDAV user name');
+    await openConnect(page, 'webdav');
+    await verbatim(SYNC.webdavFolder);
+    await verbatim(SYNC.webdavUser);
   });
 
   test('the pending connect is announced through the panel status and the cancel settles it', async ({ page }) => {
     await installNativeSyncMock(page, { deferConnect: true });
     await page.goto('/');
 
-    await openSyncSetup(page);
+    await openConnect(page, 'dropbox');
 
     await panel(page).getByLabel('Dropbox app key', { exact: true }).fill('demo-app-key');
     await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
-    await expect(panel(page).getByRole('status')).toContainText('Connecting to the provider…');
-    await expect(panel(page).getByRole('button', { name: 'Connect', exact: true })).toBeDisabled();
+    await expect(panel(page).getByRole('status')).toContainText(SETTINGS.service.dropbox.waiting);
+    // The wait takes the place of the form, so a second Connect cannot be pressed; Cancel has the focus.
+    await expect(panel(page).getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
+    await expect(panel(page).getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
 
     await panel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
 
     await expect(panel(page).getByRole('alert')).toContainText('The operation was cancelled; nothing was changed.');
-    await expect(panel(page).getByRole('button', { name: 'Connect', exact: true })).toBeEnabled();
+    await expect(panel(page).getByRole('button', { name: 'Connect', exact: true })).toBeFocused();
     // The authorization cancel is not the foreground cancellation: it never
     // reaches the foreground ticket commands.
     const commands = await nativeCommands(page);
@@ -573,27 +576,24 @@ test.describe('synchronization connect and cancel', () => {
     expect(commands).not.toContain('finish_sync_run');
   });
 
-  test('the connected snapshot renders the canonical destination and Escape returns the focus to the provider row', async ({ page }) => {
+  test('a connect goes back to the menu, on the service now in use, and Escape returns the focus to the Synchronization row', async ({ page }) => {
     await installNativeSyncMock(page);
     await page.goto('/');
 
-    await openSyncSetup(page);
+    await openConnect(page, 'dropbox');
 
     await panel(page).getByLabel('Dropbox app key', { exact: true }).fill('demo-app-key');
     await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
 
-    // The setup level no longer states the connection; the provider row on the page level does,
-    // so the connect is settled here by the form switching to its connected actions.
-    await expect(panel(page).getByRole('button', { name: 'Reauthorize', exact: true })).toBeVisible();
+    await expectInUse(page, 'dropbox', SETTINGS.dropboxFolder);
+    await expect(serviceRow(page, 'dropbox')).toBeFocused();
     const content = await page.content();
     expect(content).not.toMatch(/refresh[_ ]token|access[_ ]token|authorization:/i);
 
     await page.keyboard.press('Escape');
-    await expect(panel(page)).toHaveCount(0);
-    const row = settingsPage(page).locator('button.settings-row[data-provider-state]');
+    const row = syncSettingsRow(page);
     await expect(row).toHaveAttribute('data-provider-state', 'connected');
-    await expect(row).toContainText('Dropbox');
-    await expect(row).toContainText('Connected');
+    await expect(row).toContainText(SETTINGS.syncRow('Dropbox', null));
     await expect(row).toBeFocused();
   });
 });
@@ -615,18 +615,18 @@ test.describe('synchronization retained rows', () => {
     await page.goto('/');
 
     await expect(page.getByRole('button', { name: /Local title/ })).toBeVisible();
-    const row = await settingsProviderRow(page);
-    await expect(row).toHaveAttribute('data-provider-state', 'connected');
-    await expect(row).toContainText(`Connected · ${DESTINATION_LABEL}`);
+    await openSyncMenu(page);
+    await expectInUse(page, 'webdav', DESTINATION_LABEL);
 
     await confirmDisconnect(page);
 
-    // The native retains the row: it stays listed but inactive, and it is never
-    // described as connected.
+    // Back on the menu, on the service that was left: none is in use, and the native row is never called connected.
+    await expect(serviceRow(page, 'webdav')).toBeFocused();
+    await expect(settingsPage(page).locator('[data-service][aria-current]')).toHaveCount(0);
+    await expect(settingsPage(page).getByText(SETTINGS.chooseService, { exact: true })).toBeVisible();
+    const row = await settingsProviderRow(page);
     await expect(row).toHaveAttribute('data-provider-state', 'inactive');
-    await expect(row).toContainText('WebDAV');
-    await expect(row).not.toContainText('Connected');
-    await expect(settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true })).toHaveCount(0);
+    await expect(row).toContainText(SETTINGS.notConnected);
     await closeSettings(page);
     await expect(page.getByRole('button', { name: /Local title/ })).toBeVisible();
   });
@@ -647,9 +647,9 @@ test.describe('synchronization retained rows', () => {
 
     const row = await settingsProviderRow(page);
 
-    // An unverified row is never "Connected": the row reads as inactive.
+    // An unverified setup is never a connection: the row reads as inactive.
     await expect(row).toHaveAttribute('data-provider-state', 'inactive');
-    await expect(row).not.toContainText('Connected');
+    await expect(row).not.toContainText(/synchronized/i);
   });
 
   test('a failed verification renders its own label', async ({ page }) => {
@@ -669,17 +669,14 @@ test.describe('synchronization retained rows', () => {
     const row = await settingsProviderRow(page);
 
     await expect(row).toHaveAttribute('data-provider-state', 'failed');
-    await expect(row).toContainText('The last synchronization didn’t work.');
-    await expect(row).not.toContainText('Connected');
+    await expect(row).toContainText(SYNC.overview.setupFailed('Dropbox'));
+    await expect(row).not.toContainText(/synchronized/i);
   });
 });
 
-test.describe('synchronization connected form', () => {
-  for (const [kind, shown, hidden] of [
-    ['webdav', 'WebDAV folder', 'Dropbox app key'],
-    ['dropbox', 'Dropbox app key', 'WebDAV folder'],
-  ] as const) {
-    test(`with ${kind} connected the form shows the fields of ${kind} only (bible §6.8)`, async ({ page }) => {
+test.describe('the page of the cloud in use', () => {
+  for (const kind of ['webdav', 'dropbox'] as const) {
+    test(`with ${kind} in use it says where the books are and what passes, and offers what ${kind} has (bible §6.8)`, async ({ page }) => {
       await installNativeSyncMock(page, {
         provider: {
           kind,
@@ -690,22 +687,29 @@ test.describe('synchronization connected form', () => {
           webdavAuthMode: kind === 'webdav' ? 'basic' : null,
           credentialPresent: true,
         },
-        // The row says "Connected" only for a setup with a consent recorded for its own destination.
         consent: { destination: kind === 'webdav' ? DESTINATION : '/', disclosureVersion: 4, categories: CATEGORIES },
       });
       await page.goto('/');
-      const row = await settingsProviderRow(page);
-      await expect(row).toHaveAttribute('data-provider-state', 'connected');
-      await openSyncSetup(page);
-      await expect(panel(page).getByLabel('Provider', { exact: true })).toHaveValue(kind);
-      await expect(panel(page).getByLabel(shown, { exact: true })).toBeVisible();
-      await expect(panel(page).getByLabel(hidden, { exact: true })).toHaveCount(0);
+      await openService(page);
+      const settings = settingsPage(page);
+      await expect(levelHeading(page, SETTINGS.providerName(kind))).toBeVisible();
+      await expect(settings.getByText(kind === 'webdav' ? DESTINATION_LABEL : SETTINGS.dropboxFolderFact, { exact: true })).toBeVisible();
+      await expect(settings.getByRole('listitem')).toHaveCount(CATEGORIES.length);
+      await expect(settings.getByRole('button', { name: SETTINGS.changeFolder })).toHaveCount(kind === 'webdav' ? 1 : 0);
+      await expect(settings.locator('input')).toHaveCount(0);
+
+      // A new sign-in asks for the credential alone, never for the place or for an approval.
+      await openSignIn(page);
+      await expect(panel(page).locator('input')).toHaveCount(kind === 'webdav' ? 2 : 0);
+      await expect(panel(page).locator('[data-sync-disclosure]')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(settings.locator('button[data-opener="sign-in"]')).toBeFocused();
     });
   }
 });
 
 test.describe('synchronization switch', () => {
-  test('the switch discloses the new destination and the exact categories; declining writes nothing and confirming disconnects before a consented connect', async ({ page }) => {
+  test('the other service says whose place it takes and what it is sent; leaving writes nothing, connecting disconnects the first one before it', async ({ page }) => {
     await installNativeSyncMock(page, {
       provider: {
         kind: 'dropbox',
@@ -720,50 +724,34 @@ test.describe('synchronization switch', () => {
     });
     await page.goto('/');
 
-    await openSyncSetup(page);
-    await fillWebdavFields(page, DESTINATION);
-
-    // The switch is an explicit action: it discloses before it writes.
-    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-
-    const confirmation = panel(page).locator('[data-switch-confirmation]');
-    await expect(confirmation).toBeVisible();
-    await expect(confirmation.locator('[data-switch-destination]')).toHaveText(DESTINATION);
-    const disclosed = await confirmation
-      .locator('[data-disclosure-category]')
-      .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-disclosure-category')));
-    expect(disclosed).toEqual([
-      'library-metadata',
-      'highlights-and-notes',
-      'per-device-progress',
-      'referenced-epub-files',
-      'book-covers',
-    ]);
-
-    await expect(confirmation.locator('li[data-disclosure-category]')).toHaveCount(5);
-    await expect(confirmation.locator('li[data-disclosure-category="book-covers"]')).toHaveText(COVERS_LABEL);
-    // The folder is never listed, so no sentence about discovery or about re-uploading a file remains.
-    await expect(confirmation.locator('p[data-disclosure-category], p[data-disclosure-reupload]')).toHaveCount(0);
-
-    // Declining sends no command and preserves the former setup.
+    await openSyncMenu(page);
     const before = await nativeCommands(page);
-    await panel(page).getByRole('button', { name: 'Keep current setup', exact: true }).click();
-    expect(await nativeCommands(page)).toEqual(before);
-    await expect(panel(page).locator('[data-switch-confirmation]')).toHaveCount(0);
-    const kept = await settingsProviderRow(page);
-    await expect(kept).toHaveAttribute('data-provider-state', 'connected');
-    await expect(kept).toContainText('Dropbox');
-
-    // Confirming disconnects first and then connects with the disclosure.
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
     await fillWebdavFields(page, DESTINATION);
-    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await panel(page).getByRole('button', { name: 'Confirm switch', exact: true }).click();
 
-    const switched = await settingsProviderRow(page);
-    await expect(switched).toHaveAttribute('data-provider-state', 'connected');
-    await expect(switched).toContainText(`WebDAV`);
-    await expect(switched).toContainText(`Connected · ${DESTINATION_LABEL}`);
+    // What is replaced and what is sent are on the page before anything is written.
+    await expect(panel(page).locator('[data-sync-replaces]')).toHaveText(SYNC.replaces('Dropbox'));
+    const disclosure = panel(page).locator('[data-sync-disclosure]');
+    const disclosed = await disclosure
+      .locator('li[data-disclosure-category]')
+      .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-disclosure-category')));
+    expect(disclosed).toEqual(CATEGORIES);
+    await expect(disclosure.locator('[data-disclosure-category="book-covers"]')).toHaveText(COVERS_LABEL);
+
+    // Leaving sends no command that writes and preserves the former setup.
+    await openSyncMenu(page);
+    await expectInUse(page, 'dropbox', SETTINGS.dropboxFolder);
+    for (const command of ['disconnect_sync_provider', 'connect_sync_provider']) {
+      expect((await nativeCommands(page)).slice(before.length)).not.toContain(command);
+    }
+
+    // Connecting disconnects first and then connects with the disclosure.
+    await openConnect(page, 'webdav');
+    await fillWebdavFields(page, DESTINATION);
+    await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
+
+    await expectInUse(page, 'webdav', DESTINATION_LABEL);
+    await expect(serviceRow(page, 'dropbox')).not.toHaveAttribute('aria-current', 'true');
     const commands = await nativeCommands(page);
     const disconnect = commands.lastIndexOf('disconnect_sync_provider');
     const connect = commands.lastIndexOf('connect_sync_provider');
@@ -776,7 +764,7 @@ test.describe('synchronization switch', () => {
     });
   });
 
-  test('the confirmation refuses an unusable destination before it writes anything', async ({ page }) => {
+  test('the switch refuses an unusable destination before it writes anything', async ({ page }) => {
     await installNativeSyncMock(page, {
       provider: {
         kind: 'dropbox',
@@ -790,13 +778,12 @@ test.describe('synchronization switch', () => {
     });
     await page.goto('/');
 
-    await openSyncSetup(page);
-    await panel(page).getByLabel('Provider', { exact: true }).selectOption('webdav');
-    await panel(page).getByLabel('WebDAV folder', { exact: true }).fill('http://host/folder');
-    await panel(page).getByLabel('WebDAV user name', { exact: true }).fill('reader');
-    await panel(page).getByLabel('WebDAV password', { exact: true }).fill('local-only-password');
+    await openConnect(page, 'webdav');
+    await panel(page).getByLabel(SYNC.webdavFolder, { exact: true }).fill('http://host/folder');
+    await panel(page).getByLabel(SYNC.webdavUser, { exact: true }).fill('reader');
+    await panel(page).getByLabel(SYNC.webdavPassword, { exact: true }).fill('local-only-password');
 
-    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
+    await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
 
     await expect(panel(page).getByRole('alert')).toContainText(
       'Enter the folder as an HTTPS address with no query, fragment, user name or password.',
@@ -824,29 +811,29 @@ test.describe('synchronization consent', () => {
     await openSyncPanel(page);
 
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(page.locator('.sync-reason')).toContainText('consent');
+    await expect(statusRegion(page)).toContainText(SYNC.overview.approve);
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
 
-    await openSyncSetup(page);
-    await fillWebdavFields(page, DESTINATION);
-    await panel(page).getByRole('button', { name: 'Reauthorize', exact: true }).click();
+    await openSignIn(page);
+    await fillWebdavFields(page);
+    await panel(page).getByRole('button', { name: SYNC.signIn, exact: true }).click();
+    await expect(levelHeading(page, SETTINGS.syncSection)).toBeVisible();
     // The reauthorized setup is kept, and it still lacks the approval.
     const reauthorized = await settingsProviderRow(page);
     await expect(reauthorized).toHaveAttribute('data-provider-state', 'needs-approval');
-    await expect(reauthorized).toContainText('WebDAV');
+    await expect(reauthorized).toContainText(SYNC.overview.approve);
 
     // A credential replacement never invents an approval.
     await openSyncPanel(page);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
-    await expect(page.locator('.sync-reason')).toContainText('consent');
+    await expect(statusRegion(page)).toContainText(SYNC.overview.approve);
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
 
-    // The explicit disconnect and the fresh consented connect enable the action.
-    await openSyncSetup(page);
+    // The step the details offer leads to a fresh consented connect, which enables the action.
+    await page.getByRole('button', { name: SYNC.overview.actions.approve, exact: true }).click();
     await fillWebdavFields(page, DESTINATION);
-    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await panel(page).getByRole('button', { name: 'Confirm switch', exact: true }).click();
-    await expect(panel(page).getByRole('button', { name: 'Reauthorize', exact: true })).toBeVisible();
+    await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
+    await expectInUse(page, 'webdav', DESTINATION_LABEL);
 
     await openSyncPanel(page);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'idle');
@@ -872,7 +859,7 @@ test.describe('synchronization disclosure version 4', () => {
     await page.setViewportSize({ width: 360, height: 640 });
     await installNativeSyncMock(page);
     await page.goto('/');
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
     await fillWebdavFields(page, DESTINATION);
 
     const disclosure = panel(page).locator('[data-sync-disclosure]');
@@ -892,7 +879,7 @@ test.describe('synchronization disclosure version 4', () => {
     });
   });
 
-  test('a connected provider without consent sends nothing and reaches the new sentence after a disconnect', async ({ page }) => {
+  test('a connected provider without consent sends nothing and reaches the disclosure again after a disconnect', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
     // A row of an earlier version is read by native as no consent.
     await installNativeSyncMock(page, {
@@ -910,20 +897,18 @@ test.describe('synchronization disclosure version 4', () => {
     await page.goto('/');
     await openSyncPanel(page);
 
-    await expect(page.locator('.sync-reason')).toHaveText(
-      'No destination consent is recorded; disconnect and reconnect the provider to approve what may be sent.',
-    );
+    await expect(statusRegion(page)).toContainText(SYNC.overview.approveText);
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
 
     await confirmDisconnect(page);
-    await expect(settingsPage(page).locator('button.settings-row[data-provider-state]')).toHaveAttribute('data-provider-state', 'inactive');
+    await expect(await settingsProviderRow(page)).toHaveAttribute('data-provider-state', 'inactive');
     for (const command of FOREGROUND_COMMANDS) expect(await nativeCommands(page)).not.toContain(command);
 
-    // The row is retained, so reconnecting goes through the existing switch confirmation.
-    await openSyncSetup(page);
+    // Nothing is in use any more, so the page replaces nothing and discloses again.
+    await openConnect(page, 'webdav');
     await fillWebdavFields(page, DESTINATION);
-    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    const covers = panel(page).locator('[data-switch-confirmation] [data-disclosure-category="book-covers"]');
+    await expect(panel(page).locator('[data-sync-replaces]')).toHaveCount(0);
+    const covers = panel(page).locator('[data-sync-disclosure] [data-disclosure-category="book-covers"]');
     await expect(covers).toHaveText(COVERS_LABEL);
     await expectUnclipped(page, covers);
     for (const command of FOREGROUND_COMMANDS) expect(await nativeCommands(page)).not.toContain(command);
@@ -962,8 +947,8 @@ test.describe('synchronization foreground ownership', () => {
       (window as unknown as { __minimaReleaseProvider: () => void }).__minimaReleaseProvider(),
     );
 
-    // Back is held while the disconnect is in flight, so it is closed once the row has settled.
-    await expect(settingsPage(page).locator('button.settings-row[data-provider-state]')).toHaveAttribute('data-provider-state', 'inactive');
+    // Back is held while the disconnect is in flight, so it is closed once the setup has settled.
+    await expect(await settingsProviderRow(page)).toHaveAttribute('data-provider-state', 'inactive');
     await openSyncPanel(page);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
     await expect(page.locator('[data-sync-last-success]')).toHaveCount(0);
@@ -981,15 +966,17 @@ test.describe('synchronization foreground ownership', () => {
     let commands = await nativeCommands(page);
     for (const command of FOREGROUND_COMMANDS) expect(commands).not.toContain(command);
 
-    await openSyncSetup(page);
+    await openConnect(page, 'dropbox');
     await panel(page).getByLabel('Dropbox app key', { exact: true }).fill('demo-app-key');
     await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
+    await expectInUse(page, 'dropbox', SETTINGS.dropboxFolder);
     const connected = await settingsProviderRow(page);
     await expect(connected).toHaveAttribute('data-provider-state', 'connected');
     await expect(connected).toContainText('Dropbox');
 
-    await openSyncSetup(page);
-    await panel(page).getByRole('button', { name: 'Reauthorize', exact: true }).click();
+    await openSignIn(page);
+    await panel(page).getByRole('button', { name: SYNC.signIn, exact: true }).click();
+    await expectInUse(page, 'dropbox', SETTINGS.dropboxFolder);
     const reauthorized = await settingsProviderRow(page);
     await expect(reauthorized).toHaveAttribute('data-provider-state', 'connected');
     await expect(reauthorized).toContainText('Dropbox');
@@ -1025,9 +1012,9 @@ test.describe('synchronization lifecycle transitions', () => {
     // The lifecycle failure stays visible: the refresh never replaces it.
     await expect(settingsPage(page).getByRole('alert')).toContainText('Disconnected. The saved sign-in couldn’t be deleted from secure storage, but minima no longer uses it.');
     // The revoked setup is never exposed as an active one.
-    const row = settingsPage(page).locator('button.settings-row[data-provider-state]');
+    const row = await settingsProviderRow(page);
     await expect(row).toHaveAttribute('data-provider-state', 'inactive');
-    await expect(row).not.toContainText('Connected');
+    await expect(row).not.toContainText(/synchronized/i);
     await openSyncPanel(page);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
@@ -1035,7 +1022,7 @@ test.describe('synchronization lifecycle transitions', () => {
     expect(await nativeCommands(page)).not.toContain('acquire_sync_session');
   });
 
-  test('a confirmed switch that revokes and then fails to connect never exposes the stale active setup', async ({ page }) => {
+  test('a switch that revokes and then fails to connect never exposes the stale active setup', async ({ page }) => {
     await installNativeSyncMock(page, {
       provider: {
         kind: 'dropbox',
@@ -1051,10 +1038,9 @@ test.describe('synchronization lifecycle transitions', () => {
     });
     await page.goto('/');
 
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
     await fillWebdavFields(page, DESTINATION);
-    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await panel(page).getByRole('button', { name: 'Confirm switch', exact: true }).click();
+    await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
 
     // The connect failure is displayed and the revoked setup is not exposed.
     await expect(panel(page).getByRole('alert')).toContainText(
@@ -1062,17 +1048,17 @@ test.describe('synchronization lifecycle transitions', () => {
     );
     // The failed attempt is cleared: the submitted credential is gone and a new
     // attempt is an explicit action again.
-    await expect(panel(page).locator('[data-switch-confirmation]')).toHaveCount(0);
-    expect(await panel(page).getByLabel('WebDAV user name', { exact: true }).inputValue()).toBe('');
-    expect(await panel(page).getByLabel('WebDAV password', { exact: true }).inputValue()).toBe('');
+    await expect(panel(page).locator('[data-sync-replaces]')).toHaveCount(0);
+    expect(await panel(page).getByLabel(SYNC.webdavUser, { exact: true }).inputValue()).toBe('');
+    expect(await panel(page).getByLabel(SYNC.webdavPassword, { exact: true }).inputValue()).toBe('');
     expect(await page.content()).not.toContain('local-only-password');
     await expect(
-      panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }),
+      panel(page).getByRole('button', { name: 'Connect', exact: true }),
     ).toBeEnabled();
     // The revoked setup is never exposed as an active one.
     const row = await settingsProviderRow(page);
     await expect(row).toHaveAttribute('data-provider-state', 'inactive');
-    await expect(row).not.toContainText('Connected');
+    await expect(row).not.toContainText(/synchronized/i);
     await openSyncPanel(page);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
@@ -1081,7 +1067,7 @@ test.describe('synchronization lifecycle transitions', () => {
     expect(await nativeCommands(page)).not.toContain('acquire_sync_session');
   });
 
-  test('the confirmed switch settles the admitted run before the native revocation and the decline never cancels it', async ({ page }) => {
+  test('a switch settles the admitted run before the native revocation, and looking at it never cancels the run', async ({ page }) => {
     await installNativeSyncMock(page, {
       provider: {
         kind: 'dropbox',
@@ -1105,24 +1091,21 @@ test.describe('synchronization lifecycle transitions', () => {
     // cancellation interrupts a provider call that really reached the wire.
     await expect.poll(() => providerRequests(page)).toBeGreaterThan(0);
 
-    await openSyncSetup(page);
+    await openConnect(page, 'webdav');
     await fillWebdavFields(page, DESTINATION);
 
-    // The decline writes nothing and never cancels the admitted run.
-    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await panel(page).getByRole('button', { name: 'Keep current setup', exact: true }).click();
+    // Looking writes nothing and never cancels the admitted run.
     let commands = await nativeCommands(page);
     expect(commands).not.toContain('cancel_sync_run');
     expect(commands).not.toContain('disconnect_sync_provider');
     await openSyncPanel(page);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'synchronizing');
 
-    // The confirmation cancels and settles the run before the native revocation.
-    // Leaving the setup level dropped the fields, so the form is filled again.
-    await openSyncSetup(page);
+    // Connect cancels and settles the run before the native revocation.
+    // Leaving the page dropped the fields, so the form is filled again.
+    await openConnect(page, 'webdav');
     await fillWebdavFields(page, DESTINATION);
-    await panel(page).getByRole('button', { name: 'Switch provider or destination', exact: true }).click();
-    await panel(page).getByRole('button', { name: 'Confirm switch', exact: true }).click();
+    await panel(page).getByRole('button', { name: 'Connect', exact: true }).click();
     await expect
       .poll(async () => (await nativeCommands(page)).filter(name => name === 'cancel_sync_run').length)
       .toBe(1);
@@ -1162,7 +1145,7 @@ test.describe('synchronization lifecycle transitions', () => {
     // The transition gates the action: an acquisition would race the revocation. The Settings
     // page is modal and Back holds while the native operation is pending, so the gate is
     // observed on the page itself: Disconnect is disabled and Back leaves the page open.
-    await expect(settingsPage(page).getByRole('button', { name: 'Disconnect', exact: true })).toBeDisabled();
+    await expect(settingsPage(page).getByRole('button', { name: SETTINGS.disconnect('WebDAV'), exact: true })).toBeDisabled();
     await settingsPage(page).getByRole('button', { name: 'Back', exact: true }).click();
     await expect(settingsPage(page)).toBeVisible();
     expect(await nativeCommands(page)).not.toContain('acquire_sync_session');
@@ -1170,7 +1153,7 @@ test.describe('synchronization lifecycle transitions', () => {
     await page.evaluate(() =>
       (window as unknown as { __minimaReleaseDisconnect: () => void }).__minimaReleaseDisconnect(),
     );
-    await expect(settingsPage(page).locator('button.settings-row[data-provider-state]')).toHaveAttribute('data-provider-state', 'inactive');
+    await expect(await settingsProviderRow(page)).toHaveAttribute('data-provider-state', 'inactive');
     await openSyncPanel(page);
     await expect(statusRegion(page)).toHaveAttribute('data-sync-state', 'disabled');
     await expect(page.getByRole('button', { name: 'Synchronize now', exact: true })).toBeDisabled();
@@ -1184,16 +1167,17 @@ test.describe('synchronization accessibility', () => {
 
     await page.getByRole('button', { name: 'Settings', exact: true }).focus();
     await page.keyboard.press('Enter');
-    const row = settingsPage(page).locator('button.settings-row[data-provider-state]');
-    await row.focus();
-    await page.keyboard.press('Enter');
-    // Opening the setup moves the focus into it, onto its Back control.
-    await expect(settingsPage(page).getByRole('button', { name: 'Back', exact: true })).toBeFocused();
+    // Opening a level moves the focus into it, onto its Back control.
+    const back = settingsPage(page).getByRole('button', { name: 'Back', exact: true });
+    for (const row of [syncSettingsRow(page), serviceRow(page, 'webdav')]) {
+      await row.focus();
+      await page.keyboard.press('Enter');
+      await expect(back).toBeFocused();
+    }
+    await panel(page).getByRole('button', { name: SYNC.useToken, exact: true }).click();
+    await expect(panel(page).getByLabel(SYNC.webdavToken, { exact: true })).toBeVisible();
 
-    await panel(page).getByLabel('Provider', { exact: true }).selectOption('webdav');
-    await panel(page).getByLabel('WebDAV authentication', { exact: true }).selectOption('bearer');
-
-    const labels = await panel(page).locator('input, select').evaluateAll(elements =>
+    const labels = await panel(page).locator('input').evaluateAll(elements =>
       elements.map(element => ({
         id: element.id,
         labelled: (element as HTMLInputElement).labels !== null && (element as HTMLInputElement).labels.length > 0,
@@ -1214,7 +1198,7 @@ test.describe('synchronization accessibility', () => {
     expect(credentials.every(entry => entry.autocomplete === 'off')).toBe(true);
 
     // The shared base rule styles the form controls in both colour schemes.
-    const folder = panel(page).getByLabel('WebDAV folder', { exact: true });
+    const folder = panel(page).getByLabel(SYNC.webdavFolder, { exact: true });
     const light = await folder.evaluate(element => getComputedStyle(element).borderTopColor);
     await page.evaluate(() => document.querySelector('main')?.style.setProperty('--page-ink-muted', '#A39B8B'));
     const dark = await folder.evaluate(element => getComputedStyle(element).borderTopColor);

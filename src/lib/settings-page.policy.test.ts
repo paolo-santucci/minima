@@ -126,13 +126,13 @@ const checkNoReviewPanelOnlyEdge: Checker = (source) =>
 
 /** Lines as an editor counts them: a trailing newline does not start a new line. */
 const lineCount = (source: string): number => source.replace(/\n$/, '').split('\n').length;
-const MAX_SYNC_SETTINGS_LINES = 350;
+const MAX_SYNC_CONNECT_LINES = 350;
 const checkLineBudget: Checker = (source) =>
-  lineCount(source) > MAX_SYNC_SETTINGS_LINES ? [`more than ${MAX_SYNC_SETTINGS_LINES} lines`] : [];
+  lineCount(source) > MAX_SYNC_CONNECT_LINES ? [`more than ${MAX_SYNC_CONNECT_LINES} lines`] : [];
 
-/** The SyncStatus prop list lives in one snippet; a second element would be a copied prop list. */
-const checkSyncStatusWrittenOnce: Checker = (source) =>
-  (source.match(/<SyncStatus\b/g) ?? []).length > 1 ? ['SyncStatus element written more than once'] : [];
+/** The SyncDetails prop list lives in one snippet; a second element would be a copied prop list. */
+const checkSyncDetailsWrittenOnce: Checker = (source) =>
+  (source.match(/<SyncDetails\b/g) ?? []).length > 1 ? ['SyncDetails element written more than once'] : [];
 
 /** Quoted or text-node occurrences of the plain catalog strings; function-valued keys have no literal. */
 const MIN_LITERAL_LENGTH = 8;
@@ -168,8 +168,8 @@ describe('settings page source policy: checkers fail on a one-line fixture', () 
     ['toggle export', checkNoOpenToggleExport, 'export const toggle = () => {};'],
     ['syncSettings.read(', checkNoSettingsRead, 'await syncSettings.read();'],
     ['CANON GAP', checkNoCanonGap, '<!-- CANON GAP: x -->'],
-    ['line budget', checkLineBudget, 'x\n'.repeat(MAX_SYNC_SETTINGS_LINES + 1)],
-    ['SyncStatus copy', checkSyncStatusWrittenOnce, '<SyncStatus a={1} /><SyncStatus a={1} />'],
+    ['line budget', checkLineBudget, 'x\n'.repeat(MAX_SYNC_CONNECT_LINES + 1)],
+    ['SyncDetails copy', checkSyncDetailsWrittenOnce, '<SyncDetails a={1} /><SyncDetails a={1} />'],
     ['catalog literal', checkNoCatalogLiteral(['Not connected']), "const t = 'Not connected';"],
     ['catalog text node', checkNoCatalogLiteral(['Not connected']), '<p>Not connected</p>'],
   ])('%s', (_label, checker, fixture) => {
@@ -177,8 +177,8 @@ describe('settings page source policy: checkers fail on a one-line fixture', () 
   });
 
   it('accepts clean fixtures at the boundaries', () => {
-    expect(checkLineBudget('x\n'.repeat(MAX_SYNC_SETTINGS_LINES))).toEqual([]);
-    expect(checkSyncStatusWrittenOnce('<SyncStatus a={1} />')).toEqual([]);
+    expect(checkLineBudget('x\n'.repeat(MAX_SYNC_CONNECT_LINES))).toEqual([]);
+    expect(checkSyncDetailsWrittenOnce('<SyncDetails a={1} />')).toEqual([]);
     expect(checkNoOpenToggleExport('export function escapeInner() {}')).toEqual([]);
     expect(checkNoCatalogLiteral(['Not connected'])('const t = strings.none;')).toEqual([]);
     expect(checkNoCatalogLiteral(['Not connected'])('/** `Not connected` */ <!-- "Not connected" -->')).toEqual([]);
@@ -199,14 +199,14 @@ describe('settings page source policy: real tree', () => {
     expect(checkGoBackDoesNotQueryDialogs(read('src/App.svelte'))).toEqual([]);
   });
 
-  it('SyncSettings hides the Dropbox app key field when a build key is configured', () => {
-    expect(read('src/SyncSettings.svelte')).toMatch(
-      /\{#if !BUILT_IN_DROPBOX_APP_KEY\}\s*<label for="sync-app-key">\{strings\.dropboxAppKey\}<\/label>\s*<input id="sync-app-key"/,
+  it('SyncConnect hides the Dropbox app key field when a build key is configured', () => {
+    expect(read('src/SyncConnect.svelte')).toMatch(
+      /\{#if mode === 'connect' && !BUILT_IN_DROPBOX_APP_KEY\}\s*<div class="settings-field">\s*<label for="sync-app-key">\{syncStrings\.dropboxAppKey\}<\/label>\s*<input id="sync-app-key"/,
     );
   });
 
-  it('SyncSettings.svelte has no svelte:window, open/toggle export, settings read or CANON GAP, and fits the budget', () => {
-    const source = read('src/SyncSettings.svelte');
+  it('SyncConnect.svelte has no svelte:window, open/toggle export, settings read or CANON GAP, and fits the budget', () => {
+    const source = read('src/SyncConnect.svelte');
     expect([
       ...checkNoSvelteWindow(source), ...checkNoOpenToggleExport(source), ...checkNoSettingsRead(source),
       ...checkNoCanonGap(source), ...checkLineBudget(source),
@@ -219,20 +219,20 @@ describe('settings page source policy: real tree', () => {
     expect(readCallSites(files)).toEqual([join('src', 'App.svelte')]);
   });
 
-  it('the SyncStatus prop list is written once in App.svelte and nowhere else', () => {
-    expect(checkSyncStatusWrittenOnce(read('src/App.svelte'))).toEqual([]);
-    const others = sourceFiles('src').filter((p) => /\.svelte$/.test(p) && !p.endsWith('App.svelte') && !p.endsWith('SyncStatus.svelte'));
-    expect(others.filter((p) => /<SyncStatus\b/.test(read(p)))).toEqual([]);
+  it('the SyncDetails prop list is written once in App.svelte and nowhere else', () => {
+    expect(checkSyncDetailsWrittenOnce(read('src/App.svelte'))).toEqual([]);
+    const others = sourceFiles('src').filter((p) => /\.svelte$/.test(p) && !p.endsWith('App.svelte') && !p.endsWith('SyncDetails.svelte'));
+    expect(others.filter((p) => /<SyncDetails\b/.test(read(p)))).toEqual([]);
   });
 
-  it('SettingsPage and SyncSettings hold no literal of the settings catalog', () => {
+  it('SettingsPage and SyncConnect hold no literal of the settings catalog', () => {
     const check = checkNoCatalogLiteral(catalogLiterals());
     expect(check(read('src/SettingsPage.svelte'))).toEqual([]);
-    expect(check(read('src/SyncSettings.svelte'))).toEqual([]);
+    expect(check(read('src/SyncConnect.svelte'))).toEqual([]);
   });
 
-  it('SyncSettings, SyncStatus and RemoteCatalog carry no CANON GAP', () => {
-    for (const file of ['SyncSettings', 'SyncStatus', 'RemoteCatalog']) {
+  it('SyncConnect, SyncDetails and SyncChoices carry no CANON GAP', () => {
+    for (const file of ['SyncConnect', 'SyncDetails', 'SyncChoices', 'SyncMenu', 'SyncService', 'SyncState', 'SyncTechnical']) {
       expect(checkNoCanonGap(read(`src/${file}.svelte`)), file).toEqual([]);
     }
   });
@@ -301,70 +301,56 @@ describe('shared dialog source policy: real tree', () => {
 
 // ---- Settings levels, Removed books and the inert export sections (spec sp-20261223 5.1.5, TASK-17) ----
 
-/** How many Svelte blocks are open at `index`: equal depth means the same nesting, whatever the branch. */
-const blockDepthAt = (source: string, index: number): number => {
-  const before = source.slice(0, index);
-  return (before.match(/\{#(?:if|each|snippet|await|key)\b/g) ?? []).length
-    - (before.match(/\{\/(?:if|each|snippet|await|key)\}/g) ?? []).length;
-};
-
-/** Every level is its own branch: no `{:else}` can swallow a level that was added later (bible §6.8). */
+/** The levels open from one another in one dialog, and Back takes one at a time through `settingsBack` (bible §6.8). */
 const checkSettingsLevels: Checker = (source) => {
   const problems: string[] = [];
-  for (const level of ['page', 'sync-setup', 'removed-books', 'cloud-content']) {
-    const opener = level === 'page' ? '{#if level === \'page\'}' : `{:else if level === '${level}'}`;
-    if (!source.includes(opener)) problems.push(`no explicit branch for the ${level} level`);
+  for (const level of ['page', 'sync', 'cloud', 'connect']) {
+    if (!source.includes(`if level.id === '${level}'}`)) problems.push(`no explicit branch for the ${level} level`);
   }
-  if (!/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'\s*\|\s*'cloud-content'>/.test(source)) problems.push('level is not the four-level union');
+  if (!/let trail = \$state\.raw<readonly Level\[\]>/.test(source)) problems.push('the open levels are not one typed trail');
   if (!/confirming\s*=\s*\$state<'disconnect'\s*\|\s*'cleanup'\s*\|\s*null>\(null\)/.test(source)) problems.push('confirming is not typed disconnect | cleanup | null');
   if (!/restoringId\s*=\s*\$state<string\s*\|\s*null>\(null\)/.test(source)) problems.push('the page does not own restoringId');
-  if (!/settingsBack\(\{[^}]*restoring:/.test(source)) problems.push('settingsBack is not given the restore state');
-  if (!/<RemovedBooks\b/.test(source)) problems.push('the Removed books level is not rendered');
-  return problems;
-};
-
-/** The Removed books Row follows Last synchronized and precedes Disconnect, outside the snapshot branches. */
-const checkRemovedRow: Checker = (source) => {
-  const label = source.indexOf('{strings.syncSection}');
-  const last = source.indexOf('data-last-synchronized');
-  const removed = source.indexOf('{strings.removedBooks}');
-  const disconnect = source.indexOf('{strings.disconnect}</button>');
-  if (label < 0 || last < 0 || removed < 0 || disconnect < 0) return ['the Removed books Row, Last synchronized or Disconnect is missing'];
-  const problems: string[] = [];
-  if (!(last < removed && removed < disconnect)) problems.push('the Removed books Row is not between Last synchronized and Disconnect');
-  if (blockDepthAt(source, removed) !== blockDepthAt(source, label)) {
-    problems.push('the Removed books Row sits inside the preview, snapshot or unreadable branch');
+  if (!/settingsBack\(\{[^}]*restoring:\s*restoringId\s*!==\s*null/.test(source)) problems.push('settingsBack is not given the restore state');
+  for (const component of ['SyncMenu', 'SyncService', 'SyncConnect', 'CloudContent']) {
+    if (!new RegExp(`<${component}\\b`).test(source)) problems.push(`${component} is not rendered`);
   }
-  if (!/strings\.removedBookCount\(/.test(source)) problems.push('the Row detail does not use the count string');
-  if (!/<Icon name="forward"/.test(source.slice(removed, disconnect))) problems.push('the Removed books Row has no forward chevron');
   return problems;
 };
 
-/** Obsidian, Book map and Quote export are the application's snippets, in that order after Synchronization. */
-const checkExportSections: Checker = (source) => {
+/** Synchronization is one Row that opens its own page; Obsidian, Book map and Quote export follow it, in that order. */
+const checkPageSections: Checker = (source) => {
   const problems: string[] = [];
-  const places = ['{strings.disconnect}</button>', '{@render obsidian()}', '{@render bookMap()}', '{@render quotes()}'].map(part => source.indexOf(part));
+  const places = ['data-opener="sync"', '{@render obsidian()}', '{@render bookMap()}', '{@render quotes()}'].map(part => source.indexOf(part));
   if (places.includes(-1)) problems.push('a section is missing');
   if (places.some((place, index) => index > 0 && place < places[index - 1])) problems.push('the sections are out of order');
-  if (blockDepthAt(source, places[2]) !== blockDepthAt(source, source.indexOf('{strings.syncSection}'))) {
-    problems.push('the sections are not at the page level beside Synchronization');
-  }
   if (/lib\/settings['"]/.test(source)) problems.push('the page imports lib/settings');
   if (/settings_(?:load|save|reset)/.test(source)) problems.push('the page calls a settings command');
   return problems;
 };
 
+/** The menu only shows: the cloud in the library is the one control that starts a run (owner decision, 2026-12-27). */
+const checkSyncMenu: Checker = (source) => {
+  const problems: string[] = [];
+  if (/synchronizeNow/.test(source)) problems.push('a second way to start a run');
+  if (!/\{#each services as service/.test(source)) problems.push('the services are not a list drawn from data');
+  if (/['"](?:dropbox|webdav)['"]/.test(source)) problems.push('a service is written by hand');
+  const technical = source.indexOf('{@render technical()}');
+  if (technical < source.indexOf('{#each services')) problems.push('the technical details are not last');
+  if (!/removed !== null/.test(source)) problems.push('the removed books cannot be reached without a cloud');
+  return problems;
+};
+
 /** The list is built from rows it is given: no dialog, no read, no provider or native import. */
-const checkRemovedBooksComponent: Checker = (source) => {
+const checkCloudContent: Checker = (source) => {
   const problems: string[] = [];
   const back = source.indexOf('folder-back');
-  const list = source.indexOf('{#each rows');
+  const list = source.search(/\{#each (?!lists)/);
   if (back < 0 || list < 0 || back > list) problems.push('Back is not the first control, before the list');
-  if (!/<h2 id=\{titleId\}>\{strings\.removedBooks\}<\/h2>/.test(source)) problems.push('the level has no labelled heading');
-  if (!/\{strings\.restore\}/.test(source)) problems.push('no Restore control');
-  if (!/class="text-button"[^>]*disabled=\{restoringId !== null\}|disabled=\{restoringId !== null\}[^>]*class="text-button"/.test(source)) {
+  if (!/<h2 id=\{titleId\}>/.test(source)) problems.push('the level has no labelled heading');
+  if (!/<button class="text-button"[^>]*disabled=\{held\}[^>]*>\{strings\.restore\}/.test(source.replace(/=>/g, ''))) {
     problems.push('Restore is not a held 48 px text button');
   }
+  if (!/held = \$derived\([^)]*restoringId !== null\)/.test(source)) problems.push('a pending Restore does not hold the controls');
   if (!/\{strings\.removedBooksEmpty\}/.test(source)) problems.push('no empty note');
   if (!/role="status"/.test(source) || !/role="alert"/.test(source)) problems.push('the notice has no status and alert');
   if (/<dialog\b|showModal\(|<ConfirmDialog|<ReviewDialog/.test(source)) problems.push('a nested dialog');
@@ -377,95 +363,86 @@ const checkRemovedBooksComponent: Checker = (source) => {
 
 const SETTINGS_FIXTURE = [
   '<script lang="ts">',
-  "  let level = $state<'page' | 'sync-setup' | 'removed-books' | 'cloud-content'>('page');",
+  '  let trail = $state.raw<readonly Level[]>([]);',
   "  let confirming = $state<'disconnect' | 'cleanup' | null>(null);",
   '  let restoringId = $state<string | null>(null);',
-  '  settingsBack({ level, confirming, transition: false, restoring: restoringId !== null });',
+  '  settingsBack({ nested: true, confirming, transition: false, restoring: restoringId !== null });',
   '</script>',
-  "{#if level === 'page'}",
-  '  <h3 class="settings-section-label">{strings.syncSection}</h3>',
-  '  {#if preview}<p>x</p>{:else if row}',
-  '    <div data-last-synchronized></div>',
-  '  {/if}',
-  '  <button class="settings-row"><span>{strings.removedBooks}</span><span>{strings.removedBookCount(removed.length)}</span><Icon name="forward" /></button>',
-  '  <button class="settings-danger">{strings.disconnect}</button>',
+  "{#if level.id === 'cloud'}<CloudContent />{:else}",
+  "{#if level.id === 'page'}",
+  '  <button class="settings-row" data-opener="sync"></button>',
   '  {@render obsidian()}',
   '  {@render bookMap()}',
   '  {@render quotes()}',
-  "{:else if level === 'sync-setup'}",
-  '{:else if level === \'removed-books\'}',
-  '  <RemovedBooks />',
-  '{:else if level === \'cloud-content\'}',
-  '{/if}',
+  "{:else if level.id === 'sync'}<SyncMenu />",
+  "{:else if level.id === 'connect'}<SyncConnect />",
+  '{:else if inUse}<SyncService />{/if}{/if}',
 ].join('\n');
 
-const REMOVED_FIXTURE = [
+const MENU_FIXTURE = [
+  '{#if books !== null || removed !== null}<button></button>{/if}',
+  '{#each services as service (service.kind)}<button>{service.name}</button>{/each}',
+  '{@render technical()}',
+].join('\n');
+
+const CLOUD_FIXTURE = [
+  'const held = $derived(running || restoringId !== null);',
   '<button class="icon-button folder-back" aria-label={strings.back}></button>',
   '<h2 id={titleId}>{strings.removedBooks}</h2>',
   '<div role="status"></div>{#if notice}<p role="alert"></p>{/if}',
-  '{#if rows.length === 0}<p>{strings.removedBooksEmpty}</p>{/if}',
-  '{#each rows as row}<button class="text-button" disabled={restoringId !== null}>{strings.restore}</button>{/each}',
+  '{#each rows as row}<button class="text-button" disabled={held}>{strings.restore}</button>{/each}',
+  '<p>{strings.removedBooksEmpty}</p>',
 ].join('\n');
 
 describe('settings levels source policy: checkers fail on a seeded violation', () => {
   it('the clean fixtures pass', () => {
     expect(checkSettingsLevels(SETTINGS_FIXTURE)).toEqual([]);
-    expect(checkRemovedRow(SETTINGS_FIXTURE)).toEqual([]);
-    expect(checkExportSections(SETTINGS_FIXTURE)).toEqual([]);
-    expect(checkRemovedBooksComponent(REMOVED_FIXTURE)).toEqual([]);
+    expect(checkPageSections(SETTINGS_FIXTURE)).toEqual([]);
+    expect(checkSyncMenu(MENU_FIXTURE)).toEqual([]);
+    expect(checkCloudContent(CLOUD_FIXTURE)).toEqual([]);
   });
 
   it.each([
-    ['a removed-books fallthrough', checkSettingsLevels, SETTINGS_FIXTURE.replace("{:else if level === 'removed-books'}", '{:else}')],
+    ['a level without a branch', checkSettingsLevels, SETTINGS_FIXTURE.replace("{:else if level.id === 'sync'}", '{:else}')],
     ['a boolean confirming', checkSettingsLevels, SETTINGS_FIXTURE.replace("$state<'disconnect' | 'cleanup' | null>(null)", '$state(false)')],
     ['no restore state for settingsBack', checkSettingsLevels, SETTINGS_FIXTURE.replace('restoring: restoringId !== null', 'x: 1')],
-    ['a Row behind the snapshot', checkRemovedRow, SETTINGS_FIXTURE.replace('{:else if row}', '{:else if row}<b>{strings.removedBooks}</b>').replace(/<button class="settings-row">[\s\S]*?<\/button>\n/, '')],
-    ['a Row after Disconnect', checkRemovedRow, SETTINGS_FIXTURE.replace(/<button class="settings-row">[\s\S]*?<\/button>\n/, '').replace('<button class="settings-danger">{strings.disconnect}</button>', '<button class="settings-danger">{strings.disconnect}</button><b>{strings.removedBooks}</b>')],
-    ['a Row without the count', checkRemovedRow, SETTINGS_FIXTURE.replace('strings.removedBookCount(', 'String(')],
-    ['Quote export before Book map', checkExportSections, SETTINGS_FIXTURE.replace('{@render quotes()}', '').replace('{@render obsidian()}', '{@render obsidian()}{@render quotes()}')],
-    ['no Book map section', checkExportSections, SETTINGS_FIXTURE.replace('{@render bookMap()}', '')],
-    ['no Obsidian section', checkExportSections, SETTINGS_FIXTURE.replace('{@render obsidian()}', '')],
-    ['a settings import', checkExportSections, "import { x } from './lib/settings';\n" + SETTINGS_FIXTURE],
-    ['a settings command', checkExportSections, "invoke('settings_load');\n" + SETTINGS_FIXTURE],
-    ['Back after the list', checkRemovedBooksComponent, REMOVED_FIXTURE.split('\n').reverse().join('\n')],
-    ['a nested dialog', checkRemovedBooksComponent, REMOVED_FIXTURE + '<dialog></dialog>'],
-    ['a bare list', checkRemovedBooksComponent, REMOVED_FIXTURE + '<ul></ul>'],
-    ['a native import', checkRemovedBooksComponent, "import { invoke } from '@tauri-apps/api/core';\n" + REMOVED_FIXTURE],
-    ['an ungated Restore', checkRemovedBooksComponent, REMOVED_FIXTURE.replace(' disabled={restoringId !== null}', '')],
+    ['Quote export before Book map', checkPageSections, SETTINGS_FIXTURE.replace('{@render quotes()}', '').replace('{@render obsidian()}', '{@render obsidian()}{@render quotes()}')],
+    ['no Synchronization Row', checkPageSections, SETTINGS_FIXTURE.replace('data-opener="sync"', '')],
+    ['no Book map section', checkPageSections, SETTINGS_FIXTURE.replace('{@render bookMap()}', '')],
+    ['a settings import', checkPageSections, "import { x } from './lib/settings';\n" + SETTINGS_FIXTURE],
+    ['a settings command', checkPageSections, "invoke('settings_load');\n" + SETTINGS_FIXTURE],
+    ['a run started from the menu', checkSyncMenu, MENU_FIXTURE + '<button>{syncStrings.synchronizeNow}</button>'],
+    ['a service written by hand', checkSyncMenu, MENU_FIXTURE + '<button data-service="dropbox"></button>'],
+    ['technical details before the services', checkSyncMenu, MENU_FIXTURE.split('\n').reverse().join('\n')],
+    ['Back after the list', checkCloudContent, CLOUD_FIXTURE.split('\n').reverse().join('\n')],
+    ['a nested dialog', checkCloudContent, CLOUD_FIXTURE + '<dialog></dialog>'],
+    ['a bare list', checkCloudContent, CLOUD_FIXTURE + '<ul></ul>'],
+    ['a native import', checkCloudContent, "import { invoke } from '@tauri-apps/api/core';\n" + CLOUD_FIXTURE],
+    ['an ungated Restore', checkCloudContent, CLOUD_FIXTURE.replace(' disabled={held}', '')],
   ])('%s', (_label, checker, fixture) => {
     expect(checker(fixture)).not.toEqual([]);
   });
 });
 
 describe('settings levels source policy: real tree', () => {
-  it('SettingsPage renders the four levels explicitly and holds Restore through settingsBack', () => {
+  it('SettingsPage renders its levels explicitly and holds Restore through settingsBack', () => {
     expect(checkSettingsLevels(read('src/SettingsPage.svelte'))).toEqual([]);
   });
 
-  it('the Removed books Row is always drawn, between Last synchronized and Disconnect', () => {
-    expect(checkRemovedRow(read('src/SettingsPage.svelte'))).toEqual([]);
+  it('the page draws Synchronization as one Row, then Obsidian, Book map and Quote export, and reads no setting', () => {
+    expect(checkPageSections(read('src/SettingsPage.svelte'))).toEqual([]);
   });
 
-  it('the page draws Obsidian, Book map and Quote export, and reads no setting', () => {
-    expect(checkExportSections(read('src/SettingsPage.svelte'))).toEqual([]);
+  it('the Synchronization page starts no run and lists its services from data', () => {
+    expect(checkSyncMenu(read('src/SyncMenu.svelte'))).toEqual([]);
   });
 
-  it('RemovedBooks is Back, the list, the empty note and the notice, with no dialog and no read', () => {
-    expect(existsSync(join(ROOT, 'src/RemovedBooks.svelte'))).toBe(true);
-    expect(checkRemovedBooksComponent(read('src/RemovedBooks.svelte'))).toEqual([]);
+  it('CloudContent is Back, the lists, the empty note and the notice, with no dialog and no read', () => {
+    expect(checkCloudContent(read('src/CloudContent.svelte'))).toEqual([]);
   });
 
-  it('the touched Settings components hold no catalog literal and no CANON GAP', () => {
-    const literals = checkNoCatalogLiteral(catalogLiterals());
-    for (const file of ['SettingsPage', 'RemovedBooks']) {
-      const source = read(`src/${file}.svelte`);
-      expect(checkNoCanonGap(source), file).toEqual([]);
-      expect(literals(source), file).toEqual([]);
-    }
-  });
-
-  it('SyncSettings stays inside its budget and reads no settings', () => {
-    const source = read('src/SyncSettings.svelte');
+  it('SyncConnect stays inside its budget and reads no settings', () => {
+    const source = read('src/SyncConnect.svelte');
     expect([...checkLineBudget(source), ...checkNoSettingsRead(source)]).toEqual([]);
   });
 });
@@ -683,8 +660,8 @@ const checkAnnotationReview: Checker = (raw) => {
   return problems;
 };
 
-/** RemoteCatalog: the selected-version review is the shared dialog and its dialogs can be cancelled from outside. */
-const checkRemoteCatalogReview: Checker = (raw) => {
+/** SyncChoices: the selected-version review is the shared dialog, and Back closes it before the panel. */
+const checkSyncChoicesReview: Checker = (raw) => {
   const source = stripComments(raw);
   const problems: string[] = [];
   const must = (label: string, pattern: RegExp) => { if (!pattern.test(source)) problems.push(label); };
@@ -694,7 +671,6 @@ const checkRemoteCatalogReview: Checker = (raw) => {
   must('Cancel from the catalog', /strings\.cancel/);
   must('the pending state held while busy', /<ReviewDialog\b[^>]*pending=\{busy\}/);
   must('back() kept', /export function back\(\)/);
-  must('a way to cancel the dialogs from outside', /export function cancelDialogs\(\)/);
   if (/aria-label="Review selected version"|reviewPanel|Confirm selected version|Cancel review/.test(source)) problems.push('the inline version review remains');
   if (/\bsubmit\(|confirmReview\(\)[^}]*onMount/.test(source)) problems.push('a review confirms by itself');
   return [...problems, ...checkNoCanonGap(raw)];
@@ -734,7 +710,7 @@ const CATALOG_REVIEW_FIXTURE = [
   "import ReviewDialog from './ReviewDialog.svelte';",
   '<ReviewDialog title={strings.chooseVersionHeading} pending={busy} ondismiss={cancelReview}>',
   '<button>{strings.useThisVersion}</button><button>{strings.cancel}</button></ReviewDialog>',
-  'export function back() { return true; } export function cancelDialogs() {}',
+  'export function back() { return true; }',
 ].join('\n');
 const REVIEW_CSS_FIXTURE = [
   '.review-dialog .review-choice { min-height: var(--minima-touch-target); }',
@@ -745,7 +721,7 @@ describe('review dialogs source policy: checkers fail on a seeded violation', ()
   it('the clean fixtures pass', () => {
     expect(checkResumeReview(RESUME_FIXTURE)).toEqual([]);
     expect(checkAnnotationReview(ANNOTATION_FIXTURE)).toEqual([]);
-    expect(checkRemoteCatalogReview(CATALOG_REVIEW_FIXTURE)).toEqual([]);
+    expect(checkSyncChoicesReview(CATALOG_REVIEW_FIXTURE)).toEqual([]);
     expect(checkReviewCss(REVIEW_CSS_FIXTURE)).toEqual([]);
   });
 
@@ -765,9 +741,9 @@ describe('review dialogs source policy: checkers fail on a seeded violation', ()
     ['a preselected annotation choice', checkAnnotationReview, ANNOTATION_FIXTURE.replace("$state('')", "$state('a')")],
     ['an annotation inline section', checkAnnotationReview, ANNOTATION_FIXTURE + '\n<section aria-label="Annotation review"></section>'],
     ['no pending state on the annotation dialog', checkAnnotationReview, ANNOTATION_FIXTURE.replace(' {pending}', '')],
-    ['an inline version review', checkRemoteCatalogReview, CATALOG_REVIEW_FIXTURE + '\n<section aria-label="Review selected version"></section>'],
-    ['no cancel from outside', checkRemoteCatalogReview, CATALOG_REVIEW_FIXTURE.replace('export function cancelDialogs() {}', '')],
-    ['a version review not held while busy', checkRemoteCatalogReview, CATALOG_REVIEW_FIXTURE.replace('pending={busy}', '')],
+    ['an inline version review', checkSyncChoicesReview, CATALOG_REVIEW_FIXTURE + '\n<section aria-label="Review selected version"></section>'],
+    ['a review Back cannot close', checkSyncChoicesReview, CATALOG_REVIEW_FIXTURE.replace('export function back() { return true; }', '')],
+    ['a version review not held while busy', checkSyncChoicesReview, CATALOG_REVIEW_FIXTURE.replace('pending={busy}', '')],
     ['a remaining .review-panel rule', checkReviewCss, REVIEW_CSS_FIXTURE + '\n.review-panel { margin: 0; }'],
     ['review rows under 48 px', checkReviewCss, REVIEW_CSS_FIXTURE.replace('.review-dialog .review-choice { min-height: var(--minima-touch-target); }', '')],
   ])('%s', (_label, checker, fixture) => {
@@ -784,8 +760,8 @@ describe('review dialogs source policy: real tree', () => {
     expect(checkAnnotationReview(read('src/AnnotationReview.svelte'))).toEqual([]);
   });
 
-  it('RemoteCatalog reviews the selected version in the shared dialog and can cancel its dialogs', () => {
-    expect(checkRemoteCatalogReview(read('src/RemoteCatalog.svelte'))).toEqual([]);
+  it('SyncChoices reviews the selected version in the shared dialog, which Back can close', () => {
+    expect(checkSyncChoicesReview(read('src/SyncChoices.svelte'))).toEqual([]);
   });
 
   it('style.css has no .review-panel rule and draws the review choice rows at 48 px', () => {
@@ -807,7 +783,8 @@ const checkAppSettingsIntegration: Checker = (raw) => {
   must('removedJournal is not derived in loadCatalog', /removedJournal\s*=\s*journalRemovedBooks\(/);
   must('the journal is not the one loadCatalog already read', /const\s+local\s*=\s*await\s+journal\.loadObserved\(\)/);
   must('removedRows is not built from the shelved catalog and the journal', /buildRemovedBooks\(\{\s*entries:\s*shelvedCatalog\?\.entries\s*\?\?\s*null,\s*journalRemoved:\s*removedJournal\s*\}\)/);
-  must('Settings does not receive the removed rows', /<SettingsPage\b[^>]*removed=\{removedRows\}/);
+  must('the books in the cloud are not built with the removed rows', /cloudContents\(\{[\s\S]*?removed:\s*removedRows/);
+  must('Settings does not receive the books in the cloud', /<SettingsPage\b[^>]*cloud=\{cloudView\}/);
   must('Settings does not receive onrestore', /<SettingsPage\b[^>]*onrestore=\{restoreRemoved\}/);
   const restore = functionBody(source, 'restoreRemoved');
   if (restore === '') problems.push('restoreRemoved is missing');
@@ -818,9 +795,10 @@ const checkAppSettingsIntegration: Checker = (raw) => {
   if ((restore.match(/getV2\(/g) ?? []).length > 1) problems.push('more than one state read');
   if (/syncSettings\.read|listMaterializationCatalog|loadCatalog\(|refreshCatalog\(/.test(restore)) problems.push('the restore reads the provider or the catalog on its own');
   const open = functionBody(source, 'openSettings');
-  if (/loadCatalog|refreshCatalog|refreshLibrary|loadObserved|getV2|listMaterializationCatalog/.test(open)) problems.push('opening Settings reads the catalog or the journal');
+  if (/loadCatalog|refreshLibrary|loadObserved|getV2|listMaterializationCatalog/.test(open)
+    || /(?<!if \(entry !== 'page'\) void )refreshCatalog/.test(open)) problems.push('opening the first page of Settings reads the catalog or the journal');
   if (!/settingsPage\?\.back\(\)/.test(functionBody(source, 'goBack'))) problems.push('goBack does not route Settings through the page');
-  if (!/gearButton\?\.focus\(\)/.test(functionBody(source, 'closeSettings'))) problems.push('closing Settings does not return the focus to the gear');
+  if (!/gearButton[^;]*\?\.focus\(\)/.test(functionBody(source, 'closeSettings'))) problems.push('closing Settings does not return the focus to the gear');
   return [...problems, ...checkNoCanonGap(raw)];
 };
 
@@ -833,7 +811,8 @@ const APP_SETTINGS_FIXTURE = [
   'function openSettings() { settingsOpen = true; }',
   'function closeSettings() { gearButton?.focus(); }',
   'function goBack() { case settings: if (!settingsPage?.back()) close(); }',
-  '<SettingsPage removed={removedRows} onrestore={restoreRemoved} />',
+  'const cloudView = $derived(cloudContents({ books, removed: removedRows }));',
+  '<SettingsPage cloud={cloudView} onrestore={restoreRemoved} />',
 ].join('\n');
 
 describe('App Settings integration source policy: checkers fail on a seeded violation', () => {
@@ -842,7 +821,8 @@ describe('App Settings integration source policy: checkers fail on a seeded viol
   });
 
   it.each<[string, string]>([
-    ['no removed rows passed', APP_SETTINGS_FIXTURE.replace('removed={removedRows}', '')],
+    ['no removed rows in the cloud view', APP_SETTINGS_FIXTURE.replace('removed: removedRows', '')],
+    ['no cloud view passed', APP_SETTINGS_FIXTURE.replace('cloud={cloudView}', '')],
     ['no onrestore passed', APP_SETTINGS_FIXTURE.replace('onrestore={restoreRemoved}', '')],
     ['no journal derivation', APP_SETTINGS_FIXTURE.replace('journalRemovedBooks(local.journal)', 'new Map()')],
     ['no planning', APP_SETTINGS_FIXTURE.replace('planRestore(row, x)', 'null')],
@@ -859,12 +839,6 @@ describe('App Settings integration source policy: checkers fail on a seeded viol
 describe('App Settings integration source policy: real tree', () => {
   it('App.svelte derives the removed rows, restores through the session and routes Settings Back', () => {
     expect(checkAppSettingsIntegration(read('src/App.svelte'))).toEqual([]);
-  });
-
-  it('SettingsPage routes its four levels and a pending Restore through settingsBack', () => {
-    const source = read('src/SettingsPage.svelte');
-    expect(source).toMatch(/settingsBack\(\{[^}]*restoring:\s*restoringId\s*!==\s*null/);
-    expect(source).toMatch(/level\s*=\s*\$state<'page'\s*\|\s*'sync-setup'\s*\|\s*'removed-books'\s*\|\s*'cloud-content'>/);
   });
 });
 
@@ -1001,9 +975,8 @@ const checkAppReviews: Checker = (raw) => {
   must('the review is an explicit layer', /review:\s*resume !== null/);
   if (!/libraryLayers/.test(functionBody(source, 'canOpenDownload'))) problems.push('canOpenDownload does not read the layers');
   if (/layer === 'review'/.test(functionBody(source, 'key'))) problems.push('Escape is handled twice: the review dialog takes its own');
-  for (const name of ['closeSyncPanel', 'openSettings']) {
-    if (!/remoteCatalog\?\.cancelDialogs\(\)/.test(functionBody(source, name))) problems.push(`${name} leaves the catalog dialogs open`);
-  }
+  must('the choices outlive the details they are drawn in', /\{#if syncPanelOpen\}\{@render syncDetails\(false\)\}\{\/if\}/);
+  if (!/choiceList\?\.back\(\)/.test(functionBody(source, 'goBack'))) problems.push('Back closes the details under an open choice');
   return problems;
 };
 
@@ -1025,10 +998,9 @@ const APP_REVIEW_FIXTURE = [
   '  }',
   'function keepLocalPosition() { void openChosen(book); }',
   'function escapeInner(): boolean { if (resumeAdopting) return true; if (resume) { void cancelResume(); return true; } return false; }',
-  'function goBack() { switch (x) { case \'review\': escapeInner(); break; } }',
+  'function goBack() { switch (x) { case \'review\': escapeInner(); break; case \'sync-panel\': if (!choiceList?.back()) close(); } }',
   'function key(event) { if (!current) { return; } }',
-  'function closeSyncPanel() { remoteCatalog?.cancelDialogs(); syncPanelOpen = false; }',
-  'function openSettings() { remoteCatalog?.cancelDialogs(); settingsOpen = true; }',
+  '{#if syncPanelOpen}{@render syncDetails(false)}{/if}',
   'const libraryLayers = $derived({ review: resume !== null });',
   '<ResumeReview result={resume.result} confirm={confirmResume} keepLocal={keepLocalPosition} cancel={cancelResume} />',
 ].join('\n');
@@ -1048,8 +1020,8 @@ describe('App review wiring source policy: checkers fail on a seeded violation',
     ['no explicit review layer', APP_REVIEW_FIXTURE.replace('review: resume !== null', 'review: false')],
     ['a download gate without layers', APP_REVIEW_FIXTURE.replace('topLibraryLayer(libraryLayers)', 'null')],
     ['Escape handled twice', APP_REVIEW_FIXTURE.replace('if (!current) { return; }', "if (!current) { if (topLibraryLayer(libraryLayers) === null) return; const layer = 'x'; if (layer === 'review') return; }").replace("const layer = 'x'; if (layer === 'review')", "const layer = 'x'; if (layer === 'review')")],
-    ['catalog dialogs left open by the panel', APP_REVIEW_FIXTURE.replace('function closeSyncPanel() { remoteCatalog?.cancelDialogs();', 'function closeSyncPanel() {')],
-    ['catalog dialogs left open by Settings', APP_REVIEW_FIXTURE.replace('function openSettings() { remoteCatalog?.cancelDialogs();', 'function openSettings() {')],
+    ['choices that outlive the details', APP_REVIEW_FIXTURE.replace('{#if syncPanelOpen}', '{#if true}')],
+    ['Back past an open choice', APP_REVIEW_FIXTURE.replace('!choiceList?.back()', 'true')],
     ['start from the beginning adopting', APP_REVIEW_FIXTURE.replace('function keepLocalPosition() {', 'function keepLocalPosition() { session.confirmResumeAdoption({});')],
   ])('%s', (_label, fixture) => {
     expect(checkAppReviews(fixture)).not.toEqual([]);
@@ -1073,7 +1045,8 @@ const checkTouchedComponent = (literals: readonly string[]): Checker => (source)
 /* ---- One scan over every touched component (spec sp-20261223 FR-25, FR-42): TASK-31 ---- */
 
 const TOUCHED_COMPONENTS = [
-  'SettingsPage', 'RemovedBooks', 'BookActionsSheet', 'BookCard', 'RemoteCatalog',
+  'SettingsPage', 'SyncMenu', 'SyncService', 'SyncConnect', 'SyncDetails', 'SyncState', 'SyncTechnical', 'CloudContent',
+  'BookActionsSheet', 'BookCard', 'SyncChoices',
   'AnnotationReview', 'ResumeReview', 'ReviewDialog', 'ConfirmDialog', 'Sheet',
 ] as const;
 
@@ -1098,8 +1071,7 @@ describe('touched component scan: real tree', () => {
   const literals = [...catalogLiterals(), ...libraryLiterals(), ...reviewLiterals()].filter((v) => v.length >= MIN_LITERAL_LENGTH);
   const scan = (name: string): string[] => checkTouchedComponent(literals)(read(`src/${name}.svelte`));
 
-  it('names ten existing components', () => {
-    expect(TOUCHED_COMPONENTS).toHaveLength(10);
+  it('names existing components', () => {
     for (const name of TOUCHED_COMPONENTS) expect(existsSync(join(ROOT, `src/${name}.svelte`)), name).toBe(true);
   });
 

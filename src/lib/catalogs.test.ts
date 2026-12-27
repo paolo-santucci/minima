@@ -12,7 +12,7 @@ const CATALOGS = {
 };
 
 /** Names and technical terms Italian keeps as they are. */
-const SAME_IN_BOTH = new Set(['Obsidian', 'E-ink', 'Serif', 'Sans', 'Basic', 'Bearer']);
+const SAME_IN_BOTH = new Set(['Obsidian', 'E-ink', 'Serif', 'Sans', 'Password', 'Token']);
 
 /** Every entry of a catalog by its path, such as `mapFilter.chapters`; formatters stay functions. */
 function entries(value: object, path = ''): Map<string, unknown> {
@@ -73,7 +73,8 @@ describe('Italian counts and times', () => {
     [sync.syncedWith('Dropbox', sync.minutesAgo(2)), 'Sincronizzato con Dropbox 2 min fa'],
     [sync.daysAgo(1), '1 giorno fa'],
     [sync.daysAgo(3), '3 giorni fa'],
-    [sync.synchronizingChanges(1), 'Sincronizzazione di 1 modifica in corso.'],
+    [sync.choices.line(1), 'Una scelta in attesa'],
+    [sync.overview.choices(3), '3 scelte per te'],
     [sync.newReferencesVerified(2), 'Verificati solo i nuovi riferimenti (2 oggetti)'],
     [exported.cardsAdded(1), '1 aggiunta'],
     [exported.cardsKept(2), '2 lasciate come le hai modificate'],

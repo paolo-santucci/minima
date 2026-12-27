@@ -10,7 +10,7 @@ import {
   type SettingsBackState,
 } from './back-stack';
 
-const ORDER = ['settings', 'exportSheet', 'confirmation', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
+const ORDER = ['confirmation', 'settings', 'exportSheet', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
 const CLOSED: LibraryLayers = {
   settings: false,
   exportSheet: false,
@@ -47,8 +47,8 @@ function close(state: DriverState, step: Step): DriverState {
   if (step === 'hold' || step === null) return state;
   if (step === 'leave') return { ...state, layers: { ...state.layers, settings: false } };
   if (step === 'close-confirmation') return { ...state, settings: { ...state.settings, confirming: null } };
-  if (step === 'sync-setup' || step === 'removed-books' || step === 'cloud-content') {
-    return { ...state, settings: { ...state.settings, level: 'page' } };
+  if (step === 'up') {
+    return { ...state, settings: { ...state.settings, nested: false } };
   }
   switch (step) {
     case 'settings': return { ...state, layers: { ...state.layers, settings: false } };
@@ -81,7 +81,7 @@ async function drive(via: 'android' | 'escape'): Promise<DriveResult> {
   const p = port();
   let state: DriverState = {
     layers: { ...CLOSED, settings: true },
-    settings: { level: 'removed-books', confirming: null, transition: false, restoring: true },
+    settings: { nested: true, confirming: null, transition: false, restoring: true },
   };
   const steps: Step[] = [];
   const topAfter: (LibraryLayerId | null)[] = [];
@@ -189,7 +189,7 @@ describe('followBackButton (bible §2)', () => {
     const android = await drive('android');
     const escape = await drive('escape');
     expect(android).toEqual(escape);
-    expect(android.steps).toEqual(['hold', 'removed-books', 'leave']);
+    expect(android.steps).toEqual(['hold', 'up', 'leave']);
     expect(android.layersClosed).toEqual([0, 0, 1]);
     expect(android.topAfter).toEqual(['settings', 'settings', null]);
     expect(android.topAfter.slice(0, -1)).not.toContain(null);

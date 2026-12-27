@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest';
 import { librarySyncLine, readerSyncState, syncMark, timeAgo } from './sync-line';
 import { FOREGROUND_STATE_LABELS, type JournalSuccessView, type SyncDisplayState } from './foreground-status';
-import { strings } from '../strings';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
 const success = (minutesAgo: number, kind: 'dropbox' | 'webdav' = 'dropbox'): JournalSuccessView => ({
@@ -43,11 +42,20 @@ describe('library sync line (bible §6.6)', () => {
     expect(line('needs authorization', success(2))).toBe('Authorization required');
     expect(line('error')).toBe('Synchronization failed');
   });
-  it('shows the plain conflict sentence from the catalog with the attention mark', () => {
-    expect(strings.conflictMessage).toBe(
-      'Two versions of a book need your choice. Choose in Synchronized books.',
-    );
-    expect(line('conflict', success(2))).toBe(strings.conflictMessage);
+  it('names the choices that wait, with the attention mark, while nothing else is under way or wrong', () => {
+    for (const state of ['idle', 'pending'] as const) {
+      expect(librarySyncLine(state, success(2), NOW, 1)).toBe('One choice waiting');
+      expect(librarySyncLine(state, success(2), NOW, 3)).toBe('3 choices waiting');
+      expect(syncMark(state, success(2), 1)).toBe('attention');
+    }
+    expect(librarySyncLine('synchronizing', success(2), NOW, 1)).toBe('Syncing…');
+    expect(syncMark('synchronizing', success(2), 1)).toBe('syncing');
+    expect(librarySyncLine('offline', success(2), NOW, 1)).toBe('Provider unreachable');
+    expect(librarySyncLine('disabled', null, NOW, 1)).toBe('Sync off');
+    expect(syncMark('disabled', null, 1)).toBe('none');
+  });
+  it('says that the cloud changed meanwhile, with the attention mark', () => {
+    expect(line('conflict', success(2))).toBe('The cloud changed meanwhile. Synchronize again.');
     expect(line('conflict', success(2))).toBe(FOREGROUND_STATE_LABELS.conflict);
     expect(syncMark('conflict', success(2))).toBe('attention');
   });

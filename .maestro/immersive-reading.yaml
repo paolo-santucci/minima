@@ -62,7 +62,14 @@ appId: ${APP_ID}
                 notVisible: 'On My iPhone'
                 timeout: 8000
                 optional: true
-# An imported book opens by itself.
+# An imported book stays in the library until it is opened.
+- extendedWaitUntil:
+    visible: '.*Native Smoke.*'
+    timeout: 60000
+- waitForAnimationToEnd
+- tapOn:
+    text: '.*Native Smoke.*'
+    below: 'Library.*'
 - extendedWaitUntil:
     visible: 'Chapter One'
     timeout: 60000

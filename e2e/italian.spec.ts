@@ -50,9 +50,14 @@ test('the library, the reader and Settings speak Italian and fit a 320 px screen
   await expectFits(page, 'reading controls');
 
   await tools.getByRole('button', { name: 'Aspetto' }).click();
-  await page.getByText('Altro', { exact: true }).click();
-  await expect(page.getByText('Interlinea (1,65)')).toBeVisible();
   await expectFits(page, 'appearance panel');
+  for (const name of ['Testo', 'Pagina', 'Cambio pagina', 'Spazi']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expectFits(page, 'appearance panel, ' + name);
+    if (name !== 'Spazi') await page.getByRole('button', { name: 'Indietro', exact: true }).click();
+  }
+  await expect(page.getByText('Interlinea (1,65)')).toBeVisible();
+  await expect(page.getByText('Spazio tra i paragrafi (come nel libro)')).toBeVisible();
   await page.getByRole('complementary', { name: 'Aspetto' }).getByRole('button', { name: 'Chiudi' }).click();
 
   await tools.getByRole('button', { name: 'Indice' }).click();

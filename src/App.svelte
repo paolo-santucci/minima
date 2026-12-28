@@ -165,7 +165,7 @@
   import { noteKey } from './lib/input-modality';
   import { ChapterIndex, tocSections } from './lib/chapter-index';
   import {
-    DEFAULT_APPEARANCE, chooseAppearance, cssVariables, loadAppearance, resolveAppearance, saveAppearance, setFollowSystem,
+    chooseTheme, cssVariables, defaultAppearance, isEink, loadAppearance, resolveAppearance, saveAppearance, setEink, setFollowSystem,
     type AppearanceName, type AppearancePreference,
   } from './lib/appearance';
   import { DEFAULT_TYPOGRAPHY, loadTypography, pageLayout, saveTypography, normalizeTypography, type Typography } from './lib/typography';
@@ -312,6 +312,7 @@
   /** `prefers-reduced-motion: reduce` removes all motion (bible §2, §7). */
   let reducedMotion = $state(false);
   const appearance = $derived(resolveAppearance(appearancePreference, systemDark));
+  const eink = $derived(isEink(appearance));
   let typography = $state<Typography>({...DEFAULT_TYPOGRAPHY});
   /** The layout the open page has; a scrolled chapter has no pages to count (bible §4.5). */
   const scrolledPage = $derived(pageLayout(appearance, typography) === 'scroll');
@@ -782,6 +783,7 @@
     appearancePreference = next;
     try { saveAppearance(next); } catch (e) { fail(e); }
   }
+  function changeEink(on: boolean) { changeAppearance(setEink(appearancePreference, on)); }
   onMount(() => {
     typography = loadTypography();
     loadReadingFonts().then(fonts => {
@@ -1173,6 +1175,8 @@
     const target = libraryButton && !libraryButton.disabled ? libraryButton : toolsNav?.querySelector('button');
     target?.focus();
   }
+  /** Bound while the Appearance panel is open; it takes Back and Escape on its inner pages. */
+  let appearancePanel = $state<ReturnType<typeof AppearancePanel>>();
   /** Closing a panel returns the focus to the control that opened it, so the reader's place in the chrome is kept. */
   function closePanel() {
     const closed = panel;
@@ -2322,7 +2326,7 @@
   }
   /** Everything in the Appearance panel goes back to its default (bible §6.5). */
   function resetAppearance() {
-    changeAppearance({ ...DEFAULT_APPEARANCE });
+    changeAppearance(defaultAppearance(appearancePreference));
     changeTypography({ ...DEFAULT_TYPOGRAPHY });
     changeExtras({ ...DEFAULT_PAGE_EXTRAS });
     changeStatusMode('time');
@@ -2392,7 +2396,7 @@
    * map (bible §8.2). Under any other layer they are the volume again.
    */
   const volumeKeysHeld = $derived(!!current && volumeKeysTurnPages(extras, appearance) && !exportOpen && !settingsOpen && !noteTarget
-    && !cardActions && (panel === null || (mapOpen && appearance === 'eink')));
+    && !cardActions && (panel === null || (mapOpen && eink)));
   function turnWithVolume(key: VolumeKey): void {
     const forward = key === 'down';
     if (mapOpen) bookMap?.turnPage(forward ? 1 : -1);
@@ -2532,7 +2536,7 @@
     else if (cardActions) closeCardActions();
     else if (selection || barHighlight) dismissBar();
     else if (exportOpen) closeExport();
-    else if (panel) closePanel();
+    else if (panel) { if (!appearancePanel?.back()) closePanel(); }
     else if (controls) toggle();
     else void closeBook();
   }
@@ -2561,7 +2565,7 @@
     if (event.key === 'Escape') {
       if (selection || barHighlight) dismissBar();
       else if (exportOpen) closeExport();
-      else if (panel) closePanel();
+      else if (panel) { if (!appearancePanel?.back()) closePanel(); }
       else toggle();
     }
     else if (isPlainKey(event, 'h') && (selection || barHighlight)) {
@@ -2680,7 +2684,8 @@
   {#if error}<div class="notice error" role="alert"><span class="error-text">{error}</span><button class="text-button" onclick={() => error = ''}>{strings.dismiss}</button></div>{/if}
 {/snippet}
 
-<main data-appearance={appearance} class:reading={current !== null} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
+<!-- Both e-ink appearances share the rules of `eink`; only their colours differ, and those are custom properties. -->
+<main data-appearance={eink ? 'eink' : appearance} class:reading={current !== null} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
       <!-- Header (bible §6.6): wordmark, sync now, import and settings. -->
@@ -2828,7 +2833,7 @@
       {#if mapOpen && current && reading}
         <BookMap bind:this={bookMap} title={current.title} author={current.author} {toc} highlights={shownHighlights} {openings} strings={annotationStrings}
           filter={panel === 'highlights' ? 'highlights' : mapFilter} currentHref={chapterHref} fraction={bookFraction}
-          remaining={statusBrief} activeCfi={activeAnnotation} paged={appearance === 'eink'} covered={exportOpen} fadeOut={motion.controlsOut}
+          remaining={statusBrief} activeCfi={activeAnnotation} paged={eink} covered={exportOpen} fadeOut={motion.controlsOut}
           onfilter={showMap} ongo={go} onactions={item => { cardActions = item; }} onclose={closePanel} onexport={() => void openExport(null)} />
       {/if}
       {#if cardActions}
@@ -2842,8 +2847,8 @@
             {@render syncDetails(true)}
         </aside>
       {:else if panel === 'appearance'}
-        <AppearancePanel fadeOut={motion.controlsOut} {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported} volumeKeysSupported={volumeKeys !== null}
-          onappearance={name => changeAppearance(chooseAppearance(name))}
+        <AppearancePanel bind:this={appearancePanel} fadeOut={motion.controlsOut} {appearance} preference={appearancePreference} {typography} {extras} {statusMode} {batterySupported} volumeKeysSupported={volumeKeys !== null}
+          ontheme={name => changeAppearance(chooseTheme(appearancePreference, name))}
           onfollow={on => changeAppearance(setFollowSystem(appearancePreference, on))}
           ontypography={changeTypography} onextras={changeExtras} onstatus={changeStatusMode}
           onreset={resetAppearance} onclose={closePanel} />
@@ -2861,7 +2866,7 @@
   {/if}
   <!-- Opened by the library's gear, or by an export that is not set up yet; a modal page of its own (bible §6.8), above the library or the book. -->
   {#if settingsOpen}
-    <SettingsPage bind:this={settingsPage} strings={settingsStrings} entry={settingsEntry} preview={settingsPreview}
+    <SettingsPage bind:this={settingsPage} strings={settingsStrings} entry={settingsEntry} {eink} oneink={changeEink} preview={settingsPreview}
       ready={syncSnapshotReady} unreadable={syncUnreadable} snapshot={syncSnapshot}
       state={syncStatusView.state} mark={syncIconMark} {overview} lastSuccess={currentSuccess} {now} transition={syncTransition}
       onbeforechange={beginSyncSettingsChange} onchanged={endSyncSettingsChange} onrestore={restoreRemoved}

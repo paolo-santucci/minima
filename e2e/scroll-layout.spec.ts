@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { test, expect, type Frame, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
+import type { AppearancePage } from '../src/lib/reader-strings';
+import { openAppearancePage } from './support/appearance-panel';
 import { importAndOpen } from './support/import';
 
 /**
@@ -71,10 +73,10 @@ async function open(page: Page, stored: { appearance?: string; typography?: obje
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(500);
 }
-async function openMore(page: Page) {
+async function openPage(page: Page, name: AppearancePage) {
   await page.keyboard.press('Enter');
   await page.getByRole('navigation', { name: 'Reading controls' }).getByRole('button', { name: 'Appearance' }).click();
-  await page.locator('.appearance-panel summary').click();
+  await openAppearancePage(page, name);
 }
 async function wheel(page: Page, delta: number) {
   await page.mouse.move(195, 400);
@@ -107,7 +109,7 @@ test('Scroll is chosen in the panel, keeps the place, and goes back to Pages', a
   };
   const before = await firstVisible();
   expect(before).toBeGreaterThan(0);
-  await openMore(page);
+  await openPage(page, 'page');
   await page.getByRole('radio', { name: 'Scroll' }).check();
   await expect.poll(async () => (await place(page)).height).toBeGreaterThan(2000);
   expect(Math.abs(await firstVisible() - before)).toBeLessThanOrEqual(1);
@@ -202,16 +204,15 @@ test('the status line keeps to the time while scrolling', async ({ page }) => {
   expect(await page.evaluate(() => localStorage.getItem('minima.status-line.v1'))).toBeNull();
 });
 
-test('E-ink reads in pages, says why Scroll is missing and gives it back in Paper', async ({ page }) => {
+test('E-ink reads in pages and says why Scroll is missing; the choice waits for e-ink to be off', async ({ page }) => {
   await open(page, { appearance: 'eink' });
   expect((await place(page)).height).toBeLessThan(900);
-  await openMore(page);
+  await openPage(page, 'page');
   const scroll = page.getByRole('radio', { name: 'Scroll' });
   await expect(scroll).toBeDisabled();
   await expect(scroll).toHaveAccessibleDescription('Not available in E-ink');
-  await page.getByRole('radio', { name: 'Paper' }).check();
-  await expect(scroll).toBeChecked();
-  await expect.poll(async () => (await place(page)).height).toBeGreaterThan(2000);
+  await page.getByRole('radio', { name: 'Time' }).check();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('minima.typography.v1')!).layout)).toBe('scroll');
 });
 
 const press = (page: Page, key: 'up' | 'down') => page.evaluate(detail => { window.dispatchEvent(new CustomEvent('minima-volume-key', { detail })); }, key);
@@ -219,14 +220,14 @@ const captured = (page: Page) => page.evaluate(() => (window as unknown as { cap
 
 test('without a shell that has them, the volume keys are not offered', async ({ page }) => {
   await open(page);
-  await openMore(page);
+  await openPage(page, 'turning');
   await expect(page.getByRole('checkbox', { name: 'Volume keys turn pages' })).toHaveCount(0);
 });
 
 test('the volume keys turn pages once chosen, and are the volume again under a panel and in the library', async ({ page }) => {
   await open(page, { shell: true });
   expect(await captured(page)).toBe(false);
-  await openMore(page);
+  await openPage(page, 'turning');
   await page.getByRole('checkbox', { name: 'Volume keys turn pages' }).check();
   expect(await captured(page)).toBe(false);
   await page.getByRole('button', { name: 'Close' }).click();

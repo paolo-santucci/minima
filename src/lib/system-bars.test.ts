@@ -11,7 +11,7 @@ describe('system bars', () => {
     const darkPage = vi.fn();
     const target = { MinimaSystemBars: { darkPage } };
     for (const appearance of APPEARANCES) matchSystemBars(target, appearance);
-    expect(darkPage.mock.calls).toEqual([[false], [true], [false]]);
+    expect(darkPage.mock.calls).toEqual([[false], [true], [false], [true]]);
   });
   it('are called on the bridge, which refuses any other receiver', () => {
     const bridge = { receiver: null as unknown, darkPage() { this.receiver = this; } };

@@ -426,6 +426,8 @@ export interface SettingsStrings {
   pageTitle: string;
   deviceLocal: string;
   syncSection: string;
+  /** The last section of Settings: what kind of screen this is (bible §6.8, §8.1). */
+  displaySection: string; einkMode: string; einkModeDetail: string;
   providerName(provider: SettingsProvider): string;
   notConnected: string;
   /** Detail of the Synchronization row: the service and its last success, or that there was none yet. */
@@ -536,6 +538,7 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     pageTitle: 'Settings',
     deviceLocal: 'These settings stay on this device.',
     syncSection: 'Synchronization',
+    displaySection: 'Display', einkMode: 'E-ink mode', einkModeDetail: 'For e-paper screens: pure black and white, no animations, pages instead of scrolling.',
     providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
     notConnected: 'Not connected',
     syncRow: (provider, when) => when === null ? `${provider}, not yet synchronized` : `${provider}, synchronized ${when}`,
@@ -634,6 +637,7 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     pageTitle: 'Impostazioni',
     deviceLocal: 'Queste impostazioni restano su questo dispositivo.',
     syncSection: 'Sincronizzazione',
+    displaySection: 'Schermo', einkMode: 'Modalità e-ink', einkModeDetail: 'Per gli schermi e-paper: bianco e nero puro, nessuna animazione, pagine al posto dello scorrimento.',
     providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
     notConnected: 'Non connesso',
     syncRow: (provider, when) => when === null ? `${provider}, non ancora sincronizzato` : `${provider}, sincronizzato ${when}`,

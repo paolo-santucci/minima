@@ -1,13 +1,23 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { describe, expect, it } from 'vitest';
 import {
-  APPEARANCES, DEFAULT_APPEARANCE, PAGE_TOKENS, chooseAppearance, contrastRatio, cssVariables,
-  highlightFill, normalizeAppearance, resolveAppearance, setFollowSystem,
+  APPEARANCES, DEFAULT_APPEARANCE, PAGE_TOKENS, THEMES, chooseTheme, contrastRatio, cssVariables, defaultAppearance,
+  highlightFill, isEink, normalizeAppearance, resolveAppearance, setEink, setFollowSystem, themeOf,
 } from './appearance';
 
 describe('appearance tokens', () => {
-  it('offers Paper, Night and E-ink, in that order', () => {
-    expect(APPEARANCES).toEqual(['paper', 'night', 'eink']);
+  it('offers Paper and Night, and draws each of them for an e-ink screen too', () => {
+    expect(THEMES).toEqual(['paper', 'night']);
+    expect(APPEARANCES).toEqual(['paper', 'night', 'eink', 'eink-night']);
+    expect(APPEARANCES.map(isEink)).toEqual([false, false, true, true]);
+    expect(APPEARANCES.map(themeOf)).toEqual(['paper', 'night', 'paper', 'night']);
+  });
+
+  it('makes Night on e-ink the exact inverse of Paper on e-ink', () => {
+    const inverse = (value: string | number) => value === '#000000' ? '#FFFFFF' : value === '#FFFFFF' ? '#000000' : value;
+    const inverted = Object.fromEntries(Object.entries(PAGE_TOKENS.eink).map(([name, value]) => [name, inverse(value)]));
+    expect(PAGE_TOKENS['eink-night']).toEqual(inverted);
+    expect(cssVariables('eink-night')).toMatchObject({ 'color-scheme': 'dark', '--page-edge': '1.5px solid #FFFFFF', '--icon-stroke': '1.9' });
   });
 
   it.each(APPEARANCES)('%s keeps body ink at AAA and muted text at AA against the sheet', name => {
@@ -31,7 +41,7 @@ describe('appearance tokens', () => {
   });
 
   it('uses only pure black and white in E-ink', () => {
-    for (const value of Object.values(PAGE_TOKENS.eink)) {
+    for (const name of APPEARANCES.filter(isEink)) for (const value of Object.values(PAGE_TOKENS[name])) {
       if (typeof value === 'string') expect(['#000000', '#FFFFFF']).toContain(value);
     }
   });
@@ -45,6 +55,7 @@ describe('appearance tokens', () => {
   it('fills the overlay with the tint itself, blended so the ink keeps its colour (bible §4.2)', () => {
     for (const name of ['paper', 'night'] as const) expect(highlightFill(name)).toBe(PAGE_TOKENS[name].highlight);
     expect(highlightFill('eink')).toBeNull();
+    expect(highlightFill('eink-night')).toBeNull();
     expect(cssVariables('paper')['--overlayer-highlight-blend-mode']).toBe('darken');
     expect(cssVariables('night')['--overlayer-highlight-blend-mode']).toBe('lighten');
     expect(cssVariables('night')['color-scheme']).toBe('dark');
@@ -76,31 +87,43 @@ describe('appearance tokens', () => {
 });
 
 describe('appearance preference', () => {
-  it('defaults to Paper following the system', () => {
-    expect(DEFAULT_APPEARANCE).toEqual({ appearance: 'paper', followSystem: true });
+  const PAPER = { appearance: 'paper', followSystem: false, eink: false } as const;
+
+  it('defaults to Paper following the system, on a screen that is not e-ink', () => {
+    expect(DEFAULT_APPEARANCE).toEqual({ appearance: 'paper', followSystem: true, eink: false });
     expect(normalizeAppearance(null)).toEqual(DEFAULT_APPEARANCE);
-    expect(normalizeAppearance({ appearance: 'sepia', followSystem: 'yes' })).toEqual(DEFAULT_APPEARANCE);
-    expect(normalizeAppearance({ appearance: 'night', followSystem: false })).toEqual({ appearance: 'night', followSystem: false });
+    expect(normalizeAppearance({ appearance: 'sepia', followSystem: 'yes', eink: 1 })).toEqual(DEFAULT_APPEARANCE);
+    expect(normalizeAppearance({ appearance: 'night', followSystem: false, eink: true })).toEqual({ appearance: 'night', followSystem: false, eink: true });
   });
 
-  it('follows the system between Paper and Night', () => {
-    expect(resolveAppearance({ appearance: 'paper', followSystem: true }, true)).toBe('night');
-    expect(resolveAppearance({ appearance: 'night', followSystem: true }, false)).toBe('paper');
-    expect(resolveAppearance({ appearance: 'night', followSystem: false }, false)).toBe('night');
+  it('keeps the look of a reader who had chosen the former E-ink appearance', () => {
+    const kept = normalizeAppearance({ appearance: 'eink', followSystem: false });
+    expect(kept).toEqual({ appearance: 'paper', followSystem: false, eink: true });
+    expect(resolveAppearance(kept, true)).toBe('eink');
+    expect(normalizeAppearance({ appearance: 'eink' })).toEqual(kept);
   });
 
-  it('never follows the system out of E-ink', () => {
-    expect(normalizeAppearance({ appearance: 'eink', followSystem: true })).toEqual({ appearance: 'eink', followSystem: false });
-    expect(resolveAppearance({ appearance: 'eink', followSystem: false }, true)).toBe('eink');
+  it('follows the system between Paper and Night, with e-ink on too', () => {
+    const following = { ...PAPER, followSystem: true };
+    expect(resolveAppearance(following, true)).toBe('night');
+    expect(resolveAppearance({ ...following, appearance: 'night' }, false)).toBe('paper');
+    expect(resolveAppearance({ ...PAPER, appearance: 'night' }, false)).toBe('night');
+    expect(resolveAppearance({ ...following, eink: true }, true)).toBe('eink-night');
+    expect(resolveAppearance({ ...following, eink: true }, false)).toBe('eink');
   });
 
-  it('turns following off when an appearance is chosen by hand', () => {
-    expect(chooseAppearance('night')).toEqual({ appearance: 'night', followSystem: false });
-    expect(chooseAppearance('eink')).toEqual({ appearance: 'eink', followSystem: false });
+  it('turns following off when a theme is chosen by hand, and leaves e-ink as it is', () => {
+    expect(chooseTheme({ ...DEFAULT_APPEARANCE, eink: true }, 'night')).toEqual({ appearance: 'night', followSystem: false, eink: true });
+    expect(setFollowSystem({ ...PAPER, eink: true }, true)).toEqual({ appearance: 'paper', followSystem: true, eink: true });
   });
 
-  it('leaves E-ink for Paper when following is turned back on', () => {
-    expect(setFollowSystem({ appearance: 'eink', followSystem: false }, true)).toEqual({ appearance: 'paper', followSystem: true });
-    expect(setFollowSystem({ appearance: 'night', followSystem: true }, false)).toEqual({ appearance: 'night', followSystem: false });
+  it('turns e-ink on and off without touching the theme', () => {
+    const night = { ...PAPER, appearance: 'night' } as const;
+    expect(setEink(night, true)).toEqual({ ...night, eink: true });
+    expect(setEink(setEink(night, true), false)).toEqual(night);
+  });
+
+  it('resets the theme but not e-ink, which describes the screen', () => {
+    expect(defaultAppearance({ appearance: 'night', followSystem: false, eink: true })).toEqual({ ...DEFAULT_APPEARANCE, eink: true });
   });
 });

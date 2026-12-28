@@ -41,21 +41,21 @@ the owner's device (a Bigme with a Kaleido colour panel); see "To verify".
 
 ## What it means for minima
 
-- The E-ink appearance (bible §8) uses only `#000` and `#fff`, no opacity, no
+- E-ink mode (bible §8) uses only `#000` and `#fff` (Night swaps them), no opacity, no
   shadows, no gradients, no rounded anti-aliased corners in the chrome.
 - No animation or transition of any kind; controls appear and disappear in one
   frame; page turns are instant; scrolling layout is unavailable.
 - Pressed states are an instant inversion, so the reader gets feedback even
   while the panel lags.
 - Highlights are an underline, not a tint (owner decision 15).
-- E-ink is suggested automatically on known devices, never forced; the reader
-  can switch it on anywhere (owner decision 6).
+- E-ink is a mode the reader turns on in Settings, on any device. minima does
+  not detect e-ink screens (owner decision, 2026-12-28): Android has no API for
+  it, and a list of models would always be out of date.
 
 ## To verify on a device
 
 - How the Bigme firmware's per-app refresh modes treat the Tauri WebView, and
   which mode gives the cleanest page turn.
 - Whether an instant full-page repaint triggers a clean refresh or ghosts.
-- The `Build.MANUFACTURER` / `Build.BRAND` values reported by the test
-  devices, for the detection allow-list.
+- How much the inverted Night theme ghosts.
 - Volume key events reaching the app while the WebView has focus.

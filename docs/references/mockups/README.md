@@ -73,6 +73,8 @@ Notes on reading them:
   defaults.
 - The covers in the library are stand-ins for real EPUB covers; Middlemarch and
   The Age of Innocence show the typographic cover a book without one gets.
+- E-ink has been a mode with two themes since 2026-12-28 (bible §8.1). The E-ink
+  screens here show Paper in that mode; Night, its inverse, is not drawn.
 - The Appearance and Export sheets were not mocked up; the bible's text is the
   reference for them.
 

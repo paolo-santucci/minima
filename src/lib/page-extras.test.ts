@@ -20,6 +20,7 @@ describe('page extras', () => {
   });
   it('let the volume keys turn pages by default in E-ink only, and keep an explicit choice everywhere', () => {
     expect(volumeKeysTurnPages(DEFAULT_PAGE_EXTRAS, 'eink')).toBe(true);
+    expect(volumeKeysTurnPages(DEFAULT_PAGE_EXTRAS, 'eink-night')).toBe(true);
     expect(volumeKeysTurnPages(DEFAULT_PAGE_EXTRAS, 'paper')).toBe(false);
     expect(volumeKeysTurnPages(normalizePageExtras({ volumeKeys: true }), 'night')).toBe(true);
     expect(volumeKeysTurnPages(normalizePageExtras({ volumeKeys: false }), 'eink')).toBe(false);

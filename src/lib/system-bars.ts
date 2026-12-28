@@ -6,7 +6,7 @@
  * the way, on Android and on iOS (bible §2).
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { AppearanceName } from './appearance';
+import { themeOf, type AppearanceName } from './appearance';
 
 /** The contract with `src-tauri/mobile/kotlin/SystemBars.kt`. */
 const BRIDGE = 'MinimaSystemBars';
@@ -16,7 +16,7 @@ interface Bridge { darkPage(dark: boolean): void; hide(hidden: boolean): void }
 export function matchSystemBars(target: object, appearance: AppearanceName): void {
   const bridge = (target as { [BRIDGE]?: Bridge })[BRIDGE];
   // Called on the bridge: an Android interface method refuses any other receiver.
-  bridge?.darkPage(appearance === 'night');
+  bridge?.darkPage(themeOf(appearance) === 'night');
 }
 
 /**

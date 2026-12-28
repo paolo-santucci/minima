@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { pageInk, type AppearanceName } from './appearance';
+import { isEink, pageInk, type AppearanceName } from './appearance';
 /** How the book moves (bible §4.4): one page at a time, or a continuous scroll through each chapter. */
 export type PageLayout = 'pages' | 'scroll';
 /** Reading type (bible §4.3). `original` keeps the publisher's font; `left` is ragged right. */
@@ -10,31 +10,47 @@ export interface Typography {
   margin: number;
   align: 'justify' | 'left';
   layout: PageLayout;
+  /** Space above each paragraph, in root text sizes; null keeps what the book sets. */
+  paragraphSpacing: number | null;
 }
-export const DEFAULT_TYPOGRAPHY: Typography = { font: 'serif', size: 100, lineHeight: 1.65, margin: 24, align: 'justify', layout: 'pages' };
+export const DEFAULT_TYPOGRAPHY: Typography = { font: 'serif', size: 100, lineHeight: 1.65, margin: 24, align: 'justify', layout: 'pages', paragraphSpacing: null };
+
+/** The values a setting can take. */
+export interface Bounds { min: number; max: number; step: number }
+export const TEXT_SIZE: Bounds = { min: 80, max: 180, step: 5 };
+export const LINE_HEIGHT: Bounds = { min: 1.2, max: 2.2, step: 0.05 };
+export const MARGIN: Bounds = { min: 12, max: 48, step: 4 };
+export const PARAGRAPH_SPACING: Bounds = { min: 0, max: 2, step: 0.25 };
+
+const clamp = (value: number, { min, max }: Bounds): number => Math.min(max, Math.max(min, value));
+/** One step up or down inside the bounds, in whole hundredths: 1.65 + 0.05 is 1.7. */
+export const stepped = (value: number, direction: 1 | -1, bounds: Bounds): number =>
+  clamp(Math.round((value + direction * bounds.step) * 100) / 100, bounds);
+
 /**
  * The layout the page really gets: E-ink has pages only (bible §8.2). The choice itself is kept, so it
  * applies again when the reader goes back to Paper or Night.
  */
 export const pageLayout = (appearance: AppearanceName, typography: Typography): PageLayout =>
-  appearance === 'eink' ? 'pages' : typography.layout;
+  isEink(appearance) ? 'pages' : typography.layout;
 /** The families the bundled faces are registered under (see reading-fonts.ts), with system fallbacks. */
 const FAMILIES = {
   serif: "'minima Literata', Georgia, serif",
   sans: "'minima Atkinson', system-ui, sans-serif",
 } as const;
-const within = (value: unknown, min: number, max: number, fallback: number): number =>
-  typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+const within = <Fallback>(value: unknown, bounds: Bounds, fallback: Fallback): number | Fallback =>
+  typeof value === 'number' && Number.isFinite(value) ? clamp(value, bounds) : fallback;
 
 export function normalizeTypography(value: unknown): Typography {
   const v = value && typeof value === 'object' ? value as Partial<Typography> : {};
   return {
     font: v.font === 'sans' || v.font === 'original' ? v.font : 'serif',
-    size: within(v.size, 80, 180, DEFAULT_TYPOGRAPHY.size),
-    lineHeight: within(v.lineHeight, 1.2, 2.2, DEFAULT_TYPOGRAPHY.lineHeight),
-    margin: within(v.margin, 12, 48, DEFAULT_TYPOGRAPHY.margin),
+    size: within(v.size, TEXT_SIZE, DEFAULT_TYPOGRAPHY.size),
+    lineHeight: within(v.lineHeight, LINE_HEIGHT, DEFAULT_TYPOGRAPHY.lineHeight),
+    margin: within(v.margin, MARGIN, DEFAULT_TYPOGRAPHY.margin),
     align: v.align === 'left' ? 'left' : 'justify',
     layout: v.layout === 'scroll' ? 'scroll' : 'pages',
+    paragraphSpacing: within(v.paragraphSpacing, PARAGRAPH_SPACING, null),
   };
 }
 /**
@@ -51,8 +67,10 @@ export function readerCSS(appearance: AppearanceName, typography: Typography, fo
     : 'text-align: start; hyphens: manual; -webkit-hyphens: manual;';
   // The paginator leaves no space above and below a scrolled chapter; its text would touch the screen's edge.
   const ends = pageLayout(appearance, t) === 'scroll' ? 'padding-block: ' + t.margin + 'px !important; ' : '';
+  // Only above: the larger margin wins between neighbours, so a heading keeps the space it has below it.
+  const paragraphs = t.paragraphSpacing === null ? '' : ' margin-block: ' + t.paragraphSpacing + 'rem 0 !important;';
   return fontFaces + 'html { font-size: ' + t.size + '% !important; } body { ' + family + ends + 'line-height: ' + t.lineHeight + ' !important; color: ' +
-    pageInk(appearance, moreContrast) + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; ' + align + ' }';
+    pageInk(appearance, moreContrast) + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; ' + align + paragraphs + ' }';
 }
 const KEY = 'minima.typography.v1';
 export function loadTypography(): Typography {

@@ -20,5 +20,15 @@ export function traceDocument(doc: Document, start: () => number, size: () => nu
     const s = doc.getSelection(); const f = doc.defaultView?.frameElement?.getBoundingClientRect();
     let where = '';
     if (s?.rangeCount) { const r = Array.from(s.getRangeAt(0).getClientRects()); const a = r[0], b = r[r.length - 1]; if (a && b && f) where = `${Math.round(a.left + f.left)},${Math.round(a.top + f.top)}>${Math.round(b.right + f.left)},${Math.round(b.bottom + f.top)}`; }
+    { const r = s?.rangeCount ? Array.from(s.getRangeAt(0).getClientRects()).at(-1) : undefined; if (r && f) traceHandle(r.right + f.left, r.bottom + f.top); }
     trace('sel', `${s?.toString().length} f${s?.focusOffset} ${where} pg${pos()}`); });
+}
+
+let targets: HTMLElement | undefined;
+/** Says in the accessible text where the end handle is and where to drag it, in the units Maestro takes. */
+export function traceHandle(right: number, bottom: number) {
+  const android = /Android/.test(navigator.userAgent); const k = android ? devicePixelRatio : 1;
+  const top = android ? 0 : 0; const at = (x: number, y: number) => `${Math.round(x * k)},${Math.round((y + top) * k)}`;
+  if (!targets) { targets = document.createElement('p'); targets.style.cssText = 'position:fixed;top:26px;left:0;margin:0;z-index:99999;pointer-events:none;font:8px monospace;color:#00b'; document.body.append(targets); }
+  targets.textContent = ['HANDLE', android ? at(right + 10, bottom + 10) : at(right + 1, bottom + 4), at(innerWidth * .7, innerHeight * .72), at(innerWidth - 2, innerHeight * .75), at(innerWidth * .6, innerHeight - 20), at(innerWidth * .4, innerHeight * .4)].join(' ');
 }

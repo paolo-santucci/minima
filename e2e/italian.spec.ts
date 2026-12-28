@@ -51,10 +51,10 @@ test('the library, the reader and Settings speak Italian and fit a 320 px screen
 
   await tools.getByRole('button', { name: 'Aspetto' }).click();
   await expectFits(page, 'appearance panel');
-  for (const name of ['Pagina', 'Cambio pagina', 'Testo']) {
+  for (const name of ['Testo', 'Pagina', 'Cambio pagina', 'Spazi']) {
     await page.getByRole('button', { name, exact: true }).click();
     await expectFits(page, 'appearance panel, ' + name);
-    if (name !== 'Testo') await page.getByRole('button', { name: 'Indietro', exact: true }).click();
+    if (name !== 'Spazi') await page.getByRole('button', { name: 'Indietro', exact: true }).click();
   }
   await expect(page.getByText('Interlinea (1,65)')).toBeVisible();
   await expect(page.getByText('Spazio tra i paragrafi (come nel libro)')).toBeVisible();

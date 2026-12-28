@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<!-- The Appearance panel of bible §6.5: the common choices, then a row for each page of the
-     others, so that no list has to be scrolled. It only draws the choices and reports them; the application applies and keeps them. -->
+<!-- The Appearance panel of bible §6.5: the theme, then a row for each page of the
+     others. Every page is low, so that the text above it shows each change, and none has to be scrolled. It only draws the choices and reports them; the application applies and keeps them. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -86,12 +86,22 @@
 
 {#snippet textSettings()}
   <fieldset>
-    <legend>{strings.alignment}</legend>
+    <legend class="visually-hidden">{strings.font}</legend>
+    <div class="direction">
+      {#each FONTS as value (value)}{@render choice('font', strings.fontName[value], typography.font === value, () => ontypography({ font: value }))}{/each}
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend class="visually-hidden">{strings.alignment}</legend>
     <div class="direction">
       {@render choice('align', strings.justified, typography.align === 'justify', () => ontypography({ align: 'justify' }))}
       {@render choice('align', strings.raggedRight, typography.align === 'left', () => ontypography({ align: 'left' }))}
     </div>
   </fieldset>
+  {@render amount(strings.textSize + ' (' + typography.size + '%)', strings.smallerText, strings.largerText, typography.size, TEXT_SIZE, size => ontypography({ size }))}
+{/snippet}
+
+{#snippet spacingSettings()}
   {@render setting(strings.lineSpacing(typography.lineHeight), typography.lineHeight, LINE_HEIGHT, lineHeight => ontypography({ lineHeight }))}
   {@render setting(strings.paragraphSpacing(typography.paragraphSpacing), typography.paragraphSpacing ?? PARAGRAPHS.min, PARAGRAPHS,
     value => ontypography({ paragraphSpacing: value === PARAGRAPHS.min ? null : value }))}
@@ -100,7 +110,7 @@
 
 {#snippet pageSettings()}
   <fieldset>
-    <legend>{readingStrings.layout}</legend>
+    <legend class="visually-hidden">{readingStrings.layout}</legend>
     <div class="direction">
       {@render choice('layout', readingStrings.pages, layout === 'pages', () => ontypography({ layout: 'pages' }))}
       {@render choice('layout', readingStrings.scroll, layout === 'scroll', () => ontypography({ layout: 'scroll' }), eink ? 'scroll-unavailable' : undefined)}
@@ -108,10 +118,12 @@
     </div>
   </fieldset>
   <fieldset>
-    <legend>{strings.pageExtras}</legend>
+    <legend class="visually-hidden">{strings.pageExtras}</legend>
+    <div class="extras">
     <label class="check"><input type="checkbox" checked={extras.runningHead} onchange={e => onextras({ runningHead: e.currentTarget.checked })} />{strings.showChapterTitle}</label>
     <label class="check"><input type="checkbox" checked={extras.clock} onchange={e => onextras({ clock: e.currentTarget.checked })} />{strings.showClock}</label>
     {#if batterySupported}<label class="check"><input type="checkbox" checked={extras.battery} onchange={e => onextras({ battery: e.currentTarget.checked })} />{strings.showBattery}</label>{/if}
+    </div>
   </fieldset>
   <fieldset>
     <legend>{strings.statusLine}</legend>
@@ -133,7 +145,7 @@
   {#if volumeKeysSupported}<label class="check"><input type="checkbox" checked={volumeKeysTurnPages(extras, appearance)} onchange={e => onextras({ volumeKeys: e.currentTarget.checked })} />{readingStrings.volumeKeys}</label>{/if}
 {/snippet}
 
-{#snippet commonSettings()}
+{#snippet themeSettings()}
   <fieldset>
     <legend class="visually-hidden">{strings.appearance}</legend>
     <div class="themes">
@@ -143,13 +155,6 @@
       <label class="check"><input type="checkbox" checked={preference.followSystem} onchange={e => onfollow(e.currentTarget.checked)} />{strings.followSystem}</label>
     </div>
   </fieldset>
-  <fieldset>
-    <legend>{strings.font}</legend>
-    <div class="direction">
-      {#each FONTS as value (value)}{@render choice('font', strings.fontName[value], typography.font === value, () => ontypography({ font: value }))}{/each}
-    </div>
-  </fieldset>
-  {@render amount(strings.textSize + ' (' + typography.size + '%)', strings.smallerText, strings.largerText, typography.size, TEXT_SIZE, size => ontypography({ size }))}
 {/snippet}
 
 <aside class="panel appearance-panel" aria-label={strings.appearance} bind:this={element} out:fade|global={{ duration: fadeOut, easing: cubicOut }}>
@@ -161,15 +166,19 @@
   </header>
   {#if page === 'text'}
     {@render textSettings()}
+  {:else if page === 'spacing'}
+    {@render spacingSettings()}
   {:else if page === 'page'}
     {@render pageSettings()}
   {:else if page === 'turning'}
     {@render turningSettings()}
   {:else}
-    {@render commonSettings()}
+    {@render themeSettings()}
+    <div class="page-rows">
     {#each APPEARANCE_PAGES as name (name)}
       <button class="page-row" data-page={name} onclick={() => open(name)}><span>{strings.appearancePage[name]}</span><Icon name="forward" /></button>
     {/each}
+    </div>
     <button class="text-button" onclick={onreset}>{strings.resetAppearance}</button>
   {/if}
 </aside>

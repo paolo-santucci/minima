@@ -207,7 +207,7 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 
 ### 6.3.1 Sheets: Appearance and Export
 
-- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, because changing type or theme needs the page in view. Its surface is `page.card` with 24 px top corners, a small grab handle and a 1 px `page.rule` edge, no shadow or scrim (E-ink: white with a 1.5 px black edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width` (the library's `View`, the note and `Export` are small cards instead: §6.6, §6.4 and below). The header holds the title and a close icon.
+- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, because changing type or theme needs the page in view. Its surface is `page.card` with 24 px top corners, a small grab handle and a 1 px `page.rule` edge, no shadow or scrim (E-ink: white with a 1.5 px black edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`; in portrait the Appearance panel stays at the bottom (§6.5) (the library's `View`, the note and `Export` are small cards instead: §6.6, §6.4 and below). The header holds the title and a close icon.
 - The bottom bar stays visible under the Appearance sheet, with its item marked. The Export sheet opens from the book map header or the library book actions, over that screen; closing it returns the focus to the map's `Export` button or to the book.
 - **Export card** (owner decision, 2026-12-26). On screens 600 px or wider the Export sheet is a card like the library's `View` (§6.6), `panel.width` wide and only as tall as its rows. From the map it hangs 8 px under the `Export` button with the right edges aligned; from the library it hangs under the book with the left edges aligned. On every size a press outside closes it.
 - **Export rows (built 2026-12-25).** Rows of at least 56 px with a 24 px icon, a label and one muted 14 px line saying where the note goes. `Save to vault` (the notes folder, or the vault's name), `Export map` (`Canvas · ` and the canvas folder) and `Export Markdown…` (`Choose where to save the note`), which opens the dialog, then, with a vault, the line `Vault: Reading. Folders and templates are in Settings.` On iPhone, iPad and Android `Share note…` (`As text and a Markdown file`) takes the place of the dialog. The rows are the same with and without a vault (2026-12-26): each export depends on its own settings only. `Save to vault` needs a vault that can be reached, and `Export map` a canvas folder too. A row that is not set up says `Set it up in Settings` and opens Settings at its section, `Obsidian` for the vault or `Book map` for the canvas folder, with the focus on the section's name; closing Settings returns to the export sheet, over the library or the open book. In the browser preview: `Export Markdown` and `Update Markdown copy`. The mockups' `Save note to vault`, `Save book map` and full file name are not used: the labels are `Save to vault` and `Export map` (§6.3), and an existing note may have another name.
@@ -228,29 +228,39 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 
 ### 6.5 Appearance panel (UX-008, UX-016)
 
-The panel is a small menu (owner decision, 2026-12-28): the first page holds the choices made most often, and a row under them opens a page of the same panel for each group of the others.
+The panel is a low card at the foot of the page, so that the text above it shows each change at once (owner decision, 2026-12-28). It is a small menu: the first page has the theme, and a row for each page of the other choices. A page holds three rows of controls or so; a new choice that would make one higher goes to another page.
 
-First page:
+First page, with the rows two abreast where the words fit, and 10 after them:
 
-1. **Appearance:** Paper · Night, plus a `Follow system` switch. E-ink mode is in Settings (§6.8).
+1. **Appearance:** Paper · Night, plus a `Follow system` switch, beside them where it fits. E-ink mode is in Settings (§6.8).
+
+`Text`:
+
 2. **Font:** Serif · Sans · Original.
 3. **Text size**, in percent.
-
-Then the rows `Text` (4 and 5), `Page` (6 and 7), `Page turning` (8 and 9), and 10:
-
 4. **Alignment:** Justified · Ragged right.
+
+`Spacing`:
+
 5. **Line spacing**, **Paragraph spacing** and **Margins.**
+
+`Page`:
+
 6. **Layout:** Pages · Scroll. In E-ink, Scroll is unavailable and shows the reason ("Not available in E-ink").
 7. **Page extras**, all off by default: `Show chapter title` (a running head), `Show clock`, `Show battery`. And the **status line** mode: Time · Pages.
+
+`Page turning`:
+
 8. **Tap zones:** Edges · Forward anywhere (§9.1).
 9. **Volume keys turn pages** (Android only). On in E-ink and off in Paper and Night until the reader chooses; a choice holds in every appearance.
+
+First page, last:
+
 10. `Reset appearance`. It resets everything in this panel to the defaults. E-ink mode stays, because it describes the screen.
 
-A page has Back beside its title and Close at the end. Back, Escape and the Android Back return to the first page, with the focus on the row, before they close the panel. No page scrolls on a current phone (390 × 844 px); larger text or a smaller window still can.
+A group whose choices name themselves (theme, font, alignment, layout, extras) has its name for assistive technology only. A page has Back beside its title and Close at the end. Back, Escape and the Android Back return to the first page, with the focus on the row, before they close the panel. From 360 × 720 px with the system bars no page scrolls, and a third of the text area or more stays in view; larger text or a smaller window can do worse. From 600 px in landscape the panel stands at the side instead.
 
 **A range** (owner decision, 2026-12-28) looks the same for every value here, text size included, with E-ink mode on and off: the name with the value in brackets, and under it a slider between a − and a + button of 48 px. The buttons move one step and spare a drag, which is slow on e-ink. At a limit the button is `chrome.disabled`; in E-ink it is hidden with its space kept.
-
-`Follow system` stands beside the two themes where it fits, else under them. In E-ink mode the panel may cover the whole page area, so that no page scrolls from 360 × 720 px with the system bars.
 
 Changes apply immediately, with no Apply button, and keep the reading position (AC-04). Nothing in this panel is synchronized.
 

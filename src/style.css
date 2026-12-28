@@ -181,18 +181,13 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 1.25rem; heig
 input[type=range]::-moz-range-track { height: .25rem; background: var(--page-rule); }
 input[type=range]::-moz-range-thumb { width: 1.25rem; height: 1.25rem; border: 0; border-radius: 50%; background: var(--page-ink); }
 
-/* The Appearance panel (bible §6.3.1, §6.5): a card that leaves a strip of the page in view. */
+/* The Appearance panel (bible §6.3.1, §6.5): a low card, so that the page above it shows each change. */
 .panel.appearance-panel { align-self: end; max-height: calc(100% - 4rem); background: var(--page-card); border: 1px solid var(--page-rule); border-bottom: 0; box-shadow: none; padding: .5rem 1rem; }
 main[data-appearance="eink"] .panel.appearance-panel { border: var(--page-edge); border-bottom: 0; }
-/* No page of it scrolls on a 5.8-inch e-ink screen, so there it may cover the whole page. */
-main[data-appearance="eink"] .panel.appearance-panel { max-height: 100%; }
 main[data-appearance="eink"] .appearance-panel .grab-handle { display: none; }
-/* The inner pages are short, so elsewhere their groups stand apart. */
-main:not([data-appearance="eink"]) .appearance-panel:has(.back) :is(fieldset, .amount) { margin-bottom: .75rem; }
-main:not([data-appearance="eink"]) .appearance-panel:not(:has(.back)) fieldset { margin-bottom: .5rem; }
-@media (max-width: 599px) { .panel.appearance-panel { justify-self: stretch; width: 100%; } }
-@media (min-width: 600px) { .panel.appearance-panel { align-self: stretch; max-height: none; } }
-.appearance-panel fieldset { margin: 0 0 .25rem; padding: 0; border: 0; min-width: 0; }
+@media (max-width: 599px), (orientation: portrait) { .panel.appearance-panel { justify-self: stretch; width: 100%; } }
+@media (min-width: 600px) and (orientation: landscape) { .panel.appearance-panel { align-self: stretch; max-height: none; } }
+.appearance-panel fieldset { margin: 0 0 .5rem; padding: 0; border: 0; min-width: 0; }
 .appearance-panel legend { padding: 0 0 .25rem; font-size: .875rem; font-weight: 600; color: var(--page-ink-muted); }
 .appearance-panel .direction { display: flex; flex-wrap: wrap; gap: .5rem; }
 .appearance-panel .direction label { padding: 0 1rem; border: 1px solid var(--page-ink-muted); }
@@ -201,6 +196,8 @@ main:not([data-appearance="eink"]) .appearance-panel:not(:has(.back)) fieldset {
 /* A choice that is not offered keeps its place; its shape and the reason beside it say so, not a grey (bible §5, §8.2). */
 .appearance-panel .direction label:has(:disabled) { border-style: dashed; color: var(--page-ink-muted); background: transparent; }
 .appearance-panel .reason { align-self: center; font-size: .875rem; color: var(--page-ink-muted); }
+/* The reason sits close under the choice where it does not fit beside it. */
+.appearance-panel .direction:has(.reason) { row-gap: 0; }
 /* A range between its − and +; the label sits close, inside the air of the 48 px targets. */
 .appearance-panel .amount { margin-bottom: .25rem; }
 .appearance-panel .amount > span { display: block; margin-bottom: -.25rem; font-variant-numeric: tabular-nums; }
@@ -211,7 +208,10 @@ main:not([data-appearance="eink"]) .appearance-panel:not(:has(.back)) fieldset {
 main[data-appearance="eink"] .appearance-panel .amount button[aria-disabled=true] { color: transparent; }
 /* Follow system stands beside the two themes where it fits, else under them. */
 .appearance-panel .themes { display: flex; flex-wrap: wrap; column-gap: .75rem; }
-/* The inner pages open from rows. */
+/* The inner pages open from rows, two abreast where the words fit. */
+.appearance-panel .page-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); column-gap: .75rem; }
+.appearance-panel .extras { display: flex; flex-wrap: wrap; column-gap: 1.25rem; }
+.appearance-panel .extras > :first-child { flex-basis: 100%; }
 .appearance-panel .page-row { display: flex; align-items: center; justify-content: space-between; width: calc(100% + 1rem); margin-inline: -.5rem; padding-inline: .5rem; text-align: start; }
 .appearance-panel .back { margin-inline-start: -.75rem; }
 .appearance-panel .back + h2 { flex: 1; }

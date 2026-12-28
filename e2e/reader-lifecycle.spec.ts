@@ -6,6 +6,7 @@
 // nothing here says anything about installed-device, Flatpak or live-provider behaviour.
 import { test, expect, type Page, type Frame } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
+import { openAppearancePage } from './support/appearance-panel';
 import { importAndOpen } from './support/import';
 
 /** Proposed (OQ-20), not a requirement: maximum movement of the section fraction. */
@@ -115,6 +116,7 @@ async function goToMiddle(page: Page) {
 async function setTextSize(page: Page, size: number) {
   await openControls(page);
   await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await openAppearancePage(page, 'text');
   await page.getByLabel('Text size').fill(String(size));
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.keyboard.press('Escape');

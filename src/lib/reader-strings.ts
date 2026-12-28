@@ -9,7 +9,7 @@ import type { TapPreset } from './tap-zones';
 import type { Typography } from './typography';
 import { counter, UI_LANGUAGE, type UiLanguage } from './ui-language';
 
-export const APPEARANCE_PAGES = ['text', 'page', 'turning'] as const;
+export const APPEARANCE_PAGES = ['text', 'spacing', 'page', 'turning'] as const;
 export type AppearancePage = typeof APPEARANCE_PAGES[number];
 
 export interface ReaderStrings {
@@ -102,7 +102,7 @@ export const READER_CATALOG: Record<UiLanguage, ReaderStrings> = {
     font: 'Font', fontName: { serif: 'Serif', sans: 'Sans', original: 'Original' },
     textSize: 'Text size', smallerText: 'Smaller text', largerText: 'Larger text',
     back: 'Back',
-    appearancePage: { text: 'Text', page: 'Page', turning: 'Page turning' },
+    appearancePage: { text: 'Text', spacing: 'Spacing', page: 'Page', turning: 'Page turning' },
     less: (setting) => `${setting}, decrease`, greater: (setting) => `${setting}, increase`,
     alignment: 'Alignment', justified: 'Justified', raggedRight: 'Ragged right',
     lineSpacing: (ratio) => `Line spacing (${englishRatio.format(ratio)})`,
@@ -147,7 +147,7 @@ export const READER_CATALOG: Record<UiLanguage, ReaderStrings> = {
     font: 'Carattere', fontName: { serif: 'Serif', sans: 'Sans', original: 'Originale' },
     textSize: 'Dimensione del testo', smallerText: 'Testo più piccolo', largerText: 'Testo più grande',
     back: 'Indietro',
-    appearancePage: { text: 'Testo', page: 'Pagina', turning: 'Cambio pagina' },
+    appearancePage: { text: 'Testo', spacing: 'Spazi', page: 'Pagina', turning: 'Cambio pagina' },
     less: (setting) => `${setting}, diminuisci`, greater: (setting) => `${setting}, aumenta`,
     alignment: 'Allineamento', justified: 'Giustificato', raggedRight: 'A sinistra',
     lineSpacing: (ratio) => `Interlinea (${italianRatio.format(ratio)})`,

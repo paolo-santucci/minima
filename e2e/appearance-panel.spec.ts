@@ -1,21 +1,18 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { leaveAppearancePage, openAppearancePage } from './support/appearance-panel';
+import { APPEARANCE_PAGES, leaveAppearancePage, openAppearancePage } from './support/appearance-panel';
 import { importAndOpen } from './support/import';
 
 /**
  * E-ink mode (bible §6.8, §8): turned on in Settings, with two themes. And the Appearance panel (bible
- * §6.5): short pages that never scroll, with E-ink mode on and off. Browser preview only: no e-paper screen ran.
+ * §6.5): low pages that never scroll and leave the text in view, with E-ink mode on and off. Browser preview only: no e-paper screen ran.
  */
 const BLACK = 'rgb(0, 0, 0)';
 const WHITE = 'rgb(255, 255, 255)';
 const FIXTURE = 'tests/fixtures/native-smoke/minima-smoke.epub';
 /** A 5.84-inch e-ink phone, a 6.1-inch one and a 7-inch reader, in CSS pixels. */
 const SCREENS = [{ width: 360, height: 720 }, { width: 412, height: 824 }, { width: 632, height: 840 }];
-
-/** Current phones, where a strip of the page stays in view above the panel. */
-const PHONES = [{ width: 390, height: 844 }, ...SCREENS.slice(1)];
 
 test.use({ viewport: SCREENS[0] });
 
@@ -50,6 +47,11 @@ const painted = (page: Page) => page.evaluate(() => {
 });
 const sheet = (page: Page) => page.locator('main').evaluate(main => getComputedStyle(main).backgroundColor);
 const overflow = (panel: Locator) => panel.evaluate(el => el.scrollHeight - el.clientHeight);
+/** The share of the page area that stays in view above the panel. */
+const inView = (panel: Locator) => panel.evaluate(el => {
+  const area = document.querySelector('foliate-view')!.getBoundingClientRect();
+  return (el.getBoundingClientRect().top - area.top) / area.height;
+});
 
 test('E-ink mode is turned on in Settings, applies at once and is remembered', async ({ page }) => {
   await seed(page, { appearance: 'paper', followSystem: false });
@@ -97,7 +99,7 @@ test('Paper is black on white and Night its inverse, in the chrome and in the bo
 for (const [locale, eink] of [['en-US', true], ['it-IT', true], ['en-US', false], ['it-IT', false]] as const) {
   test.describe(`${locale}, E-ink mode ${eink ? 'on' : 'off'}`, () => {
     test.use({ locale });
-    test('no page of the Appearance panel scrolls on a phone', async ({ page }) => {
+    test('no page of the Appearance panel scrolls on a phone, and each leaves a third of the text or more in view', async ({ page }) => {
       await seed(page, { ...EINK, eink });
       // The shell's volume keys add a row, as on Android.
       await page.addInitScript(() => Object.assign(window, { MinimaVolumeKeys: { capture() {} } }));
@@ -105,14 +107,18 @@ for (const [locale, eink] of [['en-US', true], ['it-IT', true], ['en-US', false]
       // The status bar and three-button navigation of a phone, which take their height from the page.
       await page.evaluate(() => { document.documentElement.style.setProperty('--shell-inset-top', '28px'); document.documentElement.style.setProperty('--shell-inset-bottom', '48px'); });
       const panel = await openAppearance(page);
-      for (const screen of eink ? SCREENS : PHONES) {
+      for (const screen of SCREENS) {
         await page.setViewportSize(screen);
         const at = (name: string) => `${name} at ${screen.width} x ${screen.height}`;
-        expect(await overflow(panel), at('first page')).toBeLessThanOrEqual(0);
-        for (const name of ['text', 'page', 'turning']) {
+        const check = async (name: string) => {
+          expect.soft(await overflow(panel), at(name)).toBeLessThanOrEqual(0);
+          expect.soft(await inView(panel), at(name)).toBeGreaterThanOrEqual(1 / 3);
+        };
+        await check('first page');
+        for (const name of APPEARANCE_PAGES) {
           await panel.locator(`[data-page="${name}"]`).click();
           await expect(panel.locator('.back')).toBeFocused();
-          expect(await overflow(panel), at(name)).toBeLessThanOrEqual(0);
+          await check(name);
           await panel.locator('.back').click();
           await expect(panel.locator(`[data-page="${name}"]`)).toBeFocused();
         }
@@ -125,11 +131,13 @@ for (const eink of [true, false]) test(`values change with − and + or the slid
   await seed(page, { ...EINK, eink });
   await openBook(page);
   const panel = await openAppearance(page);
+  await openAppearancePage(page, 'text');
   await expect(panel.locator('.amount:has(button + input[type=range] + button)')).toHaveCount(1);
   await panel.getByRole('button', { name: 'Larger text' }).click();
   await expect(panel.getByText('Text size (105%)')).toBeVisible();
 
-  await panel.getByRole('button', { name: 'Text', exact: true }).click();
+  await leaveAppearancePage(page);
+  await openAppearancePage(page, 'spacing');
   await expect(panel.locator('.amount:has(button + input[type=range] + button)')).toHaveCount(3);
   await panel.getByRole('button', { name: /^Line spacing.*increase$/ }).click();
   await expect(panel.getByText('Line spacing (1.70)')).toBeVisible();
@@ -143,7 +151,7 @@ for (const eink of [true, false]) test(`values change with − and + or the slid
   await expect(panel.getByText('Paragraph spacing (as in the book)')).toBeVisible();
 
   await page.keyboard.press('Escape');
-  await expect(panel.getByRole('button', { name: 'Text', exact: true })).toBeFocused();
+  await expect(panel.getByRole('button', { name: 'Spacing', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
 });
@@ -152,7 +160,7 @@ test('the paragraph spacing reaches the book, is remembered, and is the book\'s 
   await seed(page, { appearance: 'paper', followSystem: false });
   await openBook(page);
   const panel = await openAppearance(page);
-  await openAppearancePage(page, 'text');
+  await openAppearancePage(page, 'spacing');
   const margins = () => page.frames().at(-1)!.locator('p').first().evaluate(p => { const { marginTop, marginBottom } = getComputedStyle(p); return [marginTop, marginBottom]; });
   const own = await margins();
   await panel.getByRole('slider', { name: /^Paragraph spacing/ }).fill('1.5');

@@ -10,7 +10,7 @@ import { tapAction, type TapPreset } from './tap-zones';
 import { pageGeometry } from './page-geometry';
 import { EdgeScroll, type ScrollDirection, type ScrollEdges } from './edge-scroll';
 import { releaseSpeed, SWIPE_MIN_DISTANCE } from './swipe-release';
-import { SelectionTurn, type SelectionSide } from './selection-turn';
+import { SelectionTurn, type PageAsked } from './selection-turn';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
 import { lastVisibleLines } from './passage-anchor';
 import type { AnchorRect } from './selection-bar-placement';
@@ -53,8 +53,6 @@ interface View extends HTMLElement {
     atEnd?: boolean; scrolled?: boolean; viewSize?: number; size?: number; start?: number; end?: number;
     next?: (distance?: number) => Promise<unknown>; prev?: (distance?: number) => Promise<unknown>;
     snap?: (vx: number, vy: number) => void;
-    /** The scroll offset the pages follow: `scrollTop` in vertical text, whose pages go down. */
-    scrollProp?: string;
     getContents(): { doc: Document; index?: number; overlayer?: { hitTest(point: { x: number; y: number }): unknown[] } }[];
   };
 }
@@ -184,7 +182,13 @@ export class ReaderEngine {
   private reported: { doc: Document; section: number; selection: Selection } | null = null;
   /** Where the selection's ends were at its last change; null while nothing is selected. */
   private selectionEnds: SelectionEnds | null = null;
-  private selectionTurn = new SelectionTurn(side => { this.turnWithSelection(side).catch(this.events.error); });
+  /** Whether a finger or the mouse is what moves the selection, and not the keys, which the paginator follows. */
+  private pointerSelects = false;
+  /** Whether text was selected at some moment of the touch under way: dragging a handle can empty the selection. */
+  private touchSelects = false;
+  /** The text on the page shown, from the last relocate. */
+  private shown: Range | null = null;
+  private selectionTurn = new SelectionTurn(direction => { this.turnWithSelection(direction).catch(this.events.error); });
   private layout: PageLayout = 'pages';
   /** The scroll offset of the last relocate, to notice a scroll the paginator did not report. */
   private reportedStart = 0;
@@ -270,6 +274,7 @@ export class ReaderEngine {
     // scrollbar is the reader's own move, like a turn, though it does not pass through navigate().
     this.view.renderer.addEventListener?.('relocate', event => {
       if ((event as CustomEvent<{ reason?: string }>).detail?.reason === 'scroll') this.navigated = true;
+      this.shown = (event as CustomEvent<{ range?: Range }>).detail?.range ?? null;
       const start = this.view.renderer.start ?? 0;
       this.moved = Math.abs(start - this.reportedStart) > 1;
       this.reportedStart = start;
@@ -287,8 +292,8 @@ export class ReaderEngine {
   /**
    * The paginator follows a pointer-drag selection that ends beyond the visible page by turning the
    * page itself, 700 ms after the last selection change: it holds a drag still, and it also fires after
-   * the button is released (foliate-js `checkPointerSelection`). Only a selection still held beyond the
-   * page turns it (`SelectionTurn`), so a turn that `navigate()` did not ask for is dropped. Taps, keys and
+   * the button is released (foliate-js `checkPointerSelection`). Only a selection still held at the
+   * edge of the page's text turns it (`SelectionTurn`), so a turn that `navigate()` did not ask for is dropped. Taps, keys and
    * the page buttons all go through `navigate()`; a swipe snaps inside the paginator without `next` or `prev`.
    *
    * Scrolled, a turn also gets its distance here, and one past either end of the book is dropped: the
@@ -334,7 +339,8 @@ export class ReaderEngine {
   /** Whether text is selected on a page of the Pages layout, where the page must not move under the finger. */
   private holdsPage(): boolean {
     const { scrolled, start } = this.view.renderer;
-    return !scrolled && typeof start === 'number' && !!this.selected();
+    if (scrolled || typeof start !== 'number') return false;
+    return this.touchSelects || this.view.renderer.getContents().some(({ doc }) => hasSelection(doc));
   }
   /**
    * Puts the page back where it rested while text is selected. The browser scrolls the paginator's box by
@@ -491,64 +497,102 @@ export class ReaderEngine {
     this.bindEdgeScroll(doc);
   }
   /**
-   * Follows a selection while it is made: the page holds still, and an end held beyond it turns it.
-   * The paginator drags and snaps the page on every touch, the ones that move a selection too, and
-   * cancels them, so the browser would not extend the selection either: they stop here, ahead of it.
+   * Follows a selection while it is made: the page holds still, and an end held at the edge of its text
+   * turns it. The paginator drags and snaps the page on every touch, the ones that move a selection
+   * too, and cancels them, so those touches stop here, ahead of it.
    */
   private bindSelection(doc: Document) {
     const options = { signal: this.abort.signal, capture: true, passive: true };
-    const keepFromPaginator = (event: Event) => { if (this.holdsPage()) event.stopImmediatePropagation(); };
     const release = () => {
       // Notes where the ends are now: the last change may be announced only after the release.
-      this.selectionSide(doc);
+      this.noteSelectionEnds(doc);
       this.selectionTurn.released();
     };
+    const holdTouch = (event: Event) => { if (this.holdsPage()) event.stopImmediatePropagation(); };
+    doc.addEventListener('pointerdown', () => { this.pointerSelects = true; }, options);
+    doc.addEventListener('keydown', () => { this.pointerSelects = false; }, options);
+    doc.addEventListener('touchstart', () => { this.touchSelects = hasSelection(doc); }, options);
     doc.addEventListener('selectionchange', () => {
+      if (hasSelection(doc)) this.touchSelects = true;
       this.holdPage();
-      const side = this.selectionSide(doc);
-      if (side !== null) this.selectionTurn.moved(side);
+      if (!this.noteSelectionEnds(doc)) return;
+      this.keepSelectionOnPage(doc);
+      this.selectionTurn.moved(this.pageAsked(doc));
     }, options);
     doc.addEventListener('pointerup', release, options);
-    doc.addEventListener('touchend', release, options);
-    // The browser takes a touch over for a selection by cancelling it, and the paginator settles only
-    // when a finger lifts: a page dragged a little before that would stay between two pages.
-    doc.addEventListener('touchcancel', () => { if (!this.holdsPage() && !this.view.renderer.scrolled) this.view.renderer.snap?.(0, 0); }, options);
-    doc.addEventListener('touchmove', keepFromPaginator, options);
-    doc.addEventListener('touchend', keepFromPaginator, options);
+    // Android tells the page nothing of a handle while it is dragged, but asks for a menu once it is let go.
+    doc.addEventListener('contextmenu', release, options);
+    doc.addEventListener('touchmove', holdTouch, options);
+    doc.addEventListener('touchend', event => {
+      release();
+      holdTouch(event);
+      this.touchSelects = false;
+    }, options);
+    doc.addEventListener('touchcancel', () => {
+      this.touchSelects = false;
+      // The browser takes a touch over by cancelling it, and the paginator settles only when a finger
+      // lifts: a page dragged a little before that would stay between two pages.
+      if (!this.holdsPage() && !this.view.renderer.scrolled) this.view.renderer.snap?.(0, 0);
+    }, options);
   }
-  /** The page that the end moved since the last call is on, or null when neither end has moved. */
-  private selectionSide(doc: Document): SelectionSide | null {
+  /** Notes where the selection's ends are, and which of them moved; false when neither has. */
+  private noteSelectionEnds(doc: Document): boolean {
     const s = doc.getSelection();
-    if (!s?.rangeCount) { this.selectionEnds = null; return 0; }
+    if (!s?.rangeCount) { this.selectionEnds = null; return true; }
     const { startContainer, startOffset, endContainer, endOffset } = s.getRangeAt(0);
-    const before = this.selectionEnds;
-    const startMoved = !before || startContainer !== before.range.startContainer || startOffset !== before.range.startOffset;
-    const endMoved = !before || endContainer !== before.range.endContainer || endOffset !== before.range.endOffset;
-    if (!startMoved && !endMoved) return null;
+    const before = this.selectionEnds?.range;
+    const startMoved = !before || startContainer !== before.startContainer || startOffset !== before.startOffset;
+    const endMoved = !before || endContainer !== before.endContainer || endOffset !== before.endOffset;
+    if (!startMoved && !endMoved) return false;
     // Both at once is a new selection (a word, the whole text), not an end that a finger drags.
     const moving = startMoved && endMoved ? null : startMoved ? 'start' : 'end';
     this.selectionEnds = { range: { startContainer, startOffset, endContainer, endOffset }, moving };
-    return this.movingEndSide(doc);
+    return true;
   }
-  /** The page the moving end is on now. Only pages side by side: vertical text and the Scroll layout never turn. */
-  private movingEndSide(doc: Document): SelectionSide {
+  /** The end of the selection that a finger or the mouse is dragging, on a page of the Pages layout. */
+  private draggedEnd(doc: Document): Range | null {
     const s = doc.getSelection();
-    const { scrolled, scrollProp, size } = this.view.renderer;
     const moving = this.selectionEnds?.moving;
-    if (!s?.rangeCount || !moving || scrolled || !size || scrollProp !== 'scrollLeft') return 0;
-    const rects = this.windowRects(s.getRangeAt(0), doc);
-    const rect = moving === 'start' ? rects[0] : rects[rects.length - 1];
-    if (!rect) return 0;
-    const host = this.host.getBoundingClientRect();
-    const fromCentre = (rect.left + rect.right) / 2 - (host.left + host.width / 2);
-    return Math.abs(fromCentre) <= size / 2 ? 0 : fromCentre > 0 ? 1 : -1;
+    if (!this.pointerSelects || !moving || !s?.rangeCount || this.view.renderer.scrolled || this.shown?.startContainer.ownerDocument !== doc) return null;
+    const end = s.getRangeAt(0).cloneRange();
+    end.collapse(moving === 'start');
+    return end;
   }
-  /** Goes to the page the held selection reaches, always in the same chapter; the selection stays. */
-  private async turnWithSelection(side: -1 | 1) {
+  /**
+   * Brings a dragged end back to the text on the page. The next pages lie beside this one, out of sight:
+   * past the page's side, or below its last line on iOS, the browser takes text from there, up to the
+   * end of the chapter, and the reader would keep a passage never seen.
+   */
+  private keepSelectionOnPage(doc: Document) {
+    const end = this.draggedEnd(doc);
+    const s = doc.getSelection();
+    if (!end || !s?.anchorNode || !this.shown) return;
+    const after = !isBlankBetween(this.shown, 'end', end);
+    const before = !isBlankBetween(end, 'start', this.shown);
+    if (!after && !before) return;
+    const { startContainer, startOffset, endContainer, endOffset } = this.shown;
+    const { range, moving } = this.selectionEnds!;
+    // The end that stays is not always the selection's anchor: a handle can move either.
+    const [node, offset] = after ? [endContainer, endOffset] : [startContainer, startOffset];
+    if (moving === 'end') s.setBaseAndExtent(range.startContainer, range.startOffset, node, offset);
+    else s.setBaseAndExtent(range.endContainer, range.endOffset, node, offset);
+    this.selectionEnds = { range: { ...range, ...(moving === 'end' ? { endContainer: node, endOffset: offset } : { startContainer: node, startOffset: offset }) }, moving };
+  }
+  /** The page a dragged end asks for: it is at the last text of this one (1), at its first (-1), or neither. */
+  private pageAsked(doc: Document): PageAsked {
+    const end = this.draggedEnd(doc);
+    const { page, pages } = this.view.renderer;
+    if (!end || !this.shown || page === undefined || pages === undefined) return 0;
+    // The first and last pages of the paginator are blank, and a selection cannot leave its chapter.
+    if (page < pages - 2 && isBlankBetween(end, 'start', this.shown, 'end')) return 1;
+    return page > 1 && isBlankBetween(this.shown, 'start', end) ? -1 : 0;
+  }
+  /** Goes to the page the held selection asks for, always in the same chapter; the selection stays. */
+  private async turnWithSelection(direction: -1 | 1) {
     const doc = this.view.renderer.getContents()[0]?.doc;
-    // The page may have moved by other means in the meantime (a key that extends the selection).
-    if (this.disposed || !doc || this.movingEndSide(doc) !== side) return;
-    await this.navigate(side);
+    // The page may have moved by other means in the meantime.
+    if (this.disposed || !doc || this.pageAsked(doc) !== direction) return;
+    await this.navigate(this.rtl ? -direction : direction);
     if (this.reported) this.reportSelection(this.reported.doc, this.reported.section);
   }
   /**
@@ -904,6 +948,21 @@ export class ReaderEngine {
     this.host.replaceChildren();
     this.documents.clear();
   }
+}
+
+function hasSelection(doc: Document): boolean {
+  return !!doc.getSelection()?.toString();
+}
+
+/** Whether only blanks lie between a boundary of `from` and one of `to`, or `to` comes first. */
+function isBlankBetween(from: Range, fromEdge: 'start' | 'end', to: Range, toEdge: 'start' | 'end' = 'start'): boolean {
+  const between = from.cloneRange();
+  between.collapse(fromEdge === 'start');
+  const until = to.cloneRange();
+  until.collapse(toEdge === 'start');
+  if (between.compareBoundaryPoints(RANGE_START_TO_START, until) >= 0) return true;
+  between.setEnd(until.startContainer, until.startOffset);
+  return !between.toString().trim();
 }
 
 const MAX_CFI_TEXT = 8192;

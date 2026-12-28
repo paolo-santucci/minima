@@ -1,31 +1,31 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /**
- * When a selection dragged out of the page turns it (bible §6.4). The page holds still while text is
- * selected; only an end of the selection that rests on another page asks for that page, and each
- * turn needs a new trip out of the page, so a finger left at the edge never runs through the book.
- * Pure apart from its timer: the engine says where the moving end is and does the turn.
+ * When a selection dragged to the edge of a page's text turns the page (bible §6.4). The page holds still
+ * while text is selected; only an end of the selection that rests at the last or the first text of the
+ * page asks for the next one, and each turn needs a new trip there, so a finger left at the edge never
+ * runs through the book. Pure apart from its timer: the engine says what the end asks for and turns.
  */
 
-/** Which page the moving end of the selection is on: the one shown (0), or one to its left or right. */
-export type SelectionSide = -1 | 0 | 1;
+/** What the dragged end of the selection asks for: the page before, this one (0) or the next, in reading order. */
+export type PageAsked = -1 | 0 | 1;
 
-/** How long the selection rests beyond the page before it turns, in ms: long enough to pass the edge by mistake. */
-export const SELECTION_TURN_DWELL = 600;
+/** How long the end rests there before the page turns, in ms: long enough to aim at the last word and let go. */
+export const SELECTION_TURN_DWELL = 800;
 
 export class SelectionTurn {
-  private waiting: { side: SelectionSide; timer: ReturnType<typeof setTimeout> } | null = null;
-  /** Whether the selection has already turned the page and has not come back into it since. */
+  private waiting: { asked: PageAsked; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** Whether the selection has already turned the page and has not come away from the edge since. */
   private spent = false;
 
-  constructor(private readonly turn: (side: -1 | 1) => void) {}
+  constructor(private readonly turn: (direction: -1 | 1) => void) {}
 
-  moved(side: SelectionSide): void {
-    if (side === 0) { this.released(); return; }
-    if (this.spent || this.waiting?.side === side) return;
+  moved(asked: PageAsked): void {
+    if (asked === 0) { this.released(); return; }
+    if (this.spent || this.waiting?.asked === asked) return;
     this.forget();
     this.waiting = {
-      side,
-      timer: setTimeout(() => { this.waiting = null; this.spent = true; this.turn(side); }, SELECTION_TURN_DWELL),
+      asked,
+      timer: setTimeout(() => { this.waiting = null; this.spent = true; this.turn(asked); }, SELECTION_TURN_DWELL),
     };
   }
 

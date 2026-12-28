@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /**
  * A selection made with a finger on a phone page (bible §6.4): the page holds still under it, and an
- * end held beyond the page goes on to the next one. The browsers have no selection handles here, so a
+ * end held at the last text of the page goes on to the next one. The browsers have no selection handles here, so a
  * mouse drag extends the selection and touches are sent beside it, as a phone sends both.
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -12,7 +12,7 @@ import { selectionBar, selectRange } from './support/annotation';
 const LONG = readFileSync('tests/fixtures/selection/minima-long.epub');
 const WIDTH = 390;
 /** Longer than the rest that turns a page, and than the turn itself. */
-const HELD = 1000;
+const HELD = 1300;
 const EDGE = WIDTH - 2;
 
 test.use({ viewport: { width: WIDTH, height: 844 }, hasTouch: true });
@@ -37,6 +37,20 @@ test.beforeEach(async ({ page }) => {
   await page.waitForTimeout(200);
 });
 
+/** Just after the last word on the page shown, in the window. */
+const lastWord = async (page: Page): Promise<[number, number]> => {
+  const frame = bookFrame(page);
+  const { x: left } = (await (await frame.frameElement()).boundingBox())!;
+  return frame.evaluate(({ left, width }) => {
+    const range = document.createRange();
+    range.selectNodeContents(document.body);
+    const rects = Array.from(range.getClientRects()).filter(r => r.height < 40 && left + r.left >= 0 && left + r.right <= width);
+    const low = Math.max(...rects.map(r => r.bottom));
+    const last = rects.filter(r => r.bottom === low).at(-1)!;
+    return [left + last.right - 1, last.top + last.height / 2] as [number, number];
+  }, { left, width: WIDTH }).then(async ([x, y]) => [x, y + (await (await frame.frameElement()).boundingBox())!.y] as [number, number]);
+};
+
 /** Presses on the text and drags the selection through `stops`. The button stays down. */
 async function drag(page: Page, from: [number, number], ...stops: [number, number][]) {
   await page.mouse.move(...from);
@@ -56,39 +70,50 @@ const sendTouches = (page: Page, end: 'touchend' | 'touchcancel') => bookFrame(p
   return [send('touchstart', 300), ...[285, 275, 270].map(x => send('touchmove', x)), send(end, 270)];
 }, end);
 
-test('a selection held at the right edge goes on to the next page and ends there', async ({ page }) => {
-  await drag(page, [200, 500], [300, 600], [EDGE, 700]);
+test('a selection held at the last word goes on to the next page and ends there', async ({ page }) => {
+  await drag(page, [200, 500], [300, 600], await lastWord(page));
   await page.waitForTimeout(HELD);
   expect(await pageShown(page)).toBe(3);
-  // The finger still at the edge asks for nothing more, even if it trembles.
-  await page.mouse.move(EDGE - 1, 702);
+  // The finger still at the corner asks for nothing more, even if it trembles.
+  const [x, y] = await lastWord(page);
+  await page.mouse.move(x - 1, y);
   await page.waitForTimeout(HELD);
   expect(await pageShown(page)).toBe(3);
-  const atEdge = (await reader(page)).selected;
+  const atCorner = (await reader(page)).selected;
   await page.mouse.move(200, 300, { steps: 5 });
   await page.mouse.up();
   const { page: shown, selected } = await reader(page);
   expect(shown).toBe(3);
   expect(selected).toBeGreaterThan(100);
-  expect(selected).toBeLessThan(atEdge);
+  expect(selected).toBeLessThan(atCorner);
   await expect(selectionBar(page)).toBeInViewport({ ratio: 1 });
 });
 
-test('a selection held at the left edge goes back to the page before', async ({ page }) => {
-  await drag(page, [200, 300], [100, 250], [2, 200]);
+test('a selection held at the first word goes back to the page before', async ({ page }) => {
+  await drag(page, [200, 300], [100, 250], [2, 60]);
   await page.waitForTimeout(HELD);
   expect(await pageShown(page)).toBe(1);
   await page.mouse.up();
 });
 
-test('a selection that only passes the edge, or is let go there, leaves the page alone', async ({ page }) => {
-  await drag(page, [200, 500], [EDGE, 600], [300, 620]);
+test('a selection let go at the last word, or moved away from it in time, leaves the page alone', async ({ page }) => {
+  await drag(page, [200, 500], await lastWord(page), [300, 620]);
   await page.waitForTimeout(HELD);
   expect(await pageShown(page)).toBe(2);
-  await page.mouse.move(EDGE, 640, { steps: 5 });
+  await page.mouse.move(...await lastWord(page), { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(HELD);
   expect(await pageShown(page)).toBe(2);
+});
+
+test('a drag past the side of the page takes no text that is out of sight', async ({ page }) => {
+  await drag(page, [200, 500], await lastWord(page));
+  await page.waitForTimeout(100);
+  const toTheEnd = (await reader(page)).selected;
+  await page.mouse.move(EDGE, 700, { steps: 5 });
+  await page.waitForTimeout(100);
+  expect(Math.abs((await reader(page)).selected - toTheEnd)).toBeLessThanOrEqual(1);
+  await page.mouse.up();
 });
 
 test('the page holds still when the browser scrolls it to follow a selection', async ({ page }) => {
@@ -111,4 +136,18 @@ test('a finger that moves a selection does not drag the page, and is left to the
 test('a drag that the browser cancels leaves the page whole', async ({ page }) => {
   await sendTouches(page, 'touchcancel');
   await expect.poll(() => pageShown(page)).toBe(2);
+});
+
+test('the page holds still while a dragged handle passes over the other and nothing is selected', async ({ page }) => {
+  await selectRange(bookFrame(page), { paragraph: 8, start: 0, end: 30 });
+  await bookFrame(page).evaluate(() => {
+    const send = (type: string, x: number) => document.querySelector('p')!.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+      touches: [{}], changedTouches: [{ screenX: x, screenY: 400 }],
+    }));
+    send('touchstart', 300);
+    document.getSelection()!.collapseToEnd();
+    send('touchmove', 200);
+  });
+  await page.waitForTimeout(200);
+  expect(await pageShown(page)).toBe(2);
 });

@@ -10,7 +10,7 @@ describe('SelectionTurn', () => {
     return { turn, selection: new SelectionTurn(turn) };
   };
 
-  it('turns once the selection has rested beyond the page', () => {
+  it('turns once the selection has rested at the edge', () => {
     const { turn, selection } = setup();
     selection.moved(1);
     vi.advanceTimersByTime(SELECTION_TURN_DWELL - 1);
@@ -19,7 +19,7 @@ describe('SelectionTurn', () => {
     expect(turn.mock.calls).toEqual([[1]]);
   });
 
-  it('counts the rest from the arrival beyond the page, not from the last tremble there', () => {
+  it('counts the rest from the arrival at the edge, not from the last tremble there', () => {
     const { turn, selection } = setup();
     selection.moved(-1);
     vi.advanceTimersByTime(SELECTION_TURN_DWELL / 2);
@@ -39,7 +39,7 @@ describe('SelectionTurn', () => {
     expect(turn).not.toHaveBeenCalled();
   });
 
-  it('turns one page at a time: the selection must come back into the page before the next', () => {
+  it('turns one page at a time: the selection must leave the edge before the next', () => {
     const { turn, selection } = setup();
     selection.moved(1);
     vi.advanceTimersByTime(SELECTION_TURN_DWELL);
@@ -52,7 +52,7 @@ describe('SelectionTurn', () => {
     expect(turn).toHaveBeenCalledTimes(2);
   });
 
-  it('starts the rest again when the selection leaves by the other side', () => {
+  it('starts the rest again when the selection goes to the other edge', () => {
     const { turn, selection } = setup();
     selection.moved(1);
     vi.advanceTimersByTime(SELECTION_TURN_DWELL / 2);

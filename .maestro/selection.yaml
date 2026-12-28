@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # Device preview: selecting text with a finger. It imports a book of one long
-# chapter, selects a word, drags the end of the selection inside the page and
-# then beyond its edge. While the selection grows inside the page the page must
-# stay where it is; held at the edge, it goes on to the next page.
+# chapter, selects a word and drags the end of the selection inside the page
+# (02), to its last word (03 and 04, on the next page) and to its side (05).
+# The page must stand still in 02 and 05 and turn once in 03. The points are
+# measured on the emulator and the simulator of the workflow: where they miss
+# the handle, the selection in the screenshot is still one word.
 # The files come from device-preview/<platform>.sh.
 appId: ${APP_ID}
 ---
@@ -68,7 +70,7 @@ appId: ${APP_ID}
     visible: 'Paragraph 1.*'
     timeout: 60000
 - waitForAnimationToEnd
-# A second page behind and one ahead, so a shift can show both ways.
+# From the second page, so that a shift can show both ways.
 - tapOn:
     point: '94%,60%'
 - waitForAnimationToEnd
@@ -93,9 +95,11 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
       - swipe:
           start: '54%,64%'
-          end: '70%,97%'
-          duration: 6000
-      - takeScreenshot: 03-bottom
+          end: '97%,93%'
+          duration: 10000
+      - takeScreenshot: 03-last-word
+      - waitForAnimationToEnd
+      - takeScreenshot: 04-next-page
       - tapOn:
           point: '50%,25%'
       - waitForAnimationToEnd
@@ -104,9 +108,9 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
       - swipe:
           start: '54%,64%'
-          end: '99%,70%'
-          duration: 9000
-      - takeScreenshot: 04-edge
+          end: '99%,75%'
+          duration: 8000
+      - takeScreenshot: 05-side
 - runFlow:
     when:
       platform: iOS
@@ -127,10 +131,12 @@ appId: ${APP_ID}
           point: '50%,60%'
       - waitForAnimationToEnd
       - swipe:
-          start: '52%,63%'
-          end: '80%,75%'
-          duration: 2500
-      - takeScreenshot: 03-inside
+          start: '54%,61%'
+          end: '80%,95%'
+          duration: 10000
+      - takeScreenshot: 03-last-word
+      - waitForAnimationToEnd
+      - takeScreenshot: 04-next-page
       - tapOn:
           point: '50%,25%'
       - waitForAnimationToEnd
@@ -139,19 +145,6 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
       - swipe:
           start: '54%,61%'
-          end: '70%,97%'
-          duration: 6000
-      - takeScreenshot: 04-bottom
-      - tapOn:
-          point: '50%,25%'
-      - waitForAnimationToEnd
-      - longPressOn:
-          point: '50%,60%'
-      - waitForAnimationToEnd
-      - swipe:
-          start: '54%,61%'
-          end: '99%,70%'
-          duration: 9000
-      - takeScreenshot: 05-edge
-- waitForAnimationToEnd
-- takeScreenshot: 06-settled
+          end: '99%,75%'
+          duration: 8000
+      - takeScreenshot: 05-side

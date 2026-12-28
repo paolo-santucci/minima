@@ -72,42 +72,86 @@ appId: ${APP_ID}
 - tapOn:
     point: '94%,60%'
 - waitForAnimationToEnd
-- longPressOn:
-    point: '50%,60%'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - longPressOn:
+          point: '50%,60%'
+      - waitForAnimationToEnd
+      - takeScreenshot: 01-word
+      - swipe:
+          start: '54%,64%'
+          end: '80%,75%'
+          duration: 2500
+      - takeScreenshot: 02-inside
+      - tapOn:
+          point: '50%,25%'
+      - waitForAnimationToEnd
+      - longPressOn:
+          point: '50%,60%'
+      - waitForAnimationToEnd
+      - swipe:
+          start: '54%,64%'
+          end: '70%,97%'
+          duration: 6000
+      - takeScreenshot: 03-bottom
+      - tapOn:
+          point: '50%,25%'
+      - waitForAnimationToEnd
+      - longPressOn:
+          point: '50%,60%'
+      - waitForAnimationToEnd
+      - swipe:
+          start: '54%,64%'
+          end: '99%,70%'
+          duration: 9000
+      - takeScreenshot: 04-edge
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - longPressOn:
+          point: '50%,60%'
+      - waitForAnimationToEnd
+      - takeScreenshot: 01-word
+      - swipe:
+          start: '54%,61%'
+          end: '80%,75%'
+          duration: 2500
+      - takeScreenshot: 02-inside
+      - tapOn:
+          point: '50%,25%'
+      - waitForAnimationToEnd
+      - longPressOn:
+          point: '50%,60%'
+      - waitForAnimationToEnd
+      - swipe:
+          start: '52%,63%'
+          end: '80%,75%'
+          duration: 2500
+      - takeScreenshot: 03-inside
+      - tapOn:
+          point: '50%,25%'
+      - waitForAnimationToEnd
+      - longPressOn:
+          point: '50%,60%'
+      - waitForAnimationToEnd
+      - swipe:
+          start: '54%,61%'
+          end: '70%,97%'
+          duration: 6000
+      - takeScreenshot: 04-bottom
+      - tapOn:
+          point: '50%,25%'
+      - waitForAnimationToEnd
+      - longPressOn:
+          point: '50%,60%'
+      - waitForAnimationToEnd
+      - swipe:
+          start: '54%,61%'
+          end: '99%,70%'
+          duration: 9000
+      - takeScreenshot: 05-edge
 - waitForAnimationToEnd
-- takeScreenshot: 01-word
-- copyTextFrom: 'HANDLE.*'
-- evalScript: ${output.at = maestro.copiedText.split(' ')}
-- swipe:
-    start: ${output.at[1]}
-    end: ${output.at[2]}
-    duration: 2500
-- takeScreenshot: 02-inside
-- copyTextFrom: 'HANDLE.*'
-- evalScript: ${output.at = maestro.copiedText.split(' ')}
-- swipe:
-    start: ${output.at[1]}
-    end: ${output.at[3]}
-    duration: 8000
-- takeScreenshot: 03-edge
-- waitForAnimationToEnd
-- copyTextFrom: 'HANDLE.*'
-- evalScript: ${output.at = maestro.copiedText.split(' ')}
-- swipe:
-    start: ${output.at[1]}
-    end: ${output.at[5]}
-    duration: 2500
-- takeScreenshot: 04-back-inside
-- tapOn:
-    point: '50%,30%'
-- waitForAnimationToEnd
-- longPressOn:
-    point: '50%,60%'
-- waitForAnimationToEnd
-- copyTextFrom: 'HANDLE.*'
-- evalScript: ${output.at = maestro.copiedText.split(' ')}
-- swipe:
-    start: ${output.at[1]}
-    end: ${output.at[4]}
-    duration: 6000
-- takeScreenshot: 05-bottom
+- takeScreenshot: 06-settled

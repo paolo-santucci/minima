@@ -584,13 +584,18 @@ export class ReaderEngine {
     } catch (e) { this.events.error(e); }
   }
   /**
-   * The bounding box of a range's client rects in window coordinates, or null when it has none.
+   * The bounding box of a range's client rects on the page shown, in window coordinates; of all of them
+   * when none is on it, and null when it has none.
    * The paginator makes the frame as wide as the whole section and scrolls it, so the rects only
    * become window places once offset by the frame, as in `tap`.
    */
   private windowRect(range: Range | undefined, doc: Document | undefined): AnchorRect | null {
-    const rects = this.windowRects(range, doc);
-    if (!rects.length) return null;
+    const all = this.windowRects(range, doc);
+    if (!all.length) return null;
+    // A passage that began on another page is beside this one: only its part on this page is an anchor.
+    const page = this.host.getBoundingClientRect?.();
+    const shown = page ? all.filter(r => r.right > page.left && r.left < page.left + page.width) : all;
+    const rects = shown.length ? shown : all;
     return {
       left: Math.min(...rects.map(r => r.left)), top: Math.min(...rects.map(r => r.top)),
       right: Math.max(...rects.map(r => r.right)), bottom: Math.max(...rects.map(r => r.bottom)),

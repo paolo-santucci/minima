@@ -1195,6 +1195,13 @@ describe('ReaderEngine selection and annotation geometry', () => {
     }));
   });
 
+  it('anchors a selection that spans two pages to its part on the page shown', () => {
+    const { doc, state, events } = setup();
+    state.rects = [rect(-390, 20, -110, 540), rect(10, 20, 60, 40)];
+    doc.dispatchEvent(new Event('selectionchange'));
+    expect(events.select).toHaveBeenCalledWith(expect.objectContaining({ rect: { left: 110, top: 70, right: 160, bottom: 90 } }));
+  });
+
   it.each([['collapsed', 'two words', true], ['whitespace-only', '  \n ', false]])('reports no selection when it is %s', (_name, text, collapsed) => {
     const { doc, state, events } = setup();
     state.text = text;

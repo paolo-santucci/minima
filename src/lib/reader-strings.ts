@@ -43,8 +43,8 @@ export interface ReaderStrings {
   followSystem: string;
   font: string; fontName: Readonly<Record<Typography['font'], string>>;
   textSize: string; smallerText: string; largerText: string;
-  more: string; back: string;
-  /** The pages that take the place of `More` on an e-ink screen (bible §6.5). */
+  back: string;
+  /** The inner pages of the panel (bible §6.5). */
   appearancePage: Readonly<Record<AppearancePage, string>>;
   /** The − and + buttons of a setting, after its name and value. */
   less(setting: string): string; greater(setting: string): string;
@@ -101,7 +101,7 @@ export const READER_CATALOG: Record<UiLanguage, ReaderStrings> = {
     followSystem: 'Follow system',
     font: 'Font', fontName: { serif: 'Serif', sans: 'Sans', original: 'Original' },
     textSize: 'Text size', smallerText: 'Smaller text', largerText: 'Larger text',
-    more: 'More', back: 'Back',
+    back: 'Back',
     appearancePage: { text: 'Text', page: 'Page', turning: 'Page turning' },
     less: (setting) => `${setting}, decrease`, greater: (setting) => `${setting}, increase`,
     alignment: 'Alignment', justified: 'Justified', raggedRight: 'Ragged right',
@@ -146,7 +146,7 @@ export const READER_CATALOG: Record<UiLanguage, ReaderStrings> = {
     followSystem: 'Segui il sistema',
     font: 'Carattere', fontName: { serif: 'Serif', sans: 'Sans', original: 'Originale' },
     textSize: 'Dimensione del testo', smallerText: 'Testo più piccolo', largerText: 'Testo più grande',
-    more: 'Altro', back: 'Indietro',
+    back: 'Indietro',
     appearancePage: { text: 'Testo', page: 'Pagina', turning: 'Cambio pagina' },
     less: (setting) => `${setting}, diminuisci`, greater: (setting) => `${setting}, aumenta`,
     alignment: 'Allineamento', justified: 'Giustificato', raggedRight: 'A sinistra',

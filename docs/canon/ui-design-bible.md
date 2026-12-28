@@ -228,13 +228,15 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 
 ### 6.5 Appearance panel (UX-008, UX-016)
 
-Level 1, the choices made most often:
+The panel is a small menu (owner decision, 2026-12-28): the first page holds the choices made most often, and a row under them opens a page of the same panel for each group of the others.
+
+First page:
 
 1. **Appearance:** Paper · Night, plus a `Follow system` switch. E-ink mode is in Settings (§6.8).
 2. **Font:** Serif · Sans · Original.
 3. **Text size:** a range with − and + buttons and the value in percent.
 
-Level 2, under one `More` disclosure, in this order:
+Then the rows `Text` (4 and 5), `Page` (6 and 7), `Page turning` (8 and 9), and 10:
 
 4. **Alignment:** Justified · Ragged right.
 5. **Line spacing**, **Paragraph spacing** and **Margins:** ranges.
@@ -244,7 +246,9 @@ Level 2, under one `More` disclosure, in this order:
 9. **Volume keys turn pages** (Android only). On in E-ink and off in Paper and Night until the reader chooses; a choice holds in every appearance.
 10. `Reset appearance`. It resets everything in this panel to the defaults. E-ink mode stays, because it describes the screen.
 
-**In E-ink mode nothing here scrolls** (owner decision, 2026-12-28). `More` gives way to three rows under the text size, each opening a page of the same panel: `Text` (4 and 5), `Page` (6 and 7) and `Page turning` (8 and 9); `Reset appearance` follows them. A page has Back beside its title and Close at the end; Back, Escape and the Android Back return to the first page, with the focus on the row, before they close the panel. The ranges, text size included, are one row each: the name with the value, then − and +, hidden at a limit with their space kept. The panel may cover the whole page area, so that every page fits a 360 × 720 px screen with its system bars. Only larger text or a smaller window still scrolls.
+A page has Back beside its title and Close at the end. Back, Escape and the Android Back return to the first page, with the focus on the row, before they close the panel. No page scrolls on a current phone (390 × 844 px); larger text or a smaller window still can.
+
+**In E-ink mode** (owner decision, 2026-12-28) dragging is slow, so the ranges, text size included, are one row each: the name with the value, then − and +, hidden at a limit with their space kept. The panel may cover the whole page area, so that no page scrolls from 360 × 720 px with the system bars.
 
 Changes apply immediately, with no Apply button, and keep the reading position (AC-04). Nothing in this panel is synchronized.
 

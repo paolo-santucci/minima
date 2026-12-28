@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<!-- The Appearance panel of bible §6.5: the common choices, then one More group. On an e-ink
-     screen, where scrolling is slow, the group is split into short pages and the ranges become − and +
-     buttons. It only draws the choices and reports them; the application applies and keeps them. -->
+<!-- The Appearance panel of bible §6.5: the common choices, then a row for each page of the
+     others, so that no list has to be scrolled. On an e-ink
+     screen, where dragging is slow, − and + buttons take the place of the ranges. It only draws the choices and reports them; the application applies and keeps them. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -42,7 +42,7 @@
   /** What the page has now; in E-ink a kept choice of Scroll waits (bible §8.2). */
   const layout = $derived(pageLayout(appearance, typography));
 
-  /** The inner page on screen, in E-ink; null on the first one. */
+  /** The inner page on screen; null on the first one. */
   let page = $state<AppearancePage | null>(null);
   let element = $state<HTMLElement>();
   async function open(next: AppearancePage) {
@@ -164,27 +164,14 @@
   {/if}
 {/snippet}
 
-{#snippet resetButton()}
-  <button class="text-button" onclick={onreset}>{strings.resetAppearance}</button>
-{/snippet}
-
 <aside class="panel appearance-panel" aria-label={strings.appearance} bind:this={element} out:fade|global={{ duration: fadeOut, easing: cubicOut }}>
   <span class="grab-handle" aria-hidden="true"></span>
   <header>
-    {#if eink && page}<button class="icon-button back" aria-label={strings.back} onclick={() => back()}><Icon name="back" /></button>{/if}
-    <h2>{eink && page ? strings.appearancePage[page] : strings.appearance}</h2>
+    {#if page}<button class="icon-button back" aria-label={strings.back} onclick={() => back()}><Icon name="back" /></button>{/if}
+    <h2>{page ? strings.appearancePage[page] : strings.appearance}</h2>
     <button class="icon-button" aria-label={strings.close} onclick={onclose}><Icon name="close" /></button>
   </header>
-  {#if !eink}
-    {@render commonSettings()}
-    <details>
-      <summary>{strings.more}</summary>
-      {@render textSettings()}
-      {@render pageSettings()}
-      {@render turningSettings()}
-      {@render resetButton()}
-    </details>
-  {:else if page === 'text'}
+  {#if page === 'text'}
     {@render textSettings()}
   {:else if page === 'page'}
     {@render pageSettings()}
@@ -195,6 +182,6 @@
     {#each APPEARANCE_PAGES as name (name)}
       <button class="page-row" data-page={name} onclick={() => open(name)}><span>{strings.appearancePage[name]}</span><Icon name="forward" /></button>
     {/each}
-    {@render resetButton()}
+    <button class="text-button" onclick={onreset}>{strings.resetAppearance}</button>
   {/if}
 </aside>

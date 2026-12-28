@@ -1,17 +1,21 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { leaveAppearancePage, openAppearancePage } from './support/appearance-panel';
 import { importAndOpen } from './support/import';
 
 /**
- * E-ink mode (bible §6.5, §6.8, §8): turned on in Settings, two themes, and an Appearance panel in
- * short pages that never scroll. Browser preview only: no e-paper screen ran.
+ * E-ink mode (bible §6.8, §8): turned on in Settings, with two themes. And the Appearance panel (bible
+ * §6.5): short pages that never scroll, with E-ink mode on and off. Browser preview only: no e-paper screen ran.
  */
 const BLACK = 'rgb(0, 0, 0)';
 const WHITE = 'rgb(255, 255, 255)';
 const FIXTURE = 'tests/fixtures/native-smoke/minima-smoke.epub';
 /** A 5.84-inch e-ink phone, a 6.1-inch one and a 7-inch reader, in CSS pixels. */
 const SCREENS = [{ width: 360, height: 720 }, { width: 412, height: 824 }, { width: 632, height: 840 }];
+
+/** Current phones, where a strip of the page stays in view above the panel. */
+const PHONES = [{ width: 390, height: 844 }, ...SCREENS.slice(1)];
 
 test.use({ viewport: SCREENS[0] });
 
@@ -90,18 +94,18 @@ test('Paper is black on white and Night its inverse, in the chrome and in the bo
   await expect(page.locator('main')).toHaveAttribute('data-appearance', 'eink');
 });
 
-for (const locale of ['en-US', 'it-IT']) {
-  test.describe(locale, () => {
+for (const [locale, eink] of [['en-US', true], ['it-IT', true], ['en-US', false], ['it-IT', false]] as const) {
+  test.describe(`${locale}, E-ink mode ${eink ? 'on' : 'off'}`, () => {
     test.use({ locale });
-    test('no page of the Appearance panel scrolls on an e-ink screen', async ({ page }) => {
-      await seed(page, EINK);
+    test('no page of the Appearance panel scrolls on a phone', async ({ page }) => {
+      await seed(page, { ...EINK, eink });
       // The shell's volume keys add a row, as on Android.
       await page.addInitScript(() => Object.assign(window, { MinimaVolumeKeys: { capture() {} } }));
       await openBook(page);
       // The status bar and three-button navigation of a phone, which take their height from the page.
       await page.evaluate(() => { document.documentElement.style.setProperty('--shell-inset-top', '28px'); document.documentElement.style.setProperty('--shell-inset-bottom', '48px'); });
       const panel = await openAppearance(page);
-      for (const screen of SCREENS) {
+      for (const screen of eink ? SCREENS : PHONES) {
         await page.setViewportSize(screen);
         const at = (name: string) => `${name} at ${screen.width} x ${screen.height}`;
         expect(await overflow(panel), at('first page')).toBeLessThanOrEqual(0);
@@ -117,7 +121,7 @@ for (const locale of ['en-US', 'it-IT']) {
   });
 }
 
-test('the ranges are buttons, and Escape goes back one page before it closes the panel', async ({ page }) => {
+test('in E-ink mode values change with buttons, and Escape goes back one page before it closes the panel', async ({ page }) => {
   await seed(page, EINK);
   await openBook(page);
   const panel = await openAppearance(page);
@@ -145,13 +149,13 @@ test('the paragraph spacing reaches the book, is remembered, and is the book\'s 
   await seed(page, { appearance: 'paper', followSystem: false });
   await openBook(page);
   const panel = await openAppearance(page);
-  await panel.getByText('More', { exact: true }).click();
+  await openAppearancePage(page, 'text');
   const margins = () => page.frames().at(-1)!.locator('p').first().evaluate(p => { const { marginTop, marginBottom } = getComputedStyle(p); return [marginTop, marginBottom]; });
   const own = await margins();
-  const spacing = panel.getByRole('slider', { name: /^Paragraph spacing/ });
-  await spacing.fill('1.5');
+  await panel.getByRole('slider', { name: /^Paragraph spacing/ }).fill('1.5');
   await expect.poll(margins).toEqual(['24px', '0px']);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('minima.typography.v1')!).paragraphSpacing)).toBe(1.5);
+  await leaveAppearancePage(page);
   await panel.getByRole('button', { name: 'Reset appearance' }).click();
   await expect.poll(margins).toEqual(own);
 });

@@ -2,6 +2,7 @@
 import { test, expect, type Page, type Frame, type Locator } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { cardNotes, deleteCard, highlightSelection, writeCardNote } from './support/annotation';
+import { APPEARANCE_PAGES, leaveAppearancePage, openAppearancePage } from './support/appearance-panel';
 import { importAndOpen } from './support/import';
 
 /**
@@ -257,7 +258,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     await expect(page.locator('aside[aria-label="Contents"]')).toHaveCount(0);
     await status.focus();
 
-    // Appearance exposes the appearance and font choices, the text size and the More group.
+    // Appearance exposes the appearance and font choices, the text size and a row for each inner page.
     await tabTo(page, 'Appearance', e => e.includes('"Appearance"'));
     await page.keyboard.press('Enter');
     await expect(page.locator('aside[aria-label="Appearance"]')).toBeVisible();
@@ -285,7 +286,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     expect(reached.some(e => e.includes('"Highlight actions"'))).toBe(true);
     expect(reached.some(e => e.startsWith('button.quote'))).toBe(true);
     expect(reached.some(e => e.startsWith('button.toc'))).toBe(true);
-    expect(reached.some(e => e.startsWith('summary'))).toBe(true);
+    expect(reached.some(e => e.includes('"Page turning"'))).toBe(true);
     expect(violations, 'controls without a name containing their text or without a focus indicator').toEqual([]);
 
     // The export action is reachable and operable with the keyboard alone.
@@ -580,8 +581,12 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     for (const panelName of ['Contents', 'Appearance', 'Highlights']) {
       await page.getByRole('button', { name: panelName, exact: true }).click();
       await expect(page.locator('aside[aria-label="' + panelName + '"]')).toBeVisible();
-      if (panelName === 'Appearance') await page.locator('summary', { hasText: 'More' }).click();
       await collect('reader ' + panelName);
+      if (panelName === 'Appearance') for (const inner of APPEARANCE_PAGES) {
+        await openAppearancePage(page, inner);
+        await collect('reader ' + panelName);
+        await leaveAppearancePage(page);
+      }
       // The map covers the bar, so every panel is closed before the next one opens.
       await page.getByRole('button', { name: 'Close', exact: true }).click();
     }
@@ -850,9 +855,11 @@ test.describe('page extras and tap zones (bible §6.5 and §9.1)', () => {
 
     await revealControls(page);
     await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-    await page.locator('summary', { hasText: 'More' }).click();
+    await openAppearancePage(page, 'page');
     await page.getByRole('checkbox', { name: 'Show chapter title' }).check();
     await page.getByRole('checkbox', { name: 'Show clock' }).check();
+    await leaveAppearancePage(page);
+    await openAppearancePage(page, 'turning');
     await page.getByRole('radio', { name: 'Forward anywhere' }).check();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.keyboard.press('Escape');
@@ -1051,7 +1058,7 @@ test.describe('text scale and component specs (bible §2, §5, §6)', () => {
     const plain = await boxOf(publication);
     await revealControls(page);
     await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-    await page.locator('summary', { hasText: 'More' }).click();
+    await openAppearancePage(page, 'page');
     await page.getByRole('checkbox', { name: 'Show chapter title' }).check();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.keyboard.press('Escape');

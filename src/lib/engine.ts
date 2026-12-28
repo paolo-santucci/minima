@@ -13,6 +13,7 @@ import { releaseSpeed, SWIPE_MIN_DISTANCE } from './swipe-release';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
 import { lastVisibleLines } from './passage-anchor';
 import type { AnchorRect } from './selection-bar-placement';
+import { trace, traceDocument } from './selection-trace';
 import { HIGHLIGHT_LIMITS, type TextSpan, type UnionRange } from './highlight-merge';
 
 /** DOM Range.compareBoundaryPoints modes, as numbers because the unit tests have no Range global. */
@@ -264,8 +265,9 @@ export class ReaderEngine {
       this.moved = Math.abs(start - this.reportedStart) > 1;
       this.reportedStart = start;
       this.furthestDrag = 0;
+      trace('relocate', (event as CustomEvent<{ reason?: string }>).detail?.reason);
     }, { signal: this.abort.signal, capture: true });
-    this.view.renderer.addEventListener?.('scroll', () => { this.furthestDrag = Math.max(this.furthestDrag, Math.abs(this.dragged())); this.followScroll(); }, { signal: this.abort.signal });
+    this.view.renderer.addEventListener?.('scroll', () => { trace('scroll', ((this.view.renderer.start ?? 0) / (this.view.renderer.size ?? 1)).toFixed(3)); this.furthestDrag = Math.max(this.furthestDrag, Math.abs(this.dragged())); this.followScroll(); }, { signal: this.abort.signal });
     // A swipe turns inside the paginator, without passing through navigate(). The paginator snaps after
     // every touch, a tap too, so only a snap that lands on another page is a turn.
     this.view.renderer.addEventListener?.('relocate', event => {
@@ -433,6 +435,7 @@ export class ReaderEngine {
     if (this.documents.get(section) === doc) return;
     this.documents.set(section, doc);
     const options = { signal: this.abort.signal };
+    traceDocument(doc, () => this.view.renderer.start ?? 0, () => this.view.renderer.size ?? 1);
     doc.addEventListener('selectionchange', () => this.reportSelection(doc, section), options);
     doc.addEventListener('contextmenu', e => {
       const hit = this.highlightAt(doc, e) ?? this.highlightAround(doc, e);

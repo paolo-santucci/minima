@@ -2,8 +2,8 @@
 #
 # Device preview: the system share sheet (spec OBS-008). It imports the smoke
 # EPUB and shares its note from the book actions, without a vault. On an iPhone
-# the sheet must cover the width of the screen from the bottom edge, not float
-# as a narrow popover: look at 02-share-sheet.
+# the sheet must cover the width of the screen, not float as a narrow panel:
+# look at 02-share-sheet. Closing it must give the page back: 03 and 04.
 appId: ${APP_ID}
 ---
 - launchApp:
@@ -77,57 +77,28 @@ appId: ${APP_ID}
 - waitForAnimationToEnd
 - tapOn: 'Export…'
 - waitForAnimationToEnd
+- takeScreenshot: 01-export-sheet
 - tapOn: 'Share note….*'
+# Words of the system's sheet, on Android and on iOS.
 - extendedWaitUntil:
-    visible: 'never shown 0'
-    timeout: 6000
-    optional: true
-- takeScreenshot: probe-0
-- tapOn:
-    point: '50%,9%'
+    visible: 'Sharing.*|Quick Share|Copy|Save to Files|AirDrop'
+    timeout: 30000
 - waitForAnimationToEnd
-- tapOn: 'Share note….*'
-- extendedWaitUntil:
-    visible: 'never shown 1'
-    timeout: 6000
-    optional: true
-- takeScreenshot: probe-1
-- tapOn:
-    point: '50%,9%'
-- waitForAnimationToEnd
-- tapOn: 'Share note….*'
-- extendedWaitUntil:
-    visible: 'never shown 2'
-    timeout: 6000
-    optional: true
-- takeScreenshot: probe-2
-- tapOn:
-    point: '50%,9%'
-- waitForAnimationToEnd
-- tapOn: 'Share note….*'
-- extendedWaitUntil:
-    visible: 'never shown 3'
-    timeout: 6000
-    optional: true
-- takeScreenshot: probe-3
-- tapOn:
-    point: '50%,9%'
-- waitForAnimationToEnd
-- tapOn: 'Share note….*'
-- extendedWaitUntil:
-    visible: 'never shown 4'
-    timeout: 6000
-    optional: true
-- takeScreenshot: probe-4
-- tapOn:
-    point: '50%,9%'
-- waitForAnimationToEnd
-- tapOn: 'Share note….*'
-- extendedWaitUntil:
-    visible: 'never shown 5'
-    timeout: 6000
-    optional: true
-- takeScreenshot: probe-5
-- tapOn:
-    point: '50%,9%'
-- waitForAnimationToEnd
+- takeScreenshot: 02-share-sheet
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          point: '50%,9%'
+      - waitForAnimationToEnd
+      - takeScreenshot: 03-closed
+      - tapOn: 'Share note….*'
+      - extendedWaitUntil:
+          visible: 'Copy|Save to Files|AirDrop'
+          timeout: 30000
+      - tapOn: 'Copy'
+      - waitForAnimationToEnd
+      - tapOn: 'Close'
+      - waitForAnimationToEnd
+      - takeScreenshot: 04-library

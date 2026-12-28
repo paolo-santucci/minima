@@ -3,15 +3,16 @@
 
 use crate::obsidian_file::{NoteFileCode, NoteFileError};
 use crate::vault_ios::granted_folder;
+use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL};
+use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_ui_kit::{
-    UIActivityViewController, UIAdaptivePresentationControllerDelegate, UIDevice,
-    UIDocumentPickerDelegate, UIDocumentPickerViewController, UIPopoverArrowDirection,
-    UIPresentationController, UIUserInterfaceIdiom, UIViewController,
+    UIActivityType, UIActivityViewController, UIAdaptivePresentationControllerDelegate, UIDevice,
+    UIDocumentPickerDelegate, UIDocumentPickerViewController, UIPresentationController,
+    UIUserInterfaceIdiom, UIViewController, UIWindow,
 };
 use objc2_uniform_type_identifiers::UTTypeFolder;
 use std::cell::{Cell, RefCell};
@@ -111,120 +112,20 @@ pub(crate) async fn share(
     std::fs::create_dir_all(&folder)
         .and_then(|()| std::fs::write(&file, &content))
         .map_err(|error| NoteFileError::from_io(&error))?;
-    probe::run(app, content, file)
-}
-
-/// TEMPORARY, reverted before review: presents the sheet in a different way at each call and
-/// writes what UIKit made of it over the page, to find what makes it narrow.
-mod probe {
-    use super::*;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    static CALL: AtomicUsize = AtomicUsize::new(0);
-
-    fn size(object: &AnyObject) -> String {
-        let bounds: CGRect = unsafe { msg_send![object, bounds] };
-        format!("{:.0}x{:.0}", bounds.size.width, bounds.size.height)
-    }
-
-    fn class_of(object: Option<&AnyObject>) -> String {
-        object.map_or("nil".into(), |o| {
-            o.class().name().to_string_lossy().into_owned()
-        })
-    }
-
-    pub(super) fn run(
-        app: &AppHandle,
-        content: String,
-        file: PathBuf,
-    ) -> Result<(), NoteFileError> {
-        let variant = CALL.fetch_add(1, Ordering::SeqCst);
-        present(app, move |presenter, mtm| {
-            let sheet = share_sheet(mtm, &content, &file);
-            let view = presenter.view().expect("a view");
-            let bounds = view.bounds().size;
-            match variant {
-                1 => unsafe {
-                    let wanted = CGSize::new(bounds.width - 16.0, bounds.height * 0.55);
-                    let () = msg_send![&*sheet, setPreferredContentSize: wanted];
-                },
-                2 => unsafe {
-                    let () = msg_send![&*sheet, setModalPresentationStyle: 1isize];
-                },
-                3 => unsafe {
-                    // From a controller and a window that are not tao's.
-                    let window: Retained<AnyObject> = msg_send![&*view, window];
-                    let scene: Retained<AnyObject> = msg_send![&*window, windowScene];
-                    let fresh: *mut AnyObject = msg_send![class!(UIWindow), alloc];
-                    let fresh: *mut AnyObject = msg_send![fresh, initWithWindowScene: &*scene];
-                    let plain = UIViewController::new(mtm);
-                    let () = msg_send![fresh, setRootViewController: &*plain];
-                    let () = msg_send![fresh, makeKeyAndVisible];
-                    plain.presentViewController_animated_completion(&sheet, true, None);
-                    return; // the window is leaked on purpose
-                },
-                4 => {
-                    if let Some(popover) = sheet.popoverPresentationController() {
-                        popover.setSourceView(Some(&view));
-                        popover.setSourceRect(view.bounds());
-                        popover.setPermittedArrowDirections(UIPopoverArrowDirection::empty());
-                    }
-                }
-                5 => unsafe {
-                    let () = msg_send![presenter, setSupportedInterfaceOrientations: 2usize];
-                },
-                _ => {}
-            }
-            presenter.presentViewController_animated_completion(&sheet, true, None);
-        })?;
-        let app = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(3));
-            let _ = report(&app, variant);
-        });
-        Ok(())
-    }
-
-    fn report(app: &AppHandle, variant: usize) -> Result<(), NoteFileError> {
-        let page = app.clone();
-        present(app, move |shown, _| unsafe {
-            let shown: &AnyObject = shown;
-            let view: Retained<AnyObject> = msg_send![shown, view];
-            let content: CGSize = msg_send![shown, preferredContentSize];
-            let style: isize = msg_send![shown, modalPresentationStyle];
-            let controller: Option<Retained<AnyObject>> = msg_send![shown, presentationController];
-            let traits: Retained<AnyObject> = msg_send![shown, traitCollection];
-            let horizontal: isize = msg_send![&*traits, horizontalSizeClass];
-            let vertical: isize = msg_send![&*traits, verticalSizeClass];
-            let idiom: isize = msg_send![&*traits, userInterfaceIdiom];
-            let parent: Option<Retained<AnyObject>> = msg_send![shown, presentingViewController];
-            let mask: usize = parent
-                .as_ref()
-                .map_or(0, |p| msg_send![&**p, supportedInterfaceOrientations]);
-            let window: Option<Retained<AnyObject>> = msg_send![&*view, window];
-            let scene: Option<Retained<AnyObject>> =
-                window.as_ref().and_then(|w| msg_send![&**w, windowScene]);
-            let orientation: isize = scene
-                .as_ref()
-                .map_or(-1, |s| msg_send![&**s, interfaceOrientation]);
-            let screen: Retained<AnyObject> = msg_send![class!(UIScreen), mainScreen];
-            let text = format!(
-                "V{variant} {} view {} pref {:.0}x{:.0} style {style} pc {} h{horizontal} v{vertical} idiom {idiom} by {} mask {mask} win {} orient {orientation} screen {}",
-                class_of(Some(shown)), size(&view), content.width, content.height,
-                class_of(controller.as_deref()), class_of(parent.as_deref()),
-                window.as_deref().map_or("nil".into(), size), size(&screen),
-            );
-            if let Some(webview) = page.get_webview_window("main") {
-                let _ = webview.eval(format!(
-                    "(()=>{{let d=document.getElementById('probe')||document.body.appendChild(document.createElement('div'));d.id='probe';d.style='position:fixed;top:230px;left:4px;right:4px;z-index:99999;background:#ff0;color:#000;font:13px/1.35 monospace;overflow-wrap:anywhere';d.textContent={text:?};}})()"
-                ));
-            }
-        })
-    }
+    present(app, move |presenter, mtm| {
+        let Some(page) = presenter.view().and_then(|view| view.window()) else {
+            return; // never: the page is on the screen when it asks for the sheet
+        };
+        let Some(layer) = window_over(&page, mtm) else {
+            return;
+        };
+        let sheet = share_sheet(mtm, &content, &file);
+        anchor(&sheet, &layer.presenter, mtm);
+        close_with(&sheet, layer.window, page);
+        layer
+            .presenter
+            .presentViewController_animated_completion(&sheet, true, None);
+    })
 }
 
 fn share_sheet(
@@ -248,8 +149,41 @@ fn share_sheet(
     }
 }
 
-/// On iPad the sheet is a popover, which needs a place: above the bottom centre of the page.
-/// An iPhone gets none: since iOS 26 a source makes a narrow popover of the sheet there too.
+/// A clear window with a controller to present from.
+struct Layer {
+    window: Retained<UIWindow>,
+    presenter: Retained<UIViewController>,
+}
+
+/// A window over the page's for the share sheet. Presented from the page's own controller, which
+/// is tao's, the sheet of iOS 26 measures itself for landscape on an upright iPhone and ends as a
+/// narrow panel with its content cut off. From a plain controller it does not.
+fn window_over(page: &UIWindow, mtm: MainThreadMarker) -> Option<Layer> {
+    let window = UIWindow::initWithWindowScene(UIWindow::alloc(mtm), &*page.windowScene()?);
+    let presenter = UIViewController::new(mtm);
+    window.setRootViewController(Some(&presenter));
+    window.makeKeyAndVisible();
+    Some(Layer { window, presenter })
+}
+
+/// Remove `window` when the sheet closes, shared or not, and give the keyboard back to the page.
+/// Until then the sheet's handler is what keeps the window alive.
+fn close_with(
+    sheet: &UIActivityViewController,
+    window: Retained<UIWindow>,
+    page: Retained<UIWindow>,
+) {
+    let closed = RcBlock::new(
+        move |_: *mut UIActivityType, _: Bool, _: *mut NSArray, _: *mut NSError| {
+            window.setHidden(true);
+            page.makeKeyWindow();
+        },
+    );
+    // SAFETY: a live block of the documented signature, which UIKit copies.
+    unsafe { sheet.setCompletionWithItemsHandler(RcBlock::as_ptr(&closed)) };
+}
+
+/// On iPad the sheet is a popover, which needs a place: the bottom centre of the page.
 fn anchor(sheet: &UIActivityViewController, presenter: &UIViewController, mtm: MainThreadMarker) {
     if UIDevice::currentDevice(mtm).userInterfaceIdiom() != UIUserInterfaceIdiom::Pad {
         return;
@@ -264,7 +198,6 @@ fn anchor(sheet: &UIActivityViewController, presenter: &UIViewController, mtm: M
         CGPoint::new(size.width / 2.0, size.height),
         CGSize::new(1.0, 1.0),
     ));
-    popover.setPermittedArrowDirections(UIPopoverArrowDirection::Down);
 }
 
 /// Run `show` on the main thread with the controller a sheet can be presented from.

@@ -50,13 +50,18 @@ appId: ${APP_ID}
       - waitForAnimationToEnd
       - tapOn: 'minima-smoke.*'
       - waitForAnimationToEnd
-      # The first tap on a file can be lost while Files draws it: tap its icon.
-      - runFlow:
-          when:
+      # Taps on a file can be lost while Files draws it: tap its icon until the sheet leaves.
+      - repeat:
+          times: 5
+          while:
             visible: 'On My iPhone'
           commands:
             - tapOn:
                 point: '17%,27%'
+            - extendedWaitUntil:
+                notVisible: 'On My iPhone'
+                timeout: 8000
+                optional: true
 # An imported book opens by itself.
 - extendedWaitUntil:
     visible: 'Chapter One'

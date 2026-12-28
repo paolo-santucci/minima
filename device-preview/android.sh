@@ -22,7 +22,7 @@ provide_files() {
     # and until it settles a folder can be made where a file is still refused.
     for attempt in {1..30}; do
         adb -s "$ANDROID_SERIAL" shell mkdir -p /sdcard/Download /sdcard/Documents/Reading/Books \
-            && adb -s "$ANDROID_SERIAL" push tests/fixtures/native-smoke/minima-smoke.epub /sdcard/Download/ \
+            && adb -s "$ANDROID_SERIAL" push tests/fixtures/native-smoke/minima-smoke.epub tests/fixtures/selection/minima-long.epub /sdcard/Download/ \
             && return 0
         sleep 2
     done

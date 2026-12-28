@@ -29,7 +29,7 @@ provide_files() {
         return 0
     fi
     mkdir -p "$storage/File Provider Storage/Reading/Books"
-    cp tests/fixtures/native-smoke/minima-smoke.epub "$storage/File Provider Storage/"
+    cp tests/fixtures/native-smoke/minima-smoke.epub tests/fixtures/selection/minima-long.epub "$storage/File Provider Storage/"
     xcrun simctl terminate "$DEVICE_PREVIEW_UDID" com.apple.DocumentsApp || true
 }
 

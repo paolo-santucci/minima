@@ -230,7 +230,7 @@ This diagram describes target states. The current implementation keeps much of t
 | Open contents or highlights | Temporary action; accessible panel | Temporary action | Implemented |
 | Exit panel | Close/dismiss; platform back gesture must not unintentionally exit book | Close/Escape | Partial |
 
-**UX-011.** Navigation SHALL distinguish a selection gesture from a page turn. Links, selection handles and buttons SHALL NOT trigger unrelated navigation. A canceled gesture SHALL NOT advance the reading position. At the first or last page, an extra navigation action SHALL NOT throw an unhandled error.
+**UX-011.** Navigation SHALL distinguish a selection gesture from a page turn. Links, selection handles and buttons SHALL NOT trigger unrelated navigation. In the paged layout the page SHALL hold still while text is selected, and SHALL turn only when an end of the selection is held at its first or last text. A canceled gesture SHALL NOT advance the reading position. At the first or last page, an extra navigation action SHALL NOT throw an unhandled error.
 
 **UX-012.** Two tap presets (UI design bible §9.1). **Edges**, the default: the leading 18% of the visible page goes back, the trailing 18% goes forward and the centre toggles controls. **Forward anywhere**: the leading 18% goes back, a 15% band across the top toggles controls, and everything else goes forward. This is a baseline implementation detail, not an irrevocable interaction contract. Proposed refinement: tune zones, gesture thresholds and touch feedback using physical-device testing. Right-to-left navigation SHALL follow the publication's reading progression.
 

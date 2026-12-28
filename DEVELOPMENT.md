@@ -575,3 +575,14 @@ Owner request. `Edit details…` in the book actions edits title, authors (Calib
 - Limits: a book that is only in the cloud, and the browser preview, offer no edit. Covers and the other fields are not editable.
 
 Checked with unit tests, Rust tests and Playwright over a fake native layer. Not run on a device or against a live sync folder. Rubric v1 unchanged.
+
+### Increment: selecting text across pages (2026-12-28)
+
+Owner report: a selection could not be dragged to the next page, and the page slid sideways while selecting. Traced on the hosted emulator and simulator:
+
+- The paginator took the touches that move a selection for a swipe, and dragged the page. The engine now keeps those touches from it, also while a handle passes over the other and the selection is empty for a moment.
+- The browser scrolls the paginator's box to follow a selection. The engine puts it back in the scroll event, before the frame is drawn.
+- A touch the browser takes over ends in `touchcancel`, which the paginator ignores, so the page could stay between two pages. It now settles.
+- iOS takes the text down to the end of the chapter when the finger is below the last line. A dragged end that leaves the page goes back to where it was.
+
+An end held for 800 ms at the last or first word of the page turns it (`selection-turn.ts`, bible §6.4). The finger's place is not used: Android sends the page no event while a handle is dragged, only a `contextmenu` when it is let go. While text is selected a swipe does nothing. `.maestro/selection.yaml` replays the gestures. Rubric v1 unchanged.

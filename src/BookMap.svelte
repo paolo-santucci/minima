@@ -68,6 +68,8 @@
   let list = $state<HTMLOListElement>();
   let starts = $state([0]);
   let page = $state(0);
+  /** The first row of the page the reader turned to. Null until a turn: the pages then follow the anchor. */
+  let turnedTo: string | null = null;
   /** While true every row is drawn, so the e-ink pages can be measured from real heights. */
   let measuring = $state(true);
   const first = $derived(paged ? starts[page] ?? 0 : 0);
@@ -75,7 +77,20 @@
 
   /** Turns the E-ink list by a page, for the volume keys (bible §8.2); past either end nothing moves. */
   export function turnPage(direction: 1 | -1): void {
-    if (paged) page = Math.min(starts.length - 1, Math.max(0, page + direction));
+    if (!paged) return;
+    page = Math.min(starts.length - 1, Math.max(0, page + direction));
+    turnedTo = rows[starts[page]]?.key ?? null;
+  }
+
+  function choose(next: MapFilter) {
+    turnedTo = null;
+    onfilter(next);
+  }
+
+  /** The row that must be on the page shown: a new measure, as when the openings arrive, does not undo a turn. */
+  function rowToShow(): number {
+    const turned = rows.findIndex(row => row.key === turnedTo);
+    return turned === -1 ? anchor : turned;
   }
 
   async function measure() {
@@ -84,8 +99,9 @@
     if (!list) return;
     const heights = Array.from(list.children, child => (child as HTMLElement).offsetHeight);
     starts = mapPages(heights, list.clientHeight);
-    // The page holding the anchor is the last one starting at or before it.
-    page = Math.max(0, starts.filter(start => start <= anchor).length - 1);
+    const row = rowToShow();
+    // The page holding a row is the last one starting at or before it.
+    page = Math.max(0, starts.filter(start => start <= row).length - 1);
     measuring = false;
   }
   /** Re-measures when the rows, the layout or the window change; scroll layouts show the anchor instead. */
@@ -114,7 +130,7 @@
   </header>
   <div class="filters" role="group" aria-label={readerStrings.show}>
     {#each FILTERS as item (item)}
-      <button aria-pressed={filter === item} onclick={() => onfilter(item)}>{readerStrings.mapFilter[item]}</button>
+      <button aria-pressed={filter === item} onclick={() => choose(item)}>{readerStrings.mapFilter[item]}</button>
     {/each}
   </div>
   <ol class="rail" bind:this={list}>
@@ -151,9 +167,9 @@
   {#if paged}
     <nav class="pager" aria-label={readerStrings.mapPages}>
       <!-- A button that can't be used is hidden with its space kept, never dimmed (bible §8.2). -->
-      <button aria-label={readerStrings.previousMapPage} style:visibility={page === 0 ? 'hidden' : 'visible'} onclick={() => page -= 1}>‹</button>
+      <button aria-label={readerStrings.previousMapPage} style:visibility={page === 0 ? 'hidden' : 'visible'} onclick={() => turnPage(-1)}>‹</button>
       <span>{readerStrings.pageOf(page + 1, starts.length)}</span>
-      <button aria-label={readerStrings.nextMapPage} style:visibility={page === starts.length - 1 ? 'hidden' : 'visible'} onclick={() => page += 1}>›</button>
+      <button aria-label={readerStrings.nextMapPage} style:visibility={page === starts.length - 1 ? 'hidden' : 'visible'} onclick={() => turnPage(1)}>›</button>
     </nav>
   {/if}
 </aside>

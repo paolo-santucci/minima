@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import {
   BookActions, bookActionModel, bookMenuRows,
   type BookActionPorts, type BookActionsModel,
-  type BookMenuRow, type ClearPlan, type FinishedWriter, type HighlightClearer,
+  type BookMenuRow, type ClearPlan, type FinishedWriter, type HighlightClearer, type MetadataEditor,
 } from './book-actions';
 import type { LibraryBook } from './library-view';
 import type { BookMarks, ReadingMark } from './reading-marks';
@@ -42,6 +42,17 @@ describe('bookMenuRows', () => {
   });
 });
 
+describe('the edit row', () => {
+  const none = marks({ kind: 'none' }, false);
+  it('follows Export on a book that is on this device', () => {
+    expect(bookMenuRows({ onDevice: true, editable: true, marks: none, lifecycle: null })).toEqual(['export', 'edit', 'finish']);
+  });
+
+  it('is left out for a book that is not here', () => {
+    expect(bookMenuRows({ onDevice: false, editable: true, marks: none, lifecycle: null })).toEqual(['finish']);
+  });
+});
+
 describe('the merge row', () => {
   const none = marks({ kind: 'none' }, false);
   const lifecycle = { evict: true, remove: true };
@@ -63,10 +74,11 @@ function harness() {
   const setFinished = vi.fn<FinishedWriter['setFinished']>(async () => 'applied');
   const clearPlan = vi.fn<HighlightClearer['plan']>(async () => plan);
   const apply = vi.fn<HighlightClearer['apply']>(async () => 'applied');
+  const edit = vi.fn<MetadataEditor['edit']>(async () => 'applied');
   const ports: BookActionPorts = {
-    acquire, finished: { setFinished }, clearer: { plan: clearPlan, apply }, now: () => at,
+    acquire, finished: { setFinished }, clearer: { plan: clearPlan, apply }, editor: { edit }, now: () => at,
   };
-  return { actions: new BookActions(ports), release, acquire, setFinished, clearPlan, apply };
+  return { actions: new BookActions(ports), release, acquire, setFinished, clearPlan, apply, edit };
 }
 type Harness = ReturnType<typeof harness>;
 
@@ -77,6 +89,8 @@ const leased = [
     writer: (h: Harness) => h.setFinished, args: [bookId, false, ['op-1', 'op-2'], at] },
   { name: 'confirmClear', run: (h: Harness) => h.actions.confirmClear(plan), writer: (h: Harness) => h.apply,
     args: [plan, 'lease-1'] },
+  { name: 'editMetadata', run: (h: Harness) => h.actions.editMetadata(bookId, { series: 'Saga' }), writer: (h: Harness) => h.edit,
+    args: [bookId, { series: 'Saga' }, 'lease-1'] },
 ];
 
 describe.each(leased)('BookActions.$name', ({ run, writer, args }) => {
@@ -99,7 +113,7 @@ describe.each(leased)('BookActions.$name', ({ run, writer, args }) => {
 
   it('reports a stale write as changed and releases once', async () => {
     const h = harness();
-    writer(h).mockResolvedValue('stale');
+    (writer(h) as Mock).mockResolvedValue('stale');
     await expect(run(h)).resolves.toEqual({ kind: 'failed', reason: 'changed' });
     expect(h.release).toHaveBeenCalledOnce();
   });

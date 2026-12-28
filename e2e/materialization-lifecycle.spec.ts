@@ -1033,7 +1033,7 @@ test('Remove downloaded copy in the book-actions sheet evicts at once and the ca
   await page.goto('/');
   await loadCatalog(page);
   await openBookActions(page, libraryRow(page));
-  await expect(sheetRows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, BOOK_ACTIONS.remove]);
+  await expect(sheetRows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.edit, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, BOOK_ACTIONS.remove]);
   await expect(bookActionsSheet(page).locator('.sheet-subtitle')).toHaveText('Test Author · On this device');
 
   await sheetRow(page, BOOK_ACTIONS.evict).click();

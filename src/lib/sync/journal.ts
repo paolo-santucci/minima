@@ -4,8 +4,8 @@
  * whose id derives from the heads it merges. Two devices that merge in different orders
  * (incrementally versus all at once) write different merge operations, which converge to the same
  * value but can accumulate extra merge operations until a compaction exists. Heads are equivalent
- * when they agree on title and author: a book is its bytes, so the name it had on each disk and what
- * each device read from the same EPUB are no choice to put to the reader.
+ * when they agree on everything the reader can edit (LIB-021): a book is its bytes, so the name it had
+ * on each disk and the rest that each device read from the same EPUB are no choice to put to the reader.
  */
 import type { BookMetadata, Highlight } from '../model';
 
@@ -361,8 +361,15 @@ type LiveBook = Operation & { kind: 'book'; value: BookValue };
 const liveBook = (op: Operation): op is LiveBook => op.kind === 'book' && op.value !== null;
 
 /** What makes two versions of a book the same to the reader. The rest is a file name or a fact read from the same bytes. */
-function bookEquivalence({ value: { title, author } }: LiveBook): string {
-  return canonical([title, author]);
+function bookEquivalence({ value }: LiveBook): string {
+  const { title, author, published, series, seriesIndex } = withBookDefaults(value);
+  return canonical([title, author, published, series, seriesIndex]);
+}
+
+/** The described version a bare one stands for: a device that never read the EPUB has no opinion on its year or series. */
+function describedTwin({ value: { title, author } }: LiveBook, versions: readonly LiveBook[]): LiveBook | undefined {
+  const twins = versions.filter(({ value }) => isDescribed(value) && value.title === title && value.author === author);
+  return twins.length ? representative(twins) : undefined;
 }
 
 /** The version every device picks, whatever the order it merges in: a described one, then the first file name. */
@@ -388,8 +395,9 @@ function withEquivalentHeadMerges(operations: Operation[]): Operation[] {
   const merges: Operation[] = [];
   for (const group of heads({ version: 2, operations }).values()) {
     const equivalent = new Map<string, LiveBook[]>();
-    for (const op of group.filter(liveBook)) {
-      const key = bookEquivalence(op);
+    const versions = group.filter(liveBook);
+    for (const op of versions) {
+      const key = bookEquivalence(isDescribed(op.value) ? op : describedTwin(op, versions) ?? op);
       equivalent.set(key, [...(equivalent.get(key) ?? []), op]);
     }
     for (const partition of equivalent.values()) {

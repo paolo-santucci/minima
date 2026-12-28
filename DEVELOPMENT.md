@@ -563,3 +563,15 @@ Owner decisions, after a discussion of automatic detection:
 - **The Appearance panel is low and has pages** instead of `More`, in every appearance, so that the text above it shows each change. Every value is a slider between − and +, with E-ink mode on and off. `e2e/appearance-panel.spec.ts` checks, in both languages and with the system bars, that no page scrolls from 360 × 720 px and that a third of the text area or more stays in view; a new choice has to keep that.
 
 Checked with unit tests and in Chromium. Not run on an e-ink device: how much inverted Night ghosts is open. The adapted `.maestro/system-bars.yaml` was not run. Rubric v1 unchanged.
+
+### Increment: editing the metadata of a book (2026-12-28)
+
+Owner request. `Edit details…` in the book actions edits title, authors (Calibre's notation: `&` between names, `&&` for an ampersand), year, series and number (LIB-021).
+
+- The EPUB is never touched, because its hash is the book's identity. The edit is a patch: `metadata-edit.ts` compares the typed fields with the ones shown, so an untouched year keeps its full date and an untouched author keeps the sort name of the EPUB. New command `edit_book_metadata` (64 commands).
+- Until now a received version of a book changed only title, author and file name of the row, and the other facts were always read from the EPUB. `journal_catalog.rs` now writes all of them, on every path that applies a version. A new path that applies a version has to call it.
+- The outbox payload of an edit has a `description`; the trigger on `books` still stages only three fields. Journal format unchanged. A device with an older version keeps the edited facts in its journal, but shows on its books only the title and the author.
+- Two versions of a book are now equivalent only when date, series and number agree too, otherwise a merge would drop one of two edits silently. The version choice in the sync details shows those facts.
+- Limits: a book that is only in the cloud, and the browser preview, offer no edit. Covers and the other fields are not editable.
+
+Checked with unit tests, Rust tests and Playwright over a fake native layer. Not run on a device or against a live sync folder. Rubric v1 unchanged.

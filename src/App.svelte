@@ -112,7 +112,7 @@
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
-  import { type BookMetadata, type ReadingState, type Highlight, type TocItem } from './lib/model';
+  import { type BookMetadata, type LibraryEntry, type ReadingState, type Highlight, type TocItem } from './lib/model';
   import { planHighlight, finishMerge, type HighlightPlan, type MergeResult, type MergeRefusal } from './lib/highlight-merge';
   import { type PendingAnnotationChange, shownHighlights as applyPending, committedHighlights, heldIds } from './lib/annotation-pending';
   import { sectionPosition } from './lib/chapter-time';
@@ -130,6 +130,7 @@
   import { arrangeLibrary } from './lib/library-view';
   import { loadLibraryView, saveLibraryView } from './lib/library-view-preference';
   import type { LibraryView } from './lib/library-view';
+  import MetadataSheet from './MetadataSheet.svelte';
   import ViewSheet from './ViewSheet.svelte';
   import SeriesFolder from './SeriesFolder.svelte';
   import { sectionToSetUp, type ExportKind, type ExportSection } from './lib/export-setup';
@@ -142,6 +143,7 @@
   import type { CardAnchor } from './lib/anchored-card';
   import type { AnnotationTarget } from './lib/engine';
   import { setupState } from './lib/sync/sync-section';
+  import type { MetadataChanges } from './lib/metadata-edit';
   import { topLibraryLayer, type LibraryLayers } from './lib/back-stack';
   import { downloadAdmission } from './lib/sync/download-admission';
   import { lastReadWhere, loadLastRead, saveLastRead, type LastRead, relocatedLastRead } from './lib/last-read';
@@ -451,13 +453,14 @@
     const listed = new Set(entries.map(item => item.key));
     const sheetGone = sheetBook !== null && !listed.has(sheetBook);
     if (sheetGone) bookActionsKey = null;
+    if (editing && !listed.has(editing.id)) editing = null;
     const dissolved = openSeries !== null && !openFolder;
     if (dissolved) openSeries = null;
     if (lifecycleBusy && lifecyclePlan) return;
     if (dissolved) {
       void tick().then(() => {
         // A pending question is a modal dialog: it keeps the focus, wherever the folder went.
-        if (!lifecyclePlan && !pendingClear && !pendingMerge && !resume) focusBook(lastFolderMembers.find(id => listed.has(id)) ?? '', { preventScroll: true });
+        if (!lifecyclePlan && !pendingClear && !pendingMerge && !resume && !editing) focusBook(lastFolderMembers.find(id => listed.has(id)) ?? '', { preventScroll: true });
       });
     } else if (sheetGone && openSeries === null && !viewOpen) {
       void tick().then(() => {
@@ -586,6 +589,8 @@
   let bookActionsKey = $state<string | null>(null);
   /** The card or Book actions button that asked for the sheet, where the focus returns. */
   let bookActionsInvoker: HTMLElement | null = null;
+  /** The book whose metadata form is open, as it was when the form opened (LIB-021). */
+  let editing = $state.raw<LibraryEntry | null>(null);
   /** The counted clear waiting for the reader's answer; the plan is raw because it is sent back as read. */
   let pendingClear = $state.raw<{ plan: ClearPlan; title: string } | null>(null);
   /** The sheet row that asked for the clear, where the focus returns when the question is cancelled. */
@@ -1258,7 +1263,7 @@
       current = metadataOf(book);
       reading = state;
       pace = new ReadingPace(state.wordsPerMinute);
-      selection = null; barHighlight = null; controls = false; panel = null; minutes = null; relocated = false; bookActionsKey = null; viewOpen = false; openSeries = null; settingsOpen = false;
+      selection = null; barHighlight = null; controls = false; panel = null; minutes = null; relocated = false; bookActionsKey = null; editing = null; viewOpen = false; openSeries = null; settingsOpen = false;
       await tick();
       if (destroyed) return;
       const bytes = await session.readBook();
@@ -1599,7 +1604,7 @@
   const sheetModel = $derived.by(() => {
     const item = bookActionsKey === null ? undefined : entriesByKey.get(bookActionsKey);
     if (!item) return null;
-    return bookActionModel({ entry: item, marks: marks.get(item.key) ?? null, lifecycle: libraryActions(item.bookId), copies: mergeableCopies(item).length });
+    return bookActionModel({ entry: item, marks: marks.get(item.key) ?? null, lifecycle: libraryActions(item.bookId), copies: mergeableCopies(item).length, editable: bookActions.canEdit });
   });
 
   /**
@@ -1607,7 +1612,7 @@
    * review, a confirmation or a transition holds the sheet back (FR-23). It reads nothing (NFR-02).
    */
   function openBookActions(key: string, trigger: HTMLElement): void {
-    if (bookActionsKey !== null || settingsOpen || resume !== null || lifecyclePlan !== null || pendingClear !== null || pendingMerge !== null
+    if (bookActionsKey !== null || settingsOpen || resume !== null || lifecyclePlan !== null || pendingClear !== null || pendingMerge !== null || editing !== null
       || syncTransition || lifecycleBusy || viewOpen || busy || closingReader || openingReader || current) return;
     if (!entriesByKey.has(key)) return;
     bookActionsKey = key;
@@ -1632,11 +1637,47 @@
     await openExport(book);
   }
 
+  /** The form replaces the actions, as the export sheet does. */
+  async function editFromSheet(book: LibraryEntry): Promise<void> {
+    await closeBookActions();
+    editing = book;
+  }
+
+  /** Discards what was typed. */
+  async function closeMetadataForm(): Promise<void> {
+    const book = editing;
+    editing = null;
+    if (!book) return;
+    await tick();
+    focusBook(book.id, { preventScroll: true });
+  }
+
+  /** Writes the changed fields and returns the sentence of a failure, which keeps the form and its text. */
+  async function saveMetadata(changes: MetadataChanges): Promise<string | null> {
+    const book = editing;
+    if (!book) return null;
+    if (Object.keys(changes).length > 0) {
+      lifecycleMessage = '';
+      const outcome = await bookActions.editMetadata(book.id, changes);
+      if (destroyed) return null;
+      if (outcome.kind === 'failed') {
+        const message = outcome.reason === 'busy' ? strings.actionBusy(book.title) : strings.actionFailed;
+        // The form was closed meanwhile, so the library says it.
+        if (editing !== book) lifecycleMessage = message;
+        return message;
+      }
+      await refreshLibrary();
+    }
+    if (editing === book) await closeMetadataForm();
+    return null;
+  }
+
   function runSheetRow(row: Exclude<BookMenuRow, 'divider'>, trigger: HTMLButtonElement): void {
     const item = bookActionsKey === null ? undefined : entriesByKey.get(bookActionsKey);
     if (!item) return;
     if (row === 'evict' || row === 'remove') requestLibraryLifecycle(row, item.bookId, trigger);
     else if (row === 'export') { if (item.origin === 'local') void exportFromSheet(item.entry); }
+    else if (row === 'edit') { if (item.origin === 'local') void editFromSheet(item.entry); }
     else if (row === 'merge') requestMerge(item, trigger);
     else if (row === 'clear') void requestClear(item.key, item.book.title, trigger);
     else void markFromSheet(item.key, item.book.title, row === 'finish');
@@ -2449,6 +2490,7 @@
   const libraryLayers = $derived<LibraryLayers>({
     settings: settingsOpen,
     exportSheet: exportOpen,
+    metadataForm: editing !== null,
     // An eviction runs without a question, so its plan is no layer.
     confirmation: pendingClear !== null || pendingMerge !== null || (lifecyclePlan !== null && lifecyclePlan.action !== 'evict'),
     bookActions: sheetModel !== null,
@@ -2521,6 +2563,7 @@
       switch (topLibraryLayer(libraryLayers)) {
         case 'settings': if (!settingsPage?.back()) void closeSettings(); break;
         case 'export': closeExport(); break;
+        case 'metadata-form': void closeMetadataForm(); break;
         case 'confirmation': if (pendingClear) void cancelClear(); else if (pendingMerge) void cancelMerge(); else void cancelLifecycle(); break;
         case 'book-actions': void closeBookActions(); break;
         case 'review': escapeInner(); break;
@@ -2751,6 +2794,9 @@
       {/if}
       {#if bookActionsKey !== null && sheetModel}
         <BookActionsSheet model={sheetModel} {strings} onaction={runSheetRow} onclose={closeBookActions} notices={appNotices} />
+      {/if}
+      {#if editing}
+        <MetadataSheet book={editing} {strings} onsave={saveMetadata} onclose={closeMetadataForm} notices={appNotices} />
       {/if}
       {#if viewOpen}
         <ViewSheet view={libraryView} {strings} anchor={viewButton} onchange={changeView} onclose={closeView} notices={appNotices} />

@@ -24,12 +24,12 @@
   const labels = $derived<Record<Exclude<BookMenuRow, 'divider'>, string>>({
     finish: strings.bookMenuFinish, unfinish: strings.bookMenuUnfinish, evict: strings.bookMenuEvict,
     merge: strings.bookMenuMerge(model.copies),
-    export: strings.bookMenuExport,
+    export: strings.bookMenuExport, edit: strings.bookMenuEdit,
     clear: strings.bookMenuClear, remove: strings.bookMenuRemove,
   });
   /** No icon of its own marks "unfinished": it undoes the check, so it wears it too (bible §6.6, LIB-015). */
   const icons: Record<Exclude<BookMenuRow, 'divider'>, IconName> = {
-    finish: 'check', unfinish: 'check', merge: 'merge', evict: 'cloud-off', export: 'export', clear: 'clear', remove: 'trash',
+    finish: 'check', unfinish: 'check', merge: 'merge', evict: 'cloud-off', export: 'export', edit: 'edit', clear: 'clear', remove: 'trash',
   };
   /** What a row keeps, said under its label. */
   const hints: Partial<Record<BookMenuRow, string>> = $derived({ evict: strings.bookMenuEvictHint, merge: strings.bookMenuMergeHint });

@@ -18,9 +18,11 @@
   import AnnotationReview from './AnnotationReview.svelte';
   import Icon from './Icon.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
+  import { declaredDate } from './lib/library-entry';
   import { strings } from './lib/strings';
   import type { BookConflictSelection } from './lib/sync/book-conflict';
   import { selectCatalogConflict, type CatalogAvailability, type CatalogAvailabilityEntry } from './lib/sync/catalog-availability';
+  import type { CatalogVersion } from './lib/sync/remote-catalog';
   import type { LocalBookConflictResult } from './lib/sync/local-book-conflict';
   import type { RemoteBookConflictResult } from './lib/sync/remote-book-conflict';
   import type { SyncChoice } from './lib/sync/sync-choices';
@@ -99,6 +101,13 @@
     list?.focus();
   }
 
+  /** The author and what else the reader can edit: two versions may share the title. */
+  function versionDetail({ metadata, facts }: CatalogVersion): string {
+    const year = declaredDate(facts?.published ?? null)?.slice(0, 4);
+    const number = facts?.seriesIndex ?? null;
+    return [metadata?.author, year, facts?.series, number !== null && strings.bookNumber(number)].filter(Boolean).join(' · ');
+  }
+
   async function confirmBook() {
     if (busy || disabled || open?.kind !== 'book') return;
     const { entry, catalog: shown } = open;
@@ -140,7 +149,7 @@
             {#if version.metadata}
               <label class="review-choice">
                 <input type="radio" name="version" value={version.operationId} bind:group={selected} disabled={busy} />
-                <span>{version.metadata.title || version.metadata.filename}{#if version.metadata.author}<small>{version.metadata.author}</small>{/if}</span>
+                <span>{version.metadata.title || version.metadata.filename}{#if versionDetail(version)}<small>{versionDetail(version)}</small>{/if}</span>
               </label>
             {:else}
               <p>{syncStrings.version(index + 1)}: {strings.removedLabel}</p>

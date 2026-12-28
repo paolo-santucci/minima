@@ -143,7 +143,7 @@ fn is_format_char(c: char) -> bool {
 /// Control characters become spaces, format characters are dropped, whitespace
 /// collapses, and the result is clipped to `MAX_FIELD_BYTES` on a character
 /// boundary.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     let spaced: String = text
         .chars()
         .filter(|c| !is_format_char(*c))
@@ -154,7 +154,11 @@ fn clean(text: &str) -> String {
 }
 
 /// "Umberto Eco" becomes "Eco, Umberto": the last whitespace-separated token leads.
-fn derive_sort_name(name: &str) -> String {
+/// A name with a comma is already in that order and stays as it is, as in Calibre.
+pub(crate) fn derive_sort_name(name: &str) -> String {
+    if name.contains(',') {
+        return name.to_owned();
+    }
     let parts: Vec<&str> = name.split_whitespace().collect();
     match parts.split_last() {
         Some((last, first)) if !first.is_empty() => format!("{last}, {}", first.join(" ")),

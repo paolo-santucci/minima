@@ -10,7 +10,7 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke, isTauri: host.isTauri }));
 
-import { nativeCoverStore, nativeLibrary } from './native-library';
+import { editBookMetadata, nativeCoverStore, nativeLibrary } from './native-library';
 import { PublicationImportFailure } from './publication-import';
 
 const BOOK: BookMetadata = {
@@ -182,6 +182,21 @@ describe('native library adapter', () => {
 
     host.invoke.mockRejectedValueOnce(SENTINEL);
     assertSanitized(await rejection(library().read(BOOK.id)), 'storage-error');
+  });
+
+  it('writes an edit of the metadata under the lease and validates the reply', async () => {
+    const changes = { title: 'Edited', series: null };
+    host.invoke.mockResolvedValueOnce({ outcome: 'applied' });
+    await expect(editBookMetadata(BOOK.id, changes, 'lease')).resolves.toBe('applied');
+    expect(host.invoke).toHaveBeenLastCalledWith('edit_book_metadata', { input: { leaseId: 'lease', bookId: BOOK.id, changes } });
+
+    host.invoke.mockResolvedValueOnce({ outcome: SENTINEL });
+    assertSanitized(await rejection(editBookMetadata(BOOK.id, changes, 'lease')), 'storage-error');
+    host.invoke.mockRejectedValueOnce({ code: 'stale-session', message: SENTINEL });
+    assertSanitized(await rejection(editBookMetadata(BOOK.id, changes, 'lease')), 'stale-session');
+    host.invoke.mockClear();
+    assertSanitized(await rejection(editBookMetadata(BOOK.id, changes, undefined)), 'invalid-request');
+    expect(host.invoke).not.toHaveBeenCalled();
   });
 
   it('uses the additive v2 read adapter with {input} and validates its reply', async () => {

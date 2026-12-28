@@ -24,6 +24,9 @@
 //! its bounded entry reader before any XML is parsed, with the inflated sizes of
 //! LIB-009: 64 KiB for `container.xml` and 1 MiB for the OPF.
 //!
+//! What the reader edited (`metadata_edit.rs`) or another device sent
+//! (`journal_catalog.rs`) is marked `parsed`, so no backfill overwrites it.
+//!
 //! `title`, `author` and `filename` are never written. The outbox triggers
 //! watch only those three columns, so a backfill stages nothing and cannot echo
 //! to another device: this is a device-local cache of facts derived from
@@ -222,6 +225,11 @@ impl CatalogBackfill {
     /// The connection, for reads of the columns this store fills.
     pub(crate) fn connection(&self) -> &Connection {
         &self.0
+    }
+
+    /// The same connection, for the transaction that edits those columns.
+    pub(crate) fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.0
     }
 
     fn candidates(&self) -> Result<Vec<String>, SyncError> {

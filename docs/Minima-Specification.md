@@ -341,6 +341,7 @@ These limits are current conservative implementation limits, not EPUB standard l
 | Action | Shown when | Effect | Safeguard |
 |---|---|---|---|
 | `Export…` | The book is supported | Opens the export sheet (§9.5.4). | None |
+| `Edit details…` | The book is on this device | Opens the form that edits the metadata (LIB-021). | None before `Save` |
 | `Mark as finished` / `Mark as unfinished` | The book is supported | Sets or clears the finished state (LIB-015). The reading position does not move. | None; each undoes the other |
 | `Remove downloaded copy` | A local copy exists and a remote copy is known | Evicts the local file only (LIB-006). Highlights, notes and progress stay; the card shows `Not on this device` again. | None; opening the book downloads it again |
 | `Clear highlights and notes` | The book has at least one | Publishes a tombstone for every highlight and note of the book (ANN-004). Reading progress stays. | Confirmation that states the counts, for example `Clear 42 highlights and 7 notes on all devices?` |
@@ -361,6 +362,13 @@ The two destructive actions come last, set apart and in the danger colour. Remov
 - The availability signifier (LIB-012) keeps the trailing bottom corner, so the two never overlap.
 
 **LIB-020 (new, 2026-12-26) — Copies of one book.** The identity of a book is the SHA-256 of its file (LIB-003), so the same book saved twice, for example with another cover or edited metadata, is two books. Books on the shelf with the same title and authors, ignoring case, accents, punctuation and the order of names, and not two volumes of one series, are offered as copies. On a copy that is on this device the book actions offer `Merge with the other copy`. After confirmation the highlights and notes of the other copies move to the kept one, which also takes the finished mark and, only when it has no reading position, the last one of the others; then the other copies are removed as with `Remove from library`. A highlight is placed by its locator when that still names its text, otherwise by its text. If one has no place in the kept copy, or has two unresolved versions, nothing is changed. Nothing is merged without the reader's confirmation, because two editions can share a title.
+
+**LIB-021 (new, owner request 2026-12-28) — Editing the metadata.** `Edit details…` in the book actions opens a form with the title, the authors, the year, the series and the number of a book on this device. `Save` writes only the fields that changed; closing the form discards them.
+
+- The authors follow Calibre's notation: one field, names separated by `&`, and `&&` for an ampersand inside a name. A name keeps its sort name while it is unchanged; a new one gets the derived one.
+- The title is required. The year has four digits and replaces a full publication date; a year that is not touched keeps it. The number may have decimals, with a comma or a point, and exists only inside a series.
+- The EPUB file is never changed, because its bytes are the identity of the book (LIB-003). An exported or downloaded file therefore keeps its original metadata.
+- The edit reaches the other devices with the next synchronization. Edits of one book made on two devices before they synchronize are versions of the book, and the reader chooses one (SYN-025); both show the year, series and number.
 
 **LIB-018 (new, owner decision 2026-12-27, amends OD-3) — Books in the cloud.** Settings → Synchronization → `Books in the cloud` lists the books of the sync folder by title, with whether each is on this device, and the removed books. It is built from the journal, never from a listing (D18). `Delete forever`, for one removed book or all, deletes the files of the book from the folder after a confirmation. A book that another device restored meanwhile is kept. These cleanups are the only actions that delete remote objects.
 
@@ -1203,7 +1211,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 63 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 64 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |

@@ -15,7 +15,7 @@ import { remoteCatalog, type RemoteCatalogEntry } from './remote-catalog';
 import { finishedOf, storedFraction } from '../reading-marks';
 import { verifyPublication } from './publications';
 import { projectHighlights, type HighlightProjection } from './materialization';
-import { appendChange, decodeJournal, describedBook, emptyJournal, encodeJournal, entityKey, heads, isDescribed, isEpoch, mergeJournals, normalizeChange, withBookDefaults, type BookDescription, type Change, type Journal, type Operation, type RemoteJournal } from './journal';
+import { appendChange, decodeJournal, describedBook, emptyJournal, encodeJournal, entityKey, heads, isDescribed, isEpoch, mergeJournals, normalizeChange, withBookDefaults, type BookDescription, type BookValue, type Change, type Journal, type Operation, type RemoteJournal } from './journal';
 import { journalRemovedBooks } from './removed-books';
 
 export interface PendingSnapshot {
@@ -176,7 +176,7 @@ function equalPayload(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   const x = a as Record<string,unknown>, y = b as Record<string,unknown>;
-  return Object.keys(x).length === Object.keys(y).length && Object.keys(x).every(key => x[key] === y[key]);
+  return Object.keys(x).length === Object.keys(y).length && Object.keys(x).every(key => equalPayload(x[key],y[key]));
 }
 
 function changesFor(pending: PendingSnapshot, doc: Document): Change[] {
@@ -208,6 +208,21 @@ function changesFor(pending: PendingSnapshot, doc: Document): Change[] {
   }
   return changes;
 }
+/** The description an edit of the metadata stages beside title, author and file name (LIB-021);
+ * every other write stages none. */
+function stagedDescription(pending: PendingSnapshot): BookDescription | null {
+  return (JSON.parse(pending.payload) as {description?: BookDescription}).description ?? null;
+}
+
+/** A captured book keeps the enrichment of the version it was observed against, so an unchanged
+ * book is recognized as such (no echo, no duplicate edit) and a local write never erases remote
+ * metadata. An edited author re-derives `authors` by the withBookDefaults rule, because a stale
+ * array would name the previous one; a staged description then says the rest. */
+function capturedBook(value: BookValue, old: BookValue | null, description: BookDescription | null): BookValue {
+  const kept: BookValue = {...old,...value,...(old && old.author !== value.author && {authors:withBookDefaults(value).authors})};
+  return description ? describedBook(kept,description) : kept;
+}
+
 function applyPending(doc: Document, pending: PendingSnapshot, createId: () => string): Document {
   const observed = {...doc.observed};
   const previous = new Map(doc.journal.operations.map(op => [op.id,op]));
@@ -216,15 +231,8 @@ function applyPending(doc: Document, pending: PendingSnapshot, createId: () => s
     const key = entityKey(captured);
     const parent = observed[key];
     const old = previous.get(parent);
-    // The outbox stages only title, author and filename. A captured book keeps the catalog
-    // enrichment of the version it was observed against, so an unchanged book is recognized
-    // as such (no echo, no duplicate edit) and a local edit never erases remote metadata.
-    // Until the outbox carries the enrichment, an edited title keeps its previous sort key,
-    // but an edited author re-derives `authors` by the withBookDefaults rule, because a stale
-    // array would name the previous author.
-    const change: Change = captured.kind === 'book' && captured.value && old?.kind === 'book' && old.value
-      ? {...captured,value:{...old.value,...captured.value,
-          ...(captured.value.author !== old.value.author && {authors:withBookDefaults(captured.value).authors})}}
+    const change: Change = captured.kind === 'book' && captured.value
+      ? {...captured,value:capturedBook(captured.value,old?.kind === 'book' ? old.value : null,stagedDescription(pending))}
       : captured;
     if (old && change.kind === 'progress' && old.kind === 'progress' && old.value && change.value &&
         old.value.cfi === change.value.cfi && old.value.wordsPerMinute === change.value.wordsPerMinute &&

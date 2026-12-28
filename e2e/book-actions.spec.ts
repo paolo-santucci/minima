@@ -2,7 +2,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { PAGE_TOKENS, contrastRatio } from '../src/lib/appearance';
-import { BOOK_ACTIONS } from './support/names';
+import { BOOK_ACTIONS, LIBRARY } from './support/names';
 import { bookActionsSheet, confirmDialog, openBookActions, sheetRow } from './support/sync-ui';
 import { importAndOpen } from './support/import';
 
@@ -58,6 +58,8 @@ interface Mock {
   clear: 'applied' | 'deferred' | 'rejected' | 'held';
   releaseClear(): void;
   cleared: any[];
+  /** The inputs of `edit_book_metadata`, which changes the listed book unless `rejectWrites`. */
+  edits: any[];
 }
 interface Setup {
   books?: ReturnType<typeof row>[];
@@ -75,7 +77,7 @@ async function installNative(page: Page, setup: Setup = {}) {
     const states = Object.fromEntries(Object.entries(local).map(([id, items]) =>
       [id, { id, cfi: 'epubcfi(/6/4)', highlights: items, wordsPerMinute: 225, fraction: 0.42 }]));
     const mock: Window['__actions'] = {
-      commands: [], commits: 0, lease: 'acquired', rejectWrites: false, states, clear: 'applied', cleared: [], releaseClear: () => {},
+      commands: [], commits: 0, lease: 'acquired', rejectWrites: false, states, clear: 'applied', cleared: [], edits: [], releaseClear: () => {},
       document: JSON.stringify({ version: 1, deviceId: '00000000-0000-4000-8000-000000000010', observed: {}, journal: { version: 2, operations } }),
     };
     let revision = 1;
@@ -99,6 +101,16 @@ async function installNative(page: Page, setup: Setup = {}) {
           mock.document = input.document;
           revision += 1;
           return { outcome: 'applied', revision };
+        }
+        case 'edit_book_metadata': {
+          const { bookId, changes } = args.input;
+          mock.edits.push(args.input);
+          if (mock.rejectWrites) throw { code: 'storage-error' };
+          const { authors, ...rest } = changes;
+          Object.assign(books.find(book => book.id === bookId)!, rest, authors && {
+            author: authors.join(', '), authors: authors.map((name: string) => ({ name, sort: name })),
+          });
+          return { outcome: 'applied' };
         }
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
         case 'supports_obsidian_file_export': return false;
@@ -271,7 +283,7 @@ test.describe('the book-actions sheet', () => {
     await toggle.press('Enter');
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(closeIcon(page)).toBeFocused();
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.edit, BOOK_ACTIONS.finish, BOOK_ACTIONS.clear]);
     await item(page, BOOK_ACTIONS.finish).focus();
     await page.keyboard.press('Enter');
     await expect(card(page, 'Alpha')).toHaveAccessibleName(/finished/);
@@ -281,11 +293,11 @@ test.describe('the book-actions sheet', () => {
   test('the rows follow the library order, start with Export and are never disabled', async ({ page }) => {
     await installNative(page, { source: { verified: true } });
     await openMenu(page, 'Alpha');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.edit, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
     // The divider sits between the safe rows and the two that are hard to undo, in the order they are drawn.
     const layout = await sheet(page).locator('.sheet-rows').evaluate(group =>
       [...group.children].map(child => child.tagName === 'HR' ? 'divider' : child.textContent!.trim()));
-    expect(layout).toEqual([BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, 'divider', BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
+    expect(layout).toEqual([BOOK_ACTIONS.export, BOOK_ACTIONS.edit, BOOK_ACTIONS.finish, BOOK_ACTIONS.evictText, 'divider', BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]);
     for (const row of await rows(page).all()) {
       await expect(row).toBeEnabled();
       await expect(row).not.toHaveAttribute('aria-disabled', /.*/);
@@ -333,7 +345,7 @@ test.describe('the book-actions sheet', () => {
       return found;
     });
     expect(faults).toEqual([]);
-    await expect(rows(page)).toHaveCount(5);
+    await expect(rows(page)).toHaveCount(6);
     for (const row of await rows(page).all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(56);
   });
 });
@@ -348,7 +360,7 @@ test.describe('the book-actions sheet in every appearance', () => {
       await page.mouse.move(0, 0);
       const colour = (name: string) => item(page, name).evaluate(element => getComputedStyle(element).color);
       for (const name of [BOOK_ACTIONS.clear, BOOK_ACTIONS.remove]) expect(await colour(name)).toBe(rgb(tokens.danger));
-      for (const name of [BOOK_ACTIONS.export, BOOK_ACTIONS.finish, BOOK_ACTIONS.evict]) expect(await colour(name)).toBe(rgb(tokens.ink));
+      for (const name of [BOOK_ACTIONS.export, BOOK_ACTIONS.edit, BOOK_ACTIONS.finish, BOOK_ACTIONS.evict]) expect(await colour(name)).toBe(rgb(tokens.ink));
       const divider = sheet(page).locator('hr.sheet-divider');
       await expect(divider).toHaveCount(1);
       expect(await divider.evaluate(element => getComputedStyle(element).borderTopColor)).toBe(rgb(tokens.rule));
@@ -445,7 +457,7 @@ test.describe('clear highlights and notes', () => {
       }],
     });
     await openMenu(page, 'Bravo');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.unfinish]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.edit, BOOK_ACTIONS.unfinish]);
     await expect(sheet(page).locator('hr')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await askClear(page);
@@ -481,7 +493,7 @@ test.describe('clear highlights and notes', () => {
     expect(input).toMatchObject({ bookId: id(1), leaseId: '00000000-0000-4000-8000-0000000000ee' });
     expect(input.expected).toMatchObject({ cfi: 'epubcfi(/6/4)', fraction: 0.42 });
     await openMenu(page, 'Alpha');
-    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.finish]);
+    await expect(rows(page)).toHaveText([BOOK_ACTIONS.export, BOOK_ACTIONS.edit, BOOK_ACTIONS.finish]);
     await page.keyboard.press('Escape');
     await askClear(page, 'Bravo');
     await expect(dialog(page)).toHaveAccessibleName('Clear 3 highlights?');
@@ -821,3 +833,91 @@ for (const appearance of ['paper', 'eink']) {
     expect(background).toBe(appearance === 'eink' ? 'rgb(255, 255, 255)' : 'rgb(243, 239, 230)');
   });
 }
+
+test.describe('editing the details of a book (LIB-021)', () => {
+  const form = (page: Page) => page.getByRole('dialog', { name: LIBRARY.editHeading, exact: true });
+  const field = (page: Page, name: keyof typeof LIBRARY.editFields) => form(page).getByRole('textbox', { name: LIBRARY.editFields[name], exact: true });
+  const save = (page: Page) => form(page).getByRole('button', { name: LIBRARY.editSave, exact: true });
+  const edits = (page: Page) => page.evaluate(() => window.__actions.edits);
+  async function openForm(page: Page, setup?: Setup) {
+    await installNative(page, setup);
+    await openMenu(page, 'Alpha');
+    await item(page, BOOK_ACTIONS.edit).click();
+    await expect(form(page)).toBeVisible();
+    await expect(sheet(page)).toHaveCount(0);
+  }
+
+  test('shows what the book says, writes only what changed and returns to the book', async ({ page }) => {
+    await openForm(page);
+    await expect(field(page, 'title')).toHaveValue('Alpha');
+    await expect(field(page, 'authors')).toHaveValue('Test Author');
+    await expect(field(page, 'year')).toHaveValue('2001');
+    await expect(field(page, 'series')).toHaveValue('');
+    await expect(field(page, 'number')).toBeDisabled();
+
+    await field(page, 'title').fill('Omega');
+    await field(page, 'authors').fill('Ada Rossi & Smith && Sons');
+    await field(page, 'series').fill('Saga');
+    await field(page, 'number').fill('1,5');
+    await field(page, 'number').press('Enter');
+
+    await expect(form(page)).toHaveCount(0);
+    await expect(card(page, 'Omega')).toBeFocused();
+    expect(await edits(page)).toEqual([{
+      leaseId: '00000000-0000-4000-8000-0000000000ee', bookId: id(1),
+      changes: { title: 'Omega', authors: ['Ada Rossi', 'Smith & Sons'], series: 'Saga', seriesIndex: 1.5 },
+    }]);
+    expect(await providerCalls(page)).toEqual([]);
+
+    // The form reads back what was written, in the same notation.
+    await openMenu(page, 'Omega');
+    await item(page, BOOK_ACTIONS.edit).click();
+    await expect(field(page, 'authors')).toHaveValue('Ada Rossi & Smith && Sons');
+    await expect(field(page, 'number')).toHaveValue('1.5');
+  });
+
+  test('a refused value says why, takes the focus and writes nothing', async ({ page }) => {
+    await openForm(page);
+    await field(page, 'year').fill('84');
+    await save(page).click();
+    await expect(field(page, 'year')).toBeFocused();
+    await expect(field(page, 'year')).toHaveAttribute('aria-invalid', 'true');
+    await expect(form(page).getByRole('alert')).toHaveText(LIBRARY.editProblems['not-a-year']);
+    await field(page, 'year').fill('1984');
+    await expect(form(page).getByRole('alert')).toHaveCount(0);
+    expect(await edits(page)).toEqual([]);
+  });
+
+  for (const [name, line] of [['a rejected write', LIBRARY.actionFailed], ['a busy book', LIBRARY.actionBusy('Alpha')]] as const) {
+    test(name + ' keeps the form and what was typed', async ({ page }) => {
+      await openForm(page);
+      await page.evaluate(busy => { if (busy) window.__actions.lease = 'deferred'; else window.__actions.rejectWrites = true; }, name === 'a busy book');
+      await field(page, 'title').fill('Omega');
+      await save(page).click();
+      await expect(form(page).getByRole('alert')).toHaveText(line);
+      await expect(field(page, 'title')).toHaveValue('Omega');
+      await expect(save(page)).toBeEnabled();
+    });
+  }
+
+  test('Escape discards what was typed; Save without a change writes nothing', async ({ page }) => {
+    await openForm(page);
+    await field(page, 'title').fill('Omega');
+    await page.keyboard.press('Escape');
+    await expect(form(page)).toHaveCount(0);
+    await expect(card(page, 'Alpha')).toBeFocused();
+    await openMenu(page, 'Alpha');
+    await item(page, BOOK_ACTIONS.edit).click();
+    await expect(field(page, 'title')).toHaveValue('Alpha');
+    await save(page).click();
+    await expect(form(page)).toHaveCount(0);
+    expect(await edits(page)).toEqual([]);
+  });
+
+  test('every control is a 48 px target and nothing overflows at 200% text', async ({ page }) => {
+    await openForm(page);
+    await expectTargets(form(page).locator('input, button'), 48);
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    expect(await form(page).evaluate(root => root.scrollWidth <= root.clientWidth)).toBe(true);
+  });
+});

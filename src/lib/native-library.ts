@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { toBase64 } from './base64';
 import type { BookMetadata, BookRecord, CatalogAuthor, LibraryEntry } from './model';
 import { metadataOf, type LibraryStore } from './library-repository';
+import type { MetadataChanges } from './metadata-edit';
 import type { BookDescription } from './sync/journal';
 import { nativeMaterializationIpc } from './sync/native-repository';
 import { MAX_PUBLICATION_BYTES } from './sync/publications';
@@ -169,6 +170,21 @@ export async function readBookDescription(bookId: string): Promise<BookDescripti
   }
   if (!isRecord(value)) throw syncFailure('storage-error');
   return value as unknown as BookDescription;
+}
+
+/** Writes the reader's edit of a book under its mutation lease (LIB-021). */
+export async function editBookMetadata(
+  bookId: string, changes: MetadataChanges, leaseId: string | undefined,
+): Promise<'applied' | 'unchanged'> {
+  if (leaseId === undefined) throw syncFailure('invalid-request');
+  let value: unknown;
+  try {
+    value = await invoke<unknown>('edit_book_metadata', { input: { leaseId, bookId, changes } });
+  } catch (error) {
+    throw syncRejection(error, 'storage-error');
+  }
+  if (isRecord(value) && (value.outcome === 'applied' || value.outcome === 'unchanged')) return value.outcome;
+  throw syncFailure('storage-error');
 }
 
 async function backfillMetadata(limit?: number): Promise<BackfillReport> {

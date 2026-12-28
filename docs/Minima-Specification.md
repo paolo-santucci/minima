@@ -1203,7 +1203,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 60 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 63 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
@@ -1221,6 +1221,7 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 | `find_vault_note` | `note` or `canvas`, book fingerprint | Missing, ambiguous, or a one-use token with content and filename. |
 | `create_vault_note`, `create_vault_quote`, `write_vault_cover` | sanitized stem, content or Base64 image | New file in the configured folder, never a replacement. |
 | `read_book_details` | book fingerprint | Catalog metadata of one book. |
+| `set_status_bar_hidden` | boolean | Hides or shows the iOS status bar; no effect on Linux and Android. |
 | `read_sync_snapshot` | include pending flag | Local revision, serialized document, optional oldest pending snapshot. |
 | `commit_sync_snapshot` | expected revision, document, optional sequence | Boolean CAS result; exact pending acknowledgement in same transaction. |
 | `sync_http_request` | provider scope and request | Bounded response status, selected headers and UTF-8 body. |

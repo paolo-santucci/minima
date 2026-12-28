@@ -25,7 +25,7 @@ One minima look on Linux, Android and iOS, in a single WebView UI (owner decisio
 |---|---|
 | Chrome typeface | The system UI font (`system-ui`). Never overridden in the chrome. |
 | Text scale | The chrome follows the OS text size. The page has its own size on top (§4.3). Chrome text, and the marks and icons drawn with it, are sized in `rem`; an icon grows at most to three quarters of its target. The 48 px target (`target.min`) and hairlines stay in CSS px. |
-| System bars | Hidden while reading on Android and iOS; they come back with the controls (owner decision 14, [mobile platforms](../references/mobile-platforms.md)). Linux keeps its window decorations. |
+| System bars | Hidden while reading on Android and iOS; they come back with the controls and with whatever opens from them (owner decision 14, [mobile platforms](../references/mobile-platforms.md)). The page of the book takes their room, except a display cutout, and never moves or repaginates when they come back: the controls lie over it and keep clear of the bars. The iOS home indicator stays. Linux keeps its window decorations. |
 | Safe areas | Interactive elements and the status line stay inside the safe-area insets and away from system gesture edges (UX-013). |
 | Back | Android back and iOS edge-swipe close the topmost temporary layer: panel, then controls, then the book. Never more than one step. |
 | Colour scheme | "Follow system" maps light to Paper and dark to Night (§4.1). E-ink mode is a setting, never chosen by the system (§8.1). |

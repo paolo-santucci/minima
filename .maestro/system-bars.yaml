@@ -26,10 +26,23 @@ appId: ${APP_ID}
       - tapOn: 'Show roots'
       - tapOn: 'Downloads'
 - tapOn: 'minima-smoke.epub'
-# An imported book opens by itself.
+# An imported book stays in the library until it is opened.
+- extendedWaitUntil:
+    visible: '.*Native Smoke.*'
+    timeout: 60000
+- waitForAnimationToEnd
+- tapOn:
+    text: '.*Native Smoke.*'
+    below: 'Library.*'
 - extendedWaitUntil:
     visible: 'Chapter One'
     timeout: 60000
+# Android explains the first hidden bars with a dialog of its own.
+- runFlow:
+    when:
+      visible: '(?i)got it'
+    commands:
+      - tapOn: '(?i)got it'
 
 # Paper
 - waitForAnimationToEnd

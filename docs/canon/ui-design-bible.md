@@ -234,12 +234,12 @@ First page:
 
 1. **Appearance:** Paper · Night, plus a `Follow system` switch. E-ink mode is in Settings (§6.8).
 2. **Font:** Serif · Sans · Original.
-3. **Text size:** a range with − and + buttons and the value in percent.
+3. **Text size**, in percent.
 
 Then the rows `Text` (4 and 5), `Page` (6 and 7), `Page turning` (8 and 9), and 10:
 
 4. **Alignment:** Justified · Ragged right.
-5. **Line spacing**, **Paragraph spacing** and **Margins:** ranges.
+5. **Line spacing**, **Paragraph spacing** and **Margins.**
 6. **Layout:** Pages · Scroll. In E-ink, Scroll is unavailable and shows the reason ("Not available in E-ink").
 7. **Page extras**, all off by default: `Show chapter title` (a running head), `Show clock`, `Show battery`. And the **status line** mode: Time · Pages.
 8. **Tap zones:** Edges · Forward anywhere (§9.1).
@@ -248,7 +248,9 @@ Then the rows `Text` (4 and 5), `Page` (6 and 7), `Page turning` (8 and 9), and 
 
 A page has Back beside its title and Close at the end. Back, Escape and the Android Back return to the first page, with the focus on the row, before they close the panel. No page scrolls on a current phone (390 × 844 px); larger text or a smaller window still can.
 
-**In E-ink mode** (owner decision, 2026-12-28) dragging is slow, so the ranges, text size included, are one row each: the name with the value, then − and +, hidden at a limit with their space kept. The panel may cover the whole page area, so that no page scrolls from 360 × 720 px with the system bars.
+**A range** (owner decision, 2026-12-28) looks the same for every value here, text size included, with E-ink mode on and off: the name with the value in brackets, and under it a slider between a − and a + button of 48 px. The buttons move one step and spare a drag, which is slow on e-ink. At a limit the button is `chrome.disabled`; in E-ink it is hidden with its space kept.
+
+`Follow system` stands beside the two themes where it fits, else under them. In E-ink mode the panel may cover the whole page area, so that no page scrolls from 360 × 720 px with the system bars.
 
 Changes apply immediately, with no Apply button, and keep the reading position (AC-04). Nothing in this panel is synchronized.
 

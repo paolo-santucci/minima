@@ -134,7 +134,7 @@ test('the side margins follow the setting and the line stays within the measure'
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Appearance', exact: true }).click();
   await openAppearancePage(page, 'text');
-  await page.getByLabel(/Margins/).fill('48');
+  await page.getByRole('slider', { name: /^Margins/ }).fill('48');
   await expect.poll(async () => Math.round((await view(page)).left)).toBe(48);
 });
 

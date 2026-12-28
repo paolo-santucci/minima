@@ -121,17 +121,20 @@ for (const [locale, eink] of [['en-US', true], ['it-IT', true], ['en-US', false]
   });
 }
 
-test('in E-ink mode values change with buttons, and Escape goes back one page before it closes the panel', async ({ page }) => {
-  await seed(page, EINK);
+for (const eink of [true, false]) test(`values change with − and + or the slider between them, and Escape goes back one page before it closes the panel, E-ink mode ${eink ? 'on' : 'off'}`, async ({ page }) => {
+  await seed(page, { ...EINK, eink });
   await openBook(page);
   const panel = await openAppearance(page);
-  await expect(panel.locator('input[type=range]')).toHaveCount(0);
+  await expect(panel.locator('.amount:has(button + input[type=range] + button)')).toHaveCount(1);
   await panel.getByRole('button', { name: 'Larger text' }).click();
   await expect(panel.getByText('Text size (105%)')).toBeVisible();
 
   await panel.getByRole('button', { name: 'Text', exact: true }).click();
+  await expect(panel.locator('.amount:has(button + input[type=range] + button)')).toHaveCount(3);
   await panel.getByRole('button', { name: /^Line spacing.*increase$/ }).click();
   await expect(panel.getByText('Line spacing (1.70)')).toBeVisible();
+  await panel.getByRole('slider', { name: /^Line spacing/ }).fill('1.5');
+  await expect(panel.getByText('Line spacing (1.50)')).toBeVisible();
   const less = panel.getByRole('button', { name: /^Paragraph spacing.*decrease$/ });
   await expect(less).toHaveAttribute('aria-disabled', 'true');
   await panel.getByRole('button', { name: /^Paragraph spacing.*increase$/ }).click();

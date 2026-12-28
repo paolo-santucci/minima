@@ -188,7 +188,7 @@ main[data-appearance="eink"] .panel.appearance-panel { border: var(--page-edge);
 main[data-appearance="eink"] .panel.appearance-panel { max-height: 100%; }
 main[data-appearance="eink"] .appearance-panel .grab-handle { display: none; }
 /* The inner pages are short, so elsewhere their groups stand apart. */
-main:not([data-appearance="eink"]) .appearance-panel:has(.back) :is(fieldset, .range) { margin-bottom: .75rem; }
+main:not([data-appearance="eink"]) .appearance-panel:has(.back) :is(fieldset, .amount) { margin-bottom: .75rem; }
 main:not([data-appearance="eink"]) .appearance-panel:not(:has(.back)) fieldset { margin-bottom: .5rem; }
 @media (max-width: 599px) { .panel.appearance-panel { justify-self: stretch; width: 100%; } }
 @media (min-width: 600px) { .panel.appearance-panel { align-self: stretch; max-height: none; } }
@@ -201,15 +201,16 @@ main:not([data-appearance="eink"]) .appearance-panel:not(:has(.back)) fieldset {
 /* A choice that is not offered keeps its place; its shape and the reason beside it say so, not a grey (bible §5, §8.2). */
 .appearance-panel .direction label:has(:disabled) { border-style: dashed; color: var(--page-ink-muted); background: transparent; }
 .appearance-panel .reason { align-self: center; font-size: .875rem; color: var(--page-ink-muted); }
-.appearance-panel .size { display: flex; align-items: center; gap: .25rem; }
-.appearance-panel .size input { flex: 1; min-width: 0; }
-.appearance-panel .size output { min-width: 3rem; text-align: right; font-variant-numeric: tabular-nums; }
-.appearance-panel .range { display: grid; margin-bottom: .25rem; }
-/* E-ink: a setting in one row, its value in the label and − and + at the end (bible §6.5). */
-.appearance-panel .stepper { display: flex; align-items: center; min-height: var(--minima-touch-target); margin-bottom: .25rem; }
-.appearance-panel .stepper span { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+/* A range between its − and +; the label sits close, inside the air of the 48 px targets. */
+.appearance-panel .amount { margin-bottom: .25rem; }
+.appearance-panel .amount > span { display: block; margin-bottom: -.25rem; font-variant-numeric: tabular-nums; }
+.appearance-panel .amount > div { display: flex; align-items: center; gap: .25rem; margin-inline: -.75rem; }
+.appearance-panel .amount input { flex: 1; min-width: 0; }
 /* At a limit the button stays focusable; E-ink hides it and keeps its space (bible §8.2). */
-main[data-appearance="eink"] .appearance-panel .stepper button[aria-disabled=true] { color: transparent; }
+.appearance-panel .amount button[aria-disabled=true] { color: var(--page-ink-muted); }
+main[data-appearance="eink"] .appearance-panel .amount button[aria-disabled=true] { color: transparent; }
+/* Follow system stands beside the two themes where it fits, else under them. */
+.appearance-panel .themes { display: flex; flex-wrap: wrap; column-gap: .75rem; }
 /* The inner pages open from rows. */
 .appearance-panel .page-row { display: flex; align-items: center; justify-content: space-between; width: calc(100% + 1rem); margin-inline: -.5rem; padding-inline: .5rem; text-align: start; }
 .appearance-panel .back { margin-inline-start: -.75rem; }

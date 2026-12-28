@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <!-- The Appearance panel of bible §6.5: the common choices, then a row for each page of the
-     others, so that no list has to be scrolled. On an e-ink
-     screen, where dragging is slow, − and + buttons take the place of the ranges. It only draws the choices and reports them; the application applies and keeps them. -->
+     others, so that no list has to be scrolled. It only draws the choices and reports them; the application applies and keeps them. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -69,21 +68,20 @@
   <button class="icon-button" aria-label={name} aria-disabled={next === value} onclick={() => { if (next !== value) pick(next); }}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={direction === 1 ? 'M5 12h14M12 5v14' : 'M5 12h14'} stroke="currentColor" stroke-width="2" /></svg></button>
 {/snippet}
 
-<!-- A value with its − and + in one row; the label says the value, so a press is heard. -->
-{#snippet stepper(label: string, less: string, greater: string, value: number, bounds: Bounds, pick: (value: number) => void)}
-  <div class="stepper">
-    <span aria-live="polite">{label}</span>
-    {@render stepButton(less, value, -1, bounds, pick)}
-    {@render stepButton(greater, value, 1, bounds, pick)}
+<!-- A range between its − and +, under a label that says the value. The buttons spare a drag, which is slow on e-ink. -->
+{#snippet amount(label: string, less: string, greater: string, value: number, bounds: Bounds, pick: (value: number) => void)}
+  <div class="amount">
+    <span aria-hidden="true">{label}</span>
+    <div>
+      {@render stepButton(less, value, -1, bounds, pick)}
+      <input type="range" aria-label={label} aria-valuetext={label} min={bounds.min} max={bounds.max} step={bounds.step} {value} onchange={e => pick(e.currentTarget.valueAsNumber)} />
+      {@render stepButton(greater, value, 1, bounds, pick)}
+    </div>
   </div>
 {/snippet}
 
-{#snippet amount(label: string, value: number, bounds: Bounds, pick: (value: number) => void)}
-  {#if eink}
-    {@render stepper(label, strings.less(label), strings.greater(label), value, bounds, pick)}
-  {:else}
-    <label class="range">{label} <input type="range" min={bounds.min} max={bounds.max} step={bounds.step} {value} aria-valuetext={label} onchange={e => pick(e.currentTarget.valueAsNumber)} /></label>
-  {/if}
+{#snippet setting(label: string, value: number, bounds: Bounds, pick: (value: number) => void)}
+  {@render amount(label, strings.less(label), strings.greater(label), value, bounds, pick)}
 {/snippet}
 
 {#snippet textSettings()}
@@ -94,10 +92,10 @@
       {@render choice('align', strings.raggedRight, typography.align === 'left', () => ontypography({ align: 'left' }))}
     </div>
   </fieldset>
-  {@render amount(strings.lineSpacing(typography.lineHeight), typography.lineHeight, LINE_HEIGHT, lineHeight => ontypography({ lineHeight }))}
-  {@render amount(strings.paragraphSpacing(typography.paragraphSpacing), typography.paragraphSpacing ?? PARAGRAPHS.min, PARAGRAPHS,
+  {@render setting(strings.lineSpacing(typography.lineHeight), typography.lineHeight, LINE_HEIGHT, lineHeight => ontypography({ lineHeight }))}
+  {@render setting(strings.paragraphSpacing(typography.paragraphSpacing), typography.paragraphSpacing ?? PARAGRAPHS.min, PARAGRAPHS,
     value => ontypography({ paragraphSpacing: value === PARAGRAPHS.min ? null : value }))}
-  {@render amount(strings.margins(typography.margin), typography.margin, MARGIN, margin => ontypography({ margin }))}
+  {@render setting(strings.margins(typography.margin), typography.margin, MARGIN, margin => ontypography({ margin }))}
 {/snippet}
 
 {#snippet pageSettings()}
@@ -138,10 +136,12 @@
 {#snippet commonSettings()}
   <fieldset>
     <legend class="visually-hidden">{strings.appearance}</legend>
-    <div class="direction">
-      {#each THEMES as name (name)}{@render choice('appearance', strings.appearanceName[name], themeOf(appearance) === name, () => ontheme(name))}{/each}
+    <div class="themes">
+      <div class="direction">
+        {#each THEMES as name (name)}{@render choice('appearance', strings.appearanceName[name], themeOf(appearance) === name, () => ontheme(name))}{/each}
+      </div>
+      <label class="check"><input type="checkbox" checked={preference.followSystem} onchange={e => onfollow(e.currentTarget.checked)} />{strings.followSystem}</label>
     </div>
-    <label class="check"><input type="checkbox" checked={preference.followSystem} onchange={e => onfollow(e.currentTarget.checked)} />{strings.followSystem}</label>
   </fieldset>
   <fieldset>
     <legend>{strings.font}</legend>
@@ -149,19 +149,7 @@
       {#each FONTS as value (value)}{@render choice('font', strings.fontName[value], typography.font === value, () => ontypography({ font: value }))}{/each}
     </div>
   </fieldset>
-  {#if eink}
-    {@render stepper(strings.textSize + ' (' + typography.size + '%)', strings.smallerText, strings.largerText, typography.size, TEXT_SIZE, size => ontypography({ size }))}
-  {:else}
-    <fieldset>
-      <legend>{strings.textSize}</legend>
-      <div class="size">
-        {@render stepButton(strings.smallerText, typography.size, -1, TEXT_SIZE, size => ontypography({ size }))}
-        <input type="range" aria-label={strings.textSize} min={TEXT_SIZE.min} max={TEXT_SIZE.max} step={TEXT_SIZE.step} value={typography.size} onchange={e => ontypography({ size: e.currentTarget.valueAsNumber })} />
-        {@render stepButton(strings.largerText, typography.size, 1, TEXT_SIZE, size => ontypography({ size }))}
-        <output>{typography.size}%</output>
-      </div>
-    </fieldset>
-  {/if}
+  {@render amount(strings.textSize + ' (' + typography.size + '%)', strings.smallerText, strings.largerText, typography.size, TEXT_SIZE, size => ontypography({ size }))}
 {/snippet}
 
 <aside class="panel appearance-panel" aria-label={strings.appearance} bind:this={element} out:fade|global={{ duration: fadeOut, easing: cubicOut }}>

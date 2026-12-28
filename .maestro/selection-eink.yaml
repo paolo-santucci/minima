@@ -48,6 +48,11 @@ appId: ${APP_ID}
     visible: 'Paragraph 1.*'
     timeout: 60000
 - waitForAnimationToEnd
+# Android explains the hidden bars the first time, over the page.
+- tapOn:
+    text: 'Got it'
+    optional: true
+- waitForAnimationToEnd
 - tapOn:
     point: '94%,60%'
 - waitForAnimationToEnd

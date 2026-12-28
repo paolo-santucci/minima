@@ -19,6 +19,16 @@ The highlight template (Settings → Export → Book note, OBS-016) says how eac
 
 The lines between `{{#note}}` and `{{/note}}`, each alone on its line, are left out when a highlight has no note. The `>` at the start of a line is repeated on every line of a longer passage or note. A change reaches an existing note at its next export, when its managed section is written anew.
 
+## A link back to the highlight
+
+`{{minima_link}}`, in the highlight and quote templates, is the address of the highlight (OBS-017). Written as a Markdown link, it opens minima there:
+
+```markdown
+> [Open in minima]({{minima_link}})
+```
+
+Put it before a nested callout: a line after one would be read as part of it. The link works on every device that has the book and the same synchronized highlights. If the highlight was deleted or merged into another, the book opens and says so; if the book is not on the device, minima says that and downloads nothing. On Linux the Flatpak registers the `minima:` links.
+
 ## The vault
 
 Choose the vault folder once in Settings → Export. Each export has a menu of its own there, `Book note`, `Book map` and `Quotes`, which opens once the vault is chosen. `Save to vault` then writes with no dialog:
@@ -73,4 +83,4 @@ Every export action resolves to a typed `ExportOutcome`: saved, quote-saved, map
 
 Keep personal text, links, tags and custom frontmatter outside the minima-begin/minima-end section. The checksum detects edits inside the managed region and refuses the update; move manual edits outside it before retrying. Unknown/legacy notes and mismatched publication identities are refused. Legacy snapshots can be kept and their personal text copied outside the new managed section; no automatic destructive conversion. A removed highlight disappears only from an unchanged managed region.
 
-The file replacement on desktop and iOS detects changes between selection and the final check. It cannot provide an atomic compare-and-swap against an external writer during the tiny check/rename window; avoid simultaneous edits. No Obsidian plugin, account, network or URI handler is required. Native runtime and mobile export require device tests. Browser/Rust/domain tests are included, not yet validated at time of writing.
+The file replacement on desktop and iOS detects changes between selection and the final check. It cannot provide an atomic compare-and-swap against an external writer during the tiny check/rename window; avoid simultaneous edits. No Obsidian plugin, account or network is required; only `{{minima_link}}` needs the `minima:` link handler, which the installed app registers. Native runtime and mobile export require device tests. Browser/Rust/domain tests are included, not yet validated at time of writing.

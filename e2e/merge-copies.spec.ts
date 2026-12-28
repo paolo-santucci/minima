@@ -88,6 +88,7 @@ async function install(page: Page, body: string): Promise<string> {
         case 'acquire_book_lease': return { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' };
         case 'release_book_lease': return { released: true };
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+        case 'take_highlight_link': return null;
         case 'supports_obsidian_file_export': return false;
         case 'read_sync_settings': return { secureStorage: 'available', provider: null, consent: null, lastSuccess: null, admissionWatermark: '0' };
         case 'read_cover_thumbnail': case 'write_cover_thumbnail': return null;

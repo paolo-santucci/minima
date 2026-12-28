@@ -211,6 +211,7 @@ async function installNativeMock(page: Page, options: NativeOptions) {
             case 'list_reading_marks': return { items: [] };
             case 'list_library': return library;
             case 'read_sync_settings': return settings;
+            case 'take_highlight_link': return null;
             case 'supports_obsidian_file_export': {
               probes += 1;
               return options.capability === 'first' ? probes === 1 : options.capability !== false;

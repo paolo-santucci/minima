@@ -60,6 +60,8 @@ export interface LibraryStrings {
   downloadPercent(percent: number): string;
   downloadCancelled: string; anotherDownloading: string; offlineNotOnDevice: string;
   cannotDownloadYet: string; cannotOpen: string; removedBook: string;
+  /** A link from a note names a book that is not here. */
+  linkedBookMissing: string;
   /** A cover tap refused admission; the English is the existing contention sentence. */
   storageBusy: string;
 
@@ -203,6 +205,7 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     cannotDownloadYet: 'This book can’t be downloaded yet. Synchronize on a device that has it.',
     cannotOpen: 'This book can’t be opened. It’s protected or damaged.',
     removedBook: 'You removed this book, so it’s no longer shown.',
+    linkedBookMissing: 'The book of this link isn’t on this device.',
     storageBusy: 'Storage is busy. Start a fresh action.',
 
     bookActions: 'Book actions',
@@ -346,6 +349,7 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     cannotDownloadYet: 'Questo libro non si può ancora scaricare. Sincronizza da un dispositivo che ce l’ha.',
     cannotOpen: 'Questo libro non si può aprire. È protetto o danneggiato.',
     removedBook: 'Hai rimosso questo libro, quindi non viene più mostrato.',
+    linkedBookMissing: 'Il libro di questo link non è su questo dispositivo.',
     storageBusy: 'L’archivio è occupato. Ripeti l’azione.',
 
     bookActions: 'Azioni libro',

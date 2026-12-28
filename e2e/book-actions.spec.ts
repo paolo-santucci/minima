@@ -113,6 +113,7 @@ async function installNative(page: Page, setup: Setup = {}) {
           return { outcome: 'applied' };
         }
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+        case 'take_highlight_link': return null;
         case 'supports_obsidian_file_export': return false;
         case 'read_sync_settings': return { secureStorage: 'available', provider: source
           ? { kind: 'webdav', destination, verification: 'verified', active: true, appKey: null, webdavAuthMode: 'basic', credentialPresent: true }
@@ -221,7 +222,7 @@ test.describe('the finished rows', () => {
     await expect(card(page, 'Alpha').locator('.read-bar')).toHaveCount(1);
     expect(await page.evaluate(() => window.__actions.commits)).toBe(2);
     // Only the journal was written: no position or highlight command ran, so the reading position is unchanged.
-    expect(await page.evaluate(() => window.__actions.commands.filter(name => /reading_state|highlight/.test(name)))).toEqual([]);
+    expect(await page.evaluate(() => window.__actions.commands.filter(name => /reading_state|highlight(?!_link)/.test(name)))).toEqual([]);
     expect(await providerCalls(page)).toEqual([]);
   });
 

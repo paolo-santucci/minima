@@ -97,6 +97,7 @@ async function installReaderMock(page: Page, options: MockOptions = {}) {
           switch (command) {
             case 'list_reading_marks': return { items: [] };
             case 'list_library': return books;
+            case 'take_highlight_link': return null;
             case 'supports_obsidian_file_export': return false;
             case 'read_sync_settings': return { secureStorage: 'available', provider: null };
             case 'list_materialization_catalog': return { revision: 7, pendingCapture: false, items: [] };

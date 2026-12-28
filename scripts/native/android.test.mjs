@@ -566,10 +566,9 @@ test('authored-not-compiled Android fragment declares one VIEW/BROWSABLE/DEFAULT
     categories.map((category) => category.attributes.name).sort(),
     ['android.intent.category.BROWSABLE', 'android.intent.category.DEFAULT'],
   );
-  assert.equal(data.length, 1);
-  assert.equal(data[0].attributes.scheme, 'minima');
-  assert.equal(data[0].attributes.host, 'oauth');
-  assert.equal((raw.match(/minima/g) ?? []).length, 1, 'one minima occurrence');
+  assert.deepEqual(data.map((element) => element.attributes), [
+    { scheme: 'minima', host: 'oauth' }, { scheme: 'minima', host: 'highlight' },
+  ]);
   assert.doesNotMatch(raw, /client[_-]?secret/i);
 });
 
@@ -582,7 +581,7 @@ test('authored-not-compiled Android merge applied twice keeps exactly one fragme
   }
 
   const merged = readFileSync(manifest, 'utf8');
-  assert.equal((merged.match(/android:scheme="minima"/g) ?? []).length, 1);
+  assert.equal((merged.match(/android:scheme="minima"/g) ?? []).length, 2);
   assert.equal((merged.match(/android:host="oauth"/g) ?? []).length, 1);
   assert.equal((merged.match(/android\.intent\.action\.VIEW/g) ?? []).length, 1);
   const tree = pythonJson(XML_DUMP, manifest);
@@ -616,14 +615,14 @@ test('authored-not-compiled Android merge leaves an already-merged manifest byte
   );
 });
 
-test('authored-not-compiled Android merge rejects a stale scheme-only registration', (t) => {
+for (const [registration, host] of [['scheme-only', ''], ['callback-only', ' android:host="oauth"']]) test(`authored-not-compiled Android merge rejects a stale ${registration} registration`, (t) => {
   const stale = GENERATED_MANIFEST.replace(
     '        </activity>',
     `            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="minima" />
+                <data android:scheme="minima"${host} />
             </intent-filter>
         </activity>`,
   );
@@ -645,7 +644,7 @@ test('generate merges the reviewed fragment after android init', (t) => {
 
   assert.equal(result.status, 0, result.stderr);
   const manifest = readFileSync(join(harness.repo, GENERATED_MANIFEST_REL), 'utf8');
-  assert.equal((manifest.match(/android:scheme="minima"/g) ?? []).length, 1);
+  assert.equal((manifest.match(/android:scheme="minima"/g) ?? []).length, 2);
   assert.equal((manifest.match(/android:host="oauth"/g) ?? []).length, 1);
   assert.match(argv(harness), /local-tauri android init/);
 });

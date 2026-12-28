@@ -29,10 +29,10 @@ describe('managed Obsidian note', () => {
   });
   it('gives the highlights of an existing note the format of a changed template', async () => {
     const existing = (await created()) + '\nMy own note\n';
-    const settings = { ...DEFAULT_SETTINGS, 'obsidian.highlightTemplate': '> [!quote] {{author}}, {{chapter}}\n> {{highlight}}\n{{#note}}\n> > [!note]\n> > {{note}}\n{{/note}}' };
+    const settings = { ...DEFAULT_SETTINGS, 'obsidian.highlightTemplate': '> [!quote] {{author}}, {{chapter}}\n> {{highlight}}\n> [Apri]({{minima_link}})\n{{#note}}\n> > [!note]\n> > {{note}}\n{{/note}}' };
     const result = await merge(draftNote(book, [h], settings, entryDetails(book), new Date(2026, 0, 2)), existing);
     if (result.kind !== 'updated') throw new Error(result.kind);
-    expect(result.content).toContain('<!-- minima:one -->\n> [!quote] Author, Chapter 1\n> Original quote\n> > [!note]\n> > My note\n\n<!-- minima-end:v1 -->');
+    expect(result.content).toContain('<!-- minima:one -->\n> [!quote] Author, Chapter 1\n> Original quote\n> [Apri](minima://highlight/' + book.id + '/one)\n> > [!note]\n> > My note\n\n<!-- minima-end:v1 -->');
     expect(result.content.endsWith('\nMy own note\n')).toBe(true);
   });
   it('preserves arbitrary manual content and frontmatter outside the block', async () => {

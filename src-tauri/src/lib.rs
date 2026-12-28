@@ -14,6 +14,7 @@ mod epub_preflight;
 #[cfg(target_os = "android")]
 mod export_plugin;
 mod highlight_clear;
+mod highlight_link;
 #[cfg(target_os = "ios")]
 mod ios_sheets;
 #[cfg(target_os = "ios")]
@@ -62,6 +63,7 @@ use cover_object_store::CoverObjectStore;
 use cover_objects::{download_cover_object, upload_cover_object};
 use cover_thumbnails::{read_cover_thumbnail, write_cover_thumbnail, CoverStore};
 use highlight_clear::{clear_book_highlights, HighlightClearStore};
+use highlight_link::{take_highlight_link, OpenedLink};
 use library_replacement::{replace_sync_library, LibraryReplacementStore};
 use library_store::{list_library, read_publication, read_publication_v2, LibraryStore};
 use local_import::import_local_publication;
@@ -263,11 +265,26 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_dialog::init());
+    // A link opened on Linux starts the application again: the new process hands its arguments to
+    // the running one and ends here, before it opens the database.
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
+        highlight_link::open(app, arguments);
+        if let Some(window) = app.get_webview_window("main") {
+            // The desktop decides whether a window may come to the front.
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
     #[cfg(target_os = "android")]
     let builder = builder.plugin(export_plugin::init());
     builder
         .manage(ExportSession::default())
+        // Managed before setup: a link can start the application.
+        .manage(OpenedLink::default())
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            highlight_link::open(app.handle(), std::env::args());
             #[cfg(target_os = "ios")]
             ios_viewport::fill_screen(app, "main")?;
             let dir = app.path().app_data_dir()?;
@@ -353,7 +370,8 @@ pub fn run() {
             write_vault_cover,
             read_book_details,
             edit_book_metadata,
-            set_status_bar_hidden
+            set_status_bar_hidden,
+            take_highlight_link
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -370,11 +388,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error building Minima")
         .run(|_app, _event| {
-            // The provider callback on Android and iOS. Setup may not have
-            // finished when the application is started by a link; no
-            // authorization can be waiting then, so the link is dropped.
+            // Links on Android and iOS: to a highlight, or the provider callback.
+            // Setup may not have finished when the application is started by a
+            // link; no authorization can be waiting then, so a callback is dropped.
             #[cfg(mobile)]
             if let tauri::RunEvent::Opened { urls } = _event {
+                highlight_link::open(_app, urls.iter().map(|url| url.to_string()));
                 if let Some(callback) = _app.try_state::<Arc<PlatformCallback>>() {
                     for url in &urls {
                         callback.deliver(url.as_str());
@@ -633,8 +652,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 64);
-        assert_eq!(handlers.len(), 64);
+        assert_eq!(manifest.len(), 65);
+        assert_eq!(handlers.len(), 65);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

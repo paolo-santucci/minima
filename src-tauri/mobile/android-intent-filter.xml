@@ -1,11 +1,12 @@
 <!--
   SPDX-License-Identifier: MPL-2.0
-  Minima deep-link callback; merged after `android init` by scripts/native/android.sh.
-  The opened link reaches src/sync_auth/deep_link.rs.
+  Deep links, merged after `android init` by scripts/native/android.sh: the provider callback,
+  which reaches src/sync_auth/deep_link.rs, and a highlight, which reaches src/highlight_link.rs.
 -->
 <intent-filter xmlns:android="http://schemas.android.com/apk/res/android">
     <action android:name="android.intent.action.VIEW" />
     <category android:name="android.intent.category.DEFAULT" />
     <category android:name="android.intent.category.BROWSABLE" />
     <data android:scheme="minima" android:host="oauth" />
+    <data android:scheme="minima" android:host="highlight" />
 </intent-filter>

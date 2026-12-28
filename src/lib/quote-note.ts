@@ -18,7 +18,7 @@ export function renderQuoteNote(
   book: BookMetadata, highlight: Highlight, settings: Pick<SettingsModel, 'quote.titleTemplate' | 'quote.template'>,
   details: BookDetails, now: Date,
 ): QuoteNote {
-  const values = { ...bookValues(book, details, now), ...highlightValues(highlight), quote: highlight.text };
+  const values = { ...bookValues(book, details, now), ...highlightValues(book.id, highlight), quote: highlight.text };
   const content = withHighlightId(renderTemplate(settings['quote.template'], 'body', values), highlight.id);
   return { stem: fileStem(settings['quote.titleTemplate'], values, 'quote'), content: content.trimEnd() + '\n' };
 }

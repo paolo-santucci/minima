@@ -151,6 +151,7 @@ async function installNativeForegroundMock(page: Page, options: MockOptions = {}
               case 'list_reading_marks': return { items: [] };
               case 'list_library':
                 return [book];
+              case 'take_highlight_link': return null;
               case 'supports_obsidian_file_export':
                 return false;
               case 'acquire_book_lease': {

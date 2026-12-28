@@ -213,7 +213,7 @@ flatpak_validate_manifest() {
   for value in "npm ci --offline" "MINIMA_FOLIATE_SOURCE=" \
     "--no-bundle -- --locked" "CARGO_NET_OFFLINE" \
     "append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin" \
-    "Exec=minima"; do
+    "Exec=minima %u" "MimeType=x-scheme-handler/minima;"; do
     grep -Fq -- "$value" "$manifest" ||
       { flatpak_manifest_error "missing offline/locked build detail: $value"; return 1; }
   done

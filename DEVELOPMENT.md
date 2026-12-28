@@ -573,6 +573,16 @@ Owner request. The format of a highlight inside the book note is a setting, `obs
 - `{{export_date}}` is refused there: the managed block would change every day and no export would be `unchanged`.
 - An older version refuses the new key in its native allowlist, but settings are local to a device, so no version reads another's.
 
+### Increment: links from a note to its highlight (2026-12-28)
+
+Owner request. `{{minima_link}}` gives `minima://highlight/<book>/<highlight>` (OBS-017). One command, `take_highlight_link` (65 in total).
+
+- The native side only announces a link with a window event; the page takes it with the command. A link that starts the application waits this way until the page is ready.
+- `tauri-plugin-single-instance` (Linux only) is new. Before, a second start opened a second window on the same database; now it hands over its arguments and ends. Without a session bus the application starts normally. Dropbox on the desktop still uses loopback, not a link.
+- The Android manifest filter names both hosts. A manifest generated before is refused as stale: remove `src-tauri/gen/android` and generate it again.
+- The cards of the book map still have no link.
+- Known limit: Android may deliver the same link again when it restores the app from the recent apps after ending its process.
+
 ### Increment: editing the metadata of a book (2026-12-28)
 
 Owner request. `Edit details…` in the book actions edits title, authors (Calibre's notation: `&` between names, `&&` for an ampersand), year, series and number (LIB-021).

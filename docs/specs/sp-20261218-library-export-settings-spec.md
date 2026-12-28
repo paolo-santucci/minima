@@ -271,6 +271,14 @@ Title templates are single-line. The rendered name is ≤ 120 UTF-8 bytes before
 - minima still writes the chapter headings, the `<!-- minima:… -->` marker and the empty line after each highlight.
 - Unlike the note template, it applies to existing notes: the managed block is written anew at the next export. A block edited by hand is still refused.
 
+**OBS-017 (new, owner decision, 2026-12-28) — Link to a highlight.** `{{minima_link}}`, in the highlight and quote templates, is `minima://highlight/<book SHA-256>/<highlight UUID>`. Both ids are the same on every synchronized device. No default template uses it.
+
+- Opening the link opens the book at the highlight, on Android, iOS and Linux, whether minima is running or not. Another open book is closed first. The question about the reading position, when there is one, comes before.
+- A highlight that was deleted, or merged into another, leaves the book where it was and says so. A book that is not on the device is reported; nothing is downloaded.
+- A link waits while work is under way, a question is open or a book's details are being edited.
+- Any application may open such a link. It only chooses what is shown, and a malformed one is dropped.
+- On Linux a second start of minima hands its link to the running window and ends.
+
 ### 4.3 Book note (amends OBS-001, OBS-002)
 
 **OBS-001 (amended, D4).** A **new** note's file name comes from the note title template (default `{{title}} - {{author}}`). A name that is taken by a file with a different `minima_id` gets ` (2)`, ` (3)` … The SHA-256 suffix is no longer part of the name.

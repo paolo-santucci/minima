@@ -81,6 +81,7 @@ async function installNativeMock(page: Page, backfill: BackfillScript = []): Pro
               case 'list_reading_marks': return { items: [] };
               case 'list_library':
                 return [native];
+              case 'take_highlight_link': return null;
               case 'supports_obsidian_file_export':
                 return false;
               case 'read_sync_settings':

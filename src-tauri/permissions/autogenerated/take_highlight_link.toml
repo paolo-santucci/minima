@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-take-highlight-link"
+description = "Enables the take_highlight_link command without any pre-configured scope."
+commands.allow = ["take_highlight_link"]
+
+[[permission]]
+identifier = "deny-take-highlight-link"
+description = "Denies the take_highlight_link command without any pre-configured scope."
+commands.deny = ["take_highlight_link"]

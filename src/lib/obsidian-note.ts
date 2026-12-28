@@ -22,7 +22,7 @@ async function checksum(text: string): Promise<string> {
 async function managedBlock({ book, highlights, highlightTemplate, values }: NoteDraft): Promise<string> {
   if (!/^[a-f0-9]{64}$/.test(book.id)) throw new Error('Invalid book identity');
   const body = lf(highlightBody(highlights, highlight =>
-    renderHighlight(highlightTemplate, { ...values, ...highlightValues(highlight), highlight: highlight.text })));
+    renderHighlight(highlightTemplate, { ...values, ...highlightValues(book.id, highlight), highlight: highlight.text })));
   return '<!-- minima-begin:v1:' + book.id + ':' + await checksum(body) + ' -->\n' + body + end;
 }
 

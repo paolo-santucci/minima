@@ -40,6 +40,7 @@ async function installNativeCatalogMock(page: Page, reject: boolean, remote = fa
       transformCallback: () => 0,
       invoke: async (command: string, args: Record<string,unknown>) => {
         switch (command) {
+          case 'take_highlight_link': return null;
           case 'supports_obsidian_file_export': return false;
           case 'list_reading_marks': return { items: [] };
           case 'list_library': return remote ? [] : [book];

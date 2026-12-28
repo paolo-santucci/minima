@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview: the system share sheet (spec OBS-008). It imports the smoke
+# EPUB and shares its note from the book actions, without a vault. On an iPhone
+# the sheet must cover the width of the screen from the bottom edge, not float
+# as a narrow popover: look at 02-share-sheet.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+- tapOn: 'Import EPUB'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'minima-smoke.epub'
+          commands:
+            - tapOn: 'Show roots'
+            - tapOn: 'Downloads'
+      - tapOn: 'minima-smoke.epub'
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow:
+          when:
+            visible: 'Choose File.*'
+          commands:
+            - tapOn: 'Choose File.*'
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            notVisible: 'minima-smoke.*'
+          commands:
+            - tapOn: 'Browse'
+            - tapOn:
+                text: 'On My iPhone'
+                optional: true
+      - waitForAnimationToEnd
+      - tapOn: 'minima-smoke.*'
+      - waitForAnimationToEnd
+      # The sheet takes several files, so a tap selects one and Open confirms. The first tap can
+      # be lost while Files draws the file: tap its icon then.
+      - runFlow:
+          when:
+            notVisible: 'Open'
+          commands:
+            - tapOn:
+                point: '17%,27%'
+      - tapOn: 'Open'
+# An imported book stays in the library, so its actions are at hand.
+- extendedWaitUntil:
+    visible: '.*Native Smoke.*'
+    timeout: 60000
+- waitForAnimationToEnd
+- longPressOn:
+    text: '.*Native Smoke.*'
+    below: 'Library.*'
+- waitForAnimationToEnd
+- tapOn: 'Export…'
+- waitForAnimationToEnd
+- takeScreenshot: 01-export-sheet
+- tapOn: 'Share note….*'
+# Words of the system's sheet, on Android and on iOS.
+- extendedWaitUntil:
+    visible: 'Sharing.*|Quick Share|Copy|Save to Files|AirDrop'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 02-share-sheet

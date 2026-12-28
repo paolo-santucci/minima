@@ -14,7 +14,6 @@ import { SelectionTurn, type PageAsked } from './selection-turn';
 import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
 import { lastVisibleLines } from './passage-anchor';
 import type { AnchorRect } from './selection-bar-placement';
-import { trace, traceDocument } from './selection-trace';
 import { HIGHLIGHT_LIMITS, type TextSpan, type UnionRange } from './highlight-merge';
 
 /** DOM Range.compareBoundaryPoints modes, as numbers because the unit tests have no Range global. */
@@ -186,8 +185,8 @@ export class ReaderEngine {
   private selectionEnds: SelectionEnds | null = null;
   /** Whether a finger or the mouse is what moves the selection, and not the keys, which the paginator follows. */
   private pointerSelects = false;
-  /** Whether text was selected at some moment of the touch under way: dragging a handle can empty the selection. */
-  private touchSelects = false;
+  /** The touch under way, and whether text was selected at some moment of it: dragging a handle can empty the selection. */
+  private touch: { selects: boolean } | null = null;
   /** The text on the page shown, from the last relocate. */
   private shown: Range | null = null;
   private selectionTurn = new SelectionTurn(direction => { this.turnWithSelection(direction).catch(this.events.error); });
@@ -281,9 +280,8 @@ export class ReaderEngine {
       this.moved = Math.abs(start - this.reportedStart) > 1;
       this.reportedStart = start;
       this.furthestDrag = 0;
-      trace('relocate', (event as CustomEvent<{ reason?: string }>).detail?.reason);
     }, { signal: this.abort.signal, capture: true });
-    this.view.renderer.addEventListener?.('scroll', () => { trace('scroll', ((this.view.renderer.start ?? 0) / (this.view.renderer.size ?? 1)).toFixed(3)); this.furthestDrag = Math.max(this.furthestDrag, Math.abs(this.dragged())); this.holdPage(); this.followScroll(); }, { signal: this.abort.signal });
+    this.view.renderer.addEventListener?.('scroll', () => { this.furthestDrag = Math.max(this.furthestDrag, Math.abs(this.dragged())); this.holdPage(); this.followScroll(); }, { signal: this.abort.signal });
     // A swipe turns inside the paginator, without passing through navigate(). The paginator snaps after
     // every touch, a tap too, so only a snap that lands on another page is a turn.
     this.view.renderer.addEventListener?.('relocate', event => {
@@ -294,9 +292,10 @@ export class ReaderEngine {
   /**
    * The paginator follows a pointer-drag selection that ends beyond the visible page by turning the
    * page itself, 700 ms after the last selection change: it holds a drag still, and it also fires after
-   * the button is released (foliate-js `checkPointerSelection`). Only a selection still held at the
-   * edge of the page's text turns it (`SelectionTurn`), so a turn that `navigate()` did not ask for is dropped. Taps, keys and
-   * the page buttons all go through `navigate()`; a swipe snaps inside the paginator without `next` or `prev`.
+   * the button is released (foliate-js `checkPointerSelection`). Only a selection still held at the edge
+   * of the page's text turns it (`SelectionTurn`), so a turn that `navigate()` did not ask for is dropped.
+   * Taps, keys and the page buttons all go through `navigate()`; a swipe snaps inside the paginator
+   * without `next` or `prev`.
    *
    * Scrolled, a turn also gets its distance here, and one past either end of the book is dropped: the
    * paginator would look for a section that does not exist, throw, and refuse every later turn.
@@ -342,7 +341,7 @@ export class ReaderEngine {
   private holdsPage(): boolean {
     const { scrolled, start } = this.view.renderer;
     if (scrolled || typeof start !== 'number') return false;
-    return this.touchSelects || this.view.renderer.getContents().some(({ doc }) => hasSelection(doc));
+    return !!this.touch?.selects || this.view.renderer.getContents().some(({ doc }) => hasSelection(doc));
   }
   /**
    * Puts the page back where it rested while text is selected. The browser scrolls the paginator's box by
@@ -470,7 +469,6 @@ export class ReaderEngine {
     if (this.documents.get(section) === doc) return;
     this.documents.set(section, doc);
     const options = { signal: this.abort.signal };
-    traceDocument(doc, () => this.view.renderer.start ?? 0, () => this.view.renderer.size ?? 1);
     doc.addEventListener('selectionchange', () => this.reportSelection(doc, section), options);
     doc.addEventListener('contextmenu', e => {
       const hit = this.highlightAt(doc, e) ?? this.highlightAround(doc, e);
@@ -513,9 +511,9 @@ export class ReaderEngine {
     const holdTouch = (event: Event) => { if (this.holdsPage()) event.stopImmediatePropagation(); };
     doc.addEventListener('pointerdown', () => { this.pointerSelects = true; }, options);
     doc.addEventListener('keydown', () => { this.pointerSelects = false; }, options);
-    doc.addEventListener('touchstart', () => { this.touchSelects = hasSelection(doc); }, options);
+    doc.addEventListener('touchstart', () => { this.touch = { selects: hasSelection(doc) }; }, options);
     doc.addEventListener('selectionchange', () => {
-      if (hasSelection(doc)) this.touchSelects = true;
+      if (this.touch && hasSelection(doc)) this.touch.selects = true;
       this.holdPage();
       const before = this.selectionEnds;
       if (!this.noteSelectionEnds(doc)) return;
@@ -529,10 +527,10 @@ export class ReaderEngine {
     doc.addEventListener('touchend', event => {
       release();
       holdTouch(event);
-      this.touchSelects = false;
+      this.touch = null;
     }, options);
     doc.addEventListener('touchcancel', () => {
-      this.touchSelects = false;
+      this.touch = null;
       // The browser takes a touch over by cancelling it, and the paginator settles only when a finger
       // lifts: a page dragged a little before that would stay between two pages.
       if (!this.holdsPage() && !this.view.renderer.scrolled) this.view.renderer.snap?.(0, 0);

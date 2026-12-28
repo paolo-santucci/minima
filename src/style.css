@@ -220,8 +220,8 @@ main[data-appearance="eink"] .appearance-panel .grab-handle { display: none; }
 main[data-appearance="eink"] .appearance-panel .amount button[aria-disabled=true] { color: transparent; }
 /* Follow system stands beside the two themes where it fits, else under them. */
 .appearance-panel .themes { display: flex; flex-wrap: wrap; column-gap: .75rem; }
-/* The inner pages open from rows, two abreast where the words fit. */
-.appearance-panel .page-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); column-gap: .75rem; }
+/* The inner pages open from rows, two by two at every width. */
+.appearance-panel .page-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: .75rem; }
 .appearance-panel .extras { display: flex; flex-wrap: wrap; column-gap: 1.25rem; }
 .appearance-panel .extras > :first-child { flex-basis: 100%; }
 .appearance-panel .page-row { display: flex; align-items: center; justify-content: space-between; width: calc(100% + 1rem); margin-inline: -.5rem; padding-inline: .5rem; text-align: start; }

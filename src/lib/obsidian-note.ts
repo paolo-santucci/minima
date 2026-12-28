@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import type { BookMetadata, Highlight } from './model';
 import { highlightBody } from './export';
-import { renderNewNote, type NoteDraft } from './new-note';
+import { renderHighlight } from './highlight-template';
+import { highlightValues, renderNewNote, type NoteDraft } from './new-note';
 
 export type MergeConflictCode = 'managed-region-edited' | 'foreign-publication' | 'invalid-markers';
 
@@ -19,9 +19,10 @@ async function checksum(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(lf(text)));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
-async function managedBlock(book: BookMetadata, highlights: readonly Highlight[]): Promise<string> {
+async function managedBlock({ book, highlights, highlightTemplate, values }: NoteDraft): Promise<string> {
   if (!/^[a-f0-9]{64}$/.test(book.id)) throw new Error('Invalid book identity');
-  const body = lf(highlightBody(highlights));
+  const body = lf(highlightBody(highlights, highlight =>
+    renderHighlight(highlightTemplate, { ...values, ...highlightValues(highlight), highlight: highlight.text })));
   return '<!-- minima-begin:v1:' + book.id + ':' + await checksum(body) + ' -->\n' + body + end;
 }
 
@@ -29,8 +30,8 @@ async function managedBlock(book: BookMetadata, highlights: readonly Highlight[]
 export async function mergeNote(draft: NoteDraft, existing: null): Promise<MergedNote>;
 export async function mergeNote(draft: NoteDraft, existing: string | null): Promise<MergeResult>;
 export async function mergeNote(draft: NoteDraft, existing: string | null): Promise<MergeResult> {
-  const { book, highlights } = draft;
-  const block = await managedBlock(book, highlights);
+  const { book } = draft;
+  const block = await managedBlock(draft);
   if (existing === null) return { kind: 'created', content: renderNewNote(draft, block) };
   const markers = [...existing.matchAll(marker)];
   if (markers.length !== 2) return { kind: 'conflict', code: 'invalid-markers', reason: 'Missing, duplicate or invalid minima markers. Existing note was not changed.' };

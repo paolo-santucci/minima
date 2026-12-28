@@ -255,6 +255,22 @@ authors:
 
 Title templates are single-line. The rendered name is ≤ 120 UTF-8 bytes before the extension. An empty result falls back to the OBS-001 name.
 
+**OBS-016 (new, owner decision, 2026-12-28) — Highlight template.** What each highlight looks like inside the managed block comes from the highlight template. Default, the format used until then:
+
+```markdown
+> {{highlight}}
+{{#note}}
+
+{{note}}
+{{/note}}
+```
+
+- `{{highlight}}` is the passage and is required. `{{note}}`, `{{chapter}}`, `{{highlight_id}}`, `{{created}}` and the book's placeholders are accepted too, except `{{cover}}` and `{{export_date}}`: with the second, every note would change every day.
+- `{{#name}}` and `{{/name}}`, each alone on its line, are a section: the lines between them are left out when that value is empty. Sections nest.
+- A line that starts with a quote prefix (`>`, `> >`) repeats it on every line of its values, so a passage or a note of several lines stays in its callout.
+- minima still writes the chapter headings, the `<!-- minima:… -->` marker and the empty line after each highlight.
+- Unlike the note template, it applies to existing notes: the managed block is written anew at the next export. A block edited by hand is still refused.
+
 ### 4.3 Book note (amends OBS-001, OBS-002)
 
 **OBS-001 (amended, D4).** A **new** note's file name comes from the note title template (default `{{title}} - {{author}}`). A name that is taken by a file with a different `minima_id` gets ` (2)`, ` (3)` … The SHA-256 suffix is no longer part of the name.

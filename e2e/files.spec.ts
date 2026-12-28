@@ -511,7 +511,7 @@ test.describe('export outcomes', () => {
   test('a vault gets the note directly, in its folder and from the templates, with no dialog', async ({ page }) => {
     await installNativeMock(page, nativeExportOptions({
       vault: { name: 'Reading', lookup: { status: 'missing' } },
-      settings: { 'obsidian.notesFolder': 'Books/Notes', 'obsidian.noteTitleTemplate': '{{year}} {{title}}', 'obsidian.noteTemplate': 'Pages: {{pages}}\n{{highlights}}' },
+      settings: { 'obsidian.notesFolder': 'Books/Notes', 'obsidian.noteTitleTemplate': '{{year}} {{title}}', 'obsidian.noteTemplate': 'Pages: {{pages}}\n{{highlights}}', 'obsidian.highlightTemplate': '> [!quote] Citazione\n> {{highlight}}' },
     }));
     await openReaderWithControls(page);
     const row = page.getByRole('button', { name: 'Save to vault Books/Notes', exact: true });
@@ -521,7 +521,7 @@ test.describe('export outcomes', () => {
     const [created] = await callsOf(page, 'create_vault_note');
     expect(created.note).toMatchObject({ bookId: FINGERPRINT, stem: '1813 Minima Fixture' });
     expect(created.note.content).toContain(`---\nminima_id: "${FINGERPRINT}"\n---\n\nPages: 320\n<!-- minima-begin:v1:`);
-    expect(created.note.content).toContain('> ' + HIGHLIGHT_TEXT);
+    expect(created.note.content).toContain('> [!quote] Citazione\n> ' + HIGHLIGHT_TEXT);
     expect(await callsOf(page, 'choose_obsidian_note')).toHaveLength(0);
   });
 

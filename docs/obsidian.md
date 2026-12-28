@@ -2,7 +2,22 @@
 
 > **Built (2026-12-25):** on every platform, the vault folder granted in Settings, note names and content from templates with metadata placeholders, notes found by `minima_id`, cover export, the book map as a canvas and single-quote export (OBS-001, OBS-002, OBS-007 to OBS-015); on Android and iOS, the share sheet. Tested with unit, Rust and mocked-IPC browser tests. The system parts on Android and iOS (picker, bookmark, documents, share sheet) have no automated test; no installed Linux or Flatpak run and no run on a physical phone has been made.
 
-Minima creates one Markdown note per publication fingerprint. A new note is named by the note title template (default `{{title}} - {{author}}`) and filled from the note template; its `minima_id` property holds the publication identity and is added when the template lacks it. Templates apply to new notes only: changing one never rewrites a note.
+Minima creates one Markdown note per publication fingerprint. A new note is named by the note title template (default `{{title}} - {{author}}`) and filled from the note template; its `minima_id` property holds the publication identity and is added when the template lacks it. These templates apply to new notes only: changing one never rewrites a note.
+
+## The format of the highlights
+
+The highlight template (Settings → Export → Book note, OBS-016) says how each highlight is written. For nested callouts:
+
+```markdown
+> [!quote] Quote
+> {{highlight}}
+{{#note}}
+> > [!note] Note
+> > {{note}}
+{{/note}}
+```
+
+The lines between `{{#note}}` and `{{/note}}`, each alone on its line, are left out when a highlight has no note. The `>` at the start of a line is repeated on every line of a longer passage or note. A change reaches an existing note at its next export, when its managed section is written anew.
 
 ## The vault
 

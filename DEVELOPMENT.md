@@ -562,7 +562,16 @@ Owner decisions, after a discussion of automatic detection:
 - **Paragraph spacing** is null until the reader sets it, which keeps the book's. A value is the space above every `p`, so the wider scene breaks some books set are replaced too; books that build paragraphs from other elements do not change.
 - **The Appearance panel is low and has pages** instead of `More`, in every appearance, so that the text above it shows each change. Every value is a slider between − and +, with E-ink mode on and off. `e2e/appearance-panel.spec.ts` checks, in both languages and with the system bars, that no page scrolls from 360 × 720 px and that a third of the text area or more stays in view; a new choice has to keep that.
 
-Checked with unit tests and in Chromium. Not run on an e-ink device: how much inverted Night ghosts is open. The adapted `.maestro/system-bars.yaml` was not run. Rubric v1 unchanged.
+Checked with unit tests and in Chromium. The owner then read on an e-ink device: inverted Night leaves no ghosts. The adapted `.maestro/system-bars.yaml` was not run. Rubric v1 unchanged.
+
+### Increment: a template for the highlights (2026-12-28)
+
+Owner request. The format of a highlight inside the book note is a setting, `obsidian.highlightTemplate` (OBS-016). No new command.
+
+- `highlight-template.ts` owns the two rules the other templates do not have: sections (`{{#note}}`) and the quote prefix repeated on every line. They are not in the quote template.
+- The default gives the same bytes as before, so an update alone changes no note. A test pins it.
+- `{{export_date}}` is refused there: the managed block would change every day and no export would be `unchanged`.
+- An older version refuses the new key in its native allowlist, but settings are local to a device, so no version reads another's.
 
 ### Increment: editing the metadata of a book (2026-12-28)
 

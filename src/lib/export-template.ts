@@ -7,7 +7,7 @@
 import { exportStrings } from './export-strings';
 import { sanitizeFileName } from './safe-path';
 
-export type TemplateKind = 'note' | 'canvas' | 'quote';
+export type TemplateKind = 'note' | 'highlight' | 'canvas' | 'quote';
 /** A title template names a file and is single-line; a body template is the file content. */
 export type TemplateRole = 'title' | 'body';
 export type TemplateValue = string | string[];
@@ -15,10 +15,13 @@ export type TemplateValues = Partial<Record<string, TemplateValue>>;
 
 const SHARED = ['title', 'subtitle', 'authors', 'author', 'author_sort', 'year', 'published', 'publisher', 'language',
   'pages', 'genres', 'series', 'number', 'isbn', 'isbn13', 'minima_id', 'export_date'];
+const ANNOTATION = ['note', 'chapter', 'highlight_id', 'created'];
 const PLACEHOLDERS: Record<TemplateKind, ReadonlySet<string>> = {
   note: new Set([...SHARED, 'cover', 'highlights']),
+  // Without the export date, which would change every highlight of a note once a day.
+  highlight: new Set(['highlight', ...ANNOTATION, ...SHARED.filter(name => name !== 'export_date')]),
   canvas: new Set([...SHARED, 'cover']),
-  quote: new Set([...SHARED, 'quote', 'note', 'chapter', 'highlight_id', 'created']),
+  quote: new Set([...SHARED, 'quote', ...ANNOTATION]),
 };
 const LIST_PLACEHOLDERS = new Set(['authors', 'genres']);
 const LINKABLE = new Set(['authors', 'genres', 'series', 'publisher', 'cover']);
@@ -103,6 +106,13 @@ function items(token: { name: string; link: boolean }, values: TemplateValues): 
   const list = (Array.isArray(raw) ? raw : raw === undefined || raw === '' ? [] : [raw]).filter((item) => item !== '');
   if (!token.link) return list;
   return list.map((item) => linkText(item, token.name)).filter((item) => item !== '').map((item) => '[[' + item + ']]');
+}
+
+/** Text with its placeholders filled in and nothing escaped. @throws Error when it does not parse. */
+export function renderText(source: string, values: TemplateValues): string {
+  const parsed = parse(source);
+  if ('error' in parsed) throw new Error(parsed.error);
+  return parsed.tokens.map(token => 'text' in token ? token.text : items(token, values).join(', ')).join('');
 }
 
 /** Whole-value list placeholder in frontmatter, e.g. "authors: {{authors|link}}". */

@@ -155,6 +155,8 @@ const SCROLL_REPORT_DELAY = 400;
 const SELECTION_REST = 1000;
 /** The same once the finger is up: the last change can be announced just after it. */
 const SELECTION_RELEASED = 100;
+/** How long after the release an end is still held where it turned the page, in ms: a slow device tells of it late. */
+const TURN_RELEASED = 300;
 /** How near to the line of the turn a dragged end counts as still there, in lines: a finger trembles. */
 const TURN_LINES = 1.5;
 
@@ -514,9 +516,11 @@ export class ReaderEngine {
     const options = { signal: this.abort.signal, capture: true, passive: true };
     const release = () => {
       // Notes where the ends are now: the last change may be announced only after the release.
-      this.noteSelectionEnds(doc);
+      this.followEnds(doc);
       this.selectionTurn.released();
-      this.turnedAt = null;
+      const turnedAt = this.turnedAt;
+      // Android can make the last change after it tells of the release, with the finger still at the corner.
+      if (turnedAt) setTimeout(() => { if (this.turnedAt === turnedAt) this.turnedAt = null; }, TURN_RELEASED);
       if (this.selectionReport !== undefined) this.reportSelectionAfter(SELECTION_RELEASED, doc, section);
     };
     const holdTouch = (event: Event) => { if (this.holdsPage()) event.stopImmediatePropagation(); };
@@ -526,11 +530,7 @@ export class ReaderEngine {
     doc.addEventListener('selectionchange', () => {
       if (this.touch && hasSelection(doc)) this.touch.selects = true;
       this.holdPage();
-      const before = this.selectionEnds;
-      if (!this.noteSelectionEnds(doc)) return;
-      if (before && this.restsAfterTurn(doc)) { this.putSelectionBack(doc, before); return; }
-      if (before) this.keepSelectionOnPage(doc, before);
-      this.selectionTurn.moved(this.pageAsked(doc));
+      if (this.followEnds(doc)) this.selectionTurn.moved(this.pageAsked(doc));
     }, options);
     doc.addEventListener('pointerup', release, options);
     // Android tells the page nothing of a handle while it is dragged, but asks for a menu once it is let go.
@@ -547,6 +547,14 @@ export class ReaderEngine {
       // lifts: a page dragged a little before that would stay between two pages.
       if (!this.holdsPage() && !this.view.renderer.scrolled) this.view.renderer.snap?.(0, 0);
     }, options);
+  }
+  /** Notes a change of the selection and corrects a dragged end that took too much; false when nothing new is asked for. */
+  private followEnds(doc: Document): boolean {
+    const before = this.selectionEnds;
+    if (!this.noteSelectionEnds(doc)) return false;
+    if (before && this.restsAfterTurn(doc)) { this.putSelectionBack(doc, before); return false; }
+    if (before) this.keepSelectionOnPage(doc, before);
+    return true;
   }
   /** Notes where the selection's ends are, and which of them moved; false when neither has. */
   private noteSelectionEnds(doc: Document): boolean {
@@ -628,7 +636,7 @@ export class ReaderEngine {
     const turnedAt = { direction, top: lineTop(end, direction) };
     this.turnedAt = turnedAt;
     await this.navigate(this.rtl ? -direction : direction);
-    // Let go during the turn: the passage ends where it was let go.
+    // Let go early in a slow turn: the passage ends where it was let go.
     if (this.turnedAt === turnedAt) this.takeFirstWord(doc, direction);
     if (this.reported) this.reportSelection(this.reported.doc, this.reported.section);
   }

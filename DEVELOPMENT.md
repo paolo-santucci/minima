@@ -599,6 +599,6 @@ Owner report from the Bigme, build 41: a selection is slow to start, seems not t
 
 - The selection had the system's pale tint, a grey that a fast e-ink refresh drops. E-ink mode now inverts selected text (`readerCSS`).
 - The selection bar moved with every change of the selection, each time a refresh of the panel. In E-ink mode the engine reports a dragged selection only when it is let go, or after 1 s of rest (Android does not always tell of the release).
-- After a turn the finger still lies at the corner, so the selection took all of the new page. On every device it now takes the first word there, and nothing more until the finger comes away from the line of the turn (`restsAfterTurn`).
+- After a turn the finger still lies at the corner, so the selection took all of the new page. On every device it now takes the first word there, and nothing more until the finger comes away from the line of the turn (`restsAfterTurn`). On the emulator the last move of the handle still took the page, because Android tells of it with or after the release; the end is now corrected at the release too, and for 300 ms after it.
 
 The work of one selection change is not the cause as far as measured: with Chromium slowed six times and a chapter of 600 paragraphs, no task passed 50 ms. The panel itself was not tried. `.maestro/selection-eink.yaml` replays the gestures with E-ink mode on. Rubric v1 unchanged.

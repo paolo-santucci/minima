@@ -117,6 +117,26 @@ test('a selection let go right after the turn ends with the first word of the ne
   await expect(selectionBar(page)).toBeInViewport({ ratio: 1 });
 });
 
+/** Android moves the selection by itself, and can tell the page of the last move only with or after the release. */
+for (const late of [false, true]) test(`the last move of a handle let go after a turn does not take the whole page, ${late ? 'told after' : 'not yet told at'} the release`, async ({ page }) => {
+  await drag(page, [200, 500], await lastWord(page));
+  await page.waitForTimeout(HELD);
+  const turned = (await reader(page)).selected;
+  const frame = bookFrame(page);
+  const box = (await (await frame.frameElement()).boundingBox())!;
+  const [x, y] = await lastWord(page);
+  await frame.evaluate(async ({ late, x, y }) => {
+    const release = () => document.dispatchEvent(new Event('contextmenu', { bubbles: true, cancelable: true }));
+    const { startContainer, startOffset } = document.caretRangeFromPoint(x, y)!;
+    if (late) { release(); await new Promise(resolve => setTimeout(resolve, 50)); }
+    document.getSelection()!.extend(startContainer, startOffset);
+    if (!late) release();
+  }, { late, x: x - box.x, y: y - box.y });
+  await page.waitForTimeout(300);
+  expect((await reader(page)).selected).toBe(turned);
+  await page.mouse.up();
+});
+
 test('a selection held at the first word goes back to the page before', async ({ page }) => {
   await drag(page, [200, 300], [100, 250], await firstWord(page));
   await page.waitForTimeout(HELD);

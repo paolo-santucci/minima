@@ -3,6 +3,7 @@ use crate::book_conflict::{valid_resolution, ResolutionChoice};
 use crate::content_store::{
     self, ContentAvailability, ContentOrigin, ContentWriteError, Recoverability,
 };
+use crate::journal_catalog;
 use crate::library_store::{BookMetadata, MAX_BOOK_BYTES};
 use crate::materialization_store::{is_v1_book_value, is_v2_book_value};
 use crate::reader_lease::WindowId;
@@ -95,6 +96,7 @@ impl SyncStore {
         // The versioned content migration creates or upgrades the shared schema
         // (including sync tables/triggers) before this store serves requests.
         content_store::migrate(&mut connection)?;
+        crate::catalog_schema::migrate(&mut connection)?;
         Ok(Self(connection))
     }
 
@@ -538,6 +540,7 @@ impl SyncStore {
             }) {
                 return Err(invalid_request());
             }
+            journal_catalog::project(&tx, &next.id, &head["value"]).map_err(db_error)?;
             tx.execute(
                 "UPDATE books SET title=?1,author=?2,filename=?3 WHERE id=?4",
                 params![&next.title, &next.author, &next.filename, &next.id],
@@ -564,6 +567,7 @@ impl SyncStore {
                 params![&next.id, &next.title, &next.author, &next.filename],
             )
             .map_err(db_error)?;
+            journal_catalog::project(&tx, &next.id, &head["value"]).map_err(db_error)?;
             content_store::install_content(&tx, &next.id, None, bytes, ContentOrigin::Import)
                 .map_err(content_write_error)?;
         }

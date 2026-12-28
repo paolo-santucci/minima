@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-edit-book-metadata"
+description = "Enables the edit_book_metadata command without any pre-configured scope."
+commands.allow = ["edit_book_metadata"]
+
+[[permission]]
+identifier = "deny-edit-book-metadata"
+description = "Denies the edit_book_metadata command without any pre-configured scope."
+commands.deny = ["edit_book_metadata"]

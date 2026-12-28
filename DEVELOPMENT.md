@@ -564,6 +564,29 @@ Owner decisions, after a discussion of automatic detection:
 
 Checked with unit tests and in Chromium. Not run on an e-ink device: how much inverted Night ghosts is open. The adapted `.maestro/system-bars.yaml` was not run. Rubric v1 unchanged.
 
+### Increment: editing the metadata of a book (2026-12-28)
+
+Owner request. `Edit details…` in the book actions edits title, authors (Calibre's notation: `&` between names, `&&` for an ampersand), year, series and number (LIB-021).
+
+- The EPUB is never touched, because its hash is the book's identity. The edit is a patch: `metadata-edit.ts` compares the typed fields with the ones shown, so an untouched year keeps its full date and an untouched author keeps the sort name of the EPUB. New command `edit_book_metadata` (64 commands).
+- Until now a received version of a book changed only title, author and file name of the row, and the other facts were always read from the EPUB. `journal_catalog.rs` now writes all of them, on every path that applies a version. A new path that applies a version has to call it.
+- The outbox payload of an edit has a `description`; the trigger on `books` still stages only three fields. Journal format unchanged. A device with an older version keeps the edited facts in its journal, but shows on its books only the title and the author.
+- Two versions of a book are now equivalent only when date, series and number agree too, otherwise a merge would drop one of two edits silently. The version choice in the sync details shows those facts.
+- Limits: a book that is only in the cloud, and the browser preview, offer no edit. Covers and the other fields are not editable.
+
+Checked with unit tests, Rust tests and Playwright over a fake native layer. Not run on a device or against a live sync folder. Rubric v1 unchanged.
+
+### Increment: selecting text across pages (2026-12-28)
+
+Owner report: a selection could not be dragged to the next page, and the page slid sideways while selecting. Traced on the hosted emulator and simulator:
+
+- The paginator took the touches that move a selection for a swipe, and dragged the page. The engine now keeps those touches from it, also while a handle passes over the other and the selection is empty for a moment.
+- The browser scrolls the paginator's box to follow a selection. The engine puts it back in the scroll event, before the frame is drawn.
+- A touch the browser takes over ends in `touchcancel`, which the paginator ignores, so the page could stay between two pages. It now settles.
+- iOS takes the text down to the end of the chapter when the finger is below the last line. A dragged end that leaves the page goes back to where it was.
+
+An end held for 800 ms at the last or first word of the page turns it (`selection-turn.ts`, bible §6.4). The finger's place is not used: Android sends the page no event while a handle is dragged, only a `contextmenu` when it is let go. While text is selected a swipe does nothing. `.maestro/selection.yaml` replays the gestures. Rubric v1 unchanged.
+
 ### Increment: a full share sheet on iPhone (2026-12-28)
 
 Reported from an iPhone: the share sheet opened as a narrow panel with its content cut off, from the export sheet and from a quote. Presented from tao's view controller, the sheet of iOS 26 opens at the right size (375 × 560 on the simulator) and then takes a landscape one (856 × 402), of which an upright iPhone shows a strip. A popover source, a preferred size and the page sheet style made no difference; a plain controller in a window of its own did, so `ios_sheets.rs` presents the sheet from one and removes the window when the sheet closes. What in tao causes it is not known. The iOS preview ran on `macos-15`, an older SDK than the release, so it could not show this: it now uses `macos-26`, as `store-release.yml` does, and `.maestro/share-sheet.yaml` opens the sheet twice. Seen on a simulator, not on a device; iPad was not looked at. Rubric v1 unchanged.

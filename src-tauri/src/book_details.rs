@@ -9,29 +9,29 @@ use crate::library_store::{
     MAX_CATALOG_TEXT_BYTES,
 };
 use crate::sync_http::{SyncError, SyncErrorCode};
-use rusqlite::{types::ValueRef, OptionalExtension};
+use rusqlite::{types::ValueRef, Connection, OptionalExtension};
 use serde::Serialize;
 use tauri::Manager;
 
 /// Every field but the first two is `None` or empty when the EPUB declares no
 /// such value, or when the cached column is out of bounds.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BookDetails {
-    title: String,
-    author: String,
-    title_sort: Option<String>,
-    subtitle: Option<String>,
-    authors: Option<Vec<CatalogAuthor>>,
-    published: Option<String>,
-    publisher: Option<String>,
-    language: Option<String>,
-    series: Option<String>,
-    series_index: Option<f64>,
-    isbn10: Option<String>,
-    isbn13: Option<String>,
-    subjects: Vec<String>,
-    pages: Option<u32>,
+    pub(crate) title: String,
+    pub(crate) author: String,
+    pub(crate) title_sort: Option<String>,
+    pub(crate) subtitle: Option<String>,
+    pub(crate) authors: Option<Vec<CatalogAuthor>>,
+    pub(crate) published: Option<String>,
+    pub(crate) publisher: Option<String>,
+    pub(crate) language: Option<String>,
+    pub(crate) series: Option<String>,
+    pub(crate) series_index: Option<f64>,
+    pub(crate) isbn10: Option<String>,
+    pub(crate) isbn13: Option<String>,
+    pub(crate) subjects: Vec<String>,
+    pub(crate) pages: Option<u32>,
 }
 
 const DETAILS_SELECT: &str = "SELECT title, author, subtitle, authors_json, published, publisher,
@@ -45,10 +45,20 @@ const DETAILS_SELECT: &str = "SELECT title, author, subtitle, authors_json, publ
 ///
 /// `storage-error` when SQLite fails; `invalid-request` for an unknown or removed book.
 pub(crate) fn details(store: &CatalogBackfill, book_id: &str) -> Result<BookDetails, SyncError> {
-    let storage_error = |_| SyncError::new(SyncErrorCode::StorageError);
     store.check_one(book_id)?;
-    store
-        .connection()
+    read_details(store.connection(), book_id)
+}
+
+/// The stored facts of one book, inside the caller's transaction if it has one.
+///
+/// # Errors
+///
+/// As [`details`].
+pub(crate) fn read_details(
+    connection: &Connection,
+    book_id: &str,
+) -> Result<BookDetails, SyncError> {
+    connection
         .query_row(DETAILS_SELECT, [book_id], |row| {
             let text = |index| -> rusqlite::Result<Option<String>> {
                 Ok(catalog_text(row.get_ref(index)?, MAX_CATALOG_NAME_BYTES).map(str::to_owned))
@@ -85,7 +95,7 @@ pub(crate) fn details(store: &CatalogBackfill, book_id: &str) -> Result<BookDeta
             })
         })
         .optional()
-        .map_err(storage_error)?
+        .map_err(|_| SyncError::new(SyncErrorCode::StorageError))?
         .ok_or(SyncError::new(SyncErrorCode::InvalidRequest))
 }
 

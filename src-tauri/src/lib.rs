@@ -19,11 +19,13 @@ mod ios_sheets;
 #[cfg(target_os = "ios")]
 mod ios_viewport;
 mod ipc_support;
+mod journal_catalog;
 mod library_replacement;
 mod library_store;
 mod local_import;
 mod materialization_commands;
 mod materialization_store;
+mod metadata_edit;
 mod note_share;
 mod object_download;
 mod obsidian_file;
@@ -68,6 +70,7 @@ use materialization_commands::{
     redownload_sync_content, remove_sync_publication, resolve_sync_annotation,
     restore_sync_publication,
 };
+use metadata_edit::edit_book_metadata;
 use note_share::share_note;
 use object_download::{cancel_remote_download, download_remote_object};
 use obsidian_file::{
@@ -349,6 +352,7 @@ pub fn run() {
             create_vault_quote,
             write_vault_cover,
             read_book_details,
+            edit_book_metadata,
             set_status_bar_hidden
         ])
         // Lease tokens belong to one document: revoke them when the webview
@@ -629,8 +633,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 63);
-        assert_eq!(handlers.len(), 63);
+        assert_eq!(manifest.len(), 64);
+        assert_eq!(handlers.len(), 64);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

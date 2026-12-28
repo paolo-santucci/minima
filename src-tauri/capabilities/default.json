@@ -64,6 +64,7 @@
     "allow-create-vault-note",
     "allow-create-vault-quote",
     "allow-write-vault-cover",
-    "allow-read-book-details"
+    "allow-read-book-details",
+    "allow-set-status-bar-hidden"
   ]
 }

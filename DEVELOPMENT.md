@@ -307,6 +307,17 @@ A cloud card was arranged by title and author alone: the backfill reads series, 
 
 Checked with a mocked native layer in Chromium and WebKit, not on a device. Rubric v1 unchanged.
 
+## Increment: system bars hidden while reading (2026-12-28)
+
+The page of the book hides the Android system bars and the iOS status bar; they come back with the controls (bible §2, owner decision 14).
+
+- The book is laid out with `--reading-inset-*`, the edges covered while the bars are hidden, so it does not move when they return. `--inset-*` is for everything else.
+- iOS gives no such value: a top safe area up to 40 px is read as a status bar, a larger one as a cutout.
+- New command `set_status_bar_hidden` (63 commands), for iOS only; Android uses `MinimaSystemBars.hide`.
+- `.maestro/immersive-reading.yaml` shows the page before, during and after the controls, on both platforms.
+
+Not tried on a physical device. Rubric v1 unchanged.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).

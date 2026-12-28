@@ -474,7 +474,7 @@ test.describe('under the system bars of Android', () => {
 
   test('the reading controls stay clear of bars that only the shell reports', async ({ page }) => {
     await page.addInitScript(() => {
-      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 24, right: 0, bottom: 48, left: 0 } }));
+      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 24, right: 0, bottom: 48, left: 0, reading: { top: 0, right: 0, bottom: 0, left: 0 } } }));
       Object.assign(window, { MinimaInsets: { request } });
     });
     await openFixture(page);
@@ -510,7 +510,7 @@ test.describe('under the status bar of Android', () => {
 
   test('the scrolled library, settings and book map stay off the clock', async ({ page }) => {
     await page.addInitScript(() => {
-      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 40, right: 0, bottom: 0, left: 0 } }));
+      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 40, right: 0, bottom: 0, left: 0, reading: { top: 0, right: 0, bottom: 0, left: 0 } } }));
       Object.assign(window, { MinimaInsets: { request } });
     });
     await openFixture(page);

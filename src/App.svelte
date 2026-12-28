@@ -147,7 +147,7 @@
   import { lastReadWhere, loadLastRead, saveLastRead, type LastRead, relocatedLastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, DEFAULT_PAGE_EXTRAS, loadPageExtras, normalizePageExtras, savePageExtras, volumeKeysTurnPages, type PageExtras } from './lib/page-extras';
-  import { matchSystemBars } from './lib/system-bars';
+  import { hideSystemBars, matchSystemBars } from './lib/system-bars';
   import { followVolumeKeys, shellVolumeKeys, type VolumeKey } from './lib/volume-keys';
   import { chapterPosition, type MapFilter } from './lib/book-map';
   import { keyAction } from './lib/page-keys';
@@ -752,6 +752,9 @@
     return () => { for (const [name] of entries) root.style.removeProperty(name); };
   });
   $effect(() => matchSystemBars(window, appearance));
+  /** Only the page of the book: the system bars come back with the controls and whatever opens from them (bible §2). */
+  const immersive = $derived(current !== null && !controls && panel === null && !exportOpen && !settingsOpen);
+  $effect(() => hideSystemBars(window, immersive));
   /** A success toast (bible §6.7) goes after 6 s; a page turn dismisses it too (see relocate). */
   $effect(() => {
     if (!exportView?.success) return;
@@ -2677,7 +2680,7 @@
   {#if error}<div class="notice error" role="alert"><span class="error-text">{error}</span><button class="text-button" onclick={() => error = ''}>{strings.dismiss}</button></div>{/if}
 {/snippet}
 
-<main data-appearance={appearance} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
+<main data-appearance={appearance} class:reading={current !== null} style={Object.entries(pageVariables).map(([name, value]) => `${name}: ${value}`).join('; ')}>
   {#if !current}
     <section class="library">
       <!-- Header (bible §6.6): wordmark, sync now, import and settings. -->

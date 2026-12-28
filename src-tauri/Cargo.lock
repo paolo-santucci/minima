@@ -2331,6 +2331,7 @@ version = "0.1.0"
 dependencies = [
  "android-native-keyring-store",
  "base64 0.22.1",
+ "block2",
  "flate2",
  "getrandom 0.4.4",
  "keyring-core",

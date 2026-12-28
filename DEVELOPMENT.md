@@ -586,3 +586,9 @@ Owner report: a selection could not be dragged to the next page, and the page sl
 - iOS takes the text down to the end of the chapter when the finger is below the last line. A dragged end that leaves the page goes back to where it was.
 
 An end held for 800 ms at the last or first word of the page turns it (`selection-turn.ts`, bible §6.4). The finger's place is not used: Android sends the page no event while a handle is dragged, only a `contextmenu` when it is let go. While text is selected a swipe does nothing. `.maestro/selection.yaml` replays the gestures. Rubric v1 unchanged.
+
+### Increment: a full share sheet on iPhone (2026-12-28)
+
+Reported from an iPhone: the share sheet opened as a narrow panel with its content cut off, from the export sheet and from a quote. Presented from tao's view controller, the sheet of iOS 26 opens at the right size (375 × 560 on the simulator) and then takes a landscape one (856 × 402), of which an upright iPhone shows a strip. A popover source, a preferred size and the page sheet style made no difference; a plain controller in a window of its own did, so `ios_sheets.rs` presents the sheet from one and removes the window when the sheet closes. What in tao causes it is not known. The iOS preview ran on `macos-15`, an older SDK than the release, so it could not show this: it now uses `macos-26`, as `store-release.yml` does, and `.maestro/share-sheet.yaml` opens the sheet twice. Seen on a simulator, not on a device; iPad was not looked at. Rubric v1 unchanged.
+
+The same change fixes two defects of the E-ink book map, found by a test that failed on WebKit. A list measured again, as when the chapters' first words arrive, went back to the current chapter and undid a page turn. The first words were never read when the controls opened before the book had finished loading.

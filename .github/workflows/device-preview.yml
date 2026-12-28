@@ -10,7 +10,9 @@ name: Device preview
 #
 #   Android   ubuntu-24.04 with KVM, inside the published development image
 #             (ghcr.io/paolo-santucci/minima), on its headless emulator
-#   iOS       macos-15 (Apple Silicon), on a throwaway simulator
+#   iOS       macos-26 (Apple Silicon), on a throwaway simulator. The same image
+#             as store-release.yml: the look of the system sheets follows the
+#             SDK of the build, so an older one hides what readers get
 #
 # The emulator, the simulator, Maestro and the reports are the actions of
 # paolo-santucci/common-device-preview, pinned by commit. They call
@@ -131,7 +133,7 @@ jobs:
   ios:
     name: iOS simulator
     if: github.event_name == 'pull_request' || inputs.target != 'android'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     steps:
       - name: Checkout

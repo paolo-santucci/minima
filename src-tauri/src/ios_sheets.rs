@@ -3,14 +3,16 @@
 
 use crate::obsidian_file::{NoteFileCode, NoteFileError};
 use crate::vault_ios::granted_folder;
+use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL};
+use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_ui_kit::{
-    UIActivityViewController, UIAdaptivePresentationControllerDelegate, UIDocumentPickerDelegate,
-    UIDocumentPickerViewController, UIPresentationController, UIViewController,
+    UIActivityType, UIActivityViewController, UIAdaptivePresentationControllerDelegate, UIDevice,
+    UIDocumentPickerDelegate, UIDocumentPickerViewController, UIPresentationController,
+    UIUserInterfaceIdiom, UIViewController, UIWindow,
 };
 use objc2_uniform_type_identifiers::UTTypeFolder;
 use std::cell::{Cell, RefCell};
@@ -111,9 +113,18 @@ pub(crate) async fn share(
         .and_then(|()| std::fs::write(&file, &content))
         .map_err(|error| NoteFileError::from_io(&error))?;
     present(app, move |presenter, mtm| {
+        let Some(page) = presenter.view().and_then(|view| view.window()) else {
+            return; // never: the page is on the screen when it asks for the sheet
+        };
+        let Some(layer) = window_over(&page, mtm) else {
+            return;
+        };
         let sheet = share_sheet(mtm, &content, &file);
-        anchor(&sheet, presenter);
-        presenter.presentViewController_animated_completion(&sheet, true, None);
+        anchor(&sheet, &layer.presenter, mtm);
+        close_with(&sheet, layer.window, page);
+        layer
+            .presenter
+            .presentViewController_animated_completion(&sheet, true, None);
     })
 }
 
@@ -138,8 +149,45 @@ fn share_sheet(
     }
 }
 
+/// A clear window with a controller to present from.
+struct Layer {
+    window: Retained<UIWindow>,
+    presenter: Retained<UIViewController>,
+}
+
+/// A window over the page's for the share sheet. Presented from the page's own controller, which
+/// is tao's, the sheet of iOS 26 measures itself for landscape on an upright iPhone and ends as a
+/// narrow panel with its content cut off. From a plain controller it does not.
+fn window_over(page: &UIWindow, mtm: MainThreadMarker) -> Option<Layer> {
+    let window = UIWindow::initWithWindowScene(UIWindow::alloc(mtm), &*page.windowScene()?);
+    let presenter = UIViewController::new(mtm);
+    window.setRootViewController(Some(&presenter));
+    window.makeKeyAndVisible();
+    Some(Layer { window, presenter })
+}
+
+/// Remove `window` when the sheet closes, shared or not, and give the keyboard back to the page.
+/// Until then the sheet's handler is what keeps the window alive.
+fn close_with(
+    sheet: &UIActivityViewController,
+    window: Retained<UIWindow>,
+    page: Retained<UIWindow>,
+) {
+    let closed = RcBlock::new(
+        move |_: *mut UIActivityType, _: Bool, _: *mut NSArray, _: *mut NSError| {
+            window.setHidden(true);
+            page.makeKeyWindow();
+        },
+    );
+    // SAFETY: a live block of the documented signature, which UIKit copies.
+    unsafe { sheet.setCompletionWithItemsHandler(RcBlock::as_ptr(&closed)) };
+}
+
 /// On iPad the sheet is a popover, which needs a place: the bottom centre of the page.
-fn anchor(sheet: &UIActivityViewController, presenter: &UIViewController) {
+fn anchor(sheet: &UIActivityViewController, presenter: &UIViewController, mtm: MainThreadMarker) {
+    if UIDevice::currentDevice(mtm).userInterfaceIdiom() != UIUserInterfaceIdiom::Pad {
+        return;
+    }
     let (Some(popover), Some(view)) = (sheet.popoverPresentationController(), presenter.view())
     else {
         return;

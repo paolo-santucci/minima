@@ -68,7 +68,7 @@ test('the preview holds a read-only token and no secret, on hosted runners only'
   assert.doesNotMatch(workflow, /secrets\.|self-hosted|environment:|id-token|packages: write/);
   assert.deepEqual(
     [...workflow.matchAll(/^ {4}runs-on: (.+)$/gm)].map((match) => match[1]),
-    ['ubuntu-24.04', 'macos-15'],
+    ['ubuntu-24.04', 'macos-26'],
   );
   for (const checkout of workflow.match(/uses: actions\/checkout@v4\n(?: {8}.*\n)*/g) ?? []) {
     assert.match(checkout, /persist-credentials: false/);

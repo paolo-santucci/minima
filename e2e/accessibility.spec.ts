@@ -783,6 +783,8 @@ test.describe('book map (bible §6.3)', () => {
 
     const pager = page.getByRole('navigation', { name: 'Map pages' });
     await expect(pager).toHaveText(/^‹ Page 1 of \d+ ›$/);
+    // The chapters' first words come later and make the rows taller, so there are more pages then.
+    await expect(page.locator('.book-map .rail .opening').first()).toBeAttached();
     const previous = pager.getByRole('button', { name: 'Previous map page' });
     await expect(previous).toBeHidden();
     const shown = () => page.locator('.book-map .rail > li:not([hidden])').count();
@@ -797,6 +799,27 @@ test.describe('book map (bible §6.3)', () => {
     await expect(pager).toContainText('Page 2 of');
     await expect(previous).toBeVisible();
     await expect(page.locator('.book-map')).toHaveCSS('overflow-y', 'hidden');
+  });
+
+  test('in E-ink a list measured again keeps the page the reader turned to', async ({ page }) => {
+    await seedEink(page);
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto('/');
+    await importAndOpen(page, 'long.epub', chaptersFixture(Array.from({ length: 40 }, (_, n) => 'Chapter ' + (n + 1))));
+    await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
+    await revealControls(page);
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await expect(page.locator('.book-map .rail .opening').first()).toBeAttached();
+    const pager = page.getByRole('navigation', { name: 'Map pages' });
+    await pager.getByRole('button', { name: 'Next map page' }).click();
+    await expect(pager).toContainText('Page 2 of');
+
+    // Any new measure does: this one changes nothing on the screen.
+    await page.evaluate(() => new Promise(done => {
+      dispatchEvent(new Event('resize'));
+      requestAnimationFrame(() => requestAnimationFrame(done));
+    }));
+    await expect(pager).toContainText('Page 2 of');
   });
 });
 

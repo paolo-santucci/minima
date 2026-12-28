@@ -1144,7 +1144,8 @@
   let statusButton = $state<HTMLButtonElement | null>(null);
   /** Each chapter's first words, for the book map; read once per book, when the controls first open. */
   let openings = $state.raw<ReadonlyMap<string, string>>(new Map());
-  let readOpenings: (() => Promise<void>) | null = null;
+  /** State, because the controls can open while the book is still loading, before there is anything to read. */
+  let readOpenings = $state.raw<(() => Promise<void>) | null>(null);
   $effect(() => {
     if (!controls || !readOpenings) return;
     const read = readOpenings;

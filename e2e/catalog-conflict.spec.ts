@@ -122,7 +122,7 @@ async function installNativeCatalogMock(page: Page, reject: boolean, remote = fa
 async function mockNativeCatalog(page: Page, reject: boolean, remote = false) {
   await installNativeCatalogMock(page,reject,remote);
   await page.goto('/');
-  if (!remote) await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
+  if (!remote) await expect(page.getByRole('button',{name:'Local title',exact:true})).toBeVisible();
   await openSyncPanel(page);
   await expect(choiceRows(page)).toHaveCount(1);
   await expect(choiceRows(page)).toContainText(SYNC.choices.book(2));
@@ -141,7 +141,7 @@ test('native catalog requires explicit confirmation and refreshes resolved metad
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByText('Conflict resolved on this device.')).toBeVisible();
   await expect(page.locator('.sync-choices')).toBeFocused();
-  await expect(page.getByRole('button',{name:'Reviewed title Author'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Reviewed title',exact:true})).toBeVisible();
   await expect(review).toHaveCount(0);
 });
 
@@ -188,7 +188,7 @@ test('native catalog does not silently retry a rejected conflict review', async 
   await chooseVersion(page);
   await expect(page.getByText('This review is out of date. Review the refreshed list.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
-  await expect(page.getByRole('button',{name:'Local title Author'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Local title',exact:true})).toBeVisible();
   await expect(useVersion(page)).toHaveCount(0);
 });
 
@@ -204,7 +204,7 @@ test('remote-only conflict confirmation resolves the journal without adding a lo
   await chooseVersion(page);
   await expect(page.locator('html')).toHaveAttribute('data-resolution-attempts','1');
   await expect(page.getByText('Conflict resolved on this device.')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Reviewed title Author'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Reviewed title',exact:true})).toHaveCount(0);
   await expect(review).toHaveCount(0);
 });
 

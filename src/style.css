@@ -71,6 +71,8 @@ h2, h3 { overflow-wrap: anywhere; }
 .book, .continue { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* A file name used as a title has no space to break at, so it may break anywhere (bible §6.6). */
 .book strong { overflow-wrap: anywhere; font: 600 .8125rem/1.25 var(--page-serif); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Grouped by author, the title takes the author's line; a folder card keeps its count there (bible §6.6). */
+.shelf.by-author .book:not(.series-card) strong { -webkit-line-clamp: 3; line-clamp: 3; }
 .book span:not(.cover):not(.cover *) { font-size: .75rem; color: var(--page-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Header, panel, toolbar and chapter time are rows, so a panel ends where the toolbar begins
    however often it wraps. The publication spans the first three rows: it does not resize when

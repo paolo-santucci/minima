@@ -34,7 +34,7 @@
     /** The tapped download of a book that is not on this device; its value, never motion, changes. */
     download?: CloudCardState;
     coverUrl: string | undefined;
-    /** Null in the grid, which shows the author; a folder's caption replaces it, empty when unknown. */
+    /** Null shows the author. Any other text replaces it, and an empty one leaves the line out. */
     caption: string | null;
     /** Reading progress or finished (bible §6.6); drawn on the cover and said in its name, never as a number. */
     mark: ReadingMark;

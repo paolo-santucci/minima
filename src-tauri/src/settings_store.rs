@@ -25,6 +25,7 @@ const KEYS: &[(&str, bool)] = &[
     ("obsidian.coversFolder", true),
     ("obsidian.noteTitleTemplate", false),
     ("obsidian.noteTemplate", false),
+    ("obsidian.highlightTemplate", false),
     ("map.canvasFolder", true),
     ("map.coversFolder", true),
     ("map.canvasTitleTemplate", false),

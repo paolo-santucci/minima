@@ -16,4 +16,5 @@
 {/if}
 <SettingsTemplates {form} {values} {strings} kind="note" rows={19}
   title={{ key: 'obsidian.noteTitleTemplate', label: strings.noteTitleTemplate }}
-  body={{ key: 'obsidian.noteTemplate', label: strings.noteTemplate }} />
+  body={{ key: 'obsidian.noteTemplate', label: strings.noteTemplate }}
+  highlight={{ key: 'obsidian.highlightTemplate', label: strings.highlightTemplate }} />

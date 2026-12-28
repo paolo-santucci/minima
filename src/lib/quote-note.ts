@@ -5,7 +5,7 @@
  */
 import { renderTemplate } from './export-template';
 import type { BookMetadata, Highlight } from './model';
-import { bookValues, fileStem, localDate, type BookDetails } from './new-note';
+import { bookValues, fileStem, highlightValues, type BookDetails } from './new-note';
 import type { SettingsModel } from './settings';
 
 export interface QuoteNote {
@@ -18,11 +18,7 @@ export function renderQuoteNote(
   book: BookMetadata, highlight: Highlight, settings: Pick<SettingsModel, 'quote.titleTemplate' | 'quote.template'>,
   details: BookDetails, now: Date,
 ): QuoteNote {
-  const values = {
-    ...bookValues(book, details, now),
-    quote: highlight.text, note: highlight.note, chapter: highlight.chapter,
-    highlight_id: highlight.id, created: localDate(new Date(highlight.createdAt)),
-  };
+  const values = { ...bookValues(book, details, now), ...highlightValues(highlight), quote: highlight.text };
   const content = withHighlightId(renderTemplate(settings['quote.template'], 'body', values), highlight.id);
   return { stem: fileStem(settings['quote.titleTemplate'], values, 'quote'), content: content.trimEnd() + '\n' };
 }

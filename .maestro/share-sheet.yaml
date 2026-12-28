@@ -43,7 +43,14 @@ appId: ${APP_ID}
           when:
             notVisible: 'minima-smoke.*'
           commands:
-            - tapOn: 'Browse'
+            # The first tap can be lost while Files still loads.
+            - repeat:
+                times: 5
+                while:
+                  visible: 'No Recents'
+                commands:
+                  - tapOn: 'Browse'
+                  - waitForAnimationToEnd
             - tapOn:
                 text: 'On My iPhone'
                 optional: true

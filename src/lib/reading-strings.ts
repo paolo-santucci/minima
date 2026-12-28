@@ -4,7 +4,7 @@ import { UI_LANGUAGE, type UiLanguage } from './strings';
 
 export interface ReadingStrings {
   layout: string; pages: string; scroll: string;
-  /** Why Scroll cannot be chosen in the E-ink appearance. */
+  /** Why Scroll cannot be chosen in E-ink mode. */
   scrollUnavailable: string;
   volumeKeys: string;
 }

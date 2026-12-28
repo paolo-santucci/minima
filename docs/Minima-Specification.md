@@ -246,15 +246,17 @@ This diagram describes target states. The current implementation keeps much of t
 | Alignment | Justified, hyphenated in the book's language | Justified or Ragged right | Device-local |
 | Text scale | 100% | 80–180%, UI increments 5% | Device-local |
 | Line spacing | 1.65 | 1.2–2.2, UI increments 0.05 | Device-local |
+| Paragraph spacing | As in the book | As in the book, or 0–2 times the text size, UI increments 0.25 | Device-local |
 | Page margin | 24 CSS px | 12–48 px, UI increments 4 px | Device-local |
-| Appearance | Paper, following the system | Paper, Night or E-ink, plus Follow system (Paper/Night only) | Device-local localStorage (`minima.appearance.v1`) |
+| Appearance | Paper, following the system | Paper or Night, plus Follow system | Device-local localStorage (`minima.appearance.v1`) |
+| E-ink mode | Off | On or off, in Settings; draws Paper black on white and Night white on black | Device-local (`minima.appearance.v1`) |
 | Status line | Time left in the chapter | Time or Pages; a tap on the status line switches | Device-local (`minima.status-line.v1`) |
 | Page extras | All off | Chapter title at the top, clock, battery (where the WebView reports it) | Device-local (`minima.page-extras.v1`) |
 | Tap zones | Edges | Edges or Forward anywhere (UX-012) | Device-local (`minima.page-extras.v1`) |
 
 **UX-015.** Preference values SHALL be normalized before generating CSS. User input SHALL NOT inject arbitrary stylesheet content. A change SHALL reflow reflowable publications while preserving a logical locator, not a physical page number. Publisher-fixed layouts may restrict customization and should be identified without claiming full support.
 
-**UX-016.** The appearance preference SHALL persist on the device and offer Paper (default), Night and E-ink (pure black on white, for e-paper panels). Follow system, on by default, SHALL switch between Paper and Night with the OS colour scheme; choosing an appearance by hand turns it off, and E-ink is never followed. Every colour of the page and the chrome SHALL come from the active appearance's tokens (UI design bible §4.1 and §5), with body text at least 7:1 and muted text at least 4.5:1; E-ink SHALL paint the chrome in pure black and white only. Avoid decorative animation. OS accessibility overrides SHALL take priority over purely aesthetic defaults where feasible.
+**UX-016.** The appearance preference SHALL persist on the device and offer Paper (default) and Night. Follow system, on by default, SHALL switch between them with the OS colour scheme; choosing a theme by hand turns it off. E-ink mode, for e-paper panels, SHALL be a device-local setting of the Settings page, off by default and never detected or suggested; it draws Paper in pure black on white and Night as its inverse. Every colour of the page and the chrome SHALL come from the active appearance's tokens (UI design bible §4.1 and §5), with body text at least 7:1 and muted text at least 4.5:1; E-ink mode SHALL paint the chrome in pure black and white only. The Appearance panel SHALL be divided into pages that need no scrolling on a phone-sized screen, E-ink ones included, and leave enough of the text in view to show the effect of a change. Avoid decorative animation. OS accessibility overrides SHALL take priority over purely aesthetic defaults where feasible.
 
 ### 4.5 Settings, library view and series folders
 
@@ -1116,7 +1118,7 @@ The browser development preview uses IndexedDB database `minima-poc`, version 1,
 
 **DAT-003.** Normal catalog listing SHALL not retrieve all native BLOBs. Native reads return publication bytes on demand. Current import uses bounded Base64 IPC and native reads use binary IPC; these are not streaming. On mobile, verify peak memory, cancellation and OS termination behavior with large books, and replace transport with bounded streaming or staged files if needed.
 
-**DAT-004.** Device-local preferences, credentials, file permissions and runtime state SHALL remain separate from synchronized reading data. Typography is currently persisted in localStorage. The appearance (Paper, Night, E-ink, Follow system) is persisted in localStorage on the device and is never synchronized.
+**DAT-004.** Device-local preferences, credentials, file permissions and runtime state SHALL remain separate from synchronized reading data. Typography is currently persisted in localStorage. The appearance (Paper, Night, Follow system, E-ink mode) is persisted in localStorage on the device and is never synchronized.
 
 **DAT-005 (proposed).** Provide a documented local backup/recovery mechanism independent of cloud sync. Exporting Markdown is not a complete library backup. Until such a mechanism exists, explain the data consequences of uninstall, clear-data, provider disconnect and deletion. Do not promise recovery of data never backed up or synchronized.
 
@@ -1201,7 +1203,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 60 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 63 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
@@ -1219,6 +1221,7 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 | `find_vault_note` | `note` or `canvas`, book fingerprint | Missing, ambiguous, or a one-use token with content and filename. |
 | `create_vault_note`, `create_vault_quote`, `write_vault_cover` | sanitized stem, content or Base64 image | New file in the configured folder, never a replacement. |
 | `read_book_details` | book fingerprint | Catalog metadata of one book. |
+| `set_status_bar_hidden` | boolean | Hides or shows the iOS status bar; no effect on Linux and Android. |
 | `read_sync_snapshot` | include pending flag | Local revision, serialized document, optional oldest pending snapshot. |
 | `commit_sync_snapshot` | expected revision, document, optional sequence | Boolean CAS result; exact pending acknowledgement in same transaction. |
 | `sync_http_request` | provider scope and request | Bounded response status, selected headers and UTF-8 body. |

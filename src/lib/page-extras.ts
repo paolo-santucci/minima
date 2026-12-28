@@ -4,7 +4,7 @@
  * (bible §6.5, items 7 and 8). All extras are off by default, so the clean
  * page stays the default (P1). Device-local, like typography (UX-015).
  */
-import type { AppearanceName } from './appearance';
+import { isEink, type AppearanceName } from './appearance';
 import { normalizeTapPreset, type TapPreset } from './tap-zones';
 
 export interface PageExtras {
@@ -21,7 +21,7 @@ export const DEFAULT_PAGE_EXTRAS: PageExtras = { runningHead: false, clock: fals
 
 /** On in E-ink and off otherwise, until the reader chooses (owner decision 7). */
 export const volumeKeysTurnPages = (extras: PageExtras, appearance: AppearanceName): boolean =>
-  extras.volumeKeys ?? appearance === 'eink';
+  extras.volumeKeys ?? isEink(appearance);
 
 export function normalizePageExtras(value: unknown): PageExtras {
   const v = value && typeof value === 'object' ? value as Partial<Record<keyof PageExtras, unknown>> : {};

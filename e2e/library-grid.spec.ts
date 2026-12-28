@@ -303,6 +303,8 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
         case 'plugin:app|remove_listener':
           Object.assign(mock, { back: undefined });
           return null;
+        // The iOS status bar follows the reading page (e2e/immersive-reading.spec.ts).
+        case 'set_status_bar_hidden': return null;
         default:
           mock.unknown.push(command);
           throw new Error('Unexpected native command: ' + command);
@@ -2166,7 +2168,7 @@ test('grouping, sorting, folder use and the fill stay local and write nothing', 
   expect(foreign).toEqual([]);
   const sent = await page.evaluate(() => [...new Set(window.__mock.commands)].sort());
   // Reads and the backfill only: no mutating or provider command.
-  const local = ['backfill_catalog_metadata', 'list_library', 'list_reading_marks', 'list_materialization_catalog', 'read_cover_thumbnail', 'read_sync_settings', 'read_sync_snapshot', 'supports_obsidian_file_export'];
+  const local = ['backfill_catalog_metadata', 'list_library', 'list_reading_marks', 'list_materialization_catalog', 'read_cover_thumbnail', 'read_sync_settings', 'read_sync_snapshot', 'set_status_bar_hidden', 'supports_obsidian_file_export'];
   expect(sent).toContain('backfill_catalog_metadata');
   expect(sent.filter(command => !local.includes(command))).toEqual([]);
 });

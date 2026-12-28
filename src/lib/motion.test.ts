@@ -13,6 +13,7 @@ describe('motion tokens (bible §7)', () => {
   it('has no motion at all in E-ink, whatever the OS preference', () => {
     for (const reduced of [false, true]) {
       expect(motionFor('eink', reduced)).toEqual({ controlsIn: 0, controlsOut: 0, toast: 0, pageTurn: false });
+      expect(motionFor('eink-night', reduced)).toEqual(motionFor('eink', reduced));
     }
   });
 

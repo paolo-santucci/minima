@@ -40,12 +40,15 @@
    * the form of each export are the application's snippets, which own their settings.
    */
   let {
-    strings, entry = 'page', preview, ready, unreadable = false, snapshot, state: syncState, mark, overview, lastSuccess, now, transition,
+    strings, entry = 'page', eink, oneink, preview, ready, unreadable = false, snapshot, state: syncState, mark, overview, lastSuccess, now, transition,
     onbeforechange, onchanged, onclose, notices, exports, exportForm, exportTitles, technical, onrestore,
     cloud, cloudUnread, covers, cloudRestarted, onsyncopen, oncleanup, oncleanupcancel,
   }: {
     strings: SettingsStrings;
     entry?: SettingsEntry;
+    /** Whether minima draws for an e-ink screen, and the reader's change of it (bible §8.1). */
+    eink: boolean;
+    oneink: (on: boolean) => void;
     /** Browser preview: the row says so and opens nothing; no setup, no call. */
     preview: boolean;
     /** The application's snapshot has been read. False: no service is drawn, so `Not connected` never flashes first. */
@@ -401,6 +404,13 @@
           {/if}
         </section>
         {@render exports(kind => open(exportLevel(kind)))}
+        <section class="settings-section" aria-labelledby="{titleId}-display">
+          <h3 class="settings-label" id="{titleId}-display">{strings.displaySection}</h3>
+          <label class="settings-row">
+            <span class="settings-row-text"><span id="{titleId}-eink">{strings.einkMode}</span><span class="settings-detail" id="{titleId}-eink-detail">{strings.einkModeDetail}</span></span>
+            <input type="checkbox" checked={eink} aria-labelledby="{titleId}-eink" aria-describedby="{titleId}-eink-detail" onchange={e => oneink(e.currentTarget.checked)} />
+          </label>
+        </section>
       {:else if level.id === 'export'}
         <div class="settings-section settings-form">{@render exportForm(level.kind)}</div>
       {:else if level.id === 'sync'}

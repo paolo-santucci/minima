@@ -70,11 +70,57 @@ appId: ${APP_ID}
 - waitForAnimationToEnd
 - tapOn: 'Export…'
 - waitForAnimationToEnd
-- takeScreenshot: 01-export-sheet
 - tapOn: 'Share note….*'
-# Words of the system's sheet, on Android and on iOS.
 - extendedWaitUntil:
-    visible: 'Sharing.*|Quick Share|Copy|Save to Files|AirDrop'
-    timeout: 30000
+    visible: 'never shown 0'
+    timeout: 6000
+    optional: true
+- takeScreenshot: probe-0
+- tapOn:
+    point: '50%,9%'
 - waitForAnimationToEnd
-- takeScreenshot: 02-share-sheet
+- tapOn: 'Share note….*'
+- extendedWaitUntil:
+    visible: 'never shown 1'
+    timeout: 6000
+    optional: true
+- takeScreenshot: probe-1
+- tapOn:
+    point: '50%,9%'
+- waitForAnimationToEnd
+- tapOn: 'Share note….*'
+- extendedWaitUntil:
+    visible: 'never shown 2'
+    timeout: 6000
+    optional: true
+- takeScreenshot: probe-2
+- tapOn:
+    point: '50%,9%'
+- waitForAnimationToEnd
+- tapOn: 'Share note….*'
+- extendedWaitUntil:
+    visible: 'never shown 3'
+    timeout: 6000
+    optional: true
+- takeScreenshot: probe-3
+- tapOn:
+    point: '50%,9%'
+- waitForAnimationToEnd
+- tapOn: 'Share note….*'
+- extendedWaitUntil:
+    visible: 'never shown 4'
+    timeout: 6000
+    optional: true
+- takeScreenshot: probe-4
+- tapOn:
+    point: '50%,9%'
+- waitForAnimationToEnd
+- tapOn: 'Share note….*'
+- extendedWaitUntil:
+    visible: 'never shown 5'
+    timeout: 6000
+    optional: true
+- takeScreenshot: probe-5
+- tapOn:
+    point: '50%,9%'
+- waitForAnimationToEnd

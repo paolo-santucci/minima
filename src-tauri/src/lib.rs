@@ -78,6 +78,7 @@ use reading_marks::{list_reading_marks, ReadingMarksStore};
 use reading_store::{read_reading_state_v2, write_leased_reading_state, ReadingStore};
 use remote_transfer::RemoteTransfers;
 use settings_store::{settings_load, settings_reset, settings_save, SettingsStore};
+use status_bar::set_status_bar_hidden;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use sync_auth::NativeTokenSender;
@@ -628,8 +629,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 62);
-        assert_eq!(handlers.len(), 62);
+        assert_eq!(manifest.len(), 63);
+        assert_eq!(handlers.len(), 63);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

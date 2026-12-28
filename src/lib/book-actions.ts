@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * The actions of a library book's menu (mark finished or unfinished, clear highlights and notes)
+ * The actions of a library book's menu (edit the metadata, mark finished or unfinished, clear highlights and notes)
  * over injected ports, so the native app and the browser preview share one lease and outcome
  * contract.
  */
 import type { AnnotationCount, BookMarks } from './reading-marks';
 import type { ShelfEntry } from './shelf';
+import type { MetadataChanges } from './metadata-edit';
 import type { BookAccessReply } from './sync/inactive-highlights';
 
 /** The LIB-013 action slots; the divider is a layout row rather than an action. */
-export type BookActionSlot = 'export' | 'finish' | 'unfinish' | 'merge' | 'evict' | 'clear' | 'remove';
+export type BookActionSlot = 'export' | 'edit' | 'finish' | 'unfinish' | 'merge' | 'evict' | 'clear' | 'remove';
 export type BookMenuRow = BookActionSlot | 'divider';
 
 /** Header facts and ordered rows of the book-actions sheet. */
@@ -26,15 +27,18 @@ export interface BookActionsModel {
 const NO_MARKS: BookMarks = { mark: { kind: 'none' }, highlights: 0, notes: 0, finishedBasis: [] };
 
 /** Bible §6.6 order; rows that do not apply are left out; a divider only before clear or remove. */
-export function bookMenuRows({ onDevice, marks, lifecycle, copies = 0 }: {
+export function bookMenuRows({ onDevice, editable = false, marks, lifecycle, copies = 0 }: {
   /** Export reads the EPUB's cover and this device's highlights, so the book must be here (OBS-011). */
   onDevice: boolean;
+  /** This store can edit a book it holds (LIB-021). */
+  editable?: boolean;
   marks: BookMarks;
   lifecycle: { evict: boolean; remove: boolean } | null;
   /** Other copies that can be removed. The kept one takes their highlights, so it must be here. */
   copies?: number;
 }): BookMenuRow[] {
   const rows: BookMenuRow[] = onDevice ? ['export'] : [];
+  if (onDevice && editable) rows.push('edit');
   rows.push(marks.mark.kind === 'finished' ? 'unfinish' : 'finish');
   if (onDevice && copies > 0) rows.push('merge');
   if (lifecycle?.evict) rows.push('evict');
@@ -52,11 +56,12 @@ export function bookMenuRows({ onDevice, marks, lifecycle, copies = 0 }: {
  * support) omits eviction and removal. Eviction additionally requires a local entry;
  * removal follows the lifecycle facts for both local and cloud entries.
  */
-export function bookActionModel({ entry, marks, lifecycle, copies = 0 }: {
+export function bookActionModel({ entry, marks, lifecycle, copies = 0, editable = false }: {
   entry: ShelfEntry;
   marks?: BookMarks | null;
   lifecycle?: { evict: boolean; remove: boolean } | null;
   copies?: number;
+  editable?: boolean;
 }): BookActionsModel {
   const lifecycleFacts = lifecycle
     ? { evict: entry.origin === 'local' && lifecycle.evict, remove: lifecycle.remove }
@@ -68,7 +73,7 @@ export function bookActionModel({ entry, marks, lifecycle, copies = 0 }: {
     state: entry.origin === 'local' ? 'on-device' : 'not-on-device',
     annotations: { highlights, notes },
     copies,
-    rows: bookMenuRows({ onDevice: entry.origin === 'local', marks: marks ?? NO_MARKS, lifecycle: lifecycleFacts, copies }),
+    rows: bookMenuRows({ onDevice: entry.origin === 'local', editable, marks: marks ?? NO_MARKS, lifecycle: lifecycleFacts, copies }),
   };
 }
 
@@ -93,11 +98,17 @@ export interface HighlightClearer {
   apply(plan: ClearPlan, leaseId: string | undefined): Promise<'applied' | 'stale'>;
 }
 
+/** Native: `edit_book_metadata`. The preview has none. */
+export interface MetadataEditor {
+  edit(bookId: string, changes: MetadataChanges, leaseId: string | undefined): Promise<'applied' | 'unchanged'>;
+}
+
 export interface BookActionPorts {
   /** The book's mutation lease. */
   acquire(bookId: string): Promise<BookAccessReply>;
   finished: FinishedWriter;
   clearer: HighlightClearer;
+  editor?: MetadataEditor;
   now(): string;
 }
 
@@ -136,28 +147,35 @@ export class BookActions {
     return this.ports.clearer.plan(bookId);
   }
 
-  async confirmClear(plan: ClearPlan): Promise<BookActionOutcome> {
-    try {
-      const access = await this.ports.acquire(plan.bookId);
-      if (access.kind === 'deferred') return { kind: 'failed', reason: 'busy' };
-      try {
-        return outcomeOf(await this.ports.clearer.apply(plan, access.lease.leaseId));
-      } finally {
-        await access.lease.release().catch(() => {});
-      }
-    } catch {
-      return { kind: 'failed', reason: 'storage' };
-    }
+  confirmClear(plan: ClearPlan): Promise<BookActionOutcome> {
+    return this.writeUnderLease(plan.bookId, leaseId => this.ports.clearer.apply(plan, leaseId));
   }
 
-  private async setFinishedUnderLease(
+  /** Whether this store can edit a book's metadata at all. */
+  get canEdit(): boolean {
+    return this.ports.editor !== undefined;
+  }
+
+  async editMetadata(bookId: string, changes: MetadataChanges): Promise<BookActionOutcome> {
+    const { editor } = this.ports;
+    if (!editor) return { kind: 'failed', reason: 'storage' };
+    return this.writeUnderLease(bookId, leaseId => editor.edit(bookId, changes, leaseId));
+  }
+
+  private setFinishedUnderLease(
     bookId: string, finished: boolean, basis: readonly string[] | null,
+  ): Promise<BookActionOutcome> {
+    return this.writeUnderLease(bookId, () => this.ports.finished.setFinished(bookId, finished, basis, this.ports.now()));
+  }
+
+  private async writeUnderLease(
+    bookId: string, write: (leaseId: string | undefined) => Promise<'applied' | 'unchanged' | 'stale'>,
   ): Promise<BookActionOutcome> {
     try {
       const access = await this.ports.acquire(bookId);
       if (access.kind === 'deferred') return { kind: 'failed', reason: 'busy' };
       try {
-        return outcomeOf(await this.ports.finished.setFinished(bookId, finished, basis, this.ports.now()));
+        return outcomeOf(await write(access.lease.leaseId));
       } finally {
         await access.lease.release().catch(() => {});
       }

@@ -25,6 +25,7 @@ export const SETTINGS_SECTIONS = [EXPORT.section, SETTINGS.displaySection] as co
 export const BOOK_ACTIONS = {
   sheet: LIBRARY.bookActions,
   export: LIBRARY.bookMenuExport,
+  edit: LIBRARY.bookMenuEdit,
   finish: LIBRARY.bookMenuFinish,
   unfinish: LIBRARY.bookMenuUnfinish,
   clear: LIBRARY.bookMenuClear,

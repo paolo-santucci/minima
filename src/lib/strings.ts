@@ -5,6 +5,7 @@
  * UI design bible §10. The reading view, synchronization and export have catalogs of their own
  * (`reader-strings.ts`, `sync/sync-strings.ts`, `export-strings.ts`).
  */
+import type { MetadataField, MetadataProblem } from './metadata-edit';
 import type { ImportRefusal } from './publication-import';
 import { counter, UI_LANGUAGE, type UiLanguage } from './ui-language';
 
@@ -25,6 +26,19 @@ export interface LibraryStrings {
   markRead(percent: number): string;
   markFinished: string;
   bookMenuExport: string;
+  /** Opens the form that edits the metadata (LIB-021). */
+  bookMenuEdit: string;
+  editHeading: string;
+  editFields: Readonly<Record<MetadataField, string>>;
+  /** Under the authors: how several names are written. */
+  editAuthorsHint: string;
+  editNumberHint: string;
+  /** Under the disabled number of a book without a series. */
+  editNumberNeedsSeries: string;
+  editProblems: Readonly<Record<MetadataProblem, string>>;
+  editSave: string;
+  /** How a fractional series number is shown in its field. */
+  decimalSeparator: string;
   bookMenuFinish: string; bookMenuUnfinish: string; bookMenuClear: string;
   /** Title of the confirmation; the notes part is left out when there are none. */
   clearTitle(highlights: number, notes: number): string;
@@ -156,6 +170,16 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     markRead: (percent) => `${percent}% read`,
     markFinished: 'finished',
     bookMenuExport: 'Export…',
+    bookMenuEdit: 'Edit details…', editHeading: 'Edit details',
+    editFields: { title: 'Title', authors: 'Authors', year: 'Year', series: 'Series', number: 'Number' },
+    editAuthorsHint: 'Separate the names with &. Write && for an ampersand inside a name.',
+    editNumberHint: 'The book’s place in the series.', editNumberNeedsSeries: 'Write a series first.',
+    editProblems: {
+      'title-missing': 'Write a title.', 'too-long': 'This is too long.',
+      'not-a-year': 'Write the year with four digits, for example 1984.',
+      'not-a-number': 'Write a number, for example 3 or 1.5.',
+    },
+    editSave: 'Save', decimalSeparator: '.',
     bookMenuFinish: 'Mark as finished', bookMenuUnfinish: 'Mark as unfinished',
     bookMenuClear: 'Clear highlights and notes',
     clearTitle: (highlights, notes) =>
@@ -289,6 +313,16 @@ export const CATALOG: Record<UiLanguage, LibraryStrings> = {
     markRead: (percent) => `Letto al ${percent}%`,
     markFinished: 'letto',
     bookMenuExport: 'Esporta…',
+    bookMenuEdit: 'Modifica dettagli…', editHeading: 'Modifica dettagli',
+    editFields: { title: 'Titolo', authors: 'Autori', year: 'Anno', series: 'Serie', number: 'Numero' },
+    editAuthorsHint: 'Separa i nomi con &. Scrivi && per una e commerciale dentro un nome.',
+    editNumberHint: 'La posizione del libro nella serie.', editNumberNeedsSeries: 'Scrivi prima una serie.',
+    editProblems: {
+      'title-missing': 'Scrivi un titolo.', 'too-long': 'Il testo è troppo lungo.',
+      'not-a-year': 'Scrivi l’anno con quattro cifre, per esempio 1984.',
+      'not-a-number': 'Scrivi un numero, per esempio 3 o 1,5.',
+    },
+    editSave: 'Salva', decimalSeparator: ',',
     bookMenuFinish: 'Segna come letto', bookMenuUnfinish: 'Segna come da leggere',
     bookMenuClear: 'Cancella evidenziazioni e note',
     clearTitle: (highlights, notes) =>

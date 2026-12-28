@@ -88,7 +88,7 @@ impl BookMetadata {
 
 /// Longest stored series name, author name or author sort key, in bytes.
 pub(crate) const MAX_CATALOG_NAME_BYTES: usize = 1024;
-const MAX_CATALOG_AUTHORS: usize = 32;
+pub(crate) const MAX_CATALOG_AUTHORS: usize = 32;
 /// Longest stored language tag, in bytes.
 const MAX_LANGUAGE_BYTES: usize = 35;
 

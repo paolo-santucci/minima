@@ -34,6 +34,7 @@ pub(crate) fn open(path: &Path) -> rusqlite::Result<ManagedMaterialization> {
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(Duration::from_secs(5))?;
     content_store::migrate(&mut connection)?;
+    crate::catalog_schema::migrate(&mut connection)?;
     Ok(Arc::new(Mutex::new(connection)))
 }
 

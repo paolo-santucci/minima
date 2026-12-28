@@ -474,12 +474,13 @@ describe('persistent local journal',()=>{
     await repo.merge(journal);
     const before=storage.document, revision=storage.revision;
     const result=await repo.listRemoteCatalog();
+    const facts={published:null,series:null,seriesIndex:null};
     expect(result).toEqual({revision,entries:[
-      {bookId,status:'live',observedOperation:observed,versions:[{operationId:uuid(204),metadata:{id:bookId,...metadata,title:'Updated'}}]},
-      {bookId:remoteId,status:'live',observedOperation:null,versions:[{operationId:uuid(199),metadata:{id:remoteId,...metadata}}]},
+      {bookId,status:'live',observedOperation:observed,versions:[{operationId:uuid(204),metadata:{id:bookId,...metadata,title:'Updated'},facts}]},
+      {bookId:remoteId,status:'live',observedOperation:null,versions:[{operationId:uuid(199),metadata:{id:remoteId,...metadata},facts}]},
       {bookId:deletedId,status:'tombstone',observedOperation:null,versions:[{operationId:uuid(200),metadata:null}]},
       {bookId:conflictId,status:'conflict',observedOperation:null,versions:[
-        {operationId:uuid(201),metadata:{id:conflictId,...metadata}},
+        {operationId:uuid(201),metadata:{id:conflictId,...metadata},facts},
         {operationId:uuid(202),metadata:null},
       ]},
     ]});
@@ -1199,6 +1200,55 @@ describe('describing the books this device holds', () => {
     storage.pending = {sequence:2,kind:'book',bookId,payload:JSON.stringify({...metadata,filename:'b.epub'}),capturedAt:'2026-12-26T10:00:00Z'};
     await repository.capture();
     expect((await bookHeads(repository))[0].value).toMatchObject({filename:'b.epub',series:'Ilium'});
+  });
+
+  describe('an edit of the metadata, staged with its description (LIB-021)', () => {
+    const edited = {...metadata,title:'Ilio',author:'Dan Simmons, Ann Leckie'};
+    const editedDescription: BookDescription = {...description,titleSort:'Ilio',series:'Ciclo di Ilio',seriesIndex:2,published:'2004',
+      authors:[{name:'Dan Simmons',sort:'Simmons, Dan'},{name:'Ann Leckie',sort:'Leckie, Ann'}]};
+    const edit = async ({storage,repository}: Awaited<ReturnType<typeof captured>>, staged: BookDescription = editedDescription) => {
+      storage.pending = {sequence:2,kind:'book',bookId,payload:JSON.stringify({...edited,description:staged}),capturedAt:'2026-12-28T10:00:00Z'};
+      await repository.capture();
+    };
+    const {id: _id,...value} = edited;
+
+    it('replaces the version it was made on', async () => {
+      const device = await captured();
+      await device.repository.describeBooks(source());
+      await edit(device);
+      const versions = await bookHeads(device.repository);
+      expect(versions).toHaveLength(1);
+      expect(versions[0].value).toEqual({...value,...editedDescription});
+    });
+
+    it('can clear a field', async () => {
+      const device = await captured();
+      await device.repository.describeBooks(source());
+      await edit(device,{...editedDescription,published:null,series:null,seriesIndex:null});
+      expect((await bookHeads(device.repository))[0].value).toMatchObject({published:null,series:null,seriesIndex:null});
+    });
+
+    it('is no edit when the book already says so', async () => {
+      const device = await captured();
+      await edit(device);
+      const before = await bookHeads(device.repository);
+      await edit(device);
+      expect(await bookHeads(device.repository)).toEqual(before);
+    });
+
+    it('reaches another device that holds the book', async () => {
+      const desktop = await captured(1000);
+      const phone = await captured(2000);
+      await desktop.repository.describeBooks(source());
+      await phone.repository.merge(await desktop.repository.load());
+      await desktop.repository.merge(await phone.repository.load());
+      expect((await desktop.repository.applyBookMetadata(metadata))?.kind).toBe('update');
+      await edit(desktop);
+      await phone.repository.merge(await desktop.repository.load());
+      const versions = await bookHeads(phone.repository);
+      expect(versions).toHaveLength(1);
+      expect(versions[0].value).toMatchObject({title:'Ilio',series:'Ciclo di Ilio',seriesIndex:2});
+    });
   });
 
   it('reaches a device that imported the same book without a conflict', async () => {

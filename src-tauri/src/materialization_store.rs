@@ -12,6 +12,7 @@ use crate::content_store::{
     self, BookRecord, ContentAvailability, ContentOrigin, ContentWriteError,
 };
 use crate::epub_preflight;
+use crate::journal_catalog;
 use crate::library_store::{BookMetadata, MAX_BOOK_BYTES};
 use crate::reader_lease::{BookLeaseRegistry, WindowId};
 use crate::reading_store::{encode, ReadingState};
@@ -70,7 +71,9 @@ pub(crate) struct HighlightHead {
     pub(crate) operation_id: String,
 }
 
-fn deserialize_present_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+pub(crate) fn deserialize_present_nullable<'de, D, T>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -1329,6 +1332,8 @@ enum BookWrite {
 struct ApplyWrites {
     new_revision: i64,
     book_write: Option<BookWrite>,
+    /// The journal value behind `book_write`; none for a removal.
+    catalog: Option<Value>,
     create_absent_content: bool,
     state_payload: Option<String>,
     document: String,
@@ -1916,6 +1921,7 @@ fn plan_live(
         writes: ApplyWrites {
             new_revision,
             book_write,
+            catalog: book_changed.then(|| head_metadata_value.clone()),
             create_absent_content: !request.expected.removed && request.expected.content.is_none(),
             state_payload,
             document: updated_document,
@@ -2162,6 +2168,7 @@ fn plan_tombstone(
         writes: ApplyWrites {
             new_revision,
             book_write,
+            catalog: None,
             create_absent_content,
             state_payload: None,
             document: updated_document,
@@ -2226,6 +2233,9 @@ fn execute_apply(
         if changed != 1 {
             return Err(ProjectionFailure::Corrupt);
         }
+    }
+    if let Some(value) = writes.catalog.as_ref() {
+        journal_catalog::project(transaction, book_id, value).map_err(ProjectionFailure::Sqlite)?;
     }
     if writes.create_absent_content {
         match content_store::create_absent_content(transaction, book_id) {
@@ -3136,6 +3146,10 @@ fn run_content_install(
                 .map_err(ProjectionFailure::Sqlite)?;
             if inserted != 1 {
                 return Err(ProjectionFailure::Corrupt);
+            }
+            if let Some(value) = head.value.as_ref() {
+                journal_catalog::project(transaction, &request.book_id, value)
+                    .map_err(ProjectionFailure::Sqlite)?;
             }
             let expected_content = expected_content_value(request.expected.content.as_ref());
             if let Some(stop) =
@@ -4319,12 +4333,14 @@ mod tests {
     fn open_db() -> Connection {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         content_store::migrate(&mut connection).expect("migrate");
+        crate::catalog_schema::migrate(&mut connection).expect("migrate catalog");
         connection
     }
 
     fn open_db_at(path: &std::path::Path) -> Connection {
         let mut connection = Connection::open(path).expect("file database");
         content_store::migrate(&mut connection).expect("migrate");
+        crate::catalog_schema::migrate(&mut connection).expect("migrate catalog");
         connection
     }
 
@@ -7714,6 +7730,69 @@ mod tests {
                 removed: false,
             },
         }
+    }
+
+    /// Rewrites the stored journal as v2, the newest version of the book in a series.
+    fn store_with_series(connection: &Connection, document: &Value, series: &str) {
+        let mut document = document.clone();
+        document["journal"]["version"] = 2.into();
+        let operations = document["journal"]["operations"].as_array_mut().unwrap();
+        for operation in operations {
+            if operation["kind"] == "progress" {
+                operation["value"]["fraction"] = Value::Null;
+            }
+            if operation["kind"] == "book" && operation["value"].is_object() {
+                let meta = BookMetadata {
+                    id: operation["bookId"].as_str().unwrap().to_owned(),
+                    title: operation["value"]["title"].as_str().unwrap().to_owned(),
+                    author: operation["value"]["author"].as_str().unwrap().to_owned(),
+                    filename: operation["value"]["filename"].as_str().unwrap().to_owned(),
+                };
+                operation["value"] = v2_book_value(&meta);
+                operation["value"]["series"] = series.into();
+            }
+        }
+        set_document(connection, REVISION, &document);
+    }
+
+    fn stored_series(connection: &Connection, id: &str) -> (Option<String>, Option<String>) {
+        connection
+            .query_row(
+                "SELECT series, metadata_checked FROM books WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_projected_version_brings_the_series_edited_on_another_device() {
+        let mut case = live_case();
+        store_with_series(&case.connection, &case.document, "Saga");
+        let request = case.request();
+        let result =
+            apply_sync_publication(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert!(matches!(result.outcome, Outcome::Applied { .. }));
+        assert_eq!(
+            stored_series(&case.connection, &case.id),
+            (Some("Saga".into()), Some("parsed".into()))
+        );
+    }
+
+    #[test]
+    fn a_downloaded_book_starts_with_the_series_of_the_journal() {
+        let mut case = initial_install_case_on(open_db());
+        store_with_series(&case.connection, &case.document, "Saga");
+        let request = case.request(None);
+        let result =
+            install_sync_content(&mut case.connection, &case.registry, &case.window, request)
+                .unwrap();
+        assert!(matches!(result, Outcome::Applied { .. }));
+        assert_eq!(
+            stored_series(&case.connection, &case.id),
+            (Some("Saga".into()), Some("parsed".into()))
+        );
     }
 
     #[test]

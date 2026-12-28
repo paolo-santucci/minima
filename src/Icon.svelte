@@ -11,7 +11,7 @@
   export type IconName =
     | 'library' | 'contents' | 'highlights' | 'appearance' | 'export' | 'import' | 'obsidian'
     | 'settings' | 'sync' | 'close' | 'view' | 'back' | 'forward' | 'check'
-    | 'trash' | 'merge' | 'cloud-off' | 'clear' | 'highlight' | 'note' | 'export-quote';
+    | 'trash' | 'merge' | 'cloud-off' | 'clear' | 'highlight' | 'note' | 'export-quote' | 'edit';
 </script>
 
 <script lang="ts">
@@ -71,6 +71,9 @@
     {:else if name === 'merge'}
       <!-- Two strokes that join into one arrow: the copies become one book (bible §6.6). -->
       <path d="M5 4c0 5 7 4 7 9v7M19 4c0 5-7 4-7 9" /><path d="M9 17l3 3 3-3" />
+    {:else if name === 'edit'}
+      <!-- A pencil: the fields of the book are typed (bible §6.6 "Edit details"). The quill stays the note's. -->
+      <path d="M4.5 19.5l1-4.5L16 4.5l3.5 3.5L9 18.5z" /><path d="M13.5 7l3.5 3.5" />
     {:else if name === 'cloud-off'}
       <!-- The sync cloud with an x struck through it, so the copy that is not on this
            device reads as the cloud the reader already knows (bible §5, §6.6 "Remove

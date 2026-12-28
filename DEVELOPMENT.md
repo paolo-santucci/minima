@@ -533,6 +533,6 @@ No native command, journal format or provider request changed. Unit tests and Pl
 
 Owner request. Settings keeps the vault folder on its first page and gives `Book note`, `Book map` and `Quotes` a menu each, in the levels the Synchronization menu introduced. The menus that write to the vault are disabled until one is chosen; on Android and iOS quotes are shared, so theirs always opens. The export settings are now read once when Settings opens, not each time its first page is drawn, so an edit is still there on the way back. Consequence on a computer without a vault: the templates of `Export Markdown…` cannot be edited until a vault is chosen. Checked with unit tests and in Chromium with a fake native layer; the Maestro export flow was adapted and not run.
 
-### Increment: whole titles in the library (2026-12-27)
+### Increment: longer titles when grouped by author (2026-12-28)
 
-Owner request. Every title in the library is shown whole instead of on two lines, in each grouping, on folder cards and in the folder screen, so a row is as tall as its longest title. Grouped by author, a card no longer repeats the author under the title; a co-author is therefore named only in the book actions sheet in that grouping. Checked in Chromium with a fake native layer, not on a device.
+Owner request. Grouped by author, a card no longer repeats the author under the title, and the title may take three lines instead of two. Folder cards keep their count and two lines; the other groupings and the folder screen are unchanged. In this grouping a co-author is named only in the book actions sheet. Titles shown whole were tried first and found too long. Checked in Chromium with a fake native layer, not on a device.

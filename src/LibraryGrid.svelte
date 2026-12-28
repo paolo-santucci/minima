@@ -55,7 +55,7 @@
     return listed?.origin === 'local' ? listed.entry.language ?? undefined : undefined;
   }
 
-  // The heading already names the author, so the cards leave the line out (bible §6.6).
+  // The heading already names the author, so the cards leave the line out and give it to the title (bible §6.6).
   const byAuthor = $derived(groupBy === 'author');
 
   const sections = $derived.by(() => {
@@ -83,7 +83,7 @@
   <p class="shelf-heading" aria-hidden="true">{strings.libraryHeading(count)}</p>
   <button class="view-button" bind:this={viewButton} onclick={onview} disabled={viewDisabled}><Icon name="view" />{strings.view}</button>
 </div>
-<ul class="shelf" aria-label={strings.library}>
+<ul class="shelf" class:by-author={byAuthor} aria-label={strings.library}>
   {#each sections as section, index (section.key)}
     <li class="library-group">
       <h2 id={'library-group-' + index} lang={section.language}>{section.heading}</h2>

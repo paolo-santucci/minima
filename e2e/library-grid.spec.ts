@@ -909,9 +909,9 @@ const LONG_TITLES: Book[] = [
 /** The line under the title of every book card; a folder card has its count there. */
 const authorLines = (page: Page) => shelf(page).locator('.book:not(.series-card) > strong + span');
 
-/** The titles the shelf does not show to the end. */
-const cutTitles = (page: Page) => shelf(page).locator('.book > strong').evaluateAll(titles =>
-  titles.filter(title => title.scrollHeight > title.clientHeight + 1).map(title => title.textContent));
+/** How many lines each title or series name takes under its cover. */
+const titleLines = (titles: Locator) => titles.evaluateAll(elements => elements.map(element =>
+  Math.round(element.clientHeight / parseFloat(getComputedStyle(element).lineHeight))));
 
 test.describe('grouped shelf', () => {
   test('by default books are grouped by author sort name and sorted by publication date', async ({ page }) => {
@@ -945,32 +945,33 @@ test.describe('grouped shelf', () => {
     await expect(page.getByRole('alert')).toHaveCount(0);
   });
 
-  test('grouped by author a card leaves the author to the heading and shows its whole title', async ({ page }) => {
+  test('grouped by author a card leaves the author to the heading and gives its title three lines', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installNativeMock(page, { books: LONG_TITLES });
     await page.goto('/');
     await expect(shelf(page).locator('.book')).toHaveCount(3);
     await expect(authorLines(page)).toHaveCount(0);
-    expect(await cutTitles(page)).toEqual([]);
-    // The folder keeps its count, and covers of one row stay level under titles of different length.
+    // By date: Cathedral, the folder, Il mestiere di scrivere. The folder keeps its count, so its name has two lines.
+    expect(await titleLines(shelf(page).locator('.book > strong'))).toEqual([1, 2, 3]);
+    // The covers of one row stay level under titles of different length.
     await expect(shelf(page).locator('.series-card strong + span')).toHaveText('2 books');
     const tops = await shelf(page).locator('.cover-slot').evaluateAll(slots => slots.map(slot => slot.getBoundingClientRect().top));
     expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(0.5);
   });
 
   for (const groupBy of ['year', 'title']) {
-    test('grouped by ' + groupBy + ' a card keeps its author and shows its whole title', async ({ page }) => {
+    test('grouped by ' + groupBy + ' a card keeps its author and two title lines', async ({ page }) => {
       await seedView(page, { groupBy });
       await page.setViewportSize({ width: 390, height: 844 });
       await installNativeMock(page, { books: LONG_TITLES });
       await page.goto('/');
       await expect(shelf(page).locator('.book')).toHaveCount(3);
       await expect(authorLines(page)).toHaveText(['Raymond Carver', 'Raymond Carver']);
-      expect(await cutTitles(page)).toEqual([]);
+      expect(await titleLines(shelf(page).locator('.book > strong', { hasText: 'Il mestiere' }))).toEqual([2]);
     });
   }
 
-  test('a book in a series folder shows its whole title', async ({ page }) => {
+  test('a book in a series folder keeps two title lines', async ({ page }) => {
     const long = 'What We Talk About When We Talk About Love, and Other Stories of Marriage';
     await page.setViewportSize({ width: 390, height: 844 });
     await installNativeMock(page, { books: LONG_TITLES.map(book => book.title === 'Volume 1' ? { ...book, title: long } : book) });
@@ -978,7 +979,7 @@ test.describe('grouped shelf', () => {
     await shelf(page).locator('.series-card').click();
     const title = page.locator('dialog.series-folder .book > strong', { hasText: long });
     await expect(title).toBeVisible();
-    expect(await title.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+    expect(await titleLines(title)).toEqual([2]);
   });
 
   test('a stored year grouping puts the newest year first and 0101 under Unknown year', async ({ page }) => {

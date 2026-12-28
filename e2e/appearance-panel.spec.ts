@@ -31,8 +31,12 @@ async function openBook(page: Page) {
 }
 async function openAppearance(page: Page): Promise<Locator> {
   await page.locator('.reveal').first().waitFor({ state: 'attached' });
-  await page.locator('.publication').click();
-  await page.locator('[data-tab="appearance"]').click();
+  const tab = page.locator('[data-tab="appearance"]');
+  // On a busy machine the page can lose the first tap while the book is still settling.
+  await expect(async () => {
+    if (!await tab.isVisible()) await page.locator('.publication').click();
+    await tab.click({ timeout: 2000 });
+  }).toPass();
   return page.locator('.appearance-panel');
 }
 /** What the chrome paints, the publication left out. */

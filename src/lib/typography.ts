@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-import { isEink, pageInk, type AppearanceName } from './appearance';
+import { isEink, PAGE_TOKENS, pageInk, type AppearanceName } from './appearance';
 /** How the book moves (bible §4.4): one page at a time, or a continuous scroll through each chapter. */
 export type PageLayout = 'pages' | 'scroll';
 /** Reading type (bible §4.3). `original` keeps the publisher's font; `left` is ragged right. */
@@ -69,8 +69,18 @@ export function readerCSS(appearance: AppearanceName, typography: Typography, fo
   const ends = pageLayout(appearance, t) === 'scroll' ? 'padding-block: ' + t.margin + 'px !important; ' : '';
   // Only above: the larger margin wins between neighbours, so a heading keeps the space it has below it.
   const paragraphs = t.paragraphSpacing === null ? '' : ' margin-block: ' + t.paragraphSpacing + 'rem 0 !important;';
-  return fontFaces + 'html { font-size: ' + t.size + '% !important; } body { ' + family + ends + 'line-height: ' + t.lineHeight + ' !important; color: ' +
+  return fontFaces + selectionCSS(appearance) + 'html { font-size: ' + t.size + '% !important; } body { ' + family + ends + 'line-height: ' + t.lineHeight + ' !important; color: ' +
     pageInk(appearance, moreContrast) + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; ' + align + paragraphs + ' }';
+}
+/**
+ * E-ink inverts the selected text (bible §4.1): the system's pale tint needs a slow greyscale refresh, so a
+ * selection would seem not to move. Chromium thins an opaque selection colour until it is grey, and leaves alone
+ * one that is a little transparent.
+ */
+function selectionCSS(appearance: AppearanceName): string {
+  if (!isEink(appearance)) return '';
+  const { ink, sheet } = PAGE_TOKENS[appearance];
+  return '::selection { background-color: ' + ink + 'FE !important; color: ' + sheet + ' !important; } ';
 }
 const KEY = 'minima.typography.v1';
 export function loadTypography(): Typography {

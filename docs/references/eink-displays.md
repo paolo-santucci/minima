@@ -48,6 +48,9 @@ the owner's device (a Bigme with a Kaleido colour panel); see "To verify".
 - Pressed states are an instant inversion, so the reader gets feedback even
   while the panel lags.
 - Highlights are an underline, not a tint (owner decision 15).
+- Selected text is inverted, and nothing else is redrawn while it is dragged. On
+  the owner's Bigme (2026-12-28, build 41) the system's selection seemed not to
+  move, then took a whole page at once.
 - E-ink is a mode the reader turns on in Settings, on any device. minima does
   not detect e-ink screens (owner decision, 2026-12-28): Android has no API for
   it, and a list of models would always be out of date.

@@ -11,7 +11,7 @@ import { pageGeometry } from './page-geometry';
 import { EdgeScroll, type ScrollDirection, type ScrollEdges } from './edge-scroll';
 import { releaseSpeed, SWIPE_MIN_DISTANCE } from './swipe-release';
 import { SelectionTurn, type PageAsked } from './selection-turn';
-import { PAGE_TOKENS, highlightFill, type AppearanceName } from './appearance';
+import { PAGE_TOKENS, highlightFill, isEink, type AppearanceName } from './appearance';
 import { lastVisibleLines } from './passage-anchor';
 import type { AnchorRect } from './selection-bar-placement';
 import { HIGHLIGHT_LIMITS, type TextSpan, type UnionRange } from './highlight-merge';
@@ -151,6 +151,12 @@ const ARROW_LINES = 3;
 const LONGEST_WORD = 30;
 /** Longer than the paginator's own 250 ms wait before it reports where a scroll ended. */
 const SCROLL_REPORT_DELAY = 400;
+/** How long a dragged selection rests on E-ink before it is reported, in ms: longer than the rest that turns the page. */
+const SELECTION_REST = 1000;
+/** The same once the finger is up: the last change can be announced just after it. */
+const SELECTION_RELEASED = 100;
+/** How near to the line of the turn a dragged end counts as still there, in lines: a finger trembles. */
+const TURN_LINES = 1.5;
 
 /** The two boundary points of a selection, and which of them moved last: the one under the finger. */
 interface SelectionEnds { range: StaticRangeInit; moving: 'start' | 'end' | null }
@@ -190,6 +196,9 @@ export class ReaderEngine {
   /** The text on the page shown, from the last relocate. */
   private shown: Range | null = null;
   private selectionTurn = new SelectionTurn(direction => { this.turnWithSelection(direction).catch(this.events.error); });
+  /** Where the dragged end was when it turned the page, until it comes away from there or is let go. */
+  private turnedAt: { direction: -1 | 1; top: number | null } | null = null;
+  private selectionReport: ReturnType<typeof setTimeout> | undefined;
   private layout: PageLayout = 'pages';
   /** The scroll offset of the last relocate, to notice a scroll the paginator did not report. */
   private reportedStart = 0;
@@ -469,7 +478,7 @@ export class ReaderEngine {
     if (this.documents.get(section) === doc) return;
     this.documents.set(section, doc);
     const options = { signal: this.abort.signal };
-    doc.addEventListener('selectionchange', () => this.reportSelection(doc, section), options);
+    doc.addEventListener('selectionchange', () => this.followSelection(doc, section), options);
     doc.addEventListener('contextmenu', e => {
       const hit = this.highlightAt(doc, e) ?? this.highlightAround(doc, e);
       if (!hit) return;
@@ -479,7 +488,7 @@ export class ReaderEngine {
     doc.addEventListener('pointerdown', () => this.notePress(), options);
     doc.addEventListener('keydown', e => this.events.key?.(e), options);
     this.guardGestureInset(doc);
-    this.bindSelection(doc);
+    this.bindSelection(doc, section);
     doc.addEventListener('click', e => {
       if (doc.getSelection()?.toString().trim() || (e.target as Element | null)?.closest?.('a')) return;
       // A tap on a highlight belongs to the highlight and never turns a page.
@@ -501,12 +510,14 @@ export class ReaderEngine {
    * turns it. The paginator drags and snaps the page on every touch, the ones that move a selection
    * too, and cancels them, so those touches stop here, ahead of it.
    */
-  private bindSelection(doc: Document) {
+  private bindSelection(doc: Document, section: number) {
     const options = { signal: this.abort.signal, capture: true, passive: true };
     const release = () => {
       // Notes where the ends are now: the last change may be announced only after the release.
       this.noteSelectionEnds(doc);
       this.selectionTurn.released();
+      this.turnedAt = null;
+      if (this.selectionReport !== undefined) this.reportSelectionAfter(SELECTION_RELEASED, doc, section);
     };
     const holdTouch = (event: Event) => { if (this.holdsPage()) event.stopImmediatePropagation(); };
     doc.addEventListener('pointerdown', () => { this.pointerSelects = true; }, options);
@@ -517,6 +528,7 @@ export class ReaderEngine {
       this.holdPage();
       const before = this.selectionEnds;
       if (!this.noteSelectionEnds(doc)) return;
+      if (before && this.restsAfterTurn(doc)) { this.putSelectionBack(doc, before); return; }
       if (before) this.keepSelectionOnPage(doc, before);
       this.selectionTurn.moved(this.pageAsked(doc));
     }, options);
@@ -570,6 +582,9 @@ export class ReaderEngine {
     const beyond = textBetween(this.shown, 'end', end, 'start') || textBetween(end, 'start', this.shown, 'start');
     // Android selects whole words, so a word that the page break cuts may end or begin on the other page.
     if (beyond.trim().length <= LONGEST_WORD && !/\s/.test(beyond.trim())) return;
+    this.putSelectionBack(doc, before);
+  }
+  private putSelectionBack(doc: Document, before: SelectionEnds) {
     const { startContainer, startOffset, endContainer, endOffset } = before.range;
     // The end that stays is the anchor, so the browser goes on moving the other one.
     if (this.selectionEnds?.moving === 'end') doc.getSelection()?.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
@@ -587,13 +602,64 @@ export class ReaderEngine {
     if (page < pages - 2 && isAtEdge(textBetween(end, 'start', this.shown, 'end'))) return 1;
     return page > 1 && isAtEdge(textBetween(this.shown, 'start', end, 'start')) ? -1 : 0;
   }
-  /** Goes to the page the held selection asks for, always in the same chapter; the selection stays. */
+  /**
+   * Whether the dragged end is still where it turned the page. The finger has not moved, but the page under it
+   * is another one: its corner would take the whole of a page that the reader has not read yet.
+   */
+  private restsAfterTurn(doc: Document): boolean {
+    const end = this.draggedEnd(doc);
+    if (!this.turnedAt || !end) return false;
+    const { direction, top } = this.turnedAt;
+    const now = lineTop(end, direction);
+    const near = top !== null && now !== null && direction * (now - top) > -TURN_LINES * this.lineHeight();
+    if (near || this.pageAsked(doc) === direction) return true;
+    this.turnedAt = null;
+    return false;
+  }
+  /**
+   * Goes to the page the held selection asks for, always in the same chapter. The selection takes the first word
+   * there, which shows that it goes on and brings its handle along.
+   */
   private async turnWithSelection(direction: -1 | 1) {
     const doc = this.view.renderer.getContents()[0]?.doc;
     // The page may have moved by other means in the meantime.
-    if (this.disposed || !doc || this.pageAsked(doc) !== direction) return;
+    const end = doc && this.draggedEnd(doc);
+    if (this.disposed || !end || this.pageAsked(doc) !== direction) return;
+    const turnedAt = { direction, top: lineTop(end, direction) };
+    this.turnedAt = turnedAt;
     await this.navigate(this.rtl ? -direction : direction);
+    // Let go during the turn: the passage ends where it was let go.
+    if (this.turnedAt === turnedAt) this.takeFirstWord(doc, direction);
     if (this.reported) this.reportSelection(this.reported.doc, this.reported.section);
+  }
+  /** Moves the dragged end past the first word of the page shown, or before its last one when going back. */
+  private takeFirstWord(doc: Document, direction: -1 | 1) {
+    const selection = doc.getSelection();
+    if (!selection?.rangeCount || !this.shown || this.shown.startContainer.ownerDocument !== doc) return;
+    const { startContainer, startOffset, endContainer, endOffset } = selection.getRangeAt(0);
+    if (direction > 0) selection.setBaseAndExtent(startContainer, startOffset, this.shown.startContainer, this.shown.startOffset);
+    else selection.setBaseAndExtent(endContainer, endOffset, this.shown.endContainer, this.shown.endOffset);
+    selection.modify('extend', direction > 0 ? 'forward' : 'backward', 'word');
+    this.noteSelectionEnds(doc);
+  }
+  /**
+   * Reports each change of the selection at once, except on E-ink while an end is dragged: there the bar
+   * goes away and comes back when the selection rests, because each of its moves is a refresh that holds
+   * up the panel, and the selection with it (bible §8.3).
+   */
+  private followSelection(doc: Document, section: number) {
+    clearTimeout(this.selectionReport);
+    this.selectionReport = undefined;
+    if (!isEink(this.appearance) || !this.draggedEnd(doc) || !hasSelection(doc)) { this.reportSelection(doc, section); return; }
+    if (this.reported) { this.reported = null; this.events.select(null); }
+    this.reportSelectionAfter(SELECTION_REST, doc, section);
+  }
+  private reportSelectionAfter(delay: number, doc: Document, section: number) {
+    clearTimeout(this.selectionReport);
+    this.selectionReport = setTimeout(() => {
+      this.selectionReport = undefined;
+      if (!this.disposed) this.reportSelection(doc, section);
+    }, delay);
   }
   /**
    * Tells the application what is selected in `doc` now: the selection with its anchor rect, or null.
@@ -942,6 +1008,7 @@ export class ReaderEngine {
     this.disposed = true;
     this.resize?.disconnect();
     clearTimeout(this.scrollReport);
+    clearTimeout(this.selectionReport);
     this.selectionTurn.released();
     this.abort.abort();
     this.view.close();
@@ -953,6 +1020,16 @@ export class ReaderEngine {
 
 function hasSelection(doc: Document): boolean {
   return !!doc.getSelection()?.toString();
+}
+
+/** The top of the line a dragged end is on, by the character it has just taken; null when that has no box. */
+function lineTop(end: Range, direction: -1 | 1): number | null {
+  const taken = end.cloneRange();
+  const { startContainer: text, startOffset: offset } = end;
+  // At the edge of a line a bare caret can belong to the next one, which may be on another page.
+  if (text.nodeType === 3 && direction > 0 && offset > 0) taken.setStart(text, offset - 1);
+  if (text.nodeType === 3 && direction < 0 && offset < (text.nodeValue?.length ?? 0)) taken.setEnd(text, offset + 1);
+  return taken.getClientRects()[0]?.top ?? null;
 }
 
 /** The text from a boundary of `from` to one of `to`; none when `to` comes first. */

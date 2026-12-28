@@ -2,6 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TYPOGRAPHY, LINE_HEIGHT, MARGIN, normalizeTypography, pageLayout, readerCSS, stepped } from './typography';
 describe('typography preferences', () => {
+  it('inverts selected text in E-ink mode, and leaves the system colours elsewhere', () => {
+    expect(readerCSS('eink', DEFAULT_TYPOGRAPHY)).toContain('::selection { background-color: #000000FE !important; color: #FFFFFF !important; }');
+    expect(readerCSS('eink-night', DEFAULT_TYPOGRAPHY)).toContain('::selection { background-color: #FFFFFFFE !important; color: #000000 !important; }');
+    expect(readerCSS('paper', DEFAULT_TYPOGRAPHY)).not.toContain('::selection');
+  });
   it('defaults missing values and bounds invalid values', () => {
     expect(normalizeTypography(null)).toEqual(DEFAULT_TYPOGRAPHY);
     expect(normalizeTypography({font:'unknown',size:900,lineHeight:0,margin:NaN,align:'center'}))

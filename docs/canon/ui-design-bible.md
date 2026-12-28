@@ -66,7 +66,7 @@ Page tokens apply to the publication and to page-like text in the chrome, such a
 | `page.highlight-mark` (underline under highlighted text) | `#8A5A1B` (5.7:1), 1 px | `#E1BC75`, 1 px | `#000000`, 2 px |
 | `page.rule` (decorative separators, selected-tab pill) | `#E4DDCF` | `#2A323D` | `#000000` |
 | `page.card` (sheets, cards: a second paper tone) | `#F3EFE6`, ink on it 14.0:1, muted 6.0:1 | `#1B2330`, ink 10.8:1, muted 5.7:1 | `#FFFFFF` with a 1.5 px black edge |
-| `page.selection` | system | system | system |
+| `page.selection` | system | system | inverted: `#FFFFFF` on `#000000` |
 
 Ratios are against `page.sheet`, WCAG 2.x. Body ink is at least 7:1 in every appearance (AAA 1.4.6). Night uses an off-white ink on a blue-black sheet, not pure white on black, to reduce glare and halation.
 
@@ -224,7 +224,8 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 - **Export quote** (owner decision, 2026-12-18; OBS-014). Both variants also offer `Export quote` (serif “ with the Export arrow). On a selection it saves the highlight first, then exports it. On Linux the quote is written to the quotes folder and the toast says `Quote saved`; on iOS and Android the share sheet opens, and nothing is shown afterwards because the OS does not report the outcome. *Built (2026-12-25).* The action sits after the note action and before `Remove`. A merge it causes is saved at once and shows no `Undo`, because the quote names the merged highlight. A cancelled save dialog says nothing; a failure is a notice that stays until dismissed.
 - **Keys** (a selection or highlight is active; fixed, not configurable): `H` highlights, `N` highlights and opens the note sheet, `E` exports the quote, Escape cancels. Right-click on a highlight opens the same bar.
 - **The page holds still while text is selected** (UX-011): in the Pages layout neither the finger nor the browser moves it, a swipe does nothing until the selection is dropped, and a cancelled selection never moves the position.
-- **Selecting on to the next page** (owner request, 2026-12-28). In the Pages layout, an end of the selection held for 800 ms at the last word of the page goes on to the next page, and one held at the first word goes back to the page before; the selection goes on there. One page at a time: the finger leaves the edge of the text before it can ask for another. Letting go, or moving on, turns nothing. While it is dragged, a selection takes only text on the page shown, and it stays in its chapter.
+- **Selecting on to the next page** (owner request, 2026-12-28). In the Pages layout, an end of the selection held for 800 ms at the last word of the page goes on to the next page, and one held at the first word goes back to the page before; the selection goes on there. One page at a time: the finger leaves the edge of the text before it can ask for another. Letting go, or moving on, turns nothing. The new page opens with its first word selected (going back, its last one), which shows that the selection goes on; until the finger comes away from the line of the turn, nothing more is taken. While it is dragged, a selection takes only text on the page shown, and it stays in its chapter.
+- **In E-ink mode the bar hides while an end is dragged** and comes back when the end is let go, or after it has rested for 1 s where the system does not tell of the release (§8.3).
 - **Known gap.** Making a selection needs a pointer or touch. There is no keyboard or screen-reader way to start a highlight (owner decision, 2026-12-18); NFR-06 doesn't claim it.
 
 ### 6.5 Appearance panel (UX-008, UX-016)
@@ -407,6 +408,7 @@ minima's Android build is also used on e-ink devices; the owner's test device is
 | Colours | Only `#000000` and `#FFFFFF` in the chrome and on the page (§4.1); Night swaps them, and wherever this file says black on white in E-ink, Night there is white on black. No opacity, gradients, shadows or tints anywhere. |
 | Shapes | Rounded like the other appearances (the panel's resolution draws curves cleanly). Edges that separate surfaces are 1.5 px black, since E-ink has no second paper tone. |
 | Highlights | 2 px underline, no tint (§4.2). |
+| Selected text | Inverted, not the system's pale tint: a tint is a grey, which a fast refresh drops, and the selection would seem not to move (owner report, 2026-12-28). |
 | Motion | None (§7). Controls, panels and page turns change in one frame. |
 | Layout | Pages only. Scroll isn't offered. The Appearance panel is in pages too (§6.5). |
 | Pressed and selected state | Instant inversion (black fill, white text and icon), so the reader sees the tap register even while the panel is slow. |

@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import type { BookMetadata } from '../model';
-import { bookMetadataOf, heads, mergeJournals, type Journal } from './journal';
+import { bookMetadataOf, heads, mergeJournals, type BookEnrichment, type Journal } from './journal';
 
 export interface CatalogVersion {
   operationId: string;
   metadata: BookMetadata | null;
+  /** What else the reader can edit, so that two versions with one title can be told apart (LIB-021). */
+  facts?: Pick<BookEnrichment, 'published' | 'series' | 'seriesIndex'>;
 }
 
 export interface RemoteCatalogEntry {
@@ -29,7 +31,9 @@ export function remoteCatalog(journal: Journal, observed: Readonly<Record<string
     const versions: CatalogVersion[] = [];
     for (const op of candidates) {
       if (op.kind !== 'book') continue;
-      versions.push({operationId:op.id,metadata:op.value === null ? null : bookMetadataOf(op.bookId,op.value)});
+      if (op.value === null) { versions.push({operationId:op.id,metadata:null}); continue; }
+      const {published = null,series = null,seriesIndex = null} = op.value;
+      versions.push({operationId:op.id,metadata:bookMetadataOf(op.bookId,op.value),facts:{published,series,seriesIndex}});
     }
     if (!versions.length) continue;
     const bookId = key.slice(0,-'/book'.length);

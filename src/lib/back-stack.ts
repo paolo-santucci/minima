@@ -9,6 +9,7 @@ export interface LibraryLayers {
   confirmation: boolean;
   settings: boolean;
   exportSheet: boolean;
+  metadataForm: boolean;
   bookActions: boolean;
   review: boolean;
   viewSheet: boolean;
@@ -20,6 +21,7 @@ export type LibraryLayerId =
   | 'confirmation'
   | 'settings'
   | 'export'
+  | 'metadata-form'
   | 'book-actions'
   | 'review'
   | 'view-sheet'
@@ -40,6 +42,7 @@ export function topLibraryLayer(open: LibraryLayers): LibraryLayerId | null {
   if (open.confirmation) return 'confirmation';
   if (open.settings) return 'settings';
   if (open.exportSheet) return 'export';
+  if (open.metadataForm) return 'metadata-form';
   if (open.bookActions) return 'book-actions';
   if (open.review) return 'review';
   if (open.viewSheet) return 'view-sheet';

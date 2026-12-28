@@ -14,6 +14,7 @@
 //! refused while any book is open or being changed.
 
 use crate::content_store;
+use crate::journal_catalog;
 use crate::materialization_store::{
     book_key, is_fingerprint, parse_book_payload, parse_document, ParsedDocument,
 };
@@ -93,6 +94,7 @@ impl LibraryReplacementStore {
         let mut connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         content_store::migrate(&mut connection)?;
+        crate::catalog_schema::migrate(&mut connection)?;
         Ok(Self(connection))
     }
 
@@ -162,6 +164,7 @@ fn take_from_cloud(
         .ok()
         .flatten()
         .ok_or_else(invalid_request)?;
+    journal_catalog::project(transaction, book_id, value)?;
     transaction.execute(
         "UPDATE books SET title = ?1, author = ?2, filename = ?3 WHERE id = ?4",
         params![book.title, book.author, book.filename, book_id],
@@ -321,8 +324,7 @@ mod tests {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("minima.sqlite3");
-            let mut store = LibraryReplacementStore::open(&path).unwrap();
-            crate::catalog_schema::migrate(&mut store.0).unwrap();
+            let store = LibraryReplacementStore::open(&path).unwrap();
             store
                 .0
                 .execute_batch(crate::cover_thumbnails::SCHEMA)
@@ -447,6 +449,18 @@ mod tests {
         assert_eq!(state["highlights"], json!([]));
         assert_eq!(state["cfi"], "here", "the reading position stays");
         assert_eq!(case.ids("sync_outbox", "book_id"), "", "no echo is staged");
+    }
+
+    #[test]
+    fn a_cloud_replacement_takes_the_series_edited_on_another_device() {
+        let case = Case::new();
+        case.sql("UPDATE books SET series = 'Mine', metadata_checked = 'parsed'");
+        let mut value = titled();
+        value["series"] = json!("Theirs");
+        let mut input = request("cloud");
+        input["document"] = document(value).into();
+        assert_eq!(case.run(input), Ok(applied()));
+        assert_eq!(case.text("SELECT series FROM books"), "Theirs");
     }
 
     #[test]

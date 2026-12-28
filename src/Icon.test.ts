@@ -23,8 +23,8 @@ const FAMILY = [
   'settings', 'sync', 'close', 'view', 'back', 'forward', 'check',
 ] as const satisfies readonly IconName[];
 
-/** The three sheet-row icons of the book actions (spec §5.1.5, bible §6.6). */
-const SHEET_ICONS = ['trash', 'cloud-off', 'clear'] as const satisfies readonly IconName[];
+/** The four sheet-row icons of the book actions (spec §5.1.5, bible §6.6). */
+const SHEET_ICONS = ['trash', 'cloud-off', 'clear', 'edit'] as const satisfies readonly IconName[];
 const sync = (mark: 'none' | 'synced' | 'syncing' | 'attention') => render(Icon, { props: { name: 'sync', mark } }).body;
 /** The path data the mark adds inside the cloud, which every other state lacks. */
 const markPaths = (mark: 'synced' | 'syncing' | 'attention') =>

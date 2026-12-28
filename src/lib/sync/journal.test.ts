@@ -227,6 +227,19 @@ describe('journal v2 books without sources', () => {
     const b = edit(root, 3, 1, { title: 'Other' });
     expect(heads(mergeJournals(a, b)).get(bookId + '/book')).toHaveLength(2);
   });
+  it.each([{ published: '1999' }, { series: 'Saga' }, { seriesIndex: 7 }])('leaves an edit of %o and another version as a conflict', edited => {
+    const a = edit(root, 2, 1, edited);
+    const b = edit(root, 3, 1, { subjects: ['B'] });
+    expect(heads(mergeJournals(a, b)).get(bookId + '/book')).toHaveLength(2);
+  });
+  it('joins a bare copy to one of two edited versions, in any input order', () => {
+    const a = edit(root, 2, 1, { series: 'Saga' });
+    const b = edit(root, 3, 1, { series: 'Ciclo' });
+    const bare = appendChange(emptyJournal(), { kind: 'book', bookId, value: { title: 'Il nome della rosa', author: 'Umberto Eco', filename: 'a.epub' } }, id(4), []);
+    const all = mergeJournals(a, b, bare);
+    expect(heads(all).get(bookId + '/book')).toHaveLength(2);
+    expect(encodeJournal(mergeJournals(bare, b, a))).toBe(encodeJournal(all));
+  });
   it('leaves heads as a conflict instead of throwing when a merge would pass the operation limit', () => {
     const a = edit(root, 2, 1, { subjects: ['A'] });
     const b = edit(root, 3, 1, { subjects: ['A'] });

@@ -2,11 +2,11 @@
 import type { BookRecord, ReadingState } from './model';
 import { ReadingStateService } from './state-repository';
 import { nativeReadingMarks, nativeStateRepository } from './native-state';
-import { BookActions, type ClearPlan, type FinishedWriter, type HighlightClearer } from './book-actions';
+import { BookActions, type ClearPlan, type FinishedWriter, type HighlightClearer, type MetadataEditor } from './book-actions';
 import { deriveBookMarks, journalMarks, storedFraction, type BookMarks, type LocalReading } from './reading-marks';
 import type { HighlightClearPlan } from './sync/persistent';
 import { LibraryService, browserLibraryStore } from './library-repository';
-import { nativeCoverStore, nativeLibrary } from './native-library';
+import { editBookMetadata, nativeCoverStore, nativeLibrary } from './native-library';
 import { CoverShelf } from './cover-thumbnails';
 import { InactiveHighlightMaterializer, ReaderSessionGate } from './sync/inactive-highlights';
 import { ContractError, type LocatorValidator } from './sync/materialization-contract';
@@ -400,12 +400,25 @@ const nativeClearer = journal && nativeState
     }
   : undefined;
 
+/** The edit is saved once the native write returns. Capturing it at once keeps the catalog readable,
+ * which it is not while an edit is staged; a capture that fails is left to the next synchronization. */
+const nativeEditor: MetadataEditor | undefined = journal && {
+  edit: async (bookId, changes, leaseId) => {
+    const outcome = await editBookMetadata(bookId, changes, leaseId);
+    if (outcome === 'applied') {
+      await drainCapture(journal).catch(error => console.error('Minima: capture of a metadata edit failed', error));
+    }
+    return outcome;
+  },
+};
+
 /** The library's book actions under the shared gate. Native writes go to the journal
  * and never fall back to IndexedDB. */
 export const bookActions = new BookActions({
   acquire: bookId => readerSessionGate.acquire(bookId, 'mutation', nativeMaterializationIpc()),
   finished: journal ?? previewFinished,
   clearer: nativeClearer ?? previewClearer,
+  editor: nativeEditor,
   now: () => new Date().toISOString(),
 });
 

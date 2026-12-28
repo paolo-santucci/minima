@@ -13,6 +13,8 @@ const HEAD_3 = '33333333-3333-4333-8333-333333333333';
 const HEAD_4 = '44444444-4444-4444-8444-444444444444';
 const HEAD_5 = '55555555-5555-4555-8555-555555555555';
 
+const NO_FACTS = {published:null,series:null,seriesIndex:null};
+
 function bookValue(title: string) {
   return {title,author:'Author',filename:'book.epub'};
 }
@@ -42,10 +44,10 @@ describe('remote catalog projection', () => {
     const entries = remoteCatalog(journal,observed);
     expect(entries).toEqual([
       {bookId:LIVE,status:'live',observedOperation:HEAD_1,
-        versions:[{operationId:HEAD_1,metadata:{id:LIVE,...bookValue('Live')}}]},
+        versions:[{operationId:HEAD_1,metadata:{id:LIVE,...bookValue('Live')},facts:NO_FACTS}]},
       {bookId:CONFLICT,status:'conflict',observedOperation:null,
         versions:[
-          {operationId:HEAD_2,metadata:{id:CONFLICT,...bookValue('Live conflict')}},
+          {operationId:HEAD_2,metadata:{id:CONFLICT,...bookValue('Live conflict')},facts:NO_FACTS},
           {operationId:HEAD_3,metadata:null},
         ]},
       {bookId:DELETED,status:'tombstone',observedOperation:null,
@@ -55,6 +57,12 @@ describe('remote catalog projection', () => {
     for (const sentinel of ['NOTE_SENTINEL','ANCHOR_SENTINEL','QUOTE_SENTINEL','BYTES_SENTINEL']) {
       expect(serialized).not.toContain(sentinel);
     }
+  });
+
+  it('carries what tells two versions with one title apart', () => {
+    const facts = {published:'1999',series:'Saga',seriesIndex:2};
+    const journal = journalWith([{kind:'book',bookId:LIVE,id:HEAD_1,parents:[],value:{...bookValue('Live'),...facts}}]);
+    expect(remoteCatalog(journal,{})[0].versions[0].facts).toEqual(facts);
   });
 
   it('returns an empty catalog for an empty journal and does not mutate inputs', () => {

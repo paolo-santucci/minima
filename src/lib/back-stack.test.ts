@@ -11,8 +11,8 @@ import {
   type SettingsBackState,
 } from './back-stack';
 
-const ORDER = ['confirmation', 'settings', 'exportSheet', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
-const IDS = ['confirmation', 'settings', 'export', 'book-actions', 'review', 'view-sheet', 'series-folder', 'sync-panel'] as const;
+const ORDER = ['confirmation', 'settings', 'exportSheet', 'metadataForm', 'bookActions', 'review', 'viewSheet', 'seriesFolder', 'syncPanel'] as const;
+const IDS = ['confirmation', 'settings', 'export', 'metadata-form', 'book-actions', 'review', 'view-sheet', 'series-folder', 'sync-panel'] as const;
 const ALL = (1 << ORDER.length) - 1;
 
 function layersFromMask(mask: number): LibraryLayers {
@@ -21,11 +21,12 @@ function layersFromMask(mask: number): LibraryLayers {
     confirmation: on(0),
     settings: on(1),
     exportSheet: on(2),
-    bookActions: on(3),
-    review: on(4),
-    viewSheet: on(5),
-    seriesFolder: on(6),
-    syncPanel: on(7),
+    metadataForm: on(3),
+    bookActions: on(4),
+    review: on(5),
+    viewSheet: on(6),
+    seriesFolder: on(7),
+    syncPanel: on(8),
   };
 }
 
@@ -38,6 +39,7 @@ function closeLayer(open: LibraryLayers, id: LibraryLayerId): LibraryLayers {
   switch (id) {
     case 'settings': return { ...open, settings: false };
     case 'export': return { ...open, exportSheet: false };
+    case 'metadata-form': return { ...open, metadataForm: false };
     case 'confirmation': return { ...open, confirmation: false };
     case 'book-actions': return { ...open, bookActions: false };
     case 'review': return { ...open, review: false };
@@ -81,7 +83,7 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
     expect(seen).toEqual([...IDS, null]);
   });
 
-  it('is the first true field for every one of the 256 combinations', () => {
+  it('is the first true field for every one of the 512 combinations', () => {
     let checked = 0;
     for (let mask = 0; mask <= ALL; mask++) {
       const open = layersFromMask(mask);
@@ -90,7 +92,7 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
       expect(topLibraryLayer(open) === null).toBe(openCount(open) === 0);
       checked++;
     }
-    expect(checked).toBe(256);
+    expect(checked).toBe(512);
   });
 
   it('never names a stale or two-layer answer for any open state', () => {
@@ -110,7 +112,7 @@ describe('topLibraryLayer (spec 5.1.5)', () => {
   });
 
   it('does not mutate a frozen input and is repeatable', () => {
-    const input = Object.freeze(layersFromMask((1 << 3) | (1 << 5)));
+    const input = Object.freeze(layersFromMask((1 << 4) | (1 << 6)));
     expect(topLibraryLayer(input)).toBe('book-actions');
     expect(topLibraryLayer(input)).toBe('book-actions');
   });

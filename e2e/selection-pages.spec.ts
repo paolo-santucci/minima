@@ -37,19 +37,25 @@ test.beforeEach(async ({ page }) => {
   await page.waitForTimeout(200);
 });
 
-/** Just after the last word on the page shown, in the window. */
-const lastWord = async (page: Page): Promise<[number, number]> => {
+/** The two ends of the text on the page shown: just before its first word and just after its last, in the window. */
+const textEnds = async (page: Page): Promise<{ first: [number, number]; last: [number, number] }> => {
   const frame = bookFrame(page);
-  const { x: left } = (await (await frame.frameElement()).boundingBox())!;
-  return frame.evaluate(({ left, width }) => {
-    const range = document.createRange();
-    range.selectNodeContents(document.body);
-    const rects = Array.from(range.getClientRects()).filter(r => r.height < 40 && left + r.left >= 0 && left + r.right <= width);
-    const low = Math.max(...rects.map(r => r.bottom));
-    const last = rects.filter(r => r.bottom === low).at(-1)!;
-    return [left + last.right - 1, last.top + last.height / 2] as [number, number];
-  }, { left, width: WIDTH }).then(async ([x, y]) => [x, y + (await (await frame.frameElement()).boundingBox())!.y] as [number, number]);
+  const { x, y } = (await (await frame.frameElement()).boundingBox())!;
+  const lines = await frame.evaluate(({ x, width }) => {
+    const lines: { left: number; right: number; middle: number }[] = [];
+    for (const paragraph of document.querySelectorAll('p')) {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph.firstChild!);
+      for (const r of range.getClientRects()) if (x + r.left >= 0 && x + r.right <= width) lines.push({ left: r.left, right: r.right, middle: r.top + r.height / 2 });
+    }
+    return lines;
+  }, { x, width: WIDTH });
+  const first = lines[0]!;
+  const last = lines[lines.length - 1]!;
+  return { first: [x + first.left + 1, y + first.middle], last: [x + last.right - 1, y + last.middle] };
 };
+const firstWord = async (page: Page) => (await textEnds(page)).first;
+const lastWord = async (page: Page) => (await textEnds(page)).last;
 
 /** Presses on the text and drags the selection through `stops`. The button stays down. */
 async function drag(page: Page, from: [number, number], ...stops: [number, number][]) {
@@ -86,11 +92,14 @@ test('a selection held at the last word goes on to the next page and ends there'
   expect(shown).toBe(3);
   expect(selected).toBeGreaterThan(100);
   expect(selected).toBeLessThan(atCorner);
+  // The bar is placed by the part of the passage on this page, not by the one left behind.
+  const bar = (await selectionBar(page).boundingBox())!;
+  expect(Math.abs(bar.x + bar.width / 2 - WIDTH / 2)).toBeLessThan(WIDTH / 4);
   await expect(selectionBar(page)).toBeInViewport({ ratio: 1 });
 });
 
 test('a selection held at the first word goes back to the page before', async ({ page }) => {
-  await drag(page, [200, 300], [100, 250], [2, 60]);
+  await drag(page, [200, 300], [100, 250], await firstWord(page));
   await page.waitForTimeout(HELD);
   expect(await pageShown(page)).toBe(1);
   await page.mouse.up();
@@ -106,13 +115,16 @@ test('a selection let go at the last word, or moved away from it in time, leaves
   expect(await pageShown(page)).toBe(2);
 });
 
-test('a drag past the side of the page takes no text that is out of sight', async ({ page }) => {
-  await drag(page, [200, 500], await lastWord(page));
+test('a drag past the side of the page keeps to the line it was on, and turns nothing', async ({ page }) => {
+  await drag(page, [200, 400], [360, 500]);
   await page.waitForTimeout(100);
-  const toTheEnd = (await reader(page)).selected;
-  await page.mouse.move(EDGE, 700, { steps: 5 });
-  await page.waitForTimeout(100);
-  expect(Math.abs((await reader(page)).selected - toTheEnd)).toBeLessThanOrEqual(1);
+  const onTheLine = (await reader(page)).selected;
+  expect(onTheLine).toBeGreaterThan(0);
+  await page.mouse.move(EDGE, 500, { steps: 10 });
+  await page.waitForTimeout(HELD);
+  const { page: shown, selected } = await reader(page);
+  expect(shown).toBe(2);
+  expect(Math.abs(selected - onTheLine)).toBeLessThan(10);
   await page.mouse.up();
 });
 

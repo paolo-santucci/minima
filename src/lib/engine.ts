@@ -148,6 +148,8 @@ const EDGE_WHEEL_LINE = 20;
 const TURN_OVERLAP_LINES = 2;
 /** Lines an arrow key moves the text in the Scroll layout. */
 const ARROW_LINES = 3;
+/** Characters of a word cut by a page break; text without spaces, as in Chinese, must not run on for a page. */
+const LONGEST_WORD = 30;
 /** Longer than the paginator's own 250 ms wait before it reports where a scroll ended. */
 const SCROLL_REPORT_DELAY = 400;
 
@@ -515,8 +517,9 @@ export class ReaderEngine {
     doc.addEventListener('selectionchange', () => {
       if (hasSelection(doc)) this.touchSelects = true;
       this.holdPage();
+      const before = this.selectionEnds;
       if (!this.noteSelectionEnds(doc)) return;
-      this.keepSelectionOnPage(doc);
+      if (before) this.keepSelectionOnPage(doc, before);
       this.selectionTurn.moved(this.pageAsked(doc));
     }, options);
     doc.addEventListener('pointerup', release, options);
@@ -559,33 +562,32 @@ export class ReaderEngine {
     return end;
   }
   /**
-   * Brings a dragged end back to the text on the page. The next pages lie beside this one, out of sight:
-   * past the page's side, or below its last line on iOS, the browser takes text from there, up to the
-   * end of the chapter, and the reader would keep a passage never seen.
+   * Puts a dragged end back where it was when it leaves the text on the page. The other pages lie beside
+   * this one, out of sight: past the page's side, or below its last line on iOS, the browser takes text
+   * from there, up to the end of the chapter, and the reader would keep a passage never seen.
    */
-  private keepSelectionOnPage(doc: Document) {
+  private keepSelectionOnPage(doc: Document, before: SelectionEnds) {
     const end = this.draggedEnd(doc);
-    const s = doc.getSelection();
-    if (!end || !s?.anchorNode || !this.shown) return;
-    const after = !isBlankBetween(this.shown, 'end', end);
-    const before = !isBlankBetween(end, 'start', this.shown);
-    if (!after && !before) return;
-    const { startContainer, startOffset, endContainer, endOffset } = this.shown;
-    const { range, moving } = this.selectionEnds!;
-    // The end that stays is not always the selection's anchor: a handle can move either.
-    const [node, offset] = after ? [endContainer, endOffset] : [startContainer, startOffset];
-    if (moving === 'end') s.setBaseAndExtent(range.startContainer, range.startOffset, node, offset);
-    else s.setBaseAndExtent(range.endContainer, range.endOffset, node, offset);
-    this.selectionEnds = { range: { ...range, ...(moving === 'end' ? { endContainer: node, endOffset: offset } : { startContainer: node, startOffset: offset }) }, moving };
+    if (!end || !this.shown) return;
+    const beyond = textBetween(this.shown, 'end', end, 'start') || textBetween(end, 'start', this.shown, 'start');
+    // Android selects whole words, so a word that the page break cuts may end or begin on the other page.
+    if (beyond.trim().length <= LONGEST_WORD && !/\s/.test(beyond.trim())) return;
+    const { startContainer, startOffset, endContainer, endOffset } = before.range;
+    // The end that stays is the anchor, so the browser goes on moving the other one.
+    if (this.selectionEnds?.moving === 'end') doc.getSelection()?.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
+    else doc.getSelection()?.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset);
+    this.noteSelectionEnds(doc);
   }
   /** The page a dragged end asks for: it is at the last text of this one (1), at its first (-1), or neither. */
   private pageAsked(doc: Document): PageAsked {
     const end = this.draggedEnd(doc);
     const { page, pages } = this.view.renderer;
     if (!end || !this.shown || page === undefined || pages === undefined) return 0;
+    // Where a page break cuts a word, the paginator can be one letter off.
+    const isAtEdge = (left: string) => left.trim().length <= 1;
     // The first and last pages of the paginator are blank, and a selection cannot leave its chapter.
-    if (page < pages - 2 && isBlankBetween(end, 'start', this.shown, 'end')) return 1;
-    return page > 1 && isBlankBetween(this.shown, 'start', end) ? -1 : 0;
+    if (page < pages - 2 && isAtEdge(textBetween(end, 'start', this.shown, 'end'))) return 1;
+    return page > 1 && isAtEdge(textBetween(this.shown, 'start', end, 'start')) ? -1 : 0;
   }
   /** Goes to the page the held selection asks for, always in the same chapter; the selection stays. */
   private async turnWithSelection(direction: -1 | 1) {
@@ -638,7 +640,8 @@ export class ReaderEngine {
     if (!all.length) return null;
     // A passage that began on another page is beside this one: only its part on this page is an anchor.
     const page = this.host.getBoundingClientRect?.();
-    const shown = page ? all.filter(r => r.right > page.left && r.left < page.left + page.width) : all;
+    // By their middle: the next page's column can touch this one, by a fraction of a pixel on many screens.
+    const shown = page ? all.filter(r => Math.abs((r.left + r.right) / 2 - (page.left + page.width / 2)) < page.width / 2) : all;
     const rects = shown.length ? shown : all;
     return {
       left: Math.min(...rects.map(r => r.left)), top: Math.min(...rects.map(r => r.top)),
@@ -954,15 +957,15 @@ function hasSelection(doc: Document): boolean {
   return !!doc.getSelection()?.toString();
 }
 
-/** Whether only blanks lie between a boundary of `from` and one of `to`, or `to` comes first. */
-function isBlankBetween(from: Range, fromEdge: 'start' | 'end', to: Range, toEdge: 'start' | 'end' = 'start'): boolean {
+/** The text from a boundary of `from` to one of `to`; none when `to` comes first. */
+function textBetween(from: Range, fromEdge: 'start' | 'end', to: Range, toEdge: 'start' | 'end'): string {
   const between = from.cloneRange();
   between.collapse(fromEdge === 'start');
   const until = to.cloneRange();
   until.collapse(toEdge === 'start');
-  if (between.compareBoundaryPoints(RANGE_START_TO_START, until) >= 0) return true;
+  if (between.compareBoundaryPoints(RANGE_START_TO_START, until) >= 0) return '';
   between.setEnd(until.startContainer, until.startOffset);
-  return !between.toString().trim();
+  return between.toString();
 }
 
 const MAX_CFI_TEXT = 8192;

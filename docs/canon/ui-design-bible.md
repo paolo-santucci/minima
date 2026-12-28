@@ -231,7 +231,7 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 
 The panel is a low card at the foot of the page, so that the text above it shows each change at once (owner decision, 2026-12-28). It is a small menu: the first page has the theme, and a row for each page of the other choices. A page holds three rows of controls or so; a new choice that would make one higher goes to another page.
 
-First page, with the rows two abreast where the words fit, and 10 after them:
+First page, with the four rows always two by two (owner decision, 2026-12-28), and 10 after them:
 
 1. **Appearance:** Paper · Night, plus a `Follow system` switch, beside them where it fits. E-ink mode is in Settings (§6.8).
 

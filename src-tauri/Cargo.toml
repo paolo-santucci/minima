@@ -21,7 +21,6 @@ base64 = "0.22"
 sha2 = "0.10"
 # Raw DEFLATE and CRC-32 for the native EPUB preflight (MIT OR Apache-2.0).
 flate2 = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 # PKCE state/verifier entropy for the native Dropbox authorization core. Portable
 # across desktop and mobile; the crate has no system library dependency.
 getrandom = "0.4"
@@ -45,7 +44,13 @@ secret-service = { version = "6", features = ["crypto-rust"] }
 # (alpn/session-tickets) and a macOS deployment-target flag we do not need.
 security-framework = { version = "3", default-features = false }
 
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
 [target.'cfg(target_os = "ios")'.dependencies]
+# TLS from iOS itself (Secure Transport): Info.ios.plist declares that the app
+# brings no encryption of its own, so rustls and ring must stay out of this target.
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 # Typed access to UIKit and Foundation: the web view's UIScrollView
 # (ios_viewport.rs), the folder picker and share sheet (ios_sheets.rs) and the
 # vault bookmark (vault_ios.rs). All are already in the tree through wry and tao.

@@ -17,9 +17,24 @@ decision, 2026-12-25). It cannot change after the first upload.
   [only changes apps that already have a package](https://developers.google.com/android-publisher/edits/workflow).
 - Upload the first Play bundle by hand, for the same reason. The workflow
   builds and signs it.
-- Answer the encryption question App Store Connect asks about a build. The
-  answer is a legal declaration, so the package does not carry one. minima uses
-  HTTPS through `rustls`, which is not part of iOS, and the Keychain.
+- Stand behind the encryption declaration below, which is a legal one.
+
+## Encryption declaration
+
+`src-tauri/Info.ios.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, so
+App Store Connect does not ask about encryption at every build. Apple
+[asks for no document](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)
+when an app uses only the encryption of its system, which is what minima does:
+
+- HTTPS goes through Secure Transport (`reqwest` with `native-tls`) on iOS only;
+  the other platforms keep `rustls`. Secure Transport stops at TLS 1.2, so a
+  WebDAV server that accepts only TLS 1.3 cannot be reached from iOS.
+- Credentials are in the Keychain, and hashes identify files.
+- zip.js is built without its ciphers (`scripts/zip-without-encryption.mjs`).
+
+The workflow stops if a known cipher library reaches the iOS crates. Before
+adding one, change the declaration: Apple then wants a French declaration for an
+app distributed in France.
 
 ## Keys
 

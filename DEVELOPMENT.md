@@ -533,6 +533,12 @@ No native command, journal format or provider request changed. Unit tests and Pl
 
 Owner request. Settings keeps the vault folder on its first page and gives `Book note`, `Book map` and `Quotes` a menu each, in the levels the Synchronization menu introduced. The menus that write to the vault are disabled until one is chosen; on Android and iOS quotes are shared, so theirs always opens. The export settings are now read once when Settings opens, not each time its first page is drawn, so an edit is still there on the way back. Consequence on a computer without a vault: the templates of `Export Markdown…` cannot be edited until a vault is chosen. Checked with unit tests and in Chromium with a fake native layer; the Maestro export flow was adapted and not run.
 
+### Increment: no encryption question in TestFlight (2026-12-27)
+
+Owner request. App Store Connect asked about encryption at every build. `Info.ios.plist` now declares that the app uses only the encryption of iOS, and two changes make that true: `reqwest` takes TLS from Secure Transport on iOS (`native-tls`), and the bundle gets zip.js without its ciphers, which minima never used. Declaring it with `rustls` in the package would have been wrong.
+
+The cost is TLS 1.3: Secure Transport stops at 1.2, so from iOS a WebDAV server that accepts only 1.3 looks offline. The way out, if a reader needs it, is a transport over `URLSession`, or `rustls` again with the French declaration. See [Encryption declaration](docs/store-release.md#encryption-declaration). Not run on a device or with a live provider. Rubric v1 unchanged.
+
 ### Increment: longer titles when grouped by author (2026-12-28)
 
 Owner request. Grouped by author, a card no longer repeats the author under the title, and the title may take three lines instead of two. Folder cards keep their count and two lines; the other groupings and the folder screen are unchanged. In this grouping a co-author is named only in the book actions sheet. Titles shown whole were tried first and found too long. Checked in Chromium with a fake native layer, not on a device.

@@ -247,6 +247,17 @@ test('iOS plist declares the languages of the interface', () => {
   assert.deepEqual(pythonJson(PLIST_DUMP, IOS_PLIST).CFBundleLocalizations, ['en', 'it']);
 });
 
+// The declaration is the owner's, made to Apple: it holds only while the app uses
+// the encryption of iOS alone. The ciphers of zip.js are left out by
+// zip-without-encryption.mjs, and store-release.yml checks the whole crate tree.
+test('iOS declares no encryption of its own and takes TLS from the system', () => {
+  assert.equal(pythonJson(PLIST_DUMP, IOS_PLIST).ITSAppUsesNonExemptEncryption, false);
+  const sections = cargoSections(readText('Cargo.toml', CARGO_MANIFEST));
+  assert.equal(sections.get('dependencies').dependencies.has('reqwest'), false);
+  const ios = sections.get(`target.'cfg(target_os = "ios")'.dependencies`).dependencies.get('reqwest');
+  assert.match(ios, /default-features = false, features = \["native-tls"\]/);
+});
+
 test('Android fragment declares exactly one minima VIEW/BROWSABLE intent filter', () => {
   const raw = readText('mobile/android-intent-filter.xml', ANDROID_FRAGMENT);
   assertSingleMinima('mobile/android-intent-filter.xml', raw);

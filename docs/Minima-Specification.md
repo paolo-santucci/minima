@@ -1024,7 +1024,7 @@ The domain interfaces (`JournalProvider`, `PublicationObjects`, `HttpTransport`,
 
 ### 11.4 Current native HTTP transport and gaps
 
-The Rust journal client uses `reqwest` with rustls TLS, HTTPS only, redirects disabled, a 10-second connect timeout, a 60-second overall timeout, bounded request/response sizes (8 MiB for journal traffic), bounded headers and method/path/conditional-header validation. It marks authorization headers sensitive and sanitizes transport errors. Response bodies are received with a byte limit. Success bodies must be valid UTF-8; structured errors are interpreted by the adapter. The allowed response header set includes ETag and Dropbox API metadata.
+The Rust journal client uses `reqwest` with rustls TLS (on iOS, the system's own TLS), HTTPS only, redirects disabled, a 10-second connect timeout, a 60-second overall timeout, bounded request/response sizes (8 MiB for journal traffic), bounded headers and method/path/conditional-header validation. It marks authorization headers sensitive and sanitizes transport errors. Response bodies are received with a byte limit. Success bodies must be valid UTF-8; structured errors are interpreted by the adapter. The allowed response header set includes ETag and Dropbox API metadata.
 
 The registered transport command currently receives its scope and authorization from the caller. This is a protocol-validation boundary, not a trusted user-consent boundary. Before production enablement, bind it to a native, user-authorized configuration and resolve credentials inside the trusted native layer. Publication frames must not have access to sync IPC. The binary adapter currently has only an injected contract and tests; no native binary transport has been integrated. A production binary path must enforce equivalent endpoint restrictions, create-only writes, bounded request and streaming response limits, interruption handling and verified content identity. It must not bypass the existing EPUB validation contract.
 
@@ -1159,7 +1159,7 @@ Versions below describe manifest constraints or the pinned engine revision at th
 | ZIP handling | @zip.js/zip.js, fflate | 2.8.22, 0.8.4 |
 | Native language | Rust | Edition 2021; stable toolchain in CI |
 | SQLite | rusqlite | 0.43, bundled SQLite |
-| Native HTTPS | reqwest, rustls | reqwest 0.12 with rustls-tls |
+| Native HTTPS | reqwest, rustls | reqwest 0.12 with rustls-tls; native-tls on iOS |
 | Data encoding | serde, serde_json, base64, sha2 | 1, 1, 0.22, 0.10 |
 | Desktop files | tauri-plugin-dialog, tempfile | 2, 3; desktop-only |
 | Frontend tests | Vitest, Playwright | 5.1.2, ^1.51.0 |

@@ -284,10 +284,31 @@ test('a reset restores the defaults and can be undone', async ({ page }) => {
   await expect.poll(async () => (await stored(page))['obsidian.noteTemplate']).toBe('Mine\n{{highlights}}');
 });
 
+test('the highlight template saves as it is typed, names a section left open and resets with the others', async ({ page }) => {
+  await start(page, { vault: READING });
+  await openMenu(page, EXPORT.noteSection);
+  const template = field(page, EXPORT.highlightTemplate);
+  await expect(template).toHaveValue(DEFAULT_SETTINGS['obsidian.highlightTemplate']);
+  await template.fill('> {{highlight}}\n{{#note}}\n> > {{note}}');
+  await expect(settingsPage(page).getByRole('alert')).toHaveText(EXPORT.sectionNotClosed('note'));
+  await expect(template).toHaveAccessibleDescription(`${EXPORT.highlightHint} ${EXPORT.sectionNotClosed('note')}`);
+  expect(await stored(page)).toEqual({});
+  const callout = '> {{highlight}}\n{{#note}}\n> > {{note}}\n{{/note}}';
+  await template.fill(callout);
+  await expect(settingsPage(page).getByRole('alert')).toHaveCount(0);
+  await expect.poll(() => stored(page)).toEqual({ 'obsidian.highlightTemplate': callout });
+  await settingsPage(page).getByText(EXPORT.highlightPlaceholders, { exact: true }).click();
+  await expect(settingsPage(page).getByText(EXPORT.sectionExample, { exact: true })).toBeVisible();
+  await button(page, EXPORT.resetTemplates).click();
+  await expect(template).toHaveValue(DEFAULT_SETTINGS['obsidian.highlightTemplate']);
+  await button(page, EXPORT.undoReset).click();
+  await expect(template).toHaveValue(callout);
+});
+
 test('the placeholder list opens on demand and describes each one', async ({ page }) => {
   await start(page, { vault: READING });
   await openMenu(page, EXPORT.noteSection);
-  const list = settingsPage(page).locator('details');
+  const list = settingsPage(page).locator('details').filter({ has: page.getByText(EXPORT.placeholders, { exact: true }) });
   await expect(list.getByText('{{authors}}', { exact: true })).toBeHidden();
   await list.getByText(EXPORT.placeholders, { exact: true }).click();
   await expect(list.getByText('{{authors}}', { exact: true })).toBeVisible();
@@ -382,7 +403,7 @@ for (const appearance of ['paper', 'night', 'eink']) {
       await expectFit(EXPORT.section);
       for (const name of MENUS) {
         await openMenu(page, name);
-        await settingsPage(page).locator('summary').click();
+        for (const list of await settingsPage(page).locator('summary').all()) await list.click();
         await expectFit(name);
         await back(page).click();
       }

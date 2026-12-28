@@ -18,9 +18,9 @@ describe('Markdown', () => {
   const h: Highlight = { id:'one', cfi:'epubcfi(/6/2)', section:0, chapter:'Chapter 1', offset:1, text:'line 1\nline 2', note:'My note', createdAt:'2026-01-01' };
   it('is deterministic and sorts highlights in reading order', () => {
     const later = { ...h, id:'two', section:1, chapter:'Chapter 2', text:'Later' };
-    const result = highlightBody([later,h]);
-    expect(result).toBe(highlightBody([h,later]));
-    expect(result).toContain('> line 1\n> line 2');
+    const result = highlightBody([later,h], h => [h.text, h.note]);
+    expect(result).toBe(highlightBody([h,later], h => [h.text, h.note]));
+    expect(result).toContain('<!-- minima:one -->\nline 1\nline 2\nMy note\n\n');
     expect(result.indexOf('Chapter 1')).toBeLessThan(result.indexOf('Chapter 2'));
     expect(result).toContain('My note');
   });

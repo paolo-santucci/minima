@@ -40,7 +40,7 @@ beforeEach(() => {
 
 describe('defaults', () => {
   it('cover all ten keys and every default validates', () => {
-    expect(SETTING_KEYS).toHaveLength(10);
+    expect(SETTING_KEYS).toHaveLength(11);
     for (const key of SETTING_KEYS) expect(validateSetting(key, DEFAULT_SETTINGS[key])).toBeNull();
   });
 });
@@ -82,6 +82,7 @@ describe('validateSetting', () => {
     expect(validateSetting('obsidian.noteTitleTemplate', '{{nope}}')).toContain('Unknown placeholder');
     expect(validateSetting('obsidian.noteTitleTemplate', 'a\nb')).not.toBeNull();
     expect(validateSetting('obsidian.noteTemplate', 'no highlights here')).not.toBeNull();
+    expect(validateSetting('obsidian.highlightTemplate', '{{#note}}\n{{highlight}}')).not.toBeNull();
     expect(validateSetting('map.canvasTitleTemplate', '{{highlights}}')).not.toBeNull();
     expect(validateSetting('quote.titleTemplate', '{{created}}')).toBeNull();
   });

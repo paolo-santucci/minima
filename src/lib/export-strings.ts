@@ -42,6 +42,7 @@ export interface ExportStrings {
   /** Accessible name of the list that completes a folder path. */
   vaultFolders: string;
   noteTitleTemplate: string; noteTemplate: string;
+  highlightTemplate: string; highlightHint: string;
   mapSection: string;
   canvasFolder: string; canvasHint: string;
   mapCoversHint: string;
@@ -57,10 +58,12 @@ export interface ExportStrings {
   resetTemplates: string; undoReset: string;
   unreadable: string; saveFailed: string;
 
-  placeholders: string;
+  placeholders: string; highlightPlaceholders: string;
   /** What each placeholder gives, one line each. */
   placeholder: Readonly<Record<string, string>>;
   listExample: string;
+  /** What a section of the highlight template does, above an example. */
+  sectionExample: string;
 
   /** The toast after an export. */
   noteSaved: string; noteUnchanged: string; noteCopied: string;
@@ -85,6 +88,9 @@ export interface ExportStrings {
   notInFileName(name: string): string;
   titleOneLine: string;
   highlightsAlone: string; highlightsOnce: string;
+  highlightNeeded: string;
+  /** `section` carries its # or /; `name` does not. */
+  sectionAlone(section: string): string; sectionNotClosed(name: string): string; sectionNotOpen(name: string): string;
   valueForbidden: string; valueTooLong: string; valueRefused: string;
   folderInvalid: string;
 }
@@ -119,6 +125,8 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     outsideVault: 'Choose a folder inside the vault.',
     vaultFolders: 'Folders in the vault',
     noteTitleTemplate: 'Note title template', noteTemplate: 'Note template',
+    highlightTemplate: 'Highlight template',
+    highlightHint: 'How each highlight is written. A change reaches a note you already have at its next export.',
     mapSection: 'Book map',
     canvasFolder: 'Canvas folder', canvasHint: 'Export map saves here, and needs a folder.',
     mapCoversHint: 'Leave empty for a map without a cover.',
@@ -132,7 +140,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     unreadable: 'These settings can’t be read.',
     saveFailed: 'This change couldn’t be saved. Try again.',
 
-    placeholders: 'Placeholders',
+    placeholders: 'Placeholders', highlightPlaceholders: 'Highlight placeholders',
     placeholder: {
       title: 'the book’s title', subtitle: 'the subtitle',
       authors: 'the authors, as a list', author: 'the authors, separated by commas',
@@ -144,10 +152,11 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
       isbn: 'the ISBN-10', isbn13: 'the ISBN-13',
       minima_id: 'the identity minima finds the note by', export_date: 'the date of the export',
       cover: 'the path of the exported cover', highlights: 'your highlights and notes, alone on its line',
-      quote: 'the highlighted passage', note: 'your note on it', chapter: 'the chapter it is in',
+      highlight: 'the highlighted passage', quote: 'the highlighted passage', note: 'your note on it', chapter: 'the chapter it is in',
       highlight_id: 'the identity of the highlight', created: 'the date you made the highlight',
     },
     listExample: 'authors and genres become a list when they are the whole value of a property. Add |link to turn a value into Obsidian links:',
+    sectionExample: 'Lines between these two, each alone on its line, are left out when there is no note. Any other placeholder works the same way:',
 
     noteSaved: 'Note saved.', noteUnchanged: 'Note already up to date.', noteCopied: 'A copy of the note was downloaded.',
     quoteSaved: 'Quote saved',
@@ -186,6 +195,10 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     titleOneLine: 'A title template must be a single line.',
     highlightsAlone: '{{highlights}} must stand alone on its own line, outside the frontmatter.',
     highlightsOnce: 'A note template needs {{highlights}} exactly once.',
+    highlightNeeded: 'A highlight template needs {{highlight}}.',
+    sectionAlone: (section) => `{{${section}}} must stand alone on its own line.`,
+    sectionNotClosed: (name) => `{{#${name}}} is not closed: expected {{/${name}}}.`,
+    sectionNotOpen: (name) => `{{/${name}}} closes a section that is not open.`,
     valueForbidden: 'This value contains characters that cannot be stored.',
     valueTooLong: 'This value is too long.', valueRefused: 'This value cannot be saved.',
     folderInvalid: 'Enter a folder inside the vault, such as Books/Notes, or leave it empty.',
@@ -215,6 +228,8 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     outsideVault: 'Scegli una cartella dentro il vault.',
     vaultFolders: 'Cartelle nel vault',
     noteTitleTemplate: 'Modello del titolo della nota', noteTemplate: 'Modello della nota',
+    highlightTemplate: 'Modello dell’evidenziazione',
+    highlightHint: 'Come è scritta ogni evidenziazione. Una modifica arriva alle note che hai già alla prossima esportazione.',
     mapSection: 'Mappa del libro',
     canvasFolder: 'Cartella dei canvas', canvasHint: 'Esporta mappa salva qui: la cartella è necessaria.',
     mapCoversHint: 'Lascia vuoto per una mappa senza copertina.',
@@ -228,7 +243,7 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     unreadable: 'Queste impostazioni non sono leggibili.',
     saveFailed: 'Impossibile salvare questa modifica. Riprova.',
 
-    placeholders: 'Segnaposto',
+    placeholders: 'Segnaposto', highlightPlaceholders: 'Segnaposto dell’evidenziazione',
     placeholder: {
       title: 'il titolo del libro', subtitle: 'il sottotitolo',
       authors: 'gli autori, come elenco', author: 'gli autori, separati da virgole',
@@ -240,10 +255,11 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
       isbn: 'l’ISBN-10', isbn13: 'l’ISBN-13',
       minima_id: 'l’identità con cui minima ritrova la nota', export_date: 'la data di esportazione',
       cover: 'il percorso della copertina esportata', highlights: 'le tue evidenziazioni e note, da solo sulla sua riga',
-      quote: 'il passo evidenziato', note: 'la tua nota sul passo', chapter: 'il capitolo in cui si trova',
+      highlight: 'il passo evidenziato', quote: 'il passo evidenziato', note: 'la tua nota sul passo', chapter: 'il capitolo in cui si trova',
       highlight_id: 'l’identità dell’evidenziazione', created: 'la data in cui hai evidenziato',
     },
     listExample: 'authors e genres diventano un elenco quando sono l’intero valore di una proprietà. Aggiungi |link per trasformare un valore in link di Obsidian:',
+    sectionExample: 'Le righe tra questi due segnaposto, ognuno da solo sulla sua riga, sono omesse quando la nota non c’è. Funziona così con ogni altro segnaposto:',
 
     noteSaved: 'Nota salvata.', noteUnchanged: 'La nota è già aggiornata.', noteCopied: 'È stata scaricata una copia della nota.',
     quoteSaved: 'Citazione salvata',
@@ -282,6 +298,10 @@ export const EXPORT_CATALOG: Record<UiLanguage, ExportStrings> = {
     titleOneLine: 'Il modello di un titolo deve stare su una sola riga.',
     highlightsAlone: '{{highlights}} deve stare da solo sulla sua riga, fuori dal frontmatter.',
     highlightsOnce: 'Il modello di una nota deve contenere {{highlights}} una sola volta.',
+    highlightNeeded: 'Il modello di un’evidenziazione deve contenere {{highlight}}.',
+    sectionAlone: (section) => `{{${section}}} deve stare da solo sulla sua riga.`,
+    sectionNotClosed: (name) => `{{#${name}}} non è chiuso: manca {{/${name}}}.`,
+    sectionNotOpen: (name) => `{{/${name}}} chiude una sezione che non è aperta.`,
     valueForbidden: 'Questo valore contiene caratteri che non si possono salvare.',
     valueTooLong: 'Questo valore è troppo lungo.', valueRefused: 'Questo valore non si può salvare.',
     folderInvalid: 'Inserisci una cartella dentro il vault, per esempio Libri/Note, oppure lascia vuoto.',

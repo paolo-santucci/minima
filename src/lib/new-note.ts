@@ -42,10 +42,12 @@ export interface NoteDraft {
   /** File name of a new note, without extension. */
   readonly stem: string;
   readonly template: string;
+  /** How each highlight is written, in a new note and in an existing one. */
+  readonly highlightTemplate: string;
   readonly values: TemplateValues;
 }
 
-type NoteSettings = Pick<SettingsModel, 'obsidian.noteTitleTemplate' | 'obsidian.noteTemplate'>;
+type NoteSettings = Pick<SettingsModel, 'obsidian.noteTitleTemplate' | 'obsidian.noteTemplate' | 'obsidian.highlightTemplate'>;
 
 export function draftNote(
   book: BookMetadata, highlights: readonly Highlight[], settings: NoteSettings, details: BookDetails, now: Date,
@@ -55,6 +57,7 @@ export function draftNote(
     book, highlights, values,
     stem: fileStem(settings['obsidian.noteTitleTemplate'], values, 'book'),
     template: settings['obsidian.noteTemplate'],
+    highlightTemplate: settings['obsidian.highlightTemplate'],
   };
 }
 
@@ -82,6 +85,11 @@ export function bookValues(book: BookMetadata, details: BookDetails, now: Date):
     export_date: localDate(now),
     cover: '',
   };
+}
+
+/** The values of one highlight that every template with highlights shares. */
+export function highlightValues({ id, note, chapter, createdAt }: Highlight): TemplateValues {
+  return { note, chapter, highlight_id: id, created: localDate(new Date(createdAt)) };
 }
 
 /** `YYYY-MM-DD` on this device's calendar. */

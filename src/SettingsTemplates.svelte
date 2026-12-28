@@ -1,23 +1,26 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import SettingsMessage from './SettingsMessage.svelte';
+  import SettingsPlaceholders from './SettingsPlaceholders.svelte';
   import type { ExportSettings } from './lib/export-settings.svelte';
   import type { ExportStrings } from './lib/export-strings';
-  import { placeholdersFor, type TemplateKind } from './lib/export-template';
+  import type { TemplateKind } from './lib/export-template';
   import type { SettingKey, SettingsModel } from './lib/settings';
 
   interface Template { key: SettingKey; label: string }
 
   /** The templates of a file, its title and, for a note, its content, with the placeholders they take and a reset that can be undone (bible §6.8). */
-  let { form, values, strings, kind, title, body, rows = 0 }: {
+  let { form, values, strings, kind, title, body, highlight, rows = 0 }: {
     form: ExportSettings; values: SettingsModel; strings: ExportStrings;
     kind: TemplateKind;
     title: Template; body?: Template;
+    /** How a note writes each of its highlights. */
+    highlight?: Template;
     /** Lines of the body field: enough to show its default whole. */
     rows?: number;
   } = $props();
   const id = $props.id();
-  const keys = $derived(body ? [title.key, body.key] : [title.key]);
+  const keys = $derived([title, body, highlight].flatMap(template => template ? [template.key] : []));
   /** The templates a reset replaced, in the order of `keys`, until the next edit. */
   let replaced = $state<string[] | null>(null);
 
@@ -50,16 +53,17 @@
   <SettingsMessage id="{id}-body" error={form.errors[body.key]} />
 </div>
 {/if}
-<details class="settings-help">
-  <summary class="text-button">{strings.placeholders}</summary>
-  <dl>
-    {#each placeholdersFor(kind) as name (name)}
-      <div><dt><code>{'{{' + name + '}}'}</code></dt><dd>{strings.placeholder[name]}</dd></div>
-    {/each}
-  </dl>
-  {#if body}
-    <p class="settings-note">{strings.listExample}</p>
-    <pre>{'authors: {{authors|link}}\n  - "[[Jane Austen]]"'}</pre>
-  {/if}
-</details>
+<SettingsPlaceholders {strings} {kind} label={strings.placeholders}
+  note={body && strings.listExample} example={'authors: {{authors|link}}\n  - "[[Jane Austen]]"'} />
+{#if highlight}
+<div class="settings-field">
+  <label for="{id}-highlight">{highlight.label}</label>
+  <textarea id="{id}-highlight" class="settings-template" rows={7} autocomplete="off" autocapitalize="off" spellcheck="false" value={values[highlight.key]}
+    aria-invalid={!!form.errors[highlight.key]} aria-describedby="{id}-highlight-hint {id}-highlight-error"
+    oninput={event => edit(highlight.key, event.currentTarget.value)}></textarea>
+  <SettingsMessage id="{id}-highlight" hint={strings.highlightHint} error={form.errors[highlight.key]} />
+</div>
+<SettingsPlaceholders {strings} kind="highlight" label={strings.highlightPlaceholders}
+  note={strings.sectionExample} example={'{{#note}}\n> {{note}}\n{{/note}}'} />
+{/if}
 <button class="settings-action text-button" onclick={reset}>{replaced ? strings.undoReset : strings.resetTemplates}</button>

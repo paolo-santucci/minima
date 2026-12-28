@@ -564,6 +564,15 @@ Owner decisions, after a discussion of automatic detection:
 
 Checked with unit tests and in Chromium. The owner then read on an e-ink device: inverted Night leaves no ghosts. The adapted `.maestro/system-bars.yaml` was not run. Rubric v1 unchanged.
 
+### Increment: a template for the highlights (2026-12-28)
+
+Owner request. The format of a highlight inside the book note is a setting, `obsidian.highlightTemplate` (OBS-016). No new command.
+
+- `highlight-template.ts` owns the two rules the other templates do not have: sections (`{{#note}}`) and the quote prefix repeated on every line. They are not in the quote template.
+- The default gives the same bytes as before, so an update alone changes no note. A test pins it.
+- `{{export_date}}` is refused there: the managed block would change every day and no export would be `unchanged`.
+- An older version refuses the new key in its native allowlist, but settings are local to a device, so no version reads another's.
+
 ### Increment: editing the metadata of a book (2026-12-28)
 
 Owner request. `Edit details…` in the book actions edits title, authors (Calibre's notation: `&` between names, `&&` for an ampersand), year, series and number (LIB-021).

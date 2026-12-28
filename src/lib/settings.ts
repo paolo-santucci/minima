@@ -11,6 +11,7 @@
 import { exportStrings } from './export-strings';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { validateTemplate, type TemplateKind, type TemplateRole } from './export-template';
+import { validateHighlightTemplate } from './highlight-template';
 import { MAX_FOLDER_PATH_BYTES, parseVaultPath } from './safe-path';
 
 export const SETTING_KEYS = [
@@ -18,6 +19,7 @@ export const SETTING_KEYS = [
   'obsidian.coversFolder',
   'obsidian.noteTitleTemplate',
   'obsidian.noteTemplate',
+  'obsidian.highlightTemplate',
   'map.canvasFolder',
   'map.coversFolder',
   'map.canvasTitleTemplate',
@@ -76,6 +78,9 @@ const NOTE_TEMPLATE = [
   '{{highlights}}',
 ].join('\n');
 
+/** The format highlights had before it could be changed: existing notes stay as they are. */
+const HIGHLIGHT_TEMPLATE = ['> {{highlight}}', '{{#note}}', '', '{{note}}', '{{/note}}'].join('\n');
+
 const QUOTE_TEMPLATE = [
   '---',
   'title: "{{title}}"',
@@ -103,6 +108,7 @@ export const DEFAULT_SETTINGS: SettingsModel = Object.freeze({
   'obsidian.coversFolder': '',
   'obsidian.noteTitleTemplate': '{{title}} - {{author}}',
   'obsidian.noteTemplate': NOTE_TEMPLATE,
+  'obsidian.highlightTemplate': HIGHLIGHT_TEMPLATE,
   'map.canvasFolder': '',
   'map.coversFolder': '',
   'map.canvasTitleTemplate': '{{title}} - Map',
@@ -149,6 +155,7 @@ export function validateSetting(key: SettingKey, value: string): string | null {
   if (hasLoneSurrogate(value)) return exportStrings.valueForbidden;
   // The native cap applies to the JSON text, where quotes and newlines are escaped.
   if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SETTING_BYTES) return exportStrings.valueTooLong;
+  if (key === 'obsidian.highlightTemplate') return validateHighlightTemplate(value);
   const rule = TEMPLATE_RULES[key];
   if (rule) return validateTemplate(value, rule.kind, rule.role);
   if (new TextEncoder().encode(value).length > MAX_FOLDER_PATH_BYTES || FOLDER_CONTROL.test(value) || parseVaultPath(value) === null) {

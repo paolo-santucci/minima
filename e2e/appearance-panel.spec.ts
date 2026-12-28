@@ -115,6 +115,9 @@ for (const [locale, eink] of [['en-US', true], ['it-IT', true], ['en-US', false]
           expect.soft(await inView(panel), at(name)).toBeGreaterThanOrEqual(1 / 3);
         };
         await check('first page');
+        const rows = await panel.locator('.page-row').evaluateAll(all => all.map(row => { const { x, y } = row.getBoundingClientRect(); return [Math.round(x), Math.round(y)]; }));
+        expect(new Set(rows.map(([x]) => x)).size, at('columns')).toBe(2);
+        expect(new Set(rows.map(([, y]) => y)).size, at('rows')).toBe(2);
         for (const name of APPEARANCE_PAGES) {
           await panel.locator(`[data-page="${name}"]`).click();
           await expect(panel.locator('.back')).toBeFocused();

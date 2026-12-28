@@ -1,12 +1,22 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /**
- * The reading appearances of the UI design bible (§4.1, §5): Paper, Night and
- * E-ink. The chrome takes its colours from the active appearance, so this module
+ * The reading appearances of the UI design bible (§4.1, §5): the themes Paper and
+ * Night, and how each is drawn on an e-ink screen. The chrome takes its colours from the active appearance, so this module
  * is the one source of colour for both the reader CSS and the app's custom
  * properties. The preference is device-local (DAT-004) and never synchronized.
  */
-export const APPEARANCES = ['paper', 'night', 'eink'] as const;
+export const THEMES = ['paper', 'night'] as const;
+/** What the reader chooses in the Appearance panel. */
+export type ThemeName = typeof THEMES[number];
+
+/** `eink` is Paper on an e-ink screen, black on white; `eink-night` is Night there, its inverse. */
+export const APPEARANCES = ['paper', 'night', 'eink', 'eink-night'] as const;
+/** What is drawn: a theme, as the kind of screen shows it. */
 export type AppearanceName = typeof APPEARANCES[number];
+
+/** Whether the rules for e-ink screens apply: pages only, no motion, 1.5 px edges (bible §8.2). */
+export const isEink = (name: AppearanceName): boolean => name === 'eink' || name === 'eink-night';
+export const themeOf = (name: AppearanceName): ThemeName => name === 'night' || name === 'eink-night' ? 'night' : 'paper';
 
 /** Colours of one appearance. Every value is `#RRGGBB`, so ratios can be computed. */
 export interface PageTokens {
@@ -36,6 +46,10 @@ export const PAGE_TOKENS: Record<AppearanceName, PageTokens> = {
   eink: {
     sheet: '#FFFFFF', ink: '#000000', inkMuted: '#000000', accent: '#000000', highlight: '#FFFFFF',
     highlightMark: '#000000', highlightWidth: 2, rule: '#000000', card: '#FFFFFF', danger: '#000000',
+  },
+  'eink-night': {
+    sheet: '#000000', ink: '#FFFFFF', inkMuted: '#FFFFFF', accent: '#FFFFFF', highlight: '#000000',
+    highlightMark: '#FFFFFF', highlightWidth: 2, rule: '#FFFFFF', card: '#000000', danger: '#FFFFFF',
   },
 };
 
@@ -79,14 +93,15 @@ export function pageInk(name: AppearanceName, moreContrast = false): string {
  * ink and Paper's ink becomes pure black.
  *
  * `--page-edge` is the border of a card or sheet: E-ink has no second paper tone,
- * so it draws a 1.5 px black edge (§5, §8.2); the other appearances draw none.
+ * so it draws a 1.5 px edge in its ink (§5, §8.2); the other appearances draw none.
  * `--page-rule-width` is the width of separators, and `--icon-stroke` the line
  * icons' stroke (§5).
  */
 export function cssVariables(name: AppearanceName, moreContrast = false): Record<string, string> {
   const t = PAGE_TOKENS[name];
   const ink = pageInk(name, moreContrast);
-  const eink = name === 'eink';
+  const eink = isEink(name);
+  const dark = themeOf(name) === 'night';
   return {
     '--page-sheet': t.sheet, '--page-ink': ink, '--page-ink-muted': moreContrast ? ink : t.inkMuted, '--page-accent': t.accent,
     '--page-highlight': t.highlight, '--page-highlight-mark': t.highlightMark, '--page-rule': t.rule,
@@ -94,44 +109,61 @@ export function cssVariables(name: AppearanceName, moreContrast = false): Record
     '--page-edge': eink ? '1.5px solid ' + t.ink : 'none', '--page-rule-width': eink ? '1.5px' : '1px',
     '--icon-stroke': eink ? '1.9' : '1.5',
     // Native controls and scrollbars follow the appearance rather than the OS.
-    'color-scheme': name === 'night' ? 'dark' : 'light',
+    'color-scheme': dark ? 'dark' : 'light',
     // Read by foliate's overlayer; see highlightFill.
-    '--overlayer-highlight-opacity': '1', '--overlayer-highlight-blend-mode': name === 'night' ? 'lighten' : 'darken',
+    '--overlayer-highlight-opacity': '1', '--overlayer-highlight-blend-mode': dark ? 'lighten' : 'darken',
   };
 }
 
 /**
- * The reader's choice. With `followSystem` the OS scheme picks between Paper and
- * Night; E-ink is never followed, because no OS reports an e-paper panel.
+ * The reader's choice. With `followSystem` the OS scheme picks between Paper and Night. `eink` says
+ * that the screen is an e-ink one: it is set in Settings, because no OS reports an e-paper panel.
  */
 export interface AppearancePreference {
-  appearance: AppearanceName;
+  appearance: ThemeName;
   followSystem: boolean;
+  eink: boolean;
 }
 
-export const DEFAULT_APPEARANCE: AppearancePreference = { appearance: 'paper', followSystem: true };
+export const DEFAULT_APPEARANCE: AppearancePreference = { appearance: 'paper', followSystem: true, eink: false };
+
+/** E-ink was a third appearance until 2026-12-28; a stored one is Paper on an e-ink screen. */
+const FORMER_EINK: AppearancePreference = { appearance: 'paper', followSystem: false, eink: true };
 
 export function normalizeAppearance(value: unknown): AppearancePreference {
-  const v = value && typeof value === 'object' ? value as Partial<AppearancePreference> : {};
-  const appearance = APPEARANCES.includes(v.appearance as AppearanceName)
-    ? v.appearance as AppearanceName : DEFAULT_APPEARANCE.appearance;
-  const followSystem = typeof v.followSystem === 'boolean' ? v.followSystem : DEFAULT_APPEARANCE.followSystem;
-  return { appearance, followSystem: appearance === 'eink' ? false : followSystem };
+  const v = value && typeof value === 'object' ? value as Partial<Record<keyof AppearancePreference, unknown>> : {};
+  if (v.appearance === 'eink') return { ...FORMER_EINK };
+  return {
+    appearance: THEMES.includes(v.appearance as ThemeName) ? v.appearance as ThemeName : DEFAULT_APPEARANCE.appearance,
+    followSystem: typeof v.followSystem === 'boolean' ? v.followSystem : DEFAULT_APPEARANCE.followSystem,
+    eink: v.eink === true,
+  };
 }
 
 /** The appearance to draw, given the OS's dark-scheme preference. */
 export function resolveAppearance(preference: AppearancePreference, systemDark: boolean): AppearanceName {
-  if (!preference.followSystem) return preference.appearance;
-  return systemDark ? 'night' : 'paper';
+  const system: ThemeName = systemDark ? 'night' : 'paper';
+  const theme = preference.followSystem ? system : preference.appearance;
+  if (!preference.eink) return theme;
+  return theme === 'night' ? 'eink-night' : 'eink';
 }
 
-/** Choosing an appearance by hand turns following the system off (bible §4.1). */
-export function chooseAppearance(appearance: AppearanceName): AppearancePreference {
-  return { appearance, followSystem: false };
+/** Choosing a theme by hand turns following the system off (bible §4.1). */
+export function chooseTheme(preference: AppearancePreference, appearance: ThemeName): AppearancePreference {
+  return { ...preference, appearance, followSystem: false };
 }
 
 export function setFollowSystem(preference: AppearancePreference, on: boolean): AppearancePreference {
-  return { appearance: preference.appearance === 'eink' && on ? 'paper' : preference.appearance, followSystem: on };
+  return { ...preference, followSystem: on };
+}
+
+export function setEink(preference: AppearancePreference, on: boolean): AppearancePreference {
+  return { ...preference, eink: on };
+}
+
+/** What `Reset appearance` goes back to: e-ink stays, because it describes the screen (bible §6.5). */
+export function defaultAppearance(preference: AppearancePreference): AppearancePreference {
+  return { ...DEFAULT_APPEARANCE, eink: preference.eink };
 }
 
 const KEY = 'minima.appearance.v1';

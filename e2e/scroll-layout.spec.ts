@@ -202,16 +202,17 @@ test('the status line keeps to the time while scrolling', async ({ page }) => {
   expect(await page.evaluate(() => localStorage.getItem('minima.status-line.v1'))).toBeNull();
 });
 
-test('E-ink reads in pages, says why Scroll is missing and gives it back in Paper', async ({ page }) => {
+test('E-ink reads in pages and says why Scroll is missing; the choice waits for e-ink to be off', async ({ page }) => {
   await open(page, { appearance: 'eink' });
   expect((await place(page)).height).toBeLessThan(900);
-  await openMore(page);
+  await page.keyboard.press('Enter');
+  await page.getByRole('navigation', { name: 'Reading controls' }).getByRole('button', { name: 'Appearance' }).click();
+  await page.getByRole('button', { name: 'Page', exact: true }).click();
   const scroll = page.getByRole('radio', { name: 'Scroll' });
   await expect(scroll).toBeDisabled();
   await expect(scroll).toHaveAccessibleDescription('Not available in E-ink');
-  await page.getByRole('radio', { name: 'Paper' }).check();
-  await expect(scroll).toBeChecked();
-  await expect.poll(async () => (await place(page)).height).toBeGreaterThan(2000);
+  await page.getByRole('radio', { name: 'Time' }).check();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('minima.typography.v1')!).layout)).toBe('scroll');
 });
 
 const press = (page: Page, key: 'up' | 'down') => page.evaluate(detail => { window.dispatchEvent(new CustomEvent('minima-volume-key', { detail })); }, key);

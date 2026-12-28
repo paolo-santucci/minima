@@ -52,6 +52,7 @@ test('the library, the reader and Settings speak Italian and fit a 320 px screen
   await tools.getByRole('button', { name: 'Aspetto' }).click();
   await page.getByText('Altro', { exact: true }).click();
   await expect(page.getByText('Interlinea (1,65)')).toBeVisible();
+  await expect(page.getByText('Spazio tra i paragrafi (come nel libro)')).toBeVisible();
   await expectFits(page, 'appearance panel');
   await page.getByRole('complementary', { name: 'Aspetto' }).getByRole('button', { name: 'Chiudi' }).click();
 

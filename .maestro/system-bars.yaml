@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 #
-# Device preview: the system bars over the page in Paper, Night and E-ink. It
+# Device preview: the system bars over the page in Paper, Night and E-ink mode. It
 # imports the smoke EPUB, picks each appearance and saves a screenshot of the
 # book and of the library. Look at the icons of both bars and for a band
 # behind the navigation bar. Android only: `-f target=android`.
@@ -75,15 +75,32 @@ appId: ${APP_ID}
     visible: 'Chapter One'
     timeout: 60000
 
-# E-ink
+# E-ink mode, from Settings, with the theme left on Paper
 - waitForAnimationToEnd
 - tapOn:
     point: '50%,50%'
 - tapOn: 'Appearance'
-- tapOn: 'E-ink'
+- tapOn: 'Paper'
+- tapOn: 'Close'
+- tapOn: 'Library'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 20000
+- tapOn: 'Settings'
+- scrollUntilVisible:
+    element: 'E-ink mode'
+- tapOn: 'E-ink mode'
+- tapOn: 'Back'
+- tapOn:
+    text: '.*Native Smoke.*'
+    below: 'Library.*'
+- extendedWaitUntil:
+    visible: 'Chapter One'
+    timeout: 60000
 - waitForAnimationToEnd
 - takeScreenshot: 06-eink-book
-- tapOn: 'Close'
+- tapOn:
+    point: '50%,50%'
 - tapOn: 'Library'
 - extendedWaitUntil:
     visible: 'Import EPUB'

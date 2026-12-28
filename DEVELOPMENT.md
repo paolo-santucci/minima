@@ -542,3 +542,13 @@ The cost is TLS 1.3: Secure Transport stops at 1.2, so from iOS a WebDAV server 
 ### Increment: longer titles when grouped by author (2026-12-28)
 
 Owner request. Grouped by author, a card no longer repeats the author under the title, and the title may take three lines instead of two. Folder cards keep their count and two lines; the other groupings and the folder screen are unchanged. In this grouping a co-author is named only in the book actions sheet. Titles shown whole were tried first and found too long. Checked in Chromium with a fake native layer, not on a device.
+
+### Increment: E-ink as a mode, paragraph spacing, an Appearance panel without scrolling (2026-12-28)
+
+Owner decisions, after a discussion of automatic detection:
+
+- **E-ink is a mode of the screen, not a third appearance.** It is a checkbox in Settings, `Display`; the Appearance panel offers Paper and Night, and with the mode on Night is the exact inverse of Paper. Nothing detects or suggests e-ink: Android has no API for it and a list of models would always be behind. `resolveAppearance` turns the theme and the mode into one of four `AppearanceName`s; ask `isEink` and `themeOf`, never compare with `'eink'`. The stylesheet has one set of rules, `data-appearance="eink"`, for both: only the custom properties differ. A stored `appearance: 'eink'` is read as Paper with the mode on.
+- **Paragraph spacing** is null until the reader sets it, which keeps the book's. A value is the space above every `p`, so the wider scene breaks some books set are replaced too; books that build paragraphs from other elements do not change.
+- **In E-ink mode the Appearance panel has pages** instead of `More`, and − and + instead of ranges. Paper and Night keep the panel as it was. `e2e/eink-mode.spec.ts` checks that no page scrolls from 360 × 720 px, in both languages and with the system bars.
+
+Checked with unit tests and in Chromium. Not run on an e-ink device: how much inverted Night ghosts is open. The adapted `.maestro/system-bars.yaml` was not run. Rubric v1 unchanged.

@@ -372,7 +372,7 @@ for (const appearance of ['paper', 'night', 'eink']) {
       const expectFit = async (name: string) => {
         const { overflow, small } = await settingsPage(page).evaluate(root => ({
           overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          small: [...root.querySelectorAll('button, input, textarea, summary')]
+          small: [...root.querySelectorAll('button, input:not([type=checkbox]), label:has([type=checkbox]), textarea, summary')]
             .filter(element => { const box = element.getBoundingClientRect(); return box.height < 47.5 || box.width < 47.5; }).length,
         }));
         expect(overflow, name).toBeLessThanOrEqual(0);

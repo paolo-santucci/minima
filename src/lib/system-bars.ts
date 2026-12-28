@@ -4,7 +4,7 @@
  * follow the appearance of the app, which can differ from the theme of the phone. Only the page
  * knows it: it tells the shell's `SystemBars.kt`.
  */
-import type { AppearanceName } from './appearance';
+import { themeOf, type AppearanceName } from './appearance';
 
 /** The contract with `src-tauri/mobile/kotlin/SystemBars.kt`. */
 const BRIDGE = 'MinimaSystemBars';
@@ -13,5 +13,5 @@ const BRIDGE = 'MinimaSystemBars';
 export function matchSystemBars(target: object, appearance: AppearanceName): void {
   const bridge = (target as { [BRIDGE]?: { darkPage(dark: boolean): void } })[BRIDGE];
   // Called on the bridge: an Android interface method refuses any other receiver.
-  bridge?.darkPage(appearance === 'night');
+  bridge?.darkPage(themeOf(appearance) === 'night');
 }

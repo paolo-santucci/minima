@@ -3,11 +3,14 @@
  * English and Italian entries for the reading view: its controls, the status line, the book map,
  * the Appearance panel and its notices (bible §4.5, §6.1 to §6.5, §6.7).
  */
-import type { AppearanceName } from './appearance';
+import type { ThemeName } from './appearance';
 import type { MapFilter } from './book-map';
 import type { TapPreset } from './tap-zones';
 import type { Typography } from './typography';
 import { counter, UI_LANGUAGE, type UiLanguage } from './ui-language';
+
+export const APPEARANCE_PAGES = ['text', 'page', 'turning'] as const;
+export type AppearancePage = typeof APPEARANCE_PAGES[number];
 
 export interface ReaderStrings {
   /** Accessible name of the reading view. */
@@ -36,14 +39,20 @@ export interface ReaderStrings {
   mapPages: string; previousMapPage: string; nextMapPage: string;
   pageOf(page: number, pages: number): string;
 
-  appearanceName: Readonly<Record<AppearanceName, string>>;
+  appearanceName: Readonly<Record<ThemeName, string>>;
   followSystem: string;
   font: string; fontName: Readonly<Record<Typography['font'], string>>;
   textSize: string; smallerText: string; largerText: string;
-  more: string;
+  more: string; back: string;
+  /** The pages that take the place of `More` on an e-ink screen (bible §6.5). */
+  appearancePage: Readonly<Record<AppearancePage, string>>;
+  /** The − and + buttons of a setting, after its name and value. */
+  less(setting: string): string; greater(setting: string): string;
   alignment: string; justified: string; raggedRight: string;
   lineSpacing(ratio: number): string;
   margins(pixels: number): string;
+  /** Null while the book's own spacing is kept. */
+  paragraphSpacing(ratio: number | null): string;
   pageExtras: string; showChapterTitle: string; showClock: string; showBattery: string;
   statusLine: string; statusTime: string; statusPages: string;
   tapZones: string; tapZone: Readonly<Record<TapPreset, string>>;
@@ -88,14 +97,17 @@ export const READER_CATALOG: Record<UiLanguage, ReaderStrings> = {
     mapPages: 'Map pages', previousMapPage: 'Previous map page', nextMapPage: 'Next map page',
     pageOf: (page, pages) => `Page ${page} of ${pages}`,
 
-    appearanceName: { paper: 'Paper', night: 'Night', eink: 'E-ink' },
+    appearanceName: { paper: 'Paper', night: 'Night' },
     followSystem: 'Follow system',
     font: 'Font', fontName: { serif: 'Serif', sans: 'Sans', original: 'Original' },
     textSize: 'Text size', smallerText: 'Smaller text', largerText: 'Larger text',
-    more: 'More',
+    more: 'More', back: 'Back',
+    appearancePage: { text: 'Text', page: 'Page', turning: 'Page turning' },
+    less: (setting) => `${setting}, decrease`, greater: (setting) => `${setting}, increase`,
     alignment: 'Alignment', justified: 'Justified', raggedRight: 'Ragged right',
     lineSpacing: (ratio) => `Line spacing (${englishRatio.format(ratio)})`,
     margins: (pixels) => `Margins (${pixels}px)`,
+    paragraphSpacing: (ratio) => `Paragraph spacing (${ratio === null ? 'as in the book' : ratio === 0 ? 'none' : englishRatio.format(ratio)})`,
     pageExtras: 'Page extras', showChapterTitle: 'Show chapter title', showClock: 'Show clock', showBattery: 'Show battery',
     statusLine: 'Status line', statusTime: 'Time', statusPages: 'Pages',
     tapZones: 'Tap zones', tapZone: { edges: 'Edges', forward: 'Forward anywhere' },
@@ -130,14 +142,17 @@ export const READER_CATALOG: Record<UiLanguage, ReaderStrings> = {
     mapPages: 'Pagine della mappa', previousMapPage: 'Pagina precedente della mappa', nextMapPage: 'Pagina successiva della mappa',
     pageOf: (page, pages) => `Pagina ${page} di ${pages}`,
 
-    appearanceName: { paper: 'Carta', night: 'Notte', eink: 'E-ink' },
+    appearanceName: { paper: 'Carta', night: 'Notte' },
     followSystem: 'Segui il sistema',
     font: 'Carattere', fontName: { serif: 'Serif', sans: 'Sans', original: 'Originale' },
     textSize: 'Dimensione del testo', smallerText: 'Testo più piccolo', largerText: 'Testo più grande',
-    more: 'Altro',
+    more: 'Altro', back: 'Indietro',
+    appearancePage: { text: 'Testo', page: 'Pagina', turning: 'Cambio pagina' },
+    less: (setting) => `${setting}, diminuisci`, greater: (setting) => `${setting}, aumenta`,
     alignment: 'Allineamento', justified: 'Giustificato', raggedRight: 'A sinistra',
     lineSpacing: (ratio) => `Interlinea (${italianRatio.format(ratio)})`,
     margins: (pixels) => `Margini (${pixels} px)`,
+    paragraphSpacing: (ratio) => `Spazio tra i paragrafi (${ratio === null ? 'come nel libro' : ratio === 0 ? 'nessuno' : italianRatio.format(ratio)})`,
     pageExtras: 'Extra sulla pagina', showChapterTitle: 'Mostra il titolo del capitolo', showClock: 'Mostra l’ora', showBattery: 'Mostra la batteria',
     statusLine: 'Riga di stato', statusTime: 'Tempo', statusPages: 'Pagine',
     tapZones: 'Zone di tocco', tapZone: { edges: 'Bordi', forward: 'Avanti ovunque' },

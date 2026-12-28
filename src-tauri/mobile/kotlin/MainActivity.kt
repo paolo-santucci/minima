@@ -12,7 +12,7 @@ import android.webkit.WebView
 class MainActivity : TauriActivity() {
   private val volumeKeys = VolumeKeys()
   private val systemBars = SystemBars(this)
-  private val shellInsets = ShellInsets()
+  private val shellInsets = ShellInsets(this)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     systemBars.followPhone()

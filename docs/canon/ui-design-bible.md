@@ -12,7 +12,7 @@ The design system serves the north star: *when you open a book, nothing competes
 1. **Two layers.** The *page* is the book: the publication, its typography and the marks the reader made. The *chrome* is everything else: controls, panels, notices, library, settings. The page has the screen to itself. The chrome is temporary and appears only when asked for (P1, UX-004, UX-005).
 2. **One quiet line.** Apart from the text, the reading view shows one line, the status line (time or pages left in the chapter). It sits at the bottom edge, small and muted, and never moves the text ([calm technology](../references/calm-technology.md)).
 3. **Defaults over options.** Every setting must earn its place (B1, NG3). The chrome has two levels at most: the controls, then one panel. Inside a panel, at most one "More" group ([progressive disclosure](../references/nielsen-progressive-disclosure.md)).
-4. **Black and white must work.** Every screen is designed so it still works in pure black on white with no motion, which is the E-ink appearance (§8). Colour and motion add comfort, never meaning.
+4. **Black and white must work.** Every screen is designed so it still works in pure black on white with no motion, which is the E-ink mode (§8). Colour and motion add comfort, never meaning.
 5. **Never colour alone.** Every state that colour shows is also shown by shape, position, text or an underline ([WCAG 1.4.1](../references/wcag-22.md)).
 
 Out of scope: the publication's own design (publisher CSS is respected except where the reader's typography overrides it, UX-015), and exported Markdown (governed by `docs/obsidian.md`).
@@ -25,10 +25,10 @@ One minima look on Linux, Android and iOS, in a single WebView UI (owner decisio
 |---|---|
 | Chrome typeface | The system UI font (`system-ui`). Never overridden in the chrome. |
 | Text scale | The chrome follows the OS text size. The page has its own size on top (§4.3). Chrome text, and the marks and icons drawn with it, are sized in `rem`; an icon grows at most to three quarters of its target. The 48 px target (`target.min`) and hairlines stay in CSS px. |
-| System bars | Hidden while reading on Android and iOS; they come back with the controls (owner decision 14, [mobile platforms](../references/mobile-platforms.md)). Linux keeps its window decorations. |
+| System bars | Hidden while reading on Android and iOS; they come back with the controls and with whatever opens from them (owner decision 14, [mobile platforms](../references/mobile-platforms.md)). The page of the book takes their room, except a display cutout, and never moves or repaginates when they come back: the controls lie over it and keep clear of the bars. The iOS home indicator stays. Linux keeps its window decorations. |
 | Safe areas | Interactive elements and the status line stay inside the safe-area insets and away from system gesture edges (UX-013). |
 | Back | Android back and iOS edge-swipe close the topmost temporary layer: panel, then controls, then the book. Never more than one step. |
-| Colour scheme | "Follow system" maps light to Paper and dark to Night (§4.1). E-ink is never chosen by the system scheme. |
+| Colour scheme | "Follow system" maps light to Paper and dark to Night (§4.1). E-ink mode is a setting, never chosen by the system (§8.1). |
 | Contrast | `prefers-contrast: more` raises muted inks to full ink in every appearance (§4.1). |
 | Motion | `prefers-reduced-motion: reduce` removes all motion (§7). |
 | Hardware keys | Android volume keys can turn pages (§9.3). |
@@ -70,8 +70,8 @@ Page tokens apply to the publication and to page-like text in the chrome, such a
 
 Ratios are against `page.sheet`, WCAG 2.x. Body ink is at least 7:1 in every appearance (AAA 1.4.6). Night uses an off-white ink on a blue-black sheet, not pure white on black, to reduce glare and halation.
 
-- **Paper** is the default and matches the icon. **Night** is for dark rooms. **E-ink** is pure black on white for e-paper panels (§8).
-- **Follow system** is on by default. It switches between Paper and Night with the OS scheme. Choosing an appearance by hand turns it off, and choosing E-ink always turns it off.
+- **Two themes** (owner decision, 2026-12-28). **Paper** is the default and matches the icon. **Night** is for dark rooms. **E-ink** is not a third theme but a mode of the screen, turned on in Settings (§8.1), and it draws both: Paper on e-ink is pure black on white, the column above, and Night on e-ink is its exact inverse, pure white on black.
+- **Follow system** is on by default. It switches between Paper and Night with the OS scheme. Choosing a theme by hand turns it off. It works the same in E-ink mode, which it never changes.
 - **More contrast:** with `prefers-contrast: more`, `page.ink-muted` becomes `page.ink`, and Paper's ink becomes `#000000`. This holds for the chrome and for the book's own text (the reader CSS takes the same ink).
 - **Images** in the book are shown as published in every appearance. They are never inverted or filtered.
 
@@ -94,7 +94,7 @@ There is **one** highlight style, not a palette (owner decision 15, [Hick's law]
 | `page.size` | 100% | 80–180%, step 5% | Existing (spec §4.4). |
 | `page.line-height` | 1.65 | 1.2–2.2, step 0.05 | Existing. Above Butterick's print range on purpose, for screens and WCAG 1.4.8 ([Butterick](../references/butterick-practical-typography.md)). |
 | `page.align` | Justified | Justified or Ragged right | Owner decision 10. Justified always comes with `hyphens: auto` and the publication's `lang`. Ragged right is the WCAG 1.4.8 switch ([WCAG](../references/wcag-22.md)). |
-| `page.paragraph` | Publisher's | — | minima keeps the publisher's indents and paragraph spacing. Only `orphans: 2; widows: 2` are added. |
+| `page.paragraph` | As in the book | As in the book, none, or 0.25–2 times the text size, step 0.25 | Owner decision, 2026-12-28. The space above each paragraph; none is left below, so a heading keeps its own space. The publisher's indents always stay. A chosen value also replaces the wider breaks a book may set between scenes. `orphans: 2; widows: 2` are always added. |
 
 Typography is injected as CSS through the engine. It never edits book files (UX-015). Values are normalized before CSS is generated.
 
@@ -207,7 +207,7 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 
 ### 6.3.1 Sheets: Appearance and Export
 
-- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, because changing type or theme needs the page in view. Its surface is `page.card` with 24 px top corners, a small grab handle and a 1 px `page.rule` edge, no shadow or scrim (E-ink: white with a 1.5 px black edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width` (the library's `View`, the note and `Export` are small cards instead: §6.6, §6.4 and below). The header holds the title and a close icon.
+- One sheet at a time. On a phone it rises from the bottom bar and leaves the top bar and a strip of the page visible above it, because changing type or theme needs the page in view. Its surface is `page.card` with 24 px top corners, a small grab handle and a 1 px `page.rule` edge, no shadow or scrim (E-ink: white with a 1.5 px black edge). On screens 600 px or wider it's a side sheet at the trailing edge, `panel.width`; in portrait the Appearance panel stays at the bottom (§6.5) (the library's `View`, the note and `Export` are small cards instead: §6.6, §6.4 and below). The header holds the title and a close icon.
 - The bottom bar stays visible under the Appearance sheet, with its item marked. The Export sheet opens from the book map header or the library book actions, over that screen; closing it returns the focus to the map's `Export` button or to the book.
 - **Export card** (owner decision, 2026-12-26). On screens 600 px or wider the Export sheet is a card like the library's `View` (§6.6), `panel.width` wide and only as tall as its rows. From the map it hangs 8 px under the `Export` button with the right edges aligned; from the library it hangs under the book with the left edges aligned. On every size a press outside closes it.
 - **Export rows (built 2026-12-25).** Rows of at least 56 px with a 24 px icon, a label and one muted 14 px line saying where the note goes. `Save to vault` (the notes folder, or the vault's name), `Export map` (`Canvas · ` and the canvas folder) and `Export Markdown…` (`Choose where to save the note`), which opens the dialog, then, with a vault, the line `Vault: Reading. Folders and templates are in Settings.` On iPhone, iPad and Android `Share note…` (`As text and a Markdown file`) takes the place of the dialog. The rows are the same with and without a vault (2026-12-26): each export depends on its own settings only. `Save to vault` needs a vault that can be reached, and `Export map` a canvas folder too. A row that is not set up says `Set it up in Settings` and opens Settings at its section, `Obsidian` for the vault or `Book map` for the canvas folder, with the focus on the section's name; closing Settings returns to the export sheet, over the library or the open book. In the browser preview: `Export Markdown` and `Update Markdown copy`. The mockups' `Save note to vault`, `Save book map` and full file name are not used: the labels are `Save to vault` and `Export map` (§6.3), and an existing note may have another name.
@@ -228,21 +228,39 @@ Contents and highlights are one screen, the **book map** (owner choice, 2026-12-
 
 ### 6.5 Appearance panel (UX-008, UX-016)
 
-Level 1, the choices made most often:
+The panel is a low card at the foot of the page, so that the text above it shows each change at once (owner decision, 2026-12-28). It is a small menu: the first page has the theme, and a row for each page of the other choices. A page holds three rows of controls or so; a new choice that would make one higher goes to another page.
 
-1. **Appearance:** Paper · Night · E-ink, plus a `Follow system` switch.
+First page, with the rows two abreast where the words fit, and 10 after them:
+
+1. **Appearance:** Paper · Night, plus a `Follow system` switch, beside them where it fits. E-ink mode is in Settings (§6.8).
+
+`Text`:
+
 2. **Font:** Serif · Sans · Original.
-3. **Text size:** a range with − and + buttons and the value in percent.
-
-Level 2, under one `More` disclosure, in this order:
-
+3. **Text size**, in percent.
 4. **Alignment:** Justified · Ragged right.
-5. **Line spacing** and **Margins:** ranges.
+
+`Spacing`:
+
+5. **Line spacing**, **Paragraph spacing** and **Margins.**
+
+`Page`:
+
 6. **Layout:** Pages · Scroll. In E-ink, Scroll is unavailable and shows the reason ("Not available in E-ink").
 7. **Page extras**, all off by default: `Show chapter title` (a running head), `Show clock`, `Show battery`. And the **status line** mode: Time · Pages.
+
+`Page turning`:
+
 8. **Tap zones:** Edges · Forward anywhere (§9.1).
 9. **Volume keys turn pages** (Android only). On in E-ink and off in Paper and Night until the reader chooses; a choice holds in every appearance.
-10. `Reset appearance`. It resets everything in this panel to the defaults.
+
+First page, last:
+
+10. `Reset appearance`. It resets everything in this panel to the defaults. E-ink mode stays, because it describes the screen.
+
+A group whose choices name themselves (theme, font, alignment, layout, extras) has its name for assistive technology only. A page has Back beside its title and Close at the end. Back, Escape and the Android Back return to the first page, with the focus on the row, before they close the panel. From 360 × 720 px with the system bars no page scrolls, and a third of the text area or more stays in view; larger text or a smaller window can do worse. From 600 px in landscape the panel stands at the side instead.
+
+**A range** (owner decision, 2026-12-28) looks the same for every value here, text size included, with E-ink mode on and off: the name with the value in brackets, and under it a slider between a − and a + button of 48 px. The buttons move one step and spare a drag, which is slow on e-ink. At a limit the button is `chrome.disabled`; in E-ink it is hidden with its space kept.
 
 Changes apply immediately, with no Apply button, and keep the reading position (AC-04). Nothing in this panel is synchronized.
 
@@ -320,7 +338,7 @@ Conflict review (UX-010) is the version review dialog (§6.7): it shows every ve
 
 These are plain form pages reached from the library, using chrome tokens only. Synchronization has a page of its own inside Settings (owner decision, 2026-12-27); the sync details say the state in the library and `Synchronize now` is the sync cloud alone (§6.2, §6.6). No branding of the providers beyond their names.
 
-**Settings** (owner decision, 2026-12-18; UX-017). The gear in the library header opens one full-screen page with a back action and two sections, in order: `Synchronization` (one row that opens the Synchronization page below) and `Export` (the vault folder and a menu each for `Book note`, `Book map` and `Quotes`; owner decision, 2026-12-27). The vault folder is chosen with the system picker and shown by its name or `Not chosen`; the other folders are paths inside it, in the menus, which wait for the vault. Templates are textareas at least 64 px high with an expandable `Placeholders` list (each placeholder with one line saying what it gives; the list placeholders `{{authors}}` and `{{genres}}` and the `|link` modifier are shown with a two-line example, OBS-010), inline validation that names the problem, and `Reset to default`. Everything saves as you type, with no Save button, and nothing here is synchronized.
+**Settings** (owner decision, 2026-12-18; UX-017). The gear in the library header opens one full-screen page with a back action and three sections, in order: `Synchronization` (one row that opens the Synchronization page below), `Export` (the vault folder and a menu each for `Book note`, `Book map` and `Quotes`; owner decision, 2026-12-27) and `Display` (one checkbox row, `E-ink mode`, with what it does under it; owner decision, 2026-12-28, §8.1). The vault folder is chosen with the system picker and shown by its name or `Not chosen`; the other folders are paths inside it, in the menus, which wait for the vault. Templates are textareas at least 64 px high with an expandable `Placeholders` list (each placeholder with one line saying what it gives; the list placeholders `{{authors}}` and `{{genres}}` and the `|link` modifier are shown with a two-line example, OBS-010), inline validation that names the problem, and `Reset to default`. Everything saves as you type, with no Save button, and nothing here is synchronized.
 
 **Export (built 2026-12-25, menus 2026-12-27; UX-017).**
 
@@ -371,24 +389,24 @@ These are plain form pages reached from the library, using chrome tokens only. S
 
 The page-turn slide is the paginator's own 300 ms animation, switched on with its `animated` attribute; a turn asked for while it runs is ignored. Reduced motion is read live, so it takes effect in an open book. There's no other motion: no bounce, parallax, spinners on the page, or animated progress. Busy states are text ("Opening book…").
 
-## 8. E-ink appearance
+## 8. E-ink mode
 
-minima's Android build is also used on e-ink devices; the owner's test device is a Bigme with a Kaleido colour panel, with a monochrome look (owner decision 5). E-ink is a full appearance, not a filter ([e-ink displays](../references/eink-displays.md), [Readwise Reader](../references/readwise-reader.md), [KOReader](../references/koreader.md)).
+minima's Android build is also used on e-ink devices; the owner's test device is a Bigme with a Kaleido colour panel, with a monochrome look (owner decision 5). E-ink is a full mode with colours of its own, not a filter ([e-ink displays](../references/eink-displays.md), [Readwise Reader](../references/readwise-reader.md), [KOReader](../references/koreader.md)).
 
 ### 8.1 Turning it on
 
-- The reader can choose it in the appearance panel on any platform.
-- On Android, when the device's manufacturer or brand is on a known e-ink allow-list (to be filled from the test devices, for example Onyx/Boox, Bigme, Meebook, PocketBook), minima suggests it **once**: a banner in the library, `This looks like an e-ink screen. Use the E-ink appearance?` with `Use E-ink` and `Not now`. It's never switched on silently, and never suggested on the reading view.
+- The reader turns it on in Settings, `Display`, on any platform (owner decision, 2026-12-28). It belongs to the device, not to the book, so it is not in the Appearance panel. It applies at once, and a reader who had chosen the former E-ink appearance has it on.
+- minima does not detect e-ink screens and suggests nothing (owner decision, 2026-12-28, which replaces the allow-list of 2026-12-17). Android has no API for it, and a list of makers and models would always be behind the devices on sale.
 
 ### 8.2 What changes
 
 | Area | E-ink rule |
 |---|---|
-| Colours | Only `#000000` and `#FFFFFF` in the chrome and on the page (§4.1). No opacity, gradients, shadows or tints anywhere. |
+| Colours | Only `#000000` and `#FFFFFF` in the chrome and on the page (§4.1); Night swaps them, and wherever this file says black on white in E-ink, Night there is white on black. No opacity, gradients, shadows or tints anywhere. |
 | Shapes | Rounded like the other appearances (the panel's resolution draws curves cleanly). Edges that separate surfaces are 1.5 px black, since E-ink has no second paper tone. |
 | Highlights | 2 px underline, no tint (§4.2). |
 | Motion | None (§7). Controls, panels and page turns change in one frame. |
-| Layout | Pages only. Scroll isn't offered. |
+| Layout | Pages only. Scroll isn't offered. The Appearance panel is in pages too (§6.5). |
 | Pressed and selected state | Instant inversion (black fill, white text and icon), so the reader sees the tap register even while the panel is slow. |
 | Volume keys | On by default (owner decision 7). |
 | Images | Unchanged. The panel's own rendering decides how they look. |
@@ -452,6 +470,7 @@ A drag of 50 CSS px or more turns the page when the finger lifts, however slowly
 - Settings and synchronization strings (2026-12-23). In the app since 2026-12-25: `Settings` / `Impostazioni`, `These settings stay on this device.` / `Queste impostazioni restano su questo dispositivo.`, `Synchronization` / `Sincronizzazione` (section label and sub-page title), `Not connected` / `Non connesso`, `Connected · its own folder in Dropbox (Apps)` / `Connesso · una cartella dedicata in Dropbox (Apps)`, `Connected · <host/path>` / `Connesso · <host/path>`, `<provider> · connect again to synchronize` / `<provider> · connettiti di nuovo per sincronizzare`, `Not verified yet. Synchronize to check the connection.` / `Non ancora verificato. Sincronizza per controllare la connessione.`, `The last synchronization didn’t work.` / `L’ultima sincronizzazione non è riuscita.`, `Authorization is needed. Connect again to continue.` / `Serve un’autorizzazione. Connettiti di nuovo per continuare.`, `Your approval is needed before minima can synchronize.` / `Serve la tua approvazione prima che minima possa sincronizzare.`, `Secure storage isn’t available on this device.` / `L’archivio sicuro non è disponibile su questo dispositivo.`, `Last synchronized` / `Ultima sincronizzazione` (row title), `Today at 14:12` / `Oggi alle 14:12`, `<date and time>` in the device's date style (no prefix), `Not yet synchronized` / `Non ancora sincronizzato`, `9 books, 2 not on this device` / `9 libri, 2 non su questo dispositivo` (the second clause is left out when it is 0, and the count follows the plural rule above), `Disconnect` / `Disconnetti`, `Disconnect Dropbox?` / `Disconnettere Dropbox?`, `Your books, highlights and notes stay on this device. Nothing is deleted from the sync folder.` / `Libri, evidenziazioni e note restano su questo dispositivo. Dalla cartella di sincronizzazione non viene eliminato nulla.`, `Cancel` / `Annulla`, `Can’t be read` / `Non leggibile`, `Synchronization is available in the minima app, not in this preview.` / `La sincronizzazione è disponibile nell’app minima, non in questa anteprima.`, `Couldn’t disconnect. Nothing was changed.` / `Impossibile disconnettere. Non è stato modificato nulla.`, `Disconnected. The saved sign-in couldn’t be deleted from secure storage, but minima no longer uses it.` / `Disconnesso. Impossibile eliminare i dati di accesso salvati dall’archivio sicuro, ma minima non li usa più.` The setup form's own labels are in `sync-strings.ts`.
 - Synchronization page and sync details strings (2026-12-27), which replace the provider row, sub-page and review list strings of 2026-12-23 and 2026-12-24 where they differ: `Read on more devices` / `Leggi su più dispositivi`, `Choose a service` / `Scegli un servizio`, `Books` / `Libri`, `Services` / `Servizi`, `Books in the cloud` / `Libri nel cloud`, `In use · …` / `In uso · …`, `Sign in again` / `Accedi di nuovo`, `Change folder` / `Cambia cartella`, `What passes through here` / `Che cosa passa da qui`, `Nothing is sent until you tap Connect.` / `Niente parte finché non tocchi Connetti.`, `Everything is synchronized` / `Tutto sincronizzato`, `Changes to send` / `Modifiche da inviare`, `Two choices for you` / `Due scelte per te`, `Synchronization is off` / `Sincronizzazione disattivata`, `Manage synchronization` / `Gestisci sincronizzazione`. The catalogs hold the full set; no word of the sync machinery (journal, capture, revision) is used outside `Technical details`.
 - Sync disclosure, version 4 (2026-12-22). Five categories, in this order, as the connect disclosure and the switch confirmation list them: `Library metadata` / `I metadati della libreria`, `Highlights and notes` / `Le evidenziazioni e le note`, `Per-device reading progress` / `I progressi di lettura di ogni dispositivo`, `Referenced EPUB files` / `I file EPUB collegati`, `Cover images of your books` / `Le copertine dei tuoi libri`. Vocabulary: the *sync folder* is the place, *minima’s copy in the sync folder* is the object minima puts there; the disclosure never says that minima lists the folder, finds files in it or uploads a copy when a file disappears, because minima does none of these (the folder is minima’s own storage). Version 4 replaces version 3: its re-upload and folder-discovery sentences are gone. The cover images are named here because consent comes before sending; they are sent only once the cover increment is built.
+- E-ink mode and paragraph strings (2026-12-28): `Display` / `Schermo`, `E-ink mode` / `Modalità e-ink`, `Text` / `Testo`, `Page` / `Pagina`, `Page turning` / `Cambio pagina`, `Paragraph spacing (as in the book)` / `Spazio tra i paragrafi (come nel libro)`, with `none` / `nessuno` or the value in place of the words in brackets.
 - Layout and volume key strings (2026-12-25), in `src/lib/reading-strings.ts`: `Layout` / `Disposizione`, `Pages` / `Pagine`, `Scroll` / `Scorrimento`, `Not available in E-ink` / `Non disponibile in E-ink`, `Volume keys turn pages` / `Cambia pagina con i tasti volume`.
 - Removal, book actions and conflict strings (2026-12-24). In the app since 2026-12-25: `Remove “<title>” from the library on all devices?` / `Rimuovere “<title>” dalla libreria su tutti i dispositivi?`, `Your highlights and notes stay. You can restore it in Settings → Synchronization.` / `Evidenziazioni e note restano. Puoi ripristinarlo in Impostazioni → Sincronizzazione.`, `Remove` / `Rimuovi`, `Book removed. You can restore it in Settings → Synchronization.` / `Libro rimosso. Puoi ripristinarlo in Impostazioni → Sincronizzazione.`, `Removed` / `Rimosso`, `Resolved` / `Risolto`, `This book was removed from the library. Restore it in Settings.` / `Questo libro è stato rimosso dalla libreria. Ripristinalo in Impostazioni.`, `Two choices waiting` / `Due scelte in attesa` (on the sync line since 2026-12-27)
 - Review strings (2026-12-24). In the app since 2026-12-25: `Resume reading` / `Riprendi la lettura`, `Resolve this highlight` / `Risolvi questa evidenziazione`, `Choose a version` / `Scegli una versione`, `Use this position` / `Usa questa posizione`, `Keep this device’s position` / `Mantieni la posizione di questo dispositivo`, `Start from the beginning` / `Inizia dall’inizio`, `Use this version` / `Usa questa versione`, `Cancel` / `Annulla`, `Position saved` / `Posizione salvata`, `42% through the book` / `42% del libro`, `Loading review…` / `Caricamento revisione…`, `The review could not be completed. Start a fresh review.` / `Non è stato possibile completare la revisione. Inizia una nuova revisione.`, `Choose where to continue. No position is preselected.` / `Scegli da dove continuare. Nessuna posizione è preselezionata.`, `Checking the selected position…` / `Controllo della posizione selezionata…`, `The position could not be adopted. Start a fresh review.` / `Non è stato possibile adottare la posizione. Inizia una nuova revisione.`, `Choose one alternative. Nothing changes until you confirm.` / `Scegli un’alternativa. Nulla cambia finché non confermi.`, `Resolving…` / `Risoluzione…`, `Delete the highlight` / `Elimina l’evidenziazione`, `This alternative deletes the highlight.` / `Questa alternativa elimina l’evidenziazione.`, `Keep version <n>` / `Mantieni la versione <n>`, `This device` / `Questo dispositivo`, `Another device` / `Un altro dispositivo`, `Device <n>` / `Dispositivo <n>`, `Read <time>` / `Letto <time>`.
@@ -480,7 +499,7 @@ A drag of 50 CSS px or more turns the page when the finger lifts, however slowly
 
 - **One token module.** Put the appearance tables (§4.1, §5) in one TypeScript module that (a) sets CSS custom properties on the root element for the chrome and (b) builds the reader CSS passed to the engine. `src/style.css` then references only `var(--…)`. Today the same colours are hardcoded in `src/style.css` (`#f5f2e9`, `#292923`, `#20211f`, `#e7e4da`, `#aa842a`, `#d5aa40`), `src/lib/typography.ts` (`readerCSS`) and `src/lib/engine.ts` (`#e5c76a` for highlights). Naming: `--page-sheet`, `--page-ink`, `--chrome-border`, `--space-4`, `--radius-control`, `--motion-controls`, and so on. The appearance is set as `data-appearance="paper|night|eink"` on the root.
 - **Preferences.** Extend `Typography` (or a sibling `Appearance` preference) with `appearance`, `followSystem`, `font: 'serif' | 'sans' | 'original'`, `align`, `layout`, `status: 'time' | 'pages'`, `runningHead`, `clock`, `battery`, `tapZones` and `volumeKeys`. Keep it device-local and normalized (UX-015, DAT-004).
-- **Tests first.** Add unit tests for token contrast (compute the ratios in §4.1 and §5 from the token table), for status line formatting in EN and IT (59 → `59 min`, 60 → `1 h`, 80 → `1 h 20 min`, plurals), for preference normalization, and an E2E test that the E-ink appearance produces no non-black, non-white computed colours in the chrome.
+- **Tests first.** Add unit tests for token contrast (compute the ratios in §4.1 and §5 from the token table), for status line formatting in EN and IT (59 → `59 min`, 60 → `1 h`, 80 → `1 h 20 min`, plurals), for preference normalization, and an E2E test that E-ink mode produces no non-black, non-white computed colours in the chrome.
 - **Spec changes** this bible needs, to make in the same commit as the implementation:
   1. §4.3 table, "Reveal/hide controls" (owner decision, 2026-12-17): the status line cycles Time and Pages instead of opening controls. Controls open from the centre, keys and the screen reader. *Done with the reader controls.*
   2. §4.4 table: fonts (Literata, Atkinson Hyperlegible, Original), alignment, layout, status line mode and extras, tap zone preset, volume keys, and theme = Paper, Night, E-ink with Follow system, persisted (closes O-11's theme part). *Done with the Appearance sheet; Layout and the volume keys since 2026-12-25. The volume keys are not yet tried on a device.*
@@ -494,10 +513,10 @@ A drag of 50 CSS px or more turns the page when the finger lifts, however slowly
 ## 13. Open points
 
 1. **Full refresh on e-ink.** Can the Android shell trigger a full refresh on Bigme or Boox through a vendor API, and is it worth a dependency? Until then, it's the device's own per-app refresh setting.
-2. **E-ink allow-list.** Collect `Build.MANUFACTURER` and `Build.BRAND` from the owner's devices before writing the list.
+2. *Closed (2026-12-28): there is no e-ink allow-list (§8.1).*
 3. **Justification quality.** Check rivers and hyphenation in Android WebView, WKWebView and WebKitGTK with Italian and English books. WebKitGTK needs system hyphenation dictionaries. If a WebView can't hyphenate a language, fall back to ragged right for that book.
 4. **Measure calibration.** Measure the average characters per line for Literata and Atkinson at 100% and set the maximum inline size per font.
 5. **Atkinson Hyperlegible Next.** Use the 2025 family instead of the original if its licence and coverage are confirmed.
-6. **Night on e-ink.** Some e-ink readers want white on black. It isn't offered now because inverted e-ink ghosts more. Revisit after device tests.
+6. **Night on e-ink.** Offered since 2026-12-28 (owner decision). Inverted e-ink ghosts more: check it on a device.
 7. **Canon spec slices (OQ-24).** The canon has no `spec/` slices, so this file cannot carry a per-slice spec delta yet. Until `docs/canon/spec/` is bootstrapped, the changes of increment S are recorded in §6.6, §6.7, §6.8 and §10 of this file and in the spec itself, and the claims they capture are listed in the spec's §6.2.
 7. **Clock and battery on the page.** They are opt-in, but they are still more than P1's "text and time left". If the owner later finds they break the clean page, remove them rather than add more.

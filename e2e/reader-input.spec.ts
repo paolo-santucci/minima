@@ -3,6 +3,7 @@ import { test, expect, type Page, type Frame } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { annotationStrings } from '../src/lib/strings';
 import { cardNotes, deleteCard, highlightSelection, rightClickHighlight, selectionBar, selectRange, tapHighlight, writeCardNote } from './support/annotation';
+import { openAppearancePage } from './support/appearance-panel';
 import { importAndOpen } from './support/import';
 
 const sentence = 'The quiet reader turns another page and finds the story waiting exactly where it was left. ';
@@ -132,8 +133,8 @@ test('the side margins follow the setting and the line stays within the measure'
   expect((await view(page)).left).toBeCloseTo(24, 0);
   await page.getByRole('button', { name: 'Reading controls', exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-  await page.locator('summary', { hasText: 'More' }).click();
-  await page.getByLabel(/Margins/).fill('48');
+  await openAppearancePage(page, 'spacing');
+  await page.getByRole('slider', { name: /^Margins/ }).fill('48');
   await expect.poll(async () => Math.round((await view(page)).left)).toBe(48);
 });
 

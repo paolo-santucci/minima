@@ -647,7 +647,7 @@ test.describe('the page', () => {
     await syncRow(page).click();
     await expectNoService(page);
     await expect(settingsPage(page).getByText(SETTINGS.notConnected)).toHaveCount(0);
-    const exports: string[] = [EXPORT.noteSection, EXPORT.mapSection, EXPORT.quoteSection];
+    const exports: string[] = [EXPORT.noteSection, EXPORT.mapSection, EXPORT.quoteSection, SETTINGS.einkMode];
     expect((await page.evaluate(() => window.__inserted)).filter(name => !exports.includes(name))).toEqual([SETTINGS.syncSection]);
 
     await page.evaluate(() => window.__mock.releaseReads());

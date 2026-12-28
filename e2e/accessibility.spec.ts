@@ -2,6 +2,7 @@
 import { test, expect, type Page, type Frame, type Locator } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 import { cardNotes, deleteCard, highlightSelection, writeCardNote } from './support/annotation';
+import { APPEARANCE_PAGES, leaveAppearancePage, openAppearancePage } from './support/appearance-panel';
 import { importAndOpen } from './support/import';
 
 /**
@@ -257,7 +258,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     await expect(page.locator('aside[aria-label="Contents"]')).toHaveCount(0);
     await status.focus();
 
-    // Appearance exposes the appearance and font choices, the text size and the More group.
+    // Appearance exposes the appearance and font choices, the text size and a row for each inner page.
     await tabTo(page, 'Appearance', e => e.includes('"Appearance"'));
     await page.keyboard.press('Enter');
     await expect(page.locator('aside[aria-label="Appearance"]')).toBeVisible();
@@ -285,7 +286,7 @@ test.describe('keyboard walkthrough and accessible names', () => {
     expect(reached.some(e => e.includes('"Highlight actions"'))).toBe(true);
     expect(reached.some(e => e.startsWith('button.quote'))).toBe(true);
     expect(reached.some(e => e.startsWith('button.toc'))).toBe(true);
-    expect(reached.some(e => e.startsWith('summary'))).toBe(true);
+    expect(reached.some(e => e.includes('"Page turning"'))).toBe(true);
     expect(violations, 'controls without a name containing their text or without a focus indicator').toEqual([]);
 
     // The export action is reachable and operable with the keyboard alone.
@@ -474,7 +475,7 @@ test.describe('under the system bars of Android', () => {
 
   test('the reading controls stay clear of bars that only the shell reports', async ({ page }) => {
     await page.addInitScript(() => {
-      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 24, right: 0, bottom: 48, left: 0 } }));
+      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 24, right: 0, bottom: 48, left: 0, reading: { top: 0, right: 0, bottom: 0, left: 0 } } }));
       Object.assign(window, { MinimaInsets: { request } });
     });
     await openFixture(page);
@@ -510,7 +511,7 @@ test.describe('under the status bar of Android', () => {
 
   test('the scrolled library, settings and book map stay off the clock', async ({ page }) => {
     await page.addInitScript(() => {
-      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 40, right: 0, bottom: 0, left: 0 } }));
+      const request = () => window.dispatchEvent(new CustomEvent('minima-insets', { detail: { top: 40, right: 0, bottom: 0, left: 0, reading: { top: 0, right: 0, bottom: 0, left: 0 } } }));
       Object.assign(window, { MinimaInsets: { request } });
     });
     await openFixture(page);
@@ -580,8 +581,12 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     for (const panelName of ['Contents', 'Appearance', 'Highlights']) {
       await page.getByRole('button', { name: panelName, exact: true }).click();
       await expect(page.locator('aside[aria-label="' + panelName + '"]')).toBeVisible();
-      if (panelName === 'Appearance') await page.locator('summary', { hasText: 'More' }).click();
       await collect('reader ' + panelName);
+      if (panelName === 'Appearance') for (const inner of APPEARANCE_PAGES) {
+        await openAppearancePage(page, inner);
+        await collect('reader ' + panelName);
+        await leaveAppearancePage(page);
+      }
       // The map covers the bar, so every panel is closed before the next one opens.
       await page.getByRole('button', { name: 'Close', exact: true }).click();
     }
@@ -605,7 +610,7 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
 
     const undersized = all.filter(m => m.width < token || m.height < token);
     expect(undersized, 'controls smaller than the computed --minima-touch-target').toEqual([]);
-    // The three typography ranges, the three fonts, the two alignments, the two layouts, the three appearance choices, Follow system,
+    // The four typography ranges, the three fonts, the two alignments, the two layouts, the two themes, Follow system,
     // the three page extras, the two status line modes and the two tap zone presets
     // (both measured by their label) and the highlight card must actually have been measured.
     // Show battery is offered only where the WebView reports a level (Chromium does, WebKit doesn't).
@@ -616,6 +621,9 @@ test.describe('touch targets (48 CSS px adopted on every platform)', () => {
     expect(all.filter(m => m.element.startsWith('reader Highlights: textarea'))).toEqual([]);
   });
 });
+
+/** The reader has turned on `E-ink mode` in Settings before. */
+const seedEink = (page: Page) => page.addInitScript(() => localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: 'paper', followSystem: false, eink: true })));
 
 /** True when the topmost element at a viewport point is the target or inside it. */
 async function isTopmost(target: Locator, at: 'top' | 'centre' | 'bottom'): Promise<boolean> {
@@ -764,15 +772,13 @@ test.describe('book map (bible §6.3)', () => {
   });
 
   test('in E-ink the map turns whole pages and hides the button that cannot be used', async ({ page }) => {
+    await seedEink(page);
     await page.setViewportSize({ width: 360, height: 640 });
     await page.goto('/');
     const toc = Array.from({ length: 40 }, (_, n) => 'Chapter ' + (n + 1));
     await importAndOpen(page, 'long.epub', chaptersFixture(toc));
     await expect(page.getByRole('button', { name: STATUS })).toBeVisible({ timeout: 20000 });
     await revealControls(page);
-    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-    await page.getByRole('radio', { name: 'E-ink' }).check();
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Contents', exact: true }).click();
 
     const pager = page.getByRole('navigation', { name: 'Map pages' });
@@ -849,9 +855,11 @@ test.describe('page extras and tap zones (bible §6.5 and §9.1)', () => {
 
     await revealControls(page);
     await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-    await page.locator('summary', { hasText: 'More' }).click();
+    await openAppearancePage(page, 'page');
     await page.getByRole('checkbox', { name: 'Show chapter title' }).check();
     await page.getByRole('checkbox', { name: 'Show clock' }).check();
+    await leaveAppearancePage(page);
+    await openAppearancePage(page, 'turning');
     await page.getByRole('radio', { name: 'Forward anywhere' }).check();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.keyboard.press('Escape');
@@ -895,14 +903,9 @@ test.describe('motion (bible §7)', () => {
   });
 
   test('E-ink has no fade and no slide', async ({ page }) => {
+    await seedEink(page);
     await openFixture(page);
-    await revealControls(page);
-    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-    await page.getByRole('radio', { name: 'E-ink' }).check();
-    await expect(page.locator('main')).toHaveAttribute('data-appearance', 'eink');
     expect(await slides(page)).toBe(false);
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
-    await page.keyboard.press('Escape');
     await revealControls(page);
     expect(await fadeIn(page)).toEqual({ token: '0ms', animation: '0s' });
   });
@@ -1055,7 +1058,7 @@ test.describe('text scale and component specs (bible §2, §5, §6)', () => {
     const plain = await boxOf(publication);
     await revealControls(page);
     await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-    await page.locator('summary', { hasText: 'More' }).click();
+    await openAppearancePage(page, 'page');
     await page.getByRole('checkbox', { name: 'Show chapter title' }).check();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.keyboard.press('Escape');
@@ -1073,31 +1076,6 @@ test.describe('text scale and component specs (bible §2, §5, §6)', () => {
 });
 
 test.describe('appearances (bible §4.1 and §8)', () => {
-  test('E-ink paints the chrome in pure black and white only, and is remembered', async ({ page }) => {
-    await openFixture(page);
-    await revealControls(page);
-    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-    await page.getByRole('radio', { name: 'E-ink' }).check();
-    await expect(page.locator('main')).toHaveAttribute('data-appearance', 'eink');
-    await expect(page.getByRole('checkbox', { name: 'Follow system' })).not.toBeChecked();
-
-    // Every painted colour of the chrome, the open panel included, is black or white.
-    const colours = await page.evaluate(() => {
-      const seen = new Set<string>();
-      for (const el of [document.querySelector('main')!, ...Array.from(document.querySelectorAll('main *'))]) {
-        if (el.tagName.toLowerCase() === 'foliate-view') continue;
-        const style = getComputedStyle(el);
-        for (const value of [style.color, style.backgroundColor, style.borderTopColor, style.outlineColor]) seen.add(value);
-      }
-      return [...seen];
-    });
-    const allowed = ['rgb(0, 0, 0)', 'rgb(255, 255, 255)', 'rgba(0, 0, 0, 0)'];
-    expect(colours.filter(value => !allowed.includes(value))).toEqual([]);
-
-    await page.reload();
-    await expect(page.locator('main')).toHaveAttribute('data-appearance', 'eink');
-  });
-
   test('Follow system switches between Paper and Night with the OS scheme', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto('/');

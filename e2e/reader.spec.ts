@@ -3,6 +3,7 @@ import { test, expect, type Page, type Frame } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { zipSync, unzipSync, strToU8 } from 'fflate';
 import { highlightSelection } from './support/annotation';
+import { openAppearancePage } from './support/appearance-panel';
 import { importAndOpen } from './support/import';
 const fixture = () => Buffer.from(zipSync({
   mimetype: [strToU8('application/epub+zip'), { level: 0 }],
@@ -115,6 +116,7 @@ test('semantic chapter spans spine sections; typography survives reopening', asy
   let frame = await publicationFrame(page, 'Beginning');
   await page.getByRole('button',{name:'Reading controls',exact:true}).press('Enter');
   await page.getByRole('button',{name:'Appearance',exact:true}).click();
+  await openAppearancePage(page, 'text');
   await page.getByRole('radio', {name:'Sans', exact:true}).check();
   await expect.poll(async () => frame.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).toContain('system-ui');
   await page.getByRole('button',{name:'Library',exact:true}).click();

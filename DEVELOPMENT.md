@@ -307,6 +307,17 @@ A cloud card was arranged by title and author alone: the backfill reads series, 
 
 Checked with a mocked native layer in Chromium and WebKit, not on a device. Rubric v1 unchanged.
 
+## Increment: system bars hidden while reading (2026-12-28)
+
+The page of the book hides the Android system bars and the iOS status bar; they come back with the controls (bible §2, owner decision 14).
+
+- The book is laid out with `--reading-inset-*`, the edges covered while the bars are hidden, so it does not move when they return. `--inset-*` is for everything else.
+- iOS gives no such value: a top safe area up to 40 px is read as a status bar, a larger one as a cutout.
+- New command `set_status_bar_hidden` (63 commands), for iOS only; Android uses `MinimaSystemBars.hide`.
+- `.maestro/immersive-reading.yaml` shows the page before, during and after the controls, on both platforms.
+
+Not tried on a physical device. Rubric v1 unchanged.
+
 ## Work remaining
 
 Native IPC and migration validation; semantic chapter/typography verification on real books; Obsidian native dialog/IPC and merge validation; mobile export; cloud sync and credentials; mobile validation; lockfiles and reproducible builds. See [architecture](docs/architecture.md), [PoC](docs/poc.md), [roadmap](docs/roadmap.md) and [development setup](docs/development.md).
@@ -542,6 +553,16 @@ The cost is TLS 1.3: Secure Transport stops at 1.2, so from iOS a WebDAV server 
 ### Increment: longer titles when grouped by author (2026-12-28)
 
 Owner request. Grouped by author, a card no longer repeats the author under the title, and the title may take three lines instead of two. Folder cards keep their count and two lines; the other groupings and the folder screen are unchanged. In this grouping a co-author is named only in the book actions sheet. Titles shown whole were tried first and found too long. Checked in Chromium with a fake native layer, not on a device.
+
+### Increment: E-ink as a mode, paragraph spacing, an Appearance panel without scrolling (2026-12-28)
+
+Owner decisions, after a discussion of automatic detection:
+
+- **E-ink is a mode of the screen, not a third appearance.** It is a checkbox in Settings, `Display`; the Appearance panel offers Paper and Night, and with the mode on Night is the exact inverse of Paper. Nothing detects or suggests e-ink: Android has no API for it and a list of models would always be behind. `resolveAppearance` turns the theme and the mode into one of four `AppearanceName`s; ask `isEink` and `themeOf`, never compare with `'eink'`. The stylesheet has one set of rules, `data-appearance="eink"`, for both: only the custom properties differ. A stored `appearance: 'eink'` is read as Paper with the mode on.
+- **Paragraph spacing** is null until the reader sets it, which keeps the book's. A value is the space above every `p`, so the wider scene breaks some books set are replaced too; books that build paragraphs from other elements do not change.
+- **The Appearance panel is low and has pages** instead of `More`, in every appearance, so that the text above it shows each change. Every value is a slider between − and +, with E-ink mode on and off. `e2e/appearance-panel.spec.ts` checks, in both languages and with the system bars, that no page scrolls from 360 × 720 px and that a third of the text area or more stays in view; a new choice has to keep that.
+
+Checked with unit tests and in Chromium. Not run on an e-ink device: how much inverted Night ghosts is open. The adapted `.maestro/system-bars.yaml` was not run. Rubric v1 unchanged.
 
 ### Increment: a full share sheet on iPhone (2026-12-28)
 

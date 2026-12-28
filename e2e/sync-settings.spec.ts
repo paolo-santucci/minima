@@ -422,7 +422,8 @@ test.describe('synchronization preview disclosure', () => {
     await expect(syncSettingsRow(page)).toHaveCount(0);
     // The exports have their fields in menus of their own; synchronization has none.
     await expect(settings.getByRole('button', { name: EXPORT.noteSection })).toBeVisible();
-    await expect(settings.locator('input')).toHaveCount(0);
+    // The one input is E-ink mode, which is no credential.
+    await expect(settings.locator('input:not([type=checkbox])')).toHaveCount(0);
     await expect(settings.locator('select')).toHaveCount(0);
     await expect(settings.locator('input[type=password]')).toHaveCount(0);
     await expect(settings.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
@@ -696,7 +697,8 @@ test.describe('the page of the cloud in use', () => {
       await expect(settings.getByText(kind === 'webdav' ? DESTINATION_LABEL : SETTINGS.dropboxFolderFact, { exact: true })).toBeVisible();
       await expect(settings.getByRole('listitem')).toHaveCount(CATEGORIES.length);
       await expect(settings.getByRole('button', { name: SETTINGS.changeFolder })).toHaveCount(kind === 'webdav' ? 1 : 0);
-      await expect(settings.locator('input')).toHaveCount(0);
+      // The one input is E-ink mode, which is no credential.
+    await expect(settings.locator('input:not([type=checkbox])')).toHaveCount(0);
 
       // A new sign-in asks for the credential alone, never for the place or for an approval.
       await openSignIn(page);

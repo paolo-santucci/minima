@@ -5,7 +5,7 @@
  * motion adds comfort and never meaning (§1). Pure: the app reads the OS preference and
  * passes it in.
  */
-import type { AppearanceName } from './appearance';
+import { isEink, type AppearanceName } from './appearance';
 
 export interface Motion {
   /** `motion.controls`: controls and panels fade in, in ms. */
@@ -23,7 +23,7 @@ const FADE: Motion = { controlsIn: 120, controlsOut: 80, toast: 120, pageTurn: t
 
 /** Reduced motion and E-ink remove all motion (§2, §7, §8.2). */
 export function motionFor(appearance: AppearanceName, reducedMotion: boolean): Motion {
-  return reducedMotion || appearance === 'eink' ? NONE : FADE;
+  return reducedMotion || isEink(appearance) ? NONE : FADE;
 }
 
 /** The custom properties style.css animates with; `0ms` makes an animation a no-op. */

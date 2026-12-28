@@ -24,7 +24,7 @@ Importing a local EPUB resolves to a typed `ImportOutcome` (imported, duplicate,
 
 ## Typography
 
-Temporary controls expose serif/sans, text scale, line spacing and page margins. Validated device-local preferences persist in localStorage; they are not synchronized. Settings use bounded CSS values and do not enter the permanent reading view. Publisher styles and fixed-layout EPUB may constrain the effect; test reflow and CFI preservation on real publications.
+Temporary controls expose serif/sans, text scale, line and paragraph spacing and page margins. Validated device-local preferences persist in localStorage; they are not synchronized. Settings use bounded CSS values and do not enter the permanent reading view. Publisher styles and fixed-layout EPUB may constrain the effect; test reflow and CFI preservation on real publications.
 
 ## Validation
 

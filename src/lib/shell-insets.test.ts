@@ -11,28 +11,34 @@ function shell() {
   return { target, request, report, set, root };
 }
 
+const NONE = { top: 0, right: 0, bottom: 0, left: 0 };
+
 describe('shell insets', () => {
   it('are asked for once the page listens, and written as custom properties', () => {
     const { target, request, report, set, root } = shell();
-    request.mockImplementation(() => report({ top: 24, right: 0, bottom: 48, left: 0 }));
+    request.mockImplementation(() => report({ top: 24, right: 0, bottom: 48, left: 0, reading: { ...NONE, top: 20 } }));
     followShellInsets(target, root);
     expect(request).toHaveBeenCalledOnce();
     expect(Object.fromEntries(set)).toEqual({
       '--shell-inset-top': '24px', '--shell-inset-right': '0px', '--shell-inset-bottom': '48px', '--shell-inset-left': '0px',
+      '--shell-reading-inset-top': '20px', '--shell-reading-inset-right': '0px', '--shell-reading-inset-bottom': '0px', '--shell-reading-inset-left': '0px',
     });
   });
   it('follow a change, such as a rotation', () => {
     const { target, report, set, root } = shell();
     followShellInsets(target, root);
-    report({ top: 24, right: 0, bottom: 48, left: 0 });
-    report({ top: 0, right: 48, bottom: 0, left: 24 });
+    report({ top: 24, right: 0, bottom: 48, left: 0, reading: { ...NONE, top: 24 } });
+    report({ top: 0, right: 48, bottom: 0, left: 24, reading: { ...NONE, left: 24 } });
     expect(set.get('--shell-inset-right')).toBe('48px');
     expect(set.get('--shell-inset-bottom')).toBe('0px');
+    expect(set.get('--shell-reading-inset-top')).toBe('0px');
+    expect(set.get('--shell-reading-inset-left')).toBe('24px');
   });
-  it('ignore a report that is not four lengths', () => {
+  it('ignore a report that is not four lengths, twice', () => {
     const { target, report, set, root } = shell();
     followShellInsets(target, root);
-    for (const detail of [undefined, 'x', { top: 1 }, { top: -1, right: 0, bottom: 0, left: 0 }, { top: NaN, right: 0, bottom: 0, left: 0 }]) report(detail);
+    for (const detail of [undefined, 'x', { top: 1 }, { ...NONE, top: -1, reading: NONE }, { ...NONE, top: NaN, reading: NONE },
+      NONE, { ...NONE, reading: { top: 1 } }]) report(detail);
     expect(set.size).toBe(0);
   });
   it('are left to the browser where the shell reports none', () => {

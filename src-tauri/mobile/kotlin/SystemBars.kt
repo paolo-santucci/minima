@@ -9,6 +9,9 @@ import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 /** Behind the navigation icons of Android 7, which are always light. */
 private val OLD_NAVIGATION_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
@@ -21,8 +24,12 @@ private val OLD_NAVIGATION_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
  * The styles are explicit on purpose: `SystemBarStyle.auto`, the default, follows the theme of the
  * phone and lets the system draw a translucent band behind the navigation bar.
  *
- * The interface is visible to every frame of the WebView, so it carries one boolean and returns
- * nothing: the most a hostile frame could do is make the icons hard to see.
+ * The page also hides both bars while a book is read, with `MinimaSystemBars.hide(true)`. A swipe
+ * from the edge shows them for a moment over the page, which is not told and does not move.
+ *
+ * The interface is visible to every frame of the WebView, so it carries two booleans and returns
+ * nothing: the most a hostile frame could do is make the icons hard to see, or hide bars that a
+ * swipe brings back.
  */
 class SystemBars(private val activity: ComponentActivity) {
   /** Before the page has said anything, the theme of the phone is the best guess. */
@@ -40,6 +47,17 @@ class SystemBars(private val activity: ComponentActivity) {
   @JavascriptInterface
   fun darkPage(dark: Boolean) {
     activity.runOnUiThread { show(dark) }
+  }
+
+  @JavascriptInterface
+  fun hide(hidden: Boolean) {
+    activity.runOnUiThread {
+      val window = activity.window
+      val bars = WindowCompat.getInsetsController(window, window.decorView)
+      bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      if (hidden) bars.hide(WindowInsetsCompat.Type.systemBars())
+      else bars.show(WindowInsetsCompat.Type.systemBars())
+    }
   }
 
   private fun show(dark: Boolean) {

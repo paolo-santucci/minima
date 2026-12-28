@@ -14,12 +14,23 @@
   --inset-right: max(env(safe-area-inset-right), var(--shell-inset-right, 0px));
   --inset-bottom: max(env(safe-area-inset-bottom), var(--shell-inset-bottom, 0px));
   --inset-left: max(env(safe-area-inset-left), var(--shell-inset-left, 0px));
+  /* What stays covered while the system bars are hidden. The page of the book is laid out with these
+     alone, so it does not move when the bars come back with the controls (bible §2). iOS reports
+     only the present state: a top inset up to 40px is the status bar of a device without a cutout,
+     which leaves, and a larger one is a cutout, which stays. */
+  --reading-inset-top: var(--shell-reading-inset-top, clamp(0px, (env(safe-area-inset-top) - 40px) * 100, env(safe-area-inset-top)));
+  --reading-inset-right: var(--shell-reading-inset-right, env(safe-area-inset-right));
+  --reading-inset-bottom: var(--shell-reading-inset-bottom, env(safe-area-inset-bottom));
+  --reading-inset-left: var(--shell-reading-inset-left, env(safe-area-inset-left));
   /* The least height of a book-actions row (bible §6.6): above the 48 px target, since each row also carries an icon. */
   --sheet-row-height: 56px; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 /* Edge-to-edge (bible §2): the left and right insets are kept once, for every surface. */
 main { padding-inline: var(--inset-left) var(--inset-right); height: 100dvh; color: var(--page-ink); background: var(--page-sheet); }
+main.reading { padding-inline: var(--reading-inset-left) var(--reading-inset-right); }
+/* What lies over the page comes with the bars, so it pads the side edges they cover (.reader-top and below). */
+main { --bar-left: calc(var(--inset-left) - var(--reading-inset-left)); --bar-right: calc(var(--inset-right) - var(--reading-inset-right)); }
 button, textarea { font: inherit; color: inherit; }
 /* Buttons have no border (bible §5.1): a text button is accent text, a filled button is ink on the sheet. */
 button { cursor: pointer; border: 0; border-radius: var(--radius-control); background: transparent; padding: .5rem .7rem; }
@@ -79,12 +90,12 @@ h2, h3 { overflow-wrap: anywhere; }
    the controls come and go. Notices stay out of the flow. */
 .reader { height: 100%; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto auto; position: relative; }
 /* The book frame keeps its own scheme: one that differs from the app's is painted opaque white. */
-.publication { color-scheme: normal; grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; margin-top: var(--inset-top); }
-.status { grid-area: 4 / 1; border: 0; border-radius: 0; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; padding: .35rem .5rem max(.5rem, var(--inset-bottom)); color: var(--page-ink-muted); width: 100%; }
+.publication { color-scheme: normal; grid-area: 1 / 1 / 4 / 2; min-height: 0; overflow: hidden; margin-top: var(--reading-inset-top); }
+.status { grid-area: 4 / 1; border: 0; border-radius: 0; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; padding: .35rem .5rem max(.5rem, var(--reading-inset-bottom)); color: var(--page-ink-muted); width: 100%; }
 .reader-top, .reader-tools, .panel, .notice { position: absolute; z-index: 3; background: var(--page-sheet); color: var(--page-ink); border: 1px solid var(--page-ink-muted); }
 /* Bible §6.2: a quiet top bar, a position row and three tab items; no bordered boxes. */
 .reader-top, .reader-tools { border: 0; }
-.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: var(--inset-top) .5rem 0; display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
+.reader-top { grid-area: 1 / 1; position: static; min-width: 0; padding: var(--inset-top) calc(.5rem + var(--bar-right)) 0 calc(.5rem + var(--bar-left)); display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
 /* A 48 px button: the chapter and sync state opens the sync detail (bible §6.2). */
 .reader-title { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: var(--minima-touch-target); padding: 0 .25rem; border: 0; background: transparent; color: inherit; }
 /* The title and the chapter wrap and stop at a few lines, so they stay whole at 200% text (WCAG 1.4.4); the top bar grows with them. */
@@ -95,7 +106,7 @@ h2, h3 { overflow-wrap: anywhere; }
 .icon-button { display: inline-grid; place-items: center; width: var(--minima-touch-target); height: var(--minima-touch-target); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--page-ink); }
 /* The cap keeps the controls within a short screen; further rows scroll. */
 /* Spans the status row too: with the controls open the status line lives in the position row, so the bar reaches the bottom edge. */
-.reader-tools { grid-row: 3 / 5; grid-column: 1; position: static; max-height: 50dvh; overflow-y: auto; padding: .75rem .5rem max(.25rem, var(--inset-bottom)); }
+.reader-tools { grid-row: 3 / 5; grid-column: 1; position: static; max-height: 50dvh; overflow-y: auto; padding: .75rem calc(.5rem + var(--bar-right)) max(.25rem, var(--inset-bottom)) calc(.5rem + var(--bar-left)); }
 /* Approved mockup: a 6 px rounded track, the part read in ink; chapter and status value under it. */
 .position { padding: 0 1rem; }
 .position .track { height: 6px; background: var(--page-rule); border-radius: 3px; overflow: hidden; }
@@ -123,6 +134,7 @@ main[data-appearance="eink"] .tab[aria-pressed="true"] .tab-icon { background: v
 /* Drawn mid-page so it never covers the bars it opens. */
 .reveal:focus-visible { z-index: 5; width: auto; height: 3rem; min-width: var(--minima-touch-target); min-height: var(--minima-touch-target); padding: 0 1rem; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--page-sheet); border: 1px solid var(--page-accent); border-radius: 1.5rem; overflow: visible; }
 .panel { grid-area: 2 / 1; position: static; justify-self: end; width: min(100%, 24rem); min-height: 0; overflow: auto; padding: 1rem; border: 0; border-radius: 1.5rem 1.5rem 0 0; box-shadow: 0 -1px 0 var(--page-rule); }
+main .reader > .panel { padding-inline: calc(1rem + var(--bar-left)) calc(1rem + var(--bar-right)); }
 .panel header { display: flex; justify-content: space-between; align-items: center; }
 .panel h2 { font-size: 1rem; }
 .toc, .quote { display: block; width: 100%; border: 0; text-align: left; }
@@ -480,7 +492,7 @@ main[data-appearance="eink"] .sheet-row.danger { font-weight: 700; }
 .library:has(> [data-lifecycle-status]) { scroll-padding-bottom: 7rem; }
 
 /* Book map (bible §6.3): full screen over the reader, a rail down the leading edge. */
-.book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: var(--page-top) 1.5rem max(.5rem, var(--inset-bottom)); }
+.book-map { grid-area: 1 / 1 / 5 / 2; z-index: 4; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--page-sheet); color: var(--page-ink); padding: var(--page-top) calc(1.5rem + var(--bar-right)) max(.5rem, var(--inset-bottom)) calc(1.5rem + var(--bar-left)); }
 .book-map header { display: grid; grid-template-columns: var(--minima-touch-target) minmax(0,1fr) var(--minima-touch-target); align-items: center; }
 /* Close and Export hold the first row; the glyphs, not their targets, line up with the text edge. The text runs under them. */
 .book-map header .icon-button { grid-row: 1; }
@@ -539,10 +551,10 @@ main[data-appearance="eink"] .book-map .filters button:active::before { backgrou
 /* Opt-in page extras (bible §6.5): muted, small, out of the text's way and never tappable. */
 /* The running head owns a line of the page: with it on, the publication starts below it, so text never
    sits under it and the page does not jump when the controls come and go (bible §6.1, §6.5). */
-.reader.has-running-head .publication { margin-top: calc(var(--inset-top) + var(--running-head-height)); }
+.reader.has-running-head .publication { margin-top: calc(var(--reading-inset-top) + var(--running-head-height)); }
 .reader { --running-head-height: 1.75rem; }
-.running-head { grid-area: 1 / 1; z-index: 2; margin: 0; padding: max(.35rem, var(--inset-top)) var(--minima-touch-target) 0; line-height: 1.25; text-align: center; font-family: var(--page-serif); text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.page-extra { grid-area: 4 / 1; z-index: 2; align-self: center; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; padding: .35rem .75rem max(.5rem, var(--inset-bottom)); }
+.running-head { grid-area: 1 / 1; z-index: 2; margin: 0; padding: max(.35rem, var(--reading-inset-top)) var(--minima-touch-target) 0; line-height: 1.25; text-align: center; font-family: var(--page-serif); text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-extra { grid-area: 4 / 1; z-index: 2; align-self: center; font-size: .75rem; color: var(--page-ink-muted); pointer-events: none; padding: .35rem .75rem max(.5rem, var(--reading-inset-bottom)); }
 .page-extra.clock { justify-self: start; }
 .page-extra.battery { justify-self: end; }
 /* The Dialog (bible §6.7), as drawn in the confirm-clear mockups: a centred card, no scrim. */

@@ -33,6 +33,7 @@ mod reading_store;
 mod remote_transfer;
 mod restore_publication;
 mod settings_store;
+mod status_bar;
 mod sync_auth;
 mod sync_foreground;
 mod sync_http;
@@ -346,7 +347,8 @@ pub fn run() {
             create_vault_note,
             create_vault_quote,
             write_vault_cover,
-            read_book_details
+            read_book_details,
+            set_status_bar_hidden
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.

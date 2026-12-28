@@ -1018,7 +1018,7 @@ test('static policy: checkout-local CLI, emulator checks, redaction and no widen
   assert.match(source, /cargo-mobile2 0\.23\.0/);
 });
 
-test('the Kotlin of the volume keys shares its names with the page and exposes one boolean', () => {
+test('the Kotlin of the volume keys shares its names with the page and exposes two booleans', () => {
   const kotlin = readFileSync(join(KOTLIN, 'VolumeKeys.kt'), 'utf8');
   const page = readFileSync(fileURLToPath(new URL('../../src/lib/volume-keys.ts', import.meta.url)), 'utf8');
   for (const name of ['MinimaVolumeKeys', 'minima-volume-key']) {
@@ -1031,8 +1031,8 @@ test('the Kotlin of the system bars shares its names with the page and exposes o
   const kotlin = readFileSync(join(KOTLIN, 'SystemBars.kt'), 'utf8');
   const page = readFileSync(fileURLToPath(new URL('../../src/lib/system-bars.ts', import.meta.url)), 'utf8');
   assert.ok(kotlin.includes('"MinimaSystemBars"') && page.includes("'MinimaSystemBars'"));
-  assert.ok(page.includes('.darkPage('));
-  assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun darkPage(dark: Boolean) ']);
+  assert.ok(page.includes('.darkPage(') && page.includes('.hide('));
+  assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun darkPage(dark: Boolean) ', '@JavascriptInterface\n  fun hide(hidden: Boolean) ']);
 });
 
 test('the system bars are never left to the system theme, which draws a band behind them', () => {
@@ -1049,5 +1049,6 @@ test('the Kotlin of the insets shares its names with the page and only lets it a
     assert.ok(kotlin.includes(name) && page.includes(`'${name}'`), name);
   }
   for (const side of ['top', 'right', 'bottom', 'left']) assert.ok(kotlin.includes(`${side}: `) && page.includes(`'${side}'`), side);
+  assert.ok(kotlin.includes('reading: ') && page.includes('.reading'));
   assert.deepEqual(kotlin.match(/@JavascriptInterface\s+fun [^{]+/g), ['@JavascriptInterface\n  fun request() ']);
 });

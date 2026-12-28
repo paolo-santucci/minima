@@ -94,6 +94,8 @@ async function install(page: Page, options: { held?: boolean; state?: { cfi: str
           return { status: 'missing' };
         case 'cancel_remote_download':
           return { status: 'not-running' };
+        // The iOS status bar follows the reading page (e2e/immersive-reading.spec.ts).
+        case 'set_status_bar_hidden': return null;
         default:
           mock.unknown.push(command);
           throw new Error('Unexpected native command: ' + command);

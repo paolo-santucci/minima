@@ -69,6 +69,7 @@ const COMMANDS: &[&str] = &[
     "create_vault_quote",
     "write_vault_cover",
     "read_book_details",
+    "set_status_bar_hidden",
 ];
 
 fn main() {

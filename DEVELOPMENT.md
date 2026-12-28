@@ -542,3 +542,7 @@ The cost is TLS 1.3: Secure Transport stops at 1.2, so from iOS a WebDAV server 
 ### Increment: longer titles when grouped by author (2026-12-28)
 
 Owner request. Grouped by author, a card no longer repeats the author under the title, and the title may take three lines instead of two. Folder cards keep their count and two lines; the other groupings and the folder screen are unchanged. In this grouping a co-author is named only in the book actions sheet. Titles shown whole were tried first and found too long. Checked in Chromium with a fake native layer, not on a device.
+
+### Increment: a full share sheet on iPhone (2026-12-28)
+
+Reported from an iPhone: the share sheet opened as a narrow panel with its content cut off, from the export sheet and from a quote. `ios_sheets.rs` gave the sheet a popover source on every device, which only iPad needs; built with the iOS 26 SDK, an iPhone follows that source too. The source is now set on iPad alone, where the panel may only open above it. The iOS preview ran on `macos-15`, an older SDK than the release, so it could not show this: it now uses `macos-26`, as `store-release.yml` does, and `.maestro/share-sheet.yaml` opens the sheet. Seen on a simulator, not on a device; the iPad popover was not looked at. Rubric v1 unchanged.

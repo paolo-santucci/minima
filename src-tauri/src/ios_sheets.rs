@@ -9,8 +9,9 @@ use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOn
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_ui_kit::{
-    UIActivityViewController, UIAdaptivePresentationControllerDelegate, UIDocumentPickerDelegate,
-    UIDocumentPickerViewController, UIPresentationController, UIViewController,
+    UIActivityViewController, UIAdaptivePresentationControllerDelegate, UIDevice,
+    UIDocumentPickerDelegate, UIDocumentPickerViewController, UIPopoverArrowDirection,
+    UIPresentationController, UIUserInterfaceIdiom, UIViewController,
 };
 use objc2_uniform_type_identifiers::UTTypeFolder;
 use std::cell::{Cell, RefCell};
@@ -112,7 +113,7 @@ pub(crate) async fn share(
         .map_err(|error| NoteFileError::from_io(&error))?;
     present(app, move |presenter, mtm| {
         let sheet = share_sheet(mtm, &content, &file);
-        anchor(&sheet, presenter);
+        anchor(&sheet, presenter, mtm);
         presenter.presentViewController_animated_completion(&sheet, true, None);
     })
 }
@@ -138,8 +139,12 @@ fn share_sheet(
     }
 }
 
-/// On iPad the sheet is a popover, which needs a place: the bottom centre of the page.
-fn anchor(sheet: &UIActivityViewController, presenter: &UIViewController) {
+/// On iPad the sheet is a popover, which needs a place: above the bottom centre of the page.
+/// An iPhone gets none: since iOS 26 a source makes a narrow popover of the sheet there too.
+fn anchor(sheet: &UIActivityViewController, presenter: &UIViewController, mtm: MainThreadMarker) {
+    if UIDevice::currentDevice(mtm).userInterfaceIdiom() != UIUserInterfaceIdiom::Pad {
+        return;
+    }
     let (Some(popover), Some(view)) = (sheet.popoverPresentationController(), presenter.view())
     else {
         return;
@@ -150,6 +155,7 @@ fn anchor(sheet: &UIActivityViewController, presenter: &UIViewController) {
         CGPoint::new(size.width / 2.0, size.height),
         CGSize::new(1.0, 1.0),
     ));
+    popover.setPermittedArrowDirections(UIPopoverArrowDirection::Down);
 }
 
 /// Run `show` on the main thread with the controller a sheet can be presented from.

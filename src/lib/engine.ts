@@ -626,7 +626,7 @@ export class ReaderEngine {
   }
   /**
    * Goes to the page the held selection asks for, always in the same chapter. The selection takes the first word
-   * there, which shows that it goes on and brings its handle along.
+   * there, which shows that it goes on.
    */
   private async turnWithSelection(direction: -1 | 1) {
     const doc = this.view.renderer.getContents()[0]?.doc;

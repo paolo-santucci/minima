@@ -101,8 +101,8 @@ testers:
   android:
     title: Android
     body: La beta arriva da Google Play, in due passaggi. Usa lo stesso account Google che usi nel Play Store.
-    group_text: Iscriviti al gruppo Google dei tester. Serve a Google Play per sapere chi può installare la beta.
-    group: Iscriviti al gruppo
+    group_text: Chiedi di entrare nel gruppo Google dei tester. Serve a Google Play per sapere chi può installare la beta. Approvo io ogni richiesta, quindi aspetta la conferma prima del passaggio successivo.
+    group: Chiedi di entrare nel gruppo
     join_text: Accetta l’invito al test, poi installa minima da Google Play.
     join: Partecipa al test su Google Play
     stay: Se puoi, resta nel test per almeno due settimane.

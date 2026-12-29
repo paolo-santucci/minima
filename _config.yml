@@ -25,12 +25,9 @@ flatpak_beta_url: https://github.com/paolo-santucci/minima/releases/download/fla
 # Off on 2026-12-29: it says the beta isn't accepting new testers.
 # https://testflight.apple.com/join/Xxab67f7
 testflight_url: ""
-# Off on 2026-12-29: visitors get "Content unavailable".
-# https://groups.google.com/g/minima-test-group
-android_group_url: ""
-# Off until Google approves the closed test.
-# https://play.google.com/apps/testing/io.github.paolosantucci.minima
-android_test_url: ""
+# The About page: the group's first page shows visitors only a refusal.
+android_group_url: https://groups.google.com/g/minima-test-group/about
+android_test_url: https://play.google.com/apps/testing/io.github.paolosantucci.minima
 
 languages: [en, it]
 

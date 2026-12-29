@@ -14,8 +14,8 @@ name: Flatpak bundle
 #
 # Install and launch are not run here: they need a disposable profile and a
 # display, and a successful build is not installed smoke
-# (docs/native-smoke.md). No signing key is used, nothing is signed or
-# published; the optional public Dropbox app key is supplied from the
+# (docs/native-smoke.md). No signing key is used and nothing is signed. The
+# optional public Dropbox app key is supplied from the
 # `MINIMA_DROPBOX_APP_KEY` repository secret only to the build step.
 
 # Triggers
@@ -24,6 +24,14 @@ name: Flatpak bundle
 # what can break the packaging itself: the lane, the locks, the manifests and
 # the build configuration. Application code is covered by ci.yml, and its bundle
 # is built once, after the merge.
+
+# Public beta
+# -----------
+# A build of a push to main also replaces the one file of the pre-release
+# `flatpak-beta`, so that the website can link to an address that never changes:
+# https://github.com/paolo-santucci/minima/releases/download/flatpak-beta/minima-beta.flatpak
+# (an artifact expires and needs a GitHub sign-in). Do not rename the tag or the
+# file: `flatpak_beta_url` in _config.yml of the branch minima-website names them.
 
 on:
   push:
@@ -160,3 +168,41 @@ jobs:
             echo "Artifact \`minima-flatpak\`: \`io.github.paolo_santucci.minima.flatpak\` for commit \`$GITHUB_SHA\`."
             echo "Install and test it on your machine: packaging/flatpak/README.md, \"Test a CI build on your machine\"."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  beta:
+    needs: bundle
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: flatpak-beta
+      BUNDLE: minima-beta.flatpak
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: minima-flatpak
+
+      # The tag follows the build, so the source archives beside the bundle are
+      # those of its commit. The file is replaced under the same name.
+      - name: Replace the public beta
+        run: |
+          set -euo pipefail
+          mv io.github.paolo_santucci.minima.flatpak "$BUNDLE"
+          {
+            echo "The latest build of minima for Linux (x86_64), replaced at every change. It is a beta: it can have bugs."
+            echo
+            echo "Built on $(date -u +%F) from commit $GITHUB_SHA."
+            echo
+            echo "SHA-256: \`$(sha256sum "$BUNDLE" | cut -d ' ' -f 1)\`"
+          } > notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+            gh release upload "$TAG" "$BUNDLE" --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" "$BUNDLE" --target "$GITHUB_SHA" --title "minima for Linux, beta" --notes-file notes.md --prerelease
+          fi

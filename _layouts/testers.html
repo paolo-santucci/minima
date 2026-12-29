@@ -22,6 +22,10 @@ layout: page
   <li><p>{{ words.android.join_text }}</p><p><a class="filled" href="{{ site.android_test_url }}">{{ words.android.join }}</a></p></li>
 </ol>
 <p>{{ words.android.stay }}</p>
+{%- elsif site.android_group_url != "" -%}
+<p>{{ words.android.waiting }}</p>
+<p><a class="filled" href="{{ site.android_group_url }}">{{ words.android.group }}</a></p>
+<p>{{ words.android.waiting_next }}</p>
 {%- else -%}
 {% include apply.html t=t platform="android" %}
 {%- endif %}

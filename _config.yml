@@ -20,10 +20,10 @@ google_play_url: ""
 flatpak_beta_url: https://github.com/paolo-santucci/minima/releases/download/flatpak-beta/minima-beta.flatpak
 
 # The beta tests on the phones. Until an address is set, its button on the testers
-# page opens an email instead. Android needs both: the Google Group that lets
+# page opens an email instead. Android has two: the Google Group that lets
 # testers in, and the opt-in link of the closed test in the Play Console.
-testflight_url: ""
-android_group_url: ""
+testflight_url: https://testflight.apple.com/join/Xxab67f7
+android_group_url: https://groups.google.com/g/minima-test-group
 android_test_url: ""
 
 languages: [en, it]

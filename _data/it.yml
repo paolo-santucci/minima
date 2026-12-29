@@ -106,6 +106,8 @@ testers:
     join_text: Accetta l’invito al test, poi installa minima da Google Play.
     join: Partecipa al test su Google Play
     stay: Se puoi, resta nel test per almeno due settimane.
+    waiting: "La beta arriverà da Google Play, che la sta ancora controllando. Intanto puoi fare il primo passo: iscriviti al gruppo Google dei tester con lo stesso account Google che usi nel Play Store."
+    waiting_next: Poi torna su questa pagina. Quando il test sarà aperto, troverai qui il link per installare minima.
     soon: La beta su Google Play non è ancora aperta. Scrivimi e ti mando il link appena lo sarà.
     apply: Candidati per Android
     subject: "minima: vorrei provarla su Android"

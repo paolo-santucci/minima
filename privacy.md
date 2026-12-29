@@ -75,6 +75,15 @@ I don't hold a copy of your data, so I can't delete it or recover it for you.
 
 If you send me an email, I receive your address and what you write. I use them only to answer you and fix the problem, and I delete them when they're no longer needed, or earlier if you ask.
 
+The feedback button on this site and the emails to apply as a tester open in your own email app: nothing reaches me until you send them, and you can read and change everything first. If you apply as a tester, I also use your address to send you the invitation.
+
+## If you test a beta
+
+The betas for phones and tablets go through Apple's TestFlight and Google Play, which handle your data under their own policies.
+
+- **TestFlight** shows me technical data about your device and your use of the beta, such as its model, system version, sessions and crashes, and the feedback you send from there. If you were invited by email I also see your name and address; if you joined from the public link, you're anonymous to me.
+- **On Android**, you join a Google Group. I can see the address and name you join with, and I use them only to run the test. You can leave the group at any time.
+
 ## App stores
 
 If you get minima from the App Store or Google Play, Apple or Google handle your data under their own policies. They may show me statistics about downloads, and crash reports if you agreed to share them with developers. minima itself sends no such reports.

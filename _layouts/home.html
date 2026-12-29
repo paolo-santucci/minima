@@ -116,6 +116,15 @@ layout: default
 </section>
 
 {% endif -%}
+{%- assign testers = site.pages | where: "ref", "testers" | where: "lang", page.lang | first %}
+<section class="passage">
+  <h2>{{ t.testers.invite_title }}</h2>
+  <div>
+    <p>{{ t.testers.invite }}</p>
+    <p><a class="filled" href="{{ testers.url | relative_url }}">{{ testers.title }}</a></p>
+  </div>
+</section>
+
 <section class="closing">
   <h2>{{ t.get.title }}</h2>
   <p>{{ t.get.body }}</p>

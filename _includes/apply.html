@@ -1,0 +1,4 @@
+{%- comment -%} Until a test is open: an email that asks to join it. include.platform is "ios" or "android". {%- endcomment -%}
+{%- assign application = include.t.testers[include.platform] -%}
+<p>{{ application.soon }}</p>
+<p><a class="filled" href="mailto:{{ site.email }}?subject={{ application.subject | url_encode | replace: "+", "%20" }}">{{ application.apply }}</a></p>

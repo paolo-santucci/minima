@@ -19,6 +19,13 @@ google_play_url: ""
 # https://github.com/paolo-santucci/minima/releases/download/flatpak-beta/minima-beta.flatpak
 flatpak_beta_url: ""
 
+# The beta tests on the phones. Until an address is set, its button on the testers
+# page opens an email instead. Android needs both: the Google Group that lets
+# testers in, and the opt-in link of the closed test in the Play Console.
+testflight_url: ""
+android_group_url: ""
+android_test_url: ""
+
 languages: [en, it]
 
 # No gem theme: the theme is the one in this branch.
@@ -34,4 +41,4 @@ defaults:
   - scope: { path: "it" }
     values: { lang: it }
 
-exclude: [README.md, LICENSE, Gemfile, Gemfile.lock, vendor, test]
+exclude: [README.md, LICENSE, Gemfile, Gemfile.lock, vendor, test/]

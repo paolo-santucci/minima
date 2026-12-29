@@ -1,0 +1,38 @@
+---
+layout: page
+---
+{%- comment -%} Each button appears once its address is in _config.yml. {%- endcomment -%}
+{%- assign t = site.data[page.lang] -%}
+{%- assign words = t.testers -%}
+<p>{{ words.intro }}</p>
+
+<h2>{{ words.ios.title }}</h2>
+{% if site.testflight_url != "" -%}
+<p>{{ words.ios.body }}</p>
+<p><a class="filled" href="{{ site.testflight_url }}">{{ words.ios.join }}</a></p>
+{%- else -%}
+{% include apply.html t=t platform="ios" %}
+{%- endif %}
+
+<h2>{{ words.android.title }}</h2>
+{% if site.android_group_url != "" and site.android_test_url != "" -%}
+<p>{{ words.android.body }}</p>
+<ol class="steps">
+  <li><p>{{ words.android.group_text }}</p><p><a class="filled" href="{{ site.android_group_url }}">{{ words.android.group }}</a></p></li>
+  <li><p>{{ words.android.join_text }}</p><p><a class="filled" href="{{ site.android_test_url }}">{{ words.android.join }}</a></p></li>
+</ol>
+<p>{{ words.android.stay }}</p>
+{%- else -%}
+{% include apply.html t=t platform="android" %}
+{%- endif %}
+{% if site.flatpak_beta_url != "" %}
+<h2>{{ words.linux.title }}</h2>
+<p>{{ words.linux.body }} <a href="{% if page.lang == 'en' %}{{ '/#linux' | relative_url }}{% else %}{{ '/it/#linux' | relative_url }}{% endif %}">{{ t.linux.title }}</a>.</p>
+{% endif %}
+<h2 id="feedback">{{ t.feedback.title }}</h2>
+<p>{{ t.feedback.body }}</p>
+{% include feedback.html %}
+<p>{{ words.screenshots }}</p>
+
+<h2>{{ words.before.title }}</h2>
+<p>{{ words.before.body }}</p>

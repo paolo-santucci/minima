@@ -93,6 +93,48 @@ linux:
   update: The beta doesn’t update by itself. To get a newer build, download it again and repeat the command. Your books and notes stay where they are.
   report: "Something doesn’t work? Write to"
 
+testers:
+  invite_title: Help me test it
+  invite: minima isn’t in the stores yet. If you have an iPhone, an iPad or an Android device, you can try it first and tell me what doesn’t work.
+  intro: minima isn’t in the App Store or on Google Play yet. You can try it before it gets there, for free, and help me find what doesn’t work.
+  ios:
+    title: iPhone and iPad
+    body: The beta arrives through TestFlight, Apple’s app for trying apps early. Open the link on your device; if you don’t have TestFlight yet, you’ll be asked to install it first.
+    join: Join on TestFlight
+    soon: The TestFlight beta isn’t open yet. Write to me and I’ll send you the link when it is.
+    apply: Apply for iPhone and iPad
+    subject: "minima: I’d like to test on iPhone or iPad"
+  android:
+    title: Android
+    body: The beta arrives through Google Play, in two steps. Use the same Google account you use in the Play Store.
+    group_text: Join the testers’ Google Group. Google Play uses it to know who can install the beta.
+    group: Join the group
+    join_text: Accept the invitation to the test, then install minima from Google Play.
+    join: Join the test on Google Play
+    stay: If you can, stay in the test for at least two weeks.
+    soon: The Google Play beta isn’t open yet. Write to me and I’ll send you the link when it is.
+    apply: Apply for Android
+    subject: "minima: I’d like to test on Android"
+  linux:
+    title: Linux
+    body: "On Linux there’s nothing to apply for:"
+  screenshots: On iPhone and iPad you can also send screenshots and comments straight from TestFlight.
+  before:
+    title: Before you start
+    body: A beta can have bugs, even ones that lose data. Keep a copy of your books and export the notes you care about.
+
+feedback:
+  title: Tell me how it goes
+  body: Problems, doubts, things you’d expect to find. Three answers are enough for me to understand.
+  button: Send feedback
+  note: "It opens an email with the questions already written. If nothing opens, write to"
+  subject: "minima: feedback"
+  questions:
+    - What were you doing?
+    - What happened?
+    - What did you expect?
+  device: "Device, system and minima version, if you know them:"
+
 get:
   title: Settle in. The rest can wait.
   body: minima is a craft project, made by someone who wanted a better page for their own reading.
@@ -102,6 +144,7 @@ get:
 
 footer:
   contact: "Questions or problems? Write to"
+  testers: Become a tester
   privacy: Privacy
   source: Source code
 

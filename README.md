@@ -12,12 +12,15 @@ The domain is in `CNAME`, which GitHub writes from Settings → Pages. If it cha
 | --- | --- | --- |
 | Home | <https://minima.paolosantucci.com/> | <https://minima.paolosantucci.com/it/> |
 | Privacy | <https://minima.paolosantucci.com/privacy/> | <https://minima.paolosantucci.com/it/privacy/> |
+| Testers | <https://minima.paolosantucci.com/testers/> | <https://minima.paolosantucci.com/it/testers/> |
 
 ## Change
 
 - **Texts of the home page:** `_data/en.yml` and `_data/it.yml`, with the same keys in both.
 - **Privacy policy:** `privacy.md` and `it/privacy.md`. Update both, with their date, whenever the app changes what it stores or sends.
 - **Store links, address, contact email:** `_config.yml`. The store links and the Linux beta appear once their addresses are set.
+- **Testers page:** texts in `_data/`, addresses of the tests in `_config.yml`. Until a test has its address, its button opens an email.
+- **Feedback button:** `{% include feedback.html %}` puts it in any page, in the page's language.
 - **Theme:** `_layouts/`, `_includes/` and `assets/`. Colours and type follow `docs/canon/ui-design-bible.md` on `main`.
 
 ## Preview

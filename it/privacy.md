@@ -75,6 +75,15 @@ Non ho una copia dei tuoi dati, quindi non posso eliminarli o recuperarli al pos
 
 Se mi mandi un'email ricevo il tuo indirizzo e quello che scrivi. Li uso solo per risponderti e risolvere il problema, e li elimino quando non servono più, o prima se me lo chiedi.
 
+Il pulsante per il feedback di questo sito e le email per candidarsi come tester si aprono nella tua app di posta: non ricevo nulla finché non le invii, e prima puoi leggere e cambiare tutto. Se ti candidi come tester, uso il tuo indirizzo anche per mandarti l'invito.
+
+## Se provi una beta
+
+Le beta per telefoni e tablet passano da TestFlight di Apple e da Google Play, che trattano i tuoi dati secondo le proprie informative.
+
+- **TestFlight** mi mostra dati tecnici sul tuo dispositivo e sull'uso della beta, come modello, versione del sistema, sessioni e arresti anomali, e i commenti che invii da lì. Se hai ricevuto l'invito per email vedo anche il tuo nome e indirizzo; se hai usato il link pubblico, per me resti in forma anonima.
+- **Su Android** ti iscrivi a un gruppo Google. Vedo l'indirizzo e il nome con cui ti iscrivi e li uso solo per gestire il test. Puoi lasciare il gruppo quando vuoi.
+
 ## Gli store
 
 Se scarichi minima dall'App Store o da Google Play, Apple o Google trattano i tuoi dati secondo le proprie informative. Possono mostrarmi statistiche sui download e, se hai accettato di condividerle con gli sviluppatori, segnalazioni di arresti anomali. minima non invia segnalazioni di questo tipo.

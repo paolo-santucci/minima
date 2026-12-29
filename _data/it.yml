@@ -86,6 +86,48 @@ linux:
   update: La beta non si aggiorna da sola. Per avere una build più recente, scaricala di nuovo e ripeti il comando. Libri e note restano al loro posto.
   report: "Qualcosa non funziona? Scrivi a"
 
+testers:
+  invite_title: Aiutami a provarla
+  invite: minima non è ancora negli store. Se hai un iPhone, un iPad o un dispositivo Android, puoi provarla in anteprima e dirmi che cosa non funziona.
+  intro: minima non è ancora su App Store e Google Play. Puoi provarla prima che ci arrivi, gratis, e aiutarmi a trovare quello che non funziona.
+  ios:
+    title: iPhone e iPad
+    body: La beta arriva con TestFlight, l’app di Apple per provare le app in anteprima. Apri il link sul tuo dispositivo; se non hai ancora TestFlight, ti verrà chiesto prima di installarla.
+    join: Partecipa con TestFlight
+    soon: La beta su TestFlight non è ancora aperta. Scrivimi e ti mando il link appena lo sarà.
+    apply: Candidati per iPhone e iPad
+    subject: "minima: vorrei provarla su iPhone o iPad"
+  android:
+    title: Android
+    body: La beta arriva da Google Play, in due passaggi. Usa lo stesso account Google che usi nel Play Store.
+    group_text: Iscriviti al gruppo Google dei tester. Serve a Google Play per sapere chi può installare la beta.
+    group: Iscriviti al gruppo
+    join_text: Accetta l’invito al test, poi installa minima da Google Play.
+    join: Partecipa al test su Google Play
+    stay: Se puoi, resta nel test per almeno due settimane.
+    soon: La beta su Google Play non è ancora aperta. Scrivimi e ti mando il link appena lo sarà.
+    apply: Candidati per Android
+    subject: "minima: vorrei provarla su Android"
+  linux:
+    title: Linux
+    body: "Su Linux non serve candidarsi:"
+  screenshots: Su iPhone e iPad puoi anche mandare screenshot e commenti direttamente da TestFlight.
+  before:
+    title: Prima di iniziare
+    body: Una beta può avere errori, anche di quelli che fanno perdere dati. Tieni una copia dei tuoi libri ed esporta le note a cui tieni.
+
+feedback:
+  title: Dimmi come va
+  body: Problemi, dubbi, cose che ti aspettavi di trovare. Mi bastano tre risposte per capire.
+  button: Invia feedback
+  note: "Si apre un’email con le domande già scritte. Se non si apre nulla, scrivi a"
+  subject: "minima: feedback"
+  questions:
+    - Che cosa stavi facendo?
+    - Che cosa è successo?
+    - Che cosa ti aspettavi?
+  device: "Dispositivo, sistema e versione di minima, se li conosci:"
+
 get:
   title: Prenditi il tuo tempo. Il resto può aspettare.
   body: minima è un progetto artigianale, nato dal desiderio di avere una pagina migliore per le proprie letture.
@@ -95,6 +137,7 @@ get:
 
 footer:
   contact: "Domande o problemi? Scrivi a"
+  testers: Diventa tester
   privacy: Privacy
   source: Codice sorgente
 

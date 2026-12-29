@@ -55,7 +55,7 @@ test('the preview runs on dispatch and on pull requests that change it, nothing 
   assert.match(workflow, /^on:\n {2}workflow_dispatch:\n/m);
   assert.match(
     workflow,
-    /^ {2}pull_request:\n {4}branches: \[main\]\n {4}paths:\n {6}- '\.github\/workflows\/device-preview\.yml'\n {6}- '\.maestro\/\*\*'\n {6}- 'device-preview\/\*\*'\n\n/m,
+    /^ {2}pull_request:\n {4}branches: \[main\]\n {4}paths:\n {6}- '\.github\/workflows\/device-preview\.yml'\n {6}- '\.maestro\/preview\.yaml'\n {6}- 'device-preview\/\*\*'\n\n/m,
     'pull requests start it only for the workflow, the flows and the hooks',
   );
   assert.doesNotMatch(workflow, /^ {2}(?:push|schedule|pull_request_target|workflow_run):/m);

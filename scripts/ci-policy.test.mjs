@@ -187,13 +187,18 @@ test('CI keeps the existing blocking browser and Linux-library gates', () => {
   const e2e = job('e2e');
   assert.match(
     e2e,
-    /^ {6}- run: npx playwright install --with-deps --only-shell \$\{\{ matrix\.browser \}\}$/m,
-  );
-  assert.match(
-    e2e,
-    /^ {6}- run: npx playwright test --project=\$\{\{ matrix\.browser \}\} --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}$/m,
+    /^ {6}- run: npx playwright test --project=\$\{\{ matrix\.browser \}\} --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\} --workers=4$/m,
   );
   assert.match(job('linux-native'), /^ {6}- run: npm run build$/m);
+});
+
+test('the browser jobs run in the Playwright image of the locked version and download nothing else', () => {
+  const e2e = job('e2e');
+  const locked = JSON.parse(read('package-lock.json')).packages['node_modules/@playwright/test'].version;
+  const image = /^ {4}container: (\S+)$/m.exec(e2e)?.[1];
+  assert.equal(image, `mcr.microsoft.com/playwright:v${locked}-noble`, 'update the image together with the lockfile');
+  assert.doesNotMatch(e2e, /playwright install|apt-get/, 'an Ubuntu mirror can be too slow for a gate');
+  assert.match(e2e, /^ {4}defaults:\n {6}run:\n {8}shell: bash$/m, 'the steps are bash, the image defaults to sh');
 });
 
 test('the e2e matrix covers every shard of both browsers and uploads per-leg failures', () => {

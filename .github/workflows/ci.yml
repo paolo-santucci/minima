@@ -78,6 +78,13 @@ jobs:
           - { browser: webkit, shard: 2, shards: 4 }
           - { browser: webkit, shard: 3, shards: 4 }
           - { browser: webkit, shard: 4, shards: 4 }
+    # The browsers and their system libraries come with the image. Installing them
+    # took over ten minutes whenever the runner got a slow Ubuntu mirror. The tag
+    # is the version of @playwright/test in package-lock.json.
+    container: mcr.microsoft.com/playwright:v1.66.0-noble
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -96,8 +103,7 @@ jobs:
           echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
       - name: Install from the committed lockfile
         run: npm ci
-      - run: npx playwright install --with-deps --only-shell ${{ matrix.browser }}
-      - run: npx playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+      - run: npx playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --workers=4
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

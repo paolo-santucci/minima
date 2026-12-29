@@ -258,9 +258,8 @@ test('iOS declares no encryption of its own and takes TLS from the system', () =
   assert.match(ios, /default-features = false, features = \["native-tls"\]/);
 });
 
-test('Android fragment declares exactly one minima VIEW/BROWSABLE intent filter', () => {
+test('Android fragment declares one VIEW/BROWSABLE intent filter for the two minima hosts', () => {
   const raw = readText('mobile/android-intent-filter.xml', ANDROID_FRAGMENT);
-  assertSingleMinima('mobile/android-intent-filter.xml', raw);
   const fragment = pythonJson(XML_DUMP, ANDROID_FRAGMENT);
   assert.equal(
     countTag(fragment, 'intent-filter'),
@@ -277,12 +276,10 @@ test('Android fragment declares exactly one minima VIEW/BROWSABLE intent filter'
     ['android.intent.category.BROWSABLE', 'android.intent.category.DEFAULT'],
     'mobile/android-intent-filter.xml: expected BROWSABLE + DEFAULT categories only',
   );
-  assert.equal(data.length, 1, 'mobile/android-intent-filter.xml: expected exactly one data element');
-  assert.equal(data[0].attributes.scheme, 'minima');
-  assert.equal(
-    data[0].attributes.host,
-    'oauth',
-    'mobile/android-intent-filter.xml: the data element must constrain the host to "oauth" (minima://oauth); a scheme-only filter captures every minima:// link',
+  assert.deepEqual(
+    data.map((element) => element.attributes),
+    [{ scheme: 'minima', host: 'oauth' }, { scheme: 'minima', host: 'highlight' }],
+    'mobile/android-intent-filter.xml: each data element must constrain the host; a scheme-only filter captures every minima:// link',
   );
 });
 

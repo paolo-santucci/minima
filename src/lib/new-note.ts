@@ -5,6 +5,7 @@
  * note goes and `obsidian-note.ts` owns the managed highlights block.
  */
 import { renderTemplate, type TemplateValues } from './export-template';
+import { highlightLink } from './highlight-link';
 import { declaredDate } from './library-entry';
 import type { BookMetadata, CatalogAuthor, Highlight, LibraryEntry } from './model';
 import { sanitizeFileName } from './safe-path';
@@ -88,8 +89,8 @@ export function bookValues(book: BookMetadata, details: BookDetails, now: Date):
 }
 
 /** The values of one highlight that every template with highlights shares. */
-export function highlightValues({ id, note, chapter, createdAt }: Highlight): TemplateValues {
-  return { note, chapter, highlight_id: id, created: localDate(new Date(createdAt)) };
+export function highlightValues(bookId: string, { id, note, chapter, createdAt }: Highlight): TemplateValues {
+  return { note, chapter, highlight_id: id, created: localDate(new Date(createdAt)), minima_link: highlightLink({ bookId, highlightId: id }) };
 }
 
 /** `YYYY-MM-DD` on this device's calendar. */

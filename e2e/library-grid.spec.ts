@@ -199,6 +199,7 @@ async function installNativeMock(page: Page, options: MockOptions = {}) {
           books = books.map(book => filled.includes(book) ? { ...book, title: book.title + ' (filled)', ...book.fill, unfilled: false } : book);
           return { updated: filled.length, remaining: eligible.length - filled.length, failed: 0 };
         }
+        case 'take_highlight_link': return null;
         case 'supports_obsidian_file_export': return false;
         // The Obsidian section of the Settings page reads its values and the vault.
         case 'settings_load': return [];
@@ -2168,7 +2169,7 @@ test('grouping, sorting, folder use and the fill stay local and write nothing', 
   expect(foreign).toEqual([]);
   const sent = await page.evaluate(() => [...new Set(window.__mock.commands)].sort());
   // Reads and the backfill only: no mutating or provider command.
-  const local = ['backfill_catalog_metadata', 'list_library', 'list_reading_marks', 'list_materialization_catalog', 'read_cover_thumbnail', 'read_sync_settings', 'read_sync_snapshot', 'set_status_bar_hidden', 'supports_obsidian_file_export'];
+  const local = ['backfill_catalog_metadata', 'list_library', 'list_reading_marks', 'list_materialization_catalog', 'read_cover_thumbnail', 'read_sync_settings', 'read_sync_snapshot', 'set_status_bar_hidden', 'supports_obsidian_file_export', 'take_highlight_link'];
   expect(sent).toContain('backfill_catalog_metadata');
   expect(sent.filter(command => !local.includes(command))).toEqual([]);
 });

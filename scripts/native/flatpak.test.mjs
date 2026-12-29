@@ -331,7 +331,8 @@ test('manifest pins the provisional GNOME 51 target and narrow sandbox', () => {
     .map((line) => line.split('=')[1]);
   assert.deepEqual(talkNames, ['org.freedesktop.secrets']);
   assert.doesNotMatch(text, /latest/i);
-  assert.match(text, /Exec=minima/);
+  assert.match(text, /'Exec=minima %u'/);
+  assert.match(text, /'MimeType=x-scheme-handler\/minima;'/, 'a link in a note opens minima');
 });
 
 test('manifest supplies only staged offline sources and locked builds', () => {

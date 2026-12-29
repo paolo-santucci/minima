@@ -48,6 +48,7 @@ async function installNative(page: Page) {
             ? { id: args.input.bookId, cfi: 'epubcfi(/6/4)', highlights: [mark], wordsPerMinute: 225, fraction: 0.4 }
             : null;
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+        case 'take_highlight_link': return null;
         case 'supports_obsidian_file_export': return false;
         case 'read_sync_settings': return { secureStorage: 'available', provider: null, consent: null, lastSuccess: null, admissionWatermark: '0' };
         case 'read_sync_snapshot': return { revision, pending: null, document };

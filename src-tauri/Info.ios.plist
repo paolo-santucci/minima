@@ -3,12 +3,13 @@
 <!--
   SPDX-License-Identifier: MPL-2.0
 
-  Deep-link registration for the Minima Dropbox/WebDAV callback, and the languages
+  Deep-link registration, and the languages
   of the interface: iOS offers them in Settings and draws its own menus and file
   picker over the app in the same one.
 
-  Tauri merges this file into the generated iOS project Info.plist. The opened
-  link reaches src/sync_auth/deep_link.rs.
+  Tauri merges this file into the generated iOS project Info.plist. An opened
+  link reaches src/sync_auth/deep_link.rs (the provider callback) or
+  src/highlight_link.rs (a highlight in an exported note).
 
   The encryption key answers App Store Connect's export compliance question for
   every build: the app uses only the encryption of iOS. See docs/store-release.md

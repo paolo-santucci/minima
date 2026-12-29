@@ -96,6 +96,7 @@ async function install(page: Page, remote: object = { version: 2, operations: OP
         case 'acquire_book_lease': return { kind: 'acquired', leaseId: '00000000-0000-4000-8000-0000000000ee' };
         case 'release_book_lease': return { released: true };
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+        case 'take_highlight_link': return null;
         case 'supports_obsidian_file_export': return false;
         case 'settings_load': return [];
         case 'read_vault': return { supported: false, name: null, reachable: false, folderPicker: false };

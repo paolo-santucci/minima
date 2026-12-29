@@ -70,6 +70,7 @@ async function install(page: Page, options: { held?: boolean; state?: { cfi: str
             mock.pending.push({ resolve: items => resolve({ items }), reject: () => reject({ code: 'storage-error' }) });
           });
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+        case 'take_highlight_link': return null;
         case 'supports_obsidian_file_export': return false;
         case 'read_sync_settings': return { secureStorage: 'available', provider: null };
         case 'read_sync_snapshot': return { revision: 1, pending: null, document: document_ };

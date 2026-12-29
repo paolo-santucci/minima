@@ -146,6 +146,7 @@
   import type { MetadataChanges } from './lib/metadata-edit';
   import { topLibraryLayer, type LibraryLayers } from './lib/back-stack';
   import { downloadAdmission } from './lib/sync/download-admission';
+  import { followHighlightLinks, type HighlightLink } from './lib/highlight-link';
   import { lastReadWhere, loadLastRead, saveLastRead, type LastRead, relocatedLastRead } from './lib/last-read';
   import { loadReadingFonts, type ReadingFonts } from './lib/reading-fonts';
   import { batteryText, clockText, DEFAULT_PAGE_EXTRAS, loadPageExtras, normalizePageExtras, savePageExtras, volumeKeysTurnPages, type PageExtras } from './lib/page-extras';
@@ -362,6 +363,12 @@
   let stopSaveStatus: (() => void) | undefined;
   let resumeFallback = $state(false);
   let openingReader = false;
+  /** The library was listed once: before that, a book that is not on it may still be on the device. */
+  let shelfRead = $state(false);
+  /** A link opened from a note, until it can be followed. */
+  let openedLink = $state.raw<HighlightLink | null>(null);
+  /** The highlight the book being opened goes to; it outlives the question about the reading position. */
+  let linkedHighlight: string | null = null;
   let closingReader = $state(false);
   let destroyed = false;
   /** The one tapped download (FR-13 to FR-20), built on the first tap after a settings change. */
@@ -800,7 +807,7 @@
     // The shelf shows from the first list; the metadata fill starts only after it and
     // never delays it. A book under a reader lease is skipped natively, so closing the
     // reader and every library refresh request another fill. A rejected list starts none.
-    shelfRefresh.reload().then(() => { void shelfRefresh.requestFill(); }).catch(fail);
+    shelfRefresh.reload().then(() => { shelfRead = true; void shelfRefresh.requestFill(); }).catch(fail);
     // The immutable publication preparation is composed by the native coordinator, so
     // its local source decides whether the foreground action can be offered at all.
     preparationComposed = nativeJournalRepository() !== undefined && nativeLibrary() !== undefined;
@@ -808,6 +815,7 @@
     // The catalog is a local read: it starts no provider traffic and it gives the
     // library rows the actions they may offer.
     void refreshCatalog();
+    const stopLinks = followHighlightLinks(link => { openedLink = link; });
     document.addEventListener('visibilitychange', resetPace);
     // Quitting or backgrounding commits a pending deletion (bible §6.4).
     document.addEventListener('visibilitychange', commitIfHidden);
@@ -818,6 +826,7 @@
     window.addEventListener('pagehide', resetPace);
     return () => {
       destroyed = true;
+      stopLinks();
       readingFonts?.dispose();
       readingFonts = null;
       covers.dispose();
@@ -1243,6 +1252,8 @@
     else libraryToast = summary?.text ?? '';
   }
   async function showBook(book: BookMetadata) {
+    const linked = linkedHighlight;
+    linkedHighlight = null;
     error = '';
     if (destroyed) return;
     openingReader = true;
@@ -1356,6 +1367,7 @@
       engine.tapPreset = extras.tapZones;
       engine.setPageTurnMotion(motion.pageTurn);
       await engine.start(startLocator(plan), appearance, $state.snapshot(typography), moreContrast);
+      if (linked && !destroyed && readerSession === session) showLinked(linked);
     } catch (e) {
       await stopReader();
       throw e;
@@ -2028,6 +2040,7 @@
     const { book, flow } = resume;
     flow.cancel();
     resume = null;
+    linkedHighlight = null;
     await tick();
     libraryRows[book.id]?.focus();
   }
@@ -2449,6 +2462,36 @@
     return untrack(() => followVolumeKeys(volumeKeys, turnWithVolume));
   });
   function go(target: string) { engine?.goTo(target).then(() => { panel = null; exportOpen = false; controls = false; }).catch(fail); }
+  /**
+   * Follows a link from an exported note (spec OBS-017). Another open book is closed first, as `Library`
+   * does; the book then opens as from its card, so it may ask for the reading position before.
+   */
+  async function followLink({ bookId, highlightId }: HighlightLink): Promise<void> {
+    error = '';
+    if (current?.id === bookId) {
+      flushNote();
+      noteTarget = null; cardActions = null; settingsOpen = false;
+      showLinked(highlightId);
+      return;
+    }
+    const book = books.find(({ id }) => id === bookId);
+    if (!book) { error = strings.linkedBookMissing; return; }
+    if (current) await closeBook();
+    linkedHighlight = highlightId;
+    try { await openExisting(book); }
+    finally { if (!resume) linkedHighlight = null; }
+  }
+  /** Goes to a highlight of the open book; one that was deleted, or merged into another, is reported and the page stays. */
+  function showLinked(highlightId: string): void {
+    const item = shownHighlights.find(({ id }) => id === highlightId);
+    if (item) { refusal = null; go(item.cfi); } else refusal = readerStrings.linkedHighlightMissing;
+  }
+  $effect(() => {
+    if (!openedLink || !canFollowLink) return;
+    const link = openedLink;
+    openedLink = null;
+    untrack(() => void followLink(link));
+  });
   function openView(): void {
     viewOpen = true;
   }
@@ -2500,6 +2543,9 @@
     seriesFolder: openSeries !== null,
     syncPanel: syncPanelOpen,
   });
+  /** A link waits for what must not be interrupted: work under way, a question, or details being typed. */
+  const canFollowLink = $derived(shelfRead && !busy && !exportBusy && !closingReader && !syncTransition && !lifecycleBusy
+    && !libraryLayers.review && !libraryLayers.confirmation && !libraryLayers.metadataForm);
   const backNeeded = $derived(!!current || topLibraryLayer(libraryLayers) !== null);
   /** Opening moves the focus into the panel so a keyboard or screen-reader user lands on the status (bible §6.6). */
   async function openSyncPanel(): Promise<void> {

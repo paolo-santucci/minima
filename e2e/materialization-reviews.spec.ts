@@ -144,6 +144,7 @@ async function installMock(page: Page, options: MockOptions = {}) {
           switch (command) {
             case 'list_reading_marks': return { items: [] };
             case 'list_library': return options.removed ? [] : [{ id: book, ...metadata }];
+            case 'take_highlight_link': return null;
             case 'supports_obsidian_file_export': return false;
             case 'read_sync_settings': return settings();
             case 'disconnect_sync_provider':

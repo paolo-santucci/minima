@@ -64,6 +64,8 @@ export interface ReaderStrings {
   positionNotRestored: string;
   /** The book cannot open while a synchronization holds it. */
   bookSynchronizing: string;
+  /** A link from a note names a highlight the book no longer has. */
+  linkedHighlightMissing: string;
 }
 
 const englishPagesLeft = counter('en', 'page left', 'pages left');
@@ -117,6 +119,7 @@ export const READER_CATALOG: Record<UiLanguage, ReaderStrings> = {
     positionNotSaved: 'Reading position could not be saved.', retry: 'Retry',
     positionNotRestored: 'Your saved position could not be restored. The book opened at a nearby position.',
     bookSynchronizing: 'Book is being synchronized; please retry.',
+    linkedHighlightMissing: 'This highlight is no longer in the book.',
   },
   it: {
     reader: 'Lettura',
@@ -162,6 +165,7 @@ export const READER_CATALOG: Record<UiLanguage, ReaderStrings> = {
     positionNotSaved: 'Impossibile salvare la posizione di lettura.', retry: 'Riprova',
     positionNotRestored: 'Impossibile ripristinare la posizione salvata. Il libro si è aperto in un punto vicino.',
     bookSynchronizing: 'Il libro è in fase di sincronizzazione. Riprova tra poco.',
+    linkedHighlightMissing: 'Questa evidenziazione non è più nel libro.',
   },
 };
 

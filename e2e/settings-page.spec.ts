@@ -334,6 +334,7 @@ async function install(page: Page, options: MockOptions) {
               }
               return { kind: 'applied', revision };
             }
+            case 'take_highlight_link': return null;
             case 'supports_obsidian_file_export': return false;
             case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             case 'settings_load': return [];

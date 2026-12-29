@@ -34,6 +34,8 @@ tauri = { version = "2", features = ["test"] }
 tiny_http = "0.12"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# A link to a highlight starts the application again: the running one takes it.
+tauri-plugin-single-instance = "2"
 # Linux Secret Service backend for the native credential port. `crypto-rust`
 # keeps the Diffie-Hellman session pure Rust (no OpenSSL system dependency).
 secret-service = { version = "6", features = ["crypto-rust"] }

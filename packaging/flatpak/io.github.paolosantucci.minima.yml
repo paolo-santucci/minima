@@ -40,7 +40,7 @@ modules:
       - npm run tauri -- build --no-bundle -- --locked
       - install -Dm755 src-tauri/target/release/minima /app/bin/minima
       - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/io.github.paolosantucci.minima.png
-      - printf '%s\n' '[Desktop Entry]' 'Name=Minima' 'Comment=Distraction-free EPUB reader' 'Exec=minima' 'Icon=io.github.paolosantucci.minima' 'Terminal=false' 'Type=Application' 'Categories=Office;Viewer;' > /app/share/applications/io.github.paolosantucci.minima.desktop
+      - printf '%s\n' '[Desktop Entry]' 'Name=Minima' 'Comment=Distraction-free EPUB reader' 'Exec=minima %u' 'Icon=io.github.paolosantucci.minima' 'Terminal=false' 'Type=Application' 'Categories=Office;Viewer;' 'MimeType=x-scheme-handler/minima;' > /app/share/applications/io.github.paolosantucci.minima.desktop
     sources:
       - type: dir
         path: app

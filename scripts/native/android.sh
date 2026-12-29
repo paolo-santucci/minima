@@ -61,7 +61,7 @@ ANDROID_RES_REL=src-tauri/gen/android/app/src/main/res
 ANDROID_KOTLIN_REL=src-tauri/mobile/kotlin
 ANDROID_PACKAGE_REL=src-tauri/gen/android/app/src/main/java/io/github/paolosantucci/minima
 DEEP_LINK_SCHEME=minima
-DEEP_LINK_HOST=oauth
+DEEP_LINK_HOSTS="oauth highlight"
 DEVICE_LABEL="disposable x86_64 emulator (emulator-N, ro.kernel.qemu=1, sys.boot_completed=1)"
 
 ANDROID_DEVICE_READY=0
@@ -225,26 +225,27 @@ verify_apk_identity() {
 #
 # The generated project is untracked, so the filter is injected after
 # `android init` instead of being committed. Idempotency is detected by the
-# complete data element (scheme minima + host oauth): a second merge, or a
+# complete data elements (scheme minima with every host): a second merge, or a
 # regenerate over an already merged manifest, leaves the file byte-identical.
-# A data element that registers the scheme without host is a stale, over-broad
-# registration from an older fragment; it is rejected (status 2) instead of
-# silently appending a duplicate or leaving every minima:// link captured.
+# A manifest that registers the scheme without a host, or without all of them,
+# is stale, from an older fragment; it is rejected (status 2) instead of
+# silently appending a duplicate, capturing every minima:// link or losing some.
 # The fragment is appended inside the last activity element; a manifest with no
 # closing activity tag cannot host the filter and is reported as a failure.
 merge_android_intent_filter() {
   local manifest=$1 fragment=$2 temp registration
   [[ -f $manifest && -f $fragment ]] || return 1
-  registration=$(awk -v scheme="$DEEP_LINK_SCHEME" -v host="$DEEP_LINK_HOST" '
-    BEGIN { state = "absent" }
+  registration=$(awk -v scheme="$DEEP_LINK_SCHEME" -v hosts="$DEEP_LINK_HOSTS" '
+    BEGIN { wanted = split(hosts, names, " ") }
     /<data[^>]*>/ {
       element = $0
       if (element ~ ("android:scheme[[:space:]]*=[[:space:]]*\"" scheme "\"")) {
-        if (element ~ ("android:host[[:space:]]*=[[:space:]]*\"" host "\"")) state = "complete"
-        else if (state != "complete") state = "stale"
+        registered = 1
+        for (i = 1; i <= wanted; i++)
+          if (element ~ ("android:host[[:space:]]*=[[:space:]]*\"" names[i] "\"")) found[names[i]] = 1
       }
     }
-    END { print state }
+    END { print length(found) == wanted ? "complete" : registered ? "stale" : "absent" }
   ' "$manifest")
   case $registration in
     complete) return 0 ;;
@@ -483,7 +484,7 @@ main() {
         "$ROOT/$ANDROID_MANIFEST_REL" \
         "$ROOT/$ANDROID_INTENT_FILTER_REL" || merge_status=$?
       if (( merge_status == 2 )); then
-        native_fail "a minima:// intent-filter without host '$DEEP_LINK_HOST' is already present in $ANDROID_MANIFEST_REL; remove the generated Android project and rerun generate"
+        native_fail "a minima:// intent-filter without the hosts '$DEEP_LINK_HOSTS' is already present in $ANDROID_MANIFEST_REL; remove the generated Android project and rerun generate"
         native_finish
       fi
       if (( merge_status != 0 )); then

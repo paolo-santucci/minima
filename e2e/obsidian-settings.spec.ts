@@ -38,6 +38,7 @@ async function start(page: Page, options: Options = {}) {
             case 'list_reading_marks': return { items: [] };
             case 'list_library': return [];
             case 'read_sync_settings': return { secureStorage: 'available', provider: null };
+            case 'take_highlight_link': return null;
             case 'supports_obsidian_file_export': return !options.mobile;
             case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             case 'read_vault': return vault;

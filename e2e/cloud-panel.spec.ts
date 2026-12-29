@@ -99,6 +99,7 @@ async function installNative(page: Page, options: MockOptions = {}) {
         case 'list_reading_marks': return { items: [] };
         case 'list_library': return options.cloudOnly || removedBook || evictedBook ? [] : [book];
         case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
+        case 'take_highlight_link': return null;
         case 'supports_obsidian_file_export': return false;
         case 'list_materialization_catalog':
           return {

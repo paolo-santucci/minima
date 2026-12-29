@@ -15,7 +15,7 @@ export type TemplateValues = Partial<Record<string, TemplateValue>>;
 
 const SHARED = ['title', 'subtitle', 'authors', 'author', 'author_sort', 'year', 'published', 'publisher', 'language',
   'pages', 'genres', 'series', 'number', 'isbn', 'isbn13', 'minima_id', 'export_date'];
-const ANNOTATION = ['note', 'chapter', 'highlight_id', 'created'];
+const ANNOTATION = ['note', 'chapter', 'highlight_id', 'created', 'minima_link'];
 const PLACEHOLDERS: Record<TemplateKind, ReadonlySet<string>> = {
   note: new Set([...SHARED, 'cover', 'highlights']),
   // Without the export date, which would change every highlight of a note once a day.
@@ -25,8 +25,8 @@ const PLACEHOLDERS: Record<TemplateKind, ReadonlySet<string>> = {
 };
 const LIST_PLACEHOLDERS = new Set(['authors', 'genres']);
 const LINKABLE = new Set(['authors', 'genres', 'series', 'publisher', 'cover']);
-/** Multi-line placeholders cannot appear in a file name. */
-const BLOCK_PLACEHOLDERS = new Set(['highlights', 'quote', 'note']);
+/** Text of several lines, or an address, cannot be part of a file name. */
+const BLOCK_PLACEHOLDERS = new Set(['highlights', 'quote', 'note', 'minima_link']);
 
 /** The placeholder names a template of this kind accepts, for the Settings help list. */
 export function placeholdersFor(kind: TemplateKind): string[] {

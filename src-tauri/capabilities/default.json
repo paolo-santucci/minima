@@ -66,6 +66,7 @@
     "allow-write-vault-cover",
     "allow-read-book-details",
     "allow-edit-book-metadata",
-    "allow-set-status-bar-hidden"
+    "allow-set-status-bar-hidden",
+    "allow-take-highlight-link"
   ]
 }

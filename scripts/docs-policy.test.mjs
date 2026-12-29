@@ -642,7 +642,7 @@ test('the specification states the adopted touch target and the current command 
   const commands = text.slice(start, text.indexOf('**ARC-004.**', start));
   assert.doesNotMatch(commands, /migrate_reading_state|\bimport_publication\b/);
   assert.doesNotMatch(commands, /\bread_reading_state\b|\bwrite_reading_state\b/);
-  assert.match(commands, /\b64 commands\b/);
+  assert.match(commands, /\b65 commands\b/);
   assert.doesNotMatch(requirement, /not yet covered/);
 });
 

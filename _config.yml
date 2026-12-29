@@ -15,10 +15,9 @@ app_store_url: ""
 google_play_url: ""
 
 # The latest Flatpak build of main, at an address that never changes: the beta
-# job of .github/workflows/flatpak.yml on main replaces the file. While it is
-# empty, the site does not offer the beta. The address to set is
-# https://github.com/paolo-santucci/minima/releases/download/flatpak-beta/minima-beta.flatpak
-flatpak_beta_url: ""
+# job of .github/workflows/flatpak.yml on main replaces the file. Empty it to stop
+# offering the beta.
+flatpak_beta_url: https://github.com/paolo-santucci/minima/releases/download/flatpak-beta/minima-beta.flatpak
 
 # The beta tests on the phones. Until an address is set, its button on the testers
 # page opens an email instead. Android needs both: the Google Group that lets

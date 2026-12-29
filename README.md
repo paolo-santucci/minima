@@ -82,6 +82,14 @@ and Docker variants, the `chmod 0444` step that makes the archive readable to
 uid 1000, the `/dev/kvm` the headless emulator needs, and how to download
 the Flatpak CI builds: [CONTAINER.md](CONTAINER.md).
 
+## Support
+
+If you find minima useful, you can support its development:
+
+<div align="center">
+<a href="https://ko-fi.com/D1D31YPYRX" target="_blank"><img height="36" src="https://storage.ko-fi.com/cdn/kofi3.png?v=6" alt="Support minima on Ko-fi"></a>
+</div>
+
 ## License
 
 Minima is licensed under the [Mozilla Public License 2.0](LICENSE) (MPL-2.0). Third-party dependencies retain their respective licenses. The bundled reading fonts, Literata and Atkinson Hyperlegible Next, are under the SIL Open Font License 1.1 (packaged by Fontsource); their licence texts ship with the app in `licenses/` (source: `public/licenses/`). Future DRM integrations are subject to separate compatibility and distribution reviews.

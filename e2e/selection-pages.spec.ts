@@ -203,6 +203,27 @@ test('the page holds still while a dragged handle passes over the other and noth
   expect(await pageShown(page)).toBe(2);
 });
 
+test('a selection let go while the page slides ends with the first word of the new page', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await drag(page, [200, 500], await lastWord(page));
+  await page.waitForTimeout(100);
+  const before = (await reader(page)).selected;
+  // A slide slower than the time an end is held after the release, as on a busy phone.
+  await page.evaluate(() => {
+    const { renderer } = document.querySelector('foliate-view') as unknown as { renderer: { next(distance?: number): Promise<void> } };
+    const next = renderer.next.bind(renderer);
+    renderer.next = async distance => { await new Promise(resolve => setTimeout(resolve, 700)); await next(distance); };
+  });
+  await page.waitForTimeout(900);
+  await page.mouse.up();
+  await expect.poll(() => pageShown(page), { timeout: 5000 }).toBe(3);
+  await page.waitForTimeout(300);
+  const { selected } = await reader(page);
+  expect(selected).toBeGreaterThan(before);
+  expect(selected).toBeLessThan(before + 20);
+  await expect(selectionBar(page)).toBeInViewport({ ratio: 1 });
+});
+
 test.describe('in E-ink mode', () => {
   test.beforeEach(async ({ page }) => {
     await page.evaluate(() => localStorage.setItem('minima.appearance.v1', JSON.stringify({ appearance: 'paper', followSystem: false, eink: true })));

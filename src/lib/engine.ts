@@ -636,9 +636,16 @@ export class ReaderEngine {
     const turnedAt = { direction, top: lineTop(end, direction) };
     this.turnedAt = turnedAt;
     await this.navigate(this.rtl ? -direction : direction);
-    // Let go early in a slow turn: the passage ends where it was let go.
-    if (this.turnedAt === turnedAt) this.takeFirstWord(doc, direction);
+    // A finger let go, or back on the text, during a slow turn has ended the wait at the line of the turn. The
+    // selection then goes on to the new page only if it does not reach it yet.
+    if (this.turnedAt === turnedAt || !this.reachesPage(doc, direction)) this.takeFirstWord(doc, direction);
     if (this.reported) this.reportSelection(this.reported.doc, this.reported.section);
+  }
+  /** Whether the dragged end has text of the page shown, coming from the page before it (1) or after it (-1). */
+  private reachesPage(doc: Document, direction: -1 | 1): boolean {
+    const end = this.draggedEnd(doc);
+    if (!end || !this.shown) return true;
+    return !!(direction > 0 ? textBetween(this.shown, 'start', end, 'start') : textBetween(end, 'start', this.shown, 'end')).trim();
   }
   /** Moves the dragged end past the first word of the page shown, or before its last one when going back. */
   private takeFirstWord(doc: Document, direction: -1 | 1) {

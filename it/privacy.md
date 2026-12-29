@@ -8,7 +8,7 @@ permalink: /it/privacy/
 
 Questa informativa riguarda minima, il lettore di ebook per Android, iOS, iPadOS e Linux, e questo sito. minima è realizzata da Paolo Santucci, titolare del trattamento. Per qualsiasi domanda scrivi a [{{ site.email }}](mailto:{{ site.email }}).
 
-Ultimo aggiornamento: 26 dicembre 2026
+Ultimo aggiornamento: 29 dicembre 2026
 {: .updated}
 
 ## In breve
@@ -78,6 +78,8 @@ Se mi mandi un'email ricevo il tuo indirizzo e quello che scrivi. Li uso solo pe
 ## Gli store
 
 Se scarichi minima dall'App Store o da Google Play, Apple o Google trattano i tuoi dati secondo le proprie informative. Possono mostrarmi statistiche sui download e, se hai accettato di condividerle con gli sviluppatori, segnalazioni di arresti anomali. minima non invia segnalazioni di questo tipo.
+
+Se scarichi la versione per Linux da GitHub, GitHub tratta i tuoi dati secondo la propria [informativa sulla privacy](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) (in inglese).
 
 ## Questo sito
 

@@ -83,6 +83,16 @@ drm:
   title: Good to know
   body: minima reads DRM-free EPUB files. It doesn’t open books protected by DRM, so many titles bought from online bookstores won’t work here.
 
+linux:
+  title: Try the beta on Linux
+  body: You can already try minima on a Linux computer, as a Flatpak package. This is a beta, always the latest build, so expect some bugs and keep a copy of your books.
+  download: Download the Linux beta
+  needs: It works on 64-bit PCs (x86_64) with Flatpak and the Flathub repository.
+  setup_link: How to set them up
+  install: "To install it, open a terminal in the folder where you downloaded the file:"
+  update: The beta doesn’t update by itself. To get a newer build, download it again and repeat the command. Your books and notes stay where they are.
+  report: "Something doesn’t work? Write to"
+
 get:
   title: Settle in. The rest can wait.
   body: minima is a craft project, made by someone who wanted a better page for their own reading.

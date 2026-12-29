@@ -10,6 +10,9 @@ layout: default
     <h1>{{ t.home.headline }}</h1>
     <p>{{ t.home.intro }}</p>
     {% include get.html t=t %}
+    {%- if site.flatpak_beta_url != "" %}
+    <p class="quiet"><a href="#linux">{{ t.linux.title }}</a></p>
+    {%- endif %}
   </div>
   {% include sample-page.html t=t %}
 </section>
@@ -98,6 +101,21 @@ layout: default
   <div><p>{{ t.drm.body }}</p></div>
 </section>
 
+{% if site.flatpak_beta_url != "" -%}
+<section class="passage" id="linux">
+  <h2>{{ t.linux.title }}</h2>
+  <div>
+    <p>{{ t.linux.body }}</p>
+    <p><a class="filled" href="{{ site.flatpak_beta_url }}">{{ t.linux.download }}</a></p>
+    <p>{{ t.linux.needs }} <a href="https://flathub.org/setup">{{ t.linux.setup_link }}</a>.</p>
+    <p>{{ t.linux.install }}</p>
+    <pre class="command" tabindex="0"><code>flatpak install --user --or-update ./{{ site.flatpak_beta_url | split: "/" | last }}</code></pre>
+    <p>{{ t.linux.update }}</p>
+    <p>{{ t.linux.report }} <a href="mailto:{{ site.email }}">{{ site.email }}</a>.</p>
+  </div>
+</section>
+
+{% endif -%}
 <section class="closing">
   <h2>{{ t.get.title }}</h2>
   <p>{{ t.get.body }}</p>

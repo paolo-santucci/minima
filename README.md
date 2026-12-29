@@ -17,7 +17,7 @@ The domain is in `CNAME`, which GitHub writes from Settings → Pages. If it cha
 
 - **Texts of the home page:** `_data/en.yml` and `_data/it.yml`, with the same keys in both.
 - **Privacy policy:** `privacy.md` and `it/privacy.md`. Update both, with their date, whenever the app changes what it stores or sends.
-- **Store links, address, contact email:** `_config.yml`. The store links appear once their addresses are set.
+- **Store links, address, contact email:** `_config.yml`. The store links and the Linux beta appear once their addresses are set.
 - **Theme:** `_layouts/`, `_includes/` and `assets/`. Colours and type follow `docs/canon/ui-design-bible.md` on `main`.
 
 ## Preview

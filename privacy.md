@@ -8,7 +8,7 @@ permalink: /privacy/
 
 This policy covers minima, the ebook reader for Android, iOS, iPadOS and Linux, and this website. minima is made by Paolo Santucci, who is the data controller. For any question, write to [{{ site.email }}](mailto:{{ site.email }}).
 
-Last updated: 26 December 2026
+Last updated: 29 December 2026
 {: .updated}
 
 ## In short
@@ -78,6 +78,8 @@ If you send me an email, I receive your address and what you write. I use them o
 ## App stores
 
 If you get minima from the App Store or Google Play, Apple or Google handle your data under their own policies. They may show me statistics about downloads, and crash reports if you agreed to share them with developers. minima itself sends no such reports.
+
+If you download the Linux version from GitHub, GitHub handles your data under its own [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## This website
 

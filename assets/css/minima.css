@@ -134,6 +134,7 @@ mark { background: var(--highlight); color: inherit; text-decoration: underline 
 pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(--card); font: 400 .875rem/1.65 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: break-word; }
 [data-appearance="eink"] pre { border: 1.5px solid #000; }
 
+.passage .command { max-width: 38rem; margin-block: 0 1rem; }
 .kinds { max-width: 34em; margin: 1.5rem 0 0; }
 .kinds div + div { margin-top: 1.25rem; }
 .kinds dt { font-weight: 600; }

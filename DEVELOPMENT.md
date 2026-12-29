@@ -638,3 +638,9 @@ Owner request. `Send feedback`, the last row of Settings, opens an email to `app
 - The build number comes from the configuration the release workflow passes (`versionCode`, `bundleVersion`). Linux packages have none.
 - iOS gives the identifier of the model, such as `iPhone17,1`, not its name. On Linux the system is read from `/run/host/os-release` inside a Flatpak.
 - Only Android always says when no email app opened. The address is therefore always written in the row.
+
+### Increment: a Ko-fi link (2026-12-29)
+
+Owner request, as in Métra. `Support the project`, under the feedback row, opens the Ko-fi page of minima in the browser (`open_support_page`, 67 commands). The README, the Sponsor button of GitHub and the site have the same link. Nothing is unlocked and nothing loads from Ko-fi inside the app.
+
+The row is drawn on every platform. Apple restricts links to payments outside in-app purchase in most countries (guideline 3.1.1) and allows optional gifts between people (3.2.1 vii); which one a review applies is not known. The payments policy of Google Play was not read. Rubric v1 unchanged.

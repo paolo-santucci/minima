@@ -13,6 +13,7 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import FeedbackRow from './FeedbackRow.svelte';
   import Icon from './Icon.svelte';
+  import SupportRow from './SupportRow.svelte';
   import SyncConnect from './SyncConnect.svelte';
   import SyncMenu from './SyncMenu.svelte';
   import SyncService from './SyncService.svelte';
@@ -412,8 +413,8 @@
             <input type="checkbox" checked={eink} aria-labelledby="{titleId}-eink" aria-describedby="{titleId}-eink-detail" onchange={e => oneink(e.currentTarget.checked)} />
           </label>
         </section>
-        <!-- The preview has no native side to open an email with. -->
-        {#if !preview}<section class="settings-section settings-entry"><FeedbackRow {strings} /></section>{/if}
+        <!-- The preview has no native side to open an email or a page with. -->
+        {#if !preview}<section class="settings-section settings-entry"><FeedbackRow {strings} /><SupportRow {strings} /></section>{/if}
       {:else if level.id === 'export'}
         <div class="settings-section settings-form">{@render exportForm(level.kind)}</div>
       {:else if level.id === 'sync'}

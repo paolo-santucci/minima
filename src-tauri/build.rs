@@ -73,6 +73,7 @@ const COMMANDS: &[&str] = &[
     "set_status_bar_hidden",
     "take_highlight_link",
     "open_feedback_email",
+    "open_support_page",
 ];
 
 fn main() {

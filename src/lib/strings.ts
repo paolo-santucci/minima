@@ -470,6 +470,9 @@ export interface SettingsStrings {
   feedback: string; feedbackSubject: string; feedbackNote: string;
   feedbackDetail(address: string): string;
   feedbackFailed(address: string): string;
+  /** The support row: the Ko-fi page of minima. */
+  support: string; supportDetail: string;
+  supportFailed(address: string): string;
   providerName(provider: SettingsProvider): string;
   notConnected: string;
   /** Detail of the Synchronization row: the service and its last success, or that there was none yet. */
@@ -584,6 +587,8 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     feedback: 'Send feedback', feedbackSubject: 'Feedback on minima', feedbackNote: 'These lines help to understand a problem. You can delete them.',
     feedbackDetail: (address) => `Opens an email to ${address}`,
     feedbackFailed: (address) => `No email app opened. You can write to ${address}.`,
+    support: 'Support the project', supportDetail: 'Opens Ko-fi in the browser',
+    supportFailed: (address) => `The browser did not open. The page is ${address}.`,
     providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
     notConnected: 'Not connected',
     syncRow: (provider, when) => when === null ? `${provider}, not yet synchronized` : `${provider}, synchronized ${when}`,
@@ -686,6 +691,8 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     feedback: 'Invia feedback', feedbackSubject: 'Feedback su minima', feedbackNote: 'Queste righe aiutano a capire un problema. Puoi cancellarle.',
     feedbackDetail: (address) => `Apre un’email a ${address}`,
     feedbackFailed: (address) => `Non si è aperta nessuna app per le email. Puoi scrivere a ${address}.`,
+    support: 'Sostieni il progetto', supportDetail: 'Apre Ko-fi nel browser',
+    supportFailed: (address) => `Il browser non si è aperto. La pagina è ${address}.`,
     providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
     notConnected: 'Non connesso',
     syncRow: (provider, when) => when === null ? `${provider}, non ancora sincronizzato` : `${provider}, sincronizzato ${when}`,

@@ -180,7 +180,7 @@ describe('settings string catalog', () => {
     ...Object.values(catalog).filter((v): v is string => typeof v === 'string'),
     catalog.providerName('dropbox'), catalog.providerName('webdav'),
     catalog.syncRow('Dropbox', 'today at 9:30'), catalog.syncRow('Dropbox', null), catalog.syncedWith('Today at 9:30', 'Dropbox'),
-    catalog.feedbackDetail('a@b.example'), catalog.feedbackFailed('a@b.example'),
+    catalog.feedbackDetail('a@b.example'), catalog.feedbackFailed('a@b.example'), catalog.supportFailed('a.example/b'),
     catalog.serviceInUse('dav.example/x'), catalog.connectTitle('Dropbox'), catalog.signInTitle('Dropbox'), catalog.disconnect('Dropbox'),
     catalog.cloudAsOf(null), catalog.cloudAsOf('today at 9:30'), catalog.cloudOnly(1), catalog.cloudOnDevice(2), catalog.cloudRemoved(3),
     ...Object.values(catalog.service).flatMap((texts) => Object.values(texts).filter((v): v is string => v !== null)),
@@ -254,7 +254,7 @@ describe('settings string catalog', () => {
 
   it.each(['en', 'it'] as const)('includes the argument verbatim in %s', (language) => {
     const catalog = SETTINGS_CATALOG[language];
-    for (const line of [catalog.feedbackDetail, catalog.feedbackFailed]) expect(line('a@b.example')).toContain('a@b.example');
+    for (const line of [catalog.feedbackDetail, catalog.feedbackFailed, catalog.supportFailed]) expect(line('a@b.example')).toContain('a@b.example');
     expect(catalog.serviceInUse('dav.example/minima')).toContain('dav.example/minima');
     expect(catalog.syncRow('Dropbox', 'today at 9:30')).toMatch(/Dropbox.*today at 9:30/);
     expect(catalog.syncedWith('Today at 9:30', 'Dropbox')).toMatch(/Today at 9:30.*Dropbox/);

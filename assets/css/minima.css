@@ -58,10 +58,11 @@ a:hover { text-decoration-thickness: 2px; }
 
 /* Header and footer: the app's chrome */
 
-.site-header { display: flex; align-items: baseline; justify-content: space-between; padding-block: 2rem 1rem; }
+.site-header { display: flex; flex-wrap: wrap; column-gap: 1.5rem; align-items: baseline; justify-content: space-between; padding-block: 2rem 1rem; }
 .wordmark { font-size: 2.25rem; line-height: 1.35; color: var(--ink); text-decoration: none; }
 .site-header ul, .site-footer ul, .stores { list-style: none; margin: 0; padding: 0; }
 .site-header a:not(.wordmark), .site-footer { font: 400 1rem/1.5 var(--chrome); }
+.site-header nav ul { display: flex; gap: 1.5rem; }
 .site-header li a, .site-footer li a { display: inline-block; padding-block: .75rem; }
 .site-footer {
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 3rem;
@@ -181,6 +182,32 @@ pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(-
 .text li { margin-bottom: .375rem; }
 .text .updated { color: var(--muted); font: 400 1rem/1.5 var(--chrome); }
 .text a { overflow-wrap: break-word; }
+/* The manual: its contents, the icons of the app, the tap zones, keys and tables */
+
+.text .contents { columns: 15rem; column-gap: 2rem; list-style: none; margin-block: 2rem 0; padding: 1.25rem 0; border-block: 1px solid var(--rule); }
+.contents li { break-inside: avoid; }
+.contents a { display: inline-block; padding-block: .25rem; }
+.text :is(h2, h3) { scroll-margin-top: 1.5rem; }
+.icon { width: 1.35em; height: 1.35em; vertical-align: -.35em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.icon :is(.serif-a, .ink) { fill: currentColor; stroke: none; }
+.icon .tint { fill: var(--highlight); stroke: none; }
+.text pre { margin-block: 0 1.25rem; }
+.text :not(pre) > code { font: 400 .875em/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
+kbd { padding: .1em .45em; border: 1px solid var(--muted); border-radius: 6px; font: 400 .8125em/1.5 var(--chrome); white-space: nowrap; }
+.text table { width: 100%; margin-block: 0 1.25rem; border-collapse: collapse; line-height: 1.5; }
+.text :is(th, td) { padding: .625rem 1rem .625rem 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.text th { font-weight: 600; }
+.tap-zones { display: grid; grid-template-columns: repeat(2, minmax(0, 14rem)); gap: .75rem 1.5rem; margin: 1.5rem 0 2rem; font: 400 .8125rem/1.3 var(--chrome); }
+.tap-zones figcaption { grid-column: 1 / -1; color: var(--muted); font-size: .875rem; }
+.text .zones-name { margin: 0 0 .5rem; font-weight: 600; }
+.zones { display: grid; aspect-ratio: 3/4; overflow: hidden; border: 1px solid var(--muted); border-radius: 16px; }
+.zones span { display: grid; place-content: center; text-align: center; }
+.zones-edges { grid-template-columns: 18% 1fr 18%; }
+.zones-anywhere { grid-template: 15% 1fr / 18% 1fr; }
+.zones-anywhere span:first-child { grid-column: 1 / -1; border-bottom: 1px dashed var(--muted); }
+.zones-edges span:first-child, .zones-anywhere span:nth-child(2) { border-right: 1px dashed var(--muted); writing-mode: vertical-rl; }
+.zones-edges span:last-child { border-left: 1px dashed var(--muted); writing-mode: vertical-rl; }
+
 .status-line {
   position: sticky; bottom: 0; margin: 0 auto; max-width: 34em; padding: .5rem 0 max(.75rem, env(safe-area-inset-bottom));
   background: var(--sheet); color: var(--muted); font: 400 .75rem/1.5 var(--chrome); font-variant-numeric: tabular-nums; text-align: center;

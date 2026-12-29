@@ -3,6 +3,7 @@ language_name: Italiano
 skip: Vai al testo
 site_nav: Sito
 home_link: minima, pagina iniziale
+manual: Manuale
 
 home:
   title: "minima: lettore di ebook"
@@ -82,6 +83,15 @@ get:
   in_development: minima è ancora in sviluppo. Puoi seguire il lavoro su GitHub.
   app_store: Scarica minima dall’App Store
   google_play: Scarica minima da Google Play
+
+help:
+  zones:
+    caption: Dove porta un tocco sulla pagina, con ciascuna scelta delle zone di tocco
+    back: Indietro
+    forward: Avanti
+    controls: Comandi
+    edges: Bordi
+    anywhere: Avanti ovunque
 
 footer:
   contact: "Domande o problemi? Scrivi a"

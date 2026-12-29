@@ -1,0 +1,13 @@
+{%- comment -%} The two choices of tap zones, drawn with the proportions of src/lib/tap-zones.ts on main. {%- endcomment -%}
+{%- assign z = site.data[page.lang].help.zones -%}
+<figure class="tap-zones">
+  <figcaption>{{ z.caption }}</figcaption>
+  <div>
+    <p class="zones-name">{{ z.edges }}</p>
+    <div class="zones zones-edges"><span>{{ z.back }}</span><span>{{ z.controls }}</span><span>{{ z.forward }}</span></div>
+  </div>
+  <div>
+    <p class="zones-name">{{ z.anywhere }}</p>
+    <div class="zones zones-anywhere"><span>{{ z.controls }}</span><span>{{ z.back }}</span><span>{{ z.forward }}</span></div>
+  </div>
+</figure>

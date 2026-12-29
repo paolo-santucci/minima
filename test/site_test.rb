@@ -7,7 +7,7 @@ require "yaml"
 class SiteTest < Minitest::Test
   ROOT = File.expand_path("..", __dir__)
   CONFIG = YAML.load_file("#{ROOT}/_config.yml")
-  PAGES = Dir["#{ROOT}/_site/**/*.html"].to_h { |path| [path.delete_prefix("#{ROOT}/_site"), Nokogiri::HTML5(File.read(path))] }
+  PAGES = Dir["#{ROOT}/_site/**/*.html"].to_h { |path| [path.delete_prefix("#{ROOT}/_site"), Nokogiri::HTML5(File.read(path, encoding: "UTF-8"))] }
 
   def test_the_site_is_built_for_its_own_domain
     assert_equal "https://#{File.read("#{ROOT}/CNAME").strip}", CONFIG["url"]
@@ -21,8 +21,28 @@ class SiteTest < Minitest::Test
 
   def test_every_page_links_to_its_other_language
     { "/index.html" => "/it/", "/it/index.html" => "/",
-      "/privacy/index.html" => "/it/privacy/", "/it/privacy/index.html" => "/privacy/" }.each do |page, other|
-      assert_equal [other], PAGES.fetch(page).css(".site-header nav a").map { |a| a["href"] }, page
+      "/privacy/index.html" => "/it/privacy/", "/it/privacy/index.html" => "/privacy/",
+      "/help/index.html" => "/it/manuale/", "/it/manuale/index.html" => "/help/" }.each do |page, other|
+      assert_equal [other], PAGES.fetch(page).css(".site-header nav a[hreflang]").map { |a| a["href"] }, page
+    end
+  end
+
+  def test_every_page_links_to_the_manual_of_its_language
+    PAGES.each do |page, html|
+      manual = page.start_with?("/it/") ? "/it/manuale/" : "/help/"
+      %w[.site-header .site-footer].each { |part| assert html.at_css("#{part} a[href='#{manual}']"), "#{page}: #{part}" }
+    end
+  end
+
+  def test_the_manual_has_the_same_sections_in_both_languages
+    english, italian = %w[/help/index.html /it/manuale/index.html].map { |page| PAGES.fetch(page).css("h2, h3").map { |h| [h.name, h["id"]] } }
+    assert_operator english.length, :>, 10
+    assert_equal english, italian
+  end
+
+  def test_links_inside_a_page_lead_to_one_of_its_sections
+    PAGES.each do |page, html|
+      html.css("a[href^='#']").each { |a| assert html.at_css("[id='#{a["href"].delete_prefix("#")}']"), "#{page}: #{a["href"]}" }
     end
   end
 
@@ -33,7 +53,7 @@ class SiteTest < Minitest::Test
         next if path.match?(/\A(https?:|mailto:|#)/)
 
         assert path.start_with?("#{CONFIG["baseurl"]}/"), "#{page}: #{address} ignores the base path"
-        file = "#{ROOT}/_site#{path.delete_prefix(CONFIG["baseurl"])}"
+        file = "#{ROOT}/_site#{path.delete_prefix(CONFIG["baseurl"]).sub(/#.*/, "")}"
         file += "index.html" if file.end_with?("/")
         assert File.file?(file), "#{page}: #{address} is missing"
       end

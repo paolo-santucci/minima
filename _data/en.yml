@@ -3,6 +3,7 @@ language_name: English
 skip: Skip to the text
 site_nav: Site
 home_link: minima, home page
+manual: Help
 
 home:
   title: "minima: ebook reader"
@@ -89,6 +90,15 @@ get:
   in_development: minima is still in development. You can follow the work on GitHub.
   app_store: Get minima on the App Store
   google_play: Get minima on Google Play
+
+help:
+  zones:
+    caption: Where a tap goes on the page, with each choice of tap zones
+    back: Back
+    forward: Forward
+    controls: Controls
+    edges: Edges
+    anywhere: Forward anywhere
 
 footer:
   contact: "Questions or problems? Write to"

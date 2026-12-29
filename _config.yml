@@ -21,6 +21,7 @@ theme: null
 markdown: kramdown
 kramdown:
   smart_quotes: ["rsquo", "rsquo", "ldquo", "rdquo"]
+  toc_levels: [2]
 
 defaults:
   - scope: { path: "" }

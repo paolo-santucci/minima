@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview: the feedback row at the foot of Settings. It opens the email
+# and saves a screenshot of what the system shows. A hosted emulator or
+# simulator may have no email app: then look for the address in the row and,
+# on Android, for the sentence under it.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+- tapOn: 'Settings'
+- scrollUntilVisible:
+    element: 'Send feedback.*'
+- waitForAnimationToEnd
+- takeScreenshot: 01-row
+- tapOn: 'Send feedback.*'
+- waitForAnimationToEnd
+- takeScreenshot: 02-email

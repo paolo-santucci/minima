@@ -629,3 +629,12 @@ Flathub writes the hyphen of the GitHub account as an underscore, so the id of t
 An installed Flatpak keeps its library under the old id. The commands to copy it are in [packaging/flatpak/README.md](packaging/flatpak/README.md#keep-the-library-of-an-older-bundle), and a test runs them as written.
 
 Not ready for Flathub: its linter refuses `--socket=session-bus`, which the manifest still grants. Rubric v1 unchanged.
+
+### Increment: feedback from Settings (2026-12-29)
+
+Owner request. `Send feedback`, the last row of Settings, opens an email to `apps@paolosantucci.com` with the version, the system and the device already written (bible §6.8). One command, `open_feedback_email` (66 in total). No server and no new dependency to download: `libc`, already in the tree, is now named for Android and iOS.
+
+- The email never names a book, and minima sends nothing itself, so the privacy manifest does not change.
+- The build number comes from the configuration the release workflow passes (`versionCode`, `bundleVersion`). Linux packages have none.
+- iOS gives the identifier of the model, such as `iPhone17,1`, not its name. On Linux the system is read from `/run/host/os-release` inside a Flatpak.
+- Only Android always says when no email app opened. The address is therefore always written in the row.

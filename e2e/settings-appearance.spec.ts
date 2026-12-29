@@ -531,7 +531,7 @@ test.describe('200% root text size, Removed books and the inert sections (NFR-03
       await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
       await openSettings(page);
 
-      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: SETTINGS_SECTIONS.length + 1, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
+      expect(await layoutOf(settingsPage(page), 'section.settings-section')).toEqual({ rows: SETTINGS_SECTIONS.length + 2, overlaps: [], crowded: [], clipped: [], pageOverflow: false });
     });
   }
 });

@@ -72,6 +72,7 @@ const COMMANDS: &[&str] = &[
     "edit_book_metadata",
     "set_status_bar_hidden",
     "take_highlight_link",
+    "open_feedback_email",
 ];
 
 fn main() {

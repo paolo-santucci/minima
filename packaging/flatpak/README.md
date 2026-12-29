@@ -240,6 +240,16 @@ already running, or no new instance appears within
 `MINIMA_FLATPAK_LAUNCH_TIMEOUT` (default 15 s), the launch stays `pending` and
 the operator must use a fresh disposable profile.
 
+## The public beta
+
+Every push to `main` that builds also replaces the bundle at a fixed public
+address, which the website links to:
+<https://github.com/paolo-santucci/minima/releases/download/flatpak-beta/minima-beta.flatpak>.
+It is the pre-release `flatpak-beta`, written by the `beta` job of
+`.github/workflows/flatpak.yml`; its notes name the commit and the SHA-256. The
+bundle is not signed, and a build is not an installed smoke. Keep the tag and the
+file name: the website depends on them.
+
 ## Test a CI build on your machine
 
 The `Flatpak bundle` workflow (`.github/workflows/flatpak.yml`) runs the lane's

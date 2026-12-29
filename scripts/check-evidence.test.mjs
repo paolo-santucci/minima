@@ -26,6 +26,7 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const SHA = '4878cd5f04073af5046ea543da73a963a7f9e1a4b30ddc63ac86cea5adf02f38';
 const RUN_URL = 'https://github.com/paolo-santucci/minima/actions/runs/48957737097';
 const APP_ID = 'io.github.paolosantucci.minima';
+const FLATPAK_APP_ID = 'io.github.paolo_santucci.minima';
 
 const work = mkdtempSync(path.join(tmpdir(), 'minima-evidence-'));
 let counter = 0;
@@ -94,7 +95,7 @@ function nativeEvidence(target, blocked) {
   const step = blocked ? 'not-run' : 'pass';
   return {
     target,
-    appId: APP_ID,
+    appId: target === 'flatpak' ? FLATPAK_APP_ID : APP_ID,
     package: blocked ? null : { ref: SPEC_PATH, sha256: SHA },
     fixtureSha256: SHA,
     steps: {
@@ -388,14 +389,25 @@ test('3: duplicate IDs, dangling references, missing artifacts, enums, commit an
     register.evidence[0].native.appId = 'com.example.other';
     expectInvalid(register, 'INVALID_NATIVE', 'baseline-ci', 'foreign-native-app-id');
   }
-  {
+  for (const target of ['android', 'ios']) {
     const register = validRegister();
-    register.evidence[0].native = nativeEvidence('android', true);
-    register.evidence[0].native.appId = 'com.paolosantucci.minima';
-    const result = runChecker([writeRegister(register, 'legacy-app-id')]);
+    register.evidence[0].native = nativeEvidence(target, true);
+    register.evidence[0].native.appId = FLATPAK_APP_ID;
+    expectInvalid(register, 'INVALID_NATIVE', 'baseline-ci', `flatpak-app-id-on-${target}`);
+  }
+  for (const [target, appId] of [
+    ['android', 'com.paolosantucci.minima'],
+    ['flatpak', 'com.paolosantucci.minima'],
+    ['flatpak', APP_ID],
+    ['flatpak', FLATPAK_APP_ID],
+  ]) {
+    const register = validRegister();
+    register.evidence[0].native = nativeEvidence(target, true);
+    register.evidence[0].native.appId = appId;
+    const result = runChecker([writeRegister(register, `accepted-${target}-${appId}`)]);
     assert.ok(
       !result.json.errors.some((error) => /native\.appId/.test(error.message ?? '')),
-      `the pre-rename app id must still pass the appId check: ${JSON.stringify(result.json.errors)}`
+      `${appId} must pass the appId check on ${target}: ${JSON.stringify(result.json.errors)}`
     );
   }
   {

@@ -6,7 +6,9 @@ builds, signs and uploads minima to TestFlight and to the internal testing
 track of Google Play. It never submits the app for public release.
 
 The application id is `io.github.paolosantucci.minima` in both stores (owner
-decision, 2026-12-25). It cannot change after the first upload.
+decision, 2026-12-25). It cannot change after the first upload. The Flatpak has another one,
+`io.github.paolo_santucci.minima`
+([packaging/flatpak/README.md](../packaging/flatpak/README.md#application-id-rename)).
 
 ## What only the owner can do
 

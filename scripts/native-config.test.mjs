@@ -37,6 +37,7 @@ import {
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const SRC_TAURI = path.join(ROOT, 'src-tauri');
 const TAURI_CONFIG = path.join(SRC_TAURI, 'tauri.conf.json');
+const FLATPAK_MANIFEST = path.join(ROOT, 'packaging', 'flatpak', 'io.github.paolo_santucci.minima.yml');
 const IOS_PLIST = path.join(SRC_TAURI, 'Info.ios.plist');
 const ANDROID_FRAGMENT = path.join(SRC_TAURI, 'mobile', 'android-intent-filter.xml');
 const CARGO_MANIFEST = path.join(SRC_TAURI, 'Cargo.toml');
@@ -288,6 +289,25 @@ test('tauri.conf.json keeps bundling disabled and registers no desktop deep-link
   const config = JSON.parse(raw);
   assertBundleInactive('tauri.conf.json', config);
   assertNoDesktopDeepLink('tauri.conf.json', config, raw);
+});
+
+// Flathub derives the id from the GitHub account, with an underscore for its
+// hyphen. The Tauri CLI refuses an underscore in `identifier`, and the stores
+// can no longer change theirs, so the two ids differ.
+test('the Flatpak has the Flathub id while the identifier stays the store one', () => {
+  const manifest = readText('Flatpak manifest', FLATPAK_MANIFEST);
+  assert.equal(manifest.match(/^id: (\S+)$/m)?.[1], 'io.github.paolo_santucci.minima');
+  assert.equal(readJson('tauri.conf.json', TAURI_CONFIG).identifier, 'io.github.paolosantucci.minima');
+});
+
+// The name on the session bus hands an opened link to the running application;
+// a sandbox may own only names under its own id.
+test('the running application is found under the Flatpak id', () => {
+  const manifest = readText('Flatpak manifest', FLATPAK_MANIFEST);
+  const source = readText('src-tauri/src/lib.rs', LIB_RS);
+  const name = source.match(/const FLATPAK_ID: &str = "([^"]+)";/)?.[1];
+  assert.equal(name, manifest.match(/^id: (\S+)$/m)?.[1]);
+  assert.match(source, /\.dbus_id\(FLATPAK_ID\)/);
 });
 
 test('the capability targets a window the app defines', () => {

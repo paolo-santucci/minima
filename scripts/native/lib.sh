@@ -306,8 +306,16 @@ native_malformed() {
   exit 2
 }
 
+# Linux has the id Flathub asks for; the stores keep the one they were given.
+native_app_id_is_known() {
+  case $NATIVE_TARGET in
+    flatpak) [[ $NATIVE_APP_ID == io.github.paolo_santucci.minima ]] ;;
+    *) [[ $NATIVE_APP_ID == io.github.paolosantucci.minima ]] ;;
+  esac
+}
+
 native_validate_pass_facts() {
-  [[ $NATIVE_APP_ID == io.github.paolosantucci.minima ]] ||
+  native_app_id_is_known ||
     native_malformed "installed evidence requires the minima app ID"
   [[ $NATIVE_FIXTURE_SHA =~ ^[0-9a-f]{64}$ ]] ||
     native_malformed "installed evidence requires the fixture SHA-256"

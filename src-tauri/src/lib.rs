@@ -260,6 +260,11 @@ where
     let _ = registry.teardown_window(&owner);
 }
 
+/// The `id` of the Flatpak manifest. It is not the Tauri identifier, which cannot hold an
+/// underscore; on the session bus a sandbox may own only names under this id.
+#[cfg(target_os = "linux")]
+const FLATPAK_ID: &str = "io.github.paolo_santucci.minima";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
@@ -268,14 +273,19 @@ pub fn run() {
     // A link opened on Linux starts the application again: the new process hands its arguments to
     // the running one and ends here, before it opens the database.
     #[cfg(target_os = "linux")]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
-        highlight_link::open(app, arguments);
-        if let Some(window) = app.get_webview_window("main") {
-            // The desktop decides whether a window may come to the front.
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
-    }));
+    let builder = builder.plugin(
+        tauri_plugin_single_instance::Builder::new()
+            .dbus_id(FLATPAK_ID)
+            .callback(|app, arguments, _| {
+                highlight_link::open(app, arguments);
+                if let Some(window) = app.get_webview_window("main") {
+                    // The desktop decides whether a window may come to the front.
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            })
+            .build(),
+    );
     #[cfg(target_os = "android")]
     let builder = builder.plugin(export_plugin::init());
     builder

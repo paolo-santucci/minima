@@ -456,7 +456,7 @@ bubblewrap sandbox, which a container can only offer with its seccomp and
 workflow (`.github/workflows/flatpak.yml`) runs `scripts/native/flatpak.sh`
 on every push to `main`, on pull requests that change the packaging and on
 demand, and keeps
-`io.github.paolosantucci.minima.flatpak` as the `minima-flatpak` artifact. To
+`io.github.paolo_santucci.minima.flatpak` as the `minima-flatpak` artifact. To
 download it and test it on your machine, in a disposable Flatpak profile:
 [packaging/flatpak/README.md](packaging/flatpak/README.md#test-a-ci-build-on-your-machine).
 

@@ -13,6 +13,7 @@ mod epub_metadata;
 mod epub_preflight;
 #[cfg(target_os = "android")]
 mod export_plugin;
+mod feedback;
 mod highlight_clear;
 mod highlight_link;
 #[cfg(target_os = "ios")]
@@ -62,6 +63,7 @@ use cloud_objects::delete_cloud_book;
 use cover_object_store::CoverObjectStore;
 use cover_objects::{download_cover_object, upload_cover_object};
 use cover_thumbnails::{read_cover_thumbnail, write_cover_thumbnail, CoverStore};
+use feedback::open_feedback_email;
 use highlight_clear::{clear_book_highlights, HighlightClearStore};
 use highlight_link::{take_highlight_link, OpenedLink};
 use library_replacement::{replace_sync_library, LibraryReplacementStore};
@@ -381,7 +383,8 @@ pub fn run() {
             read_book_details,
             edit_book_metadata,
             set_status_bar_hidden,
-            take_highlight_link
+            take_highlight_link,
+            open_feedback_email
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.

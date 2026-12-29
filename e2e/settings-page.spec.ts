@@ -74,6 +74,8 @@ interface MockOptions {
   providerMode?: 'ok' | 'fail';
   /** The completion time a successful foreground run reports. */
   runCompletedAt?: string;
+  /** Nothing on the device opens an email. */
+  noEmailApp?: boolean;
   /** Pretend to be the Android WebView and let the test fire the system Back event. */
   android?: boolean;
 }
@@ -92,6 +94,8 @@ interface MockApi {
   /** Every Restore request that reached the native side. */
   restores: { bookId: string; reviewedHeads: string[] }[];
   finishTerminals: string[];
+  /** The arguments of every feedback email asked for. */
+  feedback: unknown[];
   registered: number;
   removed: number;
   releaseReads(): void;
@@ -237,6 +241,7 @@ async function install(page: Page, options: MockOptions) {
       restoreMode: options.restoreMode ?? 'ok',
       restores: [],
       finishTerminals: [],
+      feedback: [],
       registered: 0,
       removed: 0,
       releaseReads() {
@@ -335,6 +340,10 @@ async function install(page: Page, options: MockOptions) {
               return { kind: 'applied', revision };
             }
             case 'take_highlight_link': return null;
+            case 'open_feedback_email':
+              mock.feedback.push(args);
+              if (options.noEmailApp) throw 'unavailable';
+              return null;
             case 'supports_obsidian_file_export': return false;
             case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
             case 'settings_load': return [];
@@ -648,7 +657,7 @@ test.describe('the page', () => {
     await syncRow(page).click();
     await expectNoService(page);
     await expect(settingsPage(page).getByText(SETTINGS.notConnected)).toHaveCount(0);
-    const exports: string[] = [EXPORT.noteSection, EXPORT.mapSection, EXPORT.quoteSection, SETTINGS.einkMode];
+    const exports: string[] = [EXPORT.noteSection, EXPORT.mapSection, EXPORT.quoteSection, SETTINGS.einkMode, SETTINGS.feedback];
     expect((await page.evaluate(() => window.__inserted)).filter(name => !exports.includes(name))).toEqual([SETTINGS.syncSection]);
 
     await page.evaluate(() => window.__mock.releaseReads());
@@ -1934,6 +1943,34 @@ test.describe('Back, Escape and Android Back from the books in the cloud', () =>
   });
 });
 
+test.describe('the feedback row', () => {
+  const row = (page: Page) => settingsPage(page).getByRole('button', { name: SETTINGS.feedback });
+
+  test('comes last, says where the email goes and asks the native side for it', async ({ page }) => {
+    await start(page, { snapshot: NONE });
+    await openSettings(page);
+
+    await expect(settingsPage(page).locator('button').last()).toHaveText('Send feedbackOpens an email to apps@paolosantucci.com');
+    await row(page).click();
+
+    await expect.poll(() => page.evaluate(() => window.__mock.feedback)).toEqual([
+      { text: { subject: 'Feedback on minima', note: 'These lines help to understand a problem. You can delete them.' } },
+    ]);
+    await expect(settingsPage(page).getByRole('alert')).toHaveCount(0);
+  });
+
+  test('gives the address when no email app opened', async ({ page }) => {
+    await start(page, { snapshot: NONE, noEmailApp: true });
+    await page.setViewportSize({ width: 390, height: 640 });
+    await openSettings(page);
+
+    await row(page).click();
+
+    await expect(settingsPage(page).getByRole('alert')).toHaveText('No email app opened. You can write to apps@paolosantucci.com.');
+    await expect(settingsPage(page).getByRole('alert')).toBeInViewport({ ratio: 1 });
+  });
+});
+
 test.describe('the Export section', () => {
   test('follows Synchronization', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
@@ -1942,19 +1979,19 @@ test.describe('the Export section', () => {
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
   });
 
-  test('adds one row for each export to the buttons: Back, the Synchronization row and the three menus', async ({ page }) => {
+  test('adds one row for each export to the buttons: Back, the Synchronization row, the three menus and the feedback', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(5);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(6);
   });
 
-  test('is drawn with no provider, with only Back, the Synchronization row and the three menus to focus', async ({ page }) => {
+  test('is drawn with no provider, with only Back, the Synchronization row, the three menus and the feedback to focus', async ({ page }) => {
     await start(page, { snapshot: NONE });
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(5);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(6);
   });
 
   test('is drawn before the settings read has finished', async ({ page }) => {

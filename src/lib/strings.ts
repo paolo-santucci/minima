@@ -464,8 +464,12 @@ export interface SettingsStrings {
   pageTitle: string;
   deviceLocal: string;
   syncSection: string;
-  /** The last section of Settings: what kind of screen this is (bible §6.8, §8.1). */
+  /** What kind of screen this is (bible §6.8, §8.1). */
   displaySection: string; einkMode: string; einkModeDetail: string;
+  /** The feedback row: an email to minima, its subject and the line over the facts it holds. */
+  feedback: string; feedbackSubject: string; feedbackNote: string;
+  feedbackDetail(address: string): string;
+  feedbackFailed(address: string): string;
   providerName(provider: SettingsProvider): string;
   notConnected: string;
   /** Detail of the Synchronization row: the service and its last success, or that there was none yet. */
@@ -577,6 +581,9 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     deviceLocal: 'These settings stay on this device.',
     syncSection: 'Synchronization',
     displaySection: 'Display', einkMode: 'E-ink mode', einkModeDetail: 'For e-paper screens: pure black and white, no animations, pages instead of scrolling.',
+    feedback: 'Send feedback', feedbackSubject: 'Feedback on minima', feedbackNote: 'These lines help to understand a problem. You can delete them.',
+    feedbackDetail: (address) => `Opens an email to ${address}`,
+    feedbackFailed: (address) => `No email app opened. You can write to ${address}.`,
     providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
     notConnected: 'Not connected',
     syncRow: (provider, when) => when === null ? `${provider}, not yet synchronized` : `${provider}, synchronized ${when}`,
@@ -676,6 +683,9 @@ export const SETTINGS_CATALOG: Record<UiLanguage, SettingsStrings> = {
     deviceLocal: 'Queste impostazioni restano su questo dispositivo.',
     syncSection: 'Sincronizzazione',
     displaySection: 'Schermo', einkMode: 'Modalità e-ink', einkModeDetail: 'Per gli schermi e-paper: bianco e nero puro, nessuna animazione, pagine al posto dello scorrimento.',
+    feedback: 'Invia feedback', feedbackSubject: 'Feedback su minima', feedbackNote: 'Queste righe aiutano a capire un problema. Puoi cancellarle.',
+    feedbackDetail: (address) => `Apre un’email a ${address}`,
+    feedbackFailed: (address) => `Non si è aperta nessuna app per le email. Puoi scrivere a ${address}.`,
     providerName: (provider) => (provider === 'dropbox' ? 'Dropbox' : 'WebDAV'),
     notConnected: 'Non connesso',
     syncRow: (provider, when) => when === null ? `${provider}, non ancora sincronizzato` : `${provider}, sincronizzato ${when}`,

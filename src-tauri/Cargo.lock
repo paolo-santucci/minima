@@ -2335,6 +2335,7 @@ dependencies = [
  "flate2",
  "getrandom 0.4.4",
  "keyring-core",
+ "libc",
  "objc2",
  "objc2-core-foundation",
  "objc2-foundation",

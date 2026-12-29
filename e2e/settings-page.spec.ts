@@ -76,6 +76,8 @@ interface MockOptions {
   runCompletedAt?: string;
   /** Nothing on the device opens an email. */
   noEmailApp?: boolean;
+  /** Nothing on the device opens a web page. */
+  noBrowser?: boolean;
   /** Pretend to be the Android WebView and let the test fire the system Back event. */
   android?: boolean;
 }
@@ -96,6 +98,8 @@ interface MockApi {
   finishTerminals: string[];
   /** The arguments of every feedback email asked for. */
   feedback: unknown[];
+  /** How many times the Ko-fi page was asked for. */
+  supportVisits: number;
   registered: number;
   removed: number;
   releaseReads(): void;
@@ -242,6 +246,7 @@ async function install(page: Page, options: MockOptions) {
       restores: [],
       finishTerminals: [],
       feedback: [],
+      supportVisits: 0,
       registered: 0,
       removed: 0,
       releaseReads() {
@@ -343,6 +348,10 @@ async function install(page: Page, options: MockOptions) {
             case 'open_feedback_email':
               mock.feedback.push(args);
               if (options.noEmailApp) throw 'unavailable';
+              return null;
+            case 'open_support_page':
+              mock.supportVisits += 1;
+              if (options.noBrowser) throw 'unavailable';
               return null;
             case 'supports_obsidian_file_export': return false;
             case 'backfill_catalog_metadata': return { updated: 0, remaining: 0, failed: 0 };
@@ -657,7 +666,7 @@ test.describe('the page', () => {
     await syncRow(page).click();
     await expectNoService(page);
     await expect(settingsPage(page).getByText(SETTINGS.notConnected)).toHaveCount(0);
-    const exports: string[] = [EXPORT.noteSection, EXPORT.mapSection, EXPORT.quoteSection, SETTINGS.einkMode, SETTINGS.feedback];
+    const exports: string[] = [EXPORT.noteSection, EXPORT.mapSection, EXPORT.quoteSection, SETTINGS.einkMode, SETTINGS.feedback, SETTINGS.support];
     expect((await page.evaluate(() => window.__inserted)).filter(name => !exports.includes(name))).toEqual([SETTINGS.syncSection]);
 
     await page.evaluate(() => window.__mock.releaseReads());
@@ -1946,11 +1955,11 @@ test.describe('Back, Escape and Android Back from the books in the cloud', () =>
 test.describe('the feedback row', () => {
   const row = (page: Page) => settingsPage(page).getByRole('button', { name: SETTINGS.feedback });
 
-  test('comes last, says where the email goes and asks the native side for it', async ({ page }) => {
+  test('comes after the sections, says where the email goes and asks the native side for it', async ({ page }) => {
     await start(page, { snapshot: NONE });
     await openSettings(page);
 
-    await expect(settingsPage(page).locator('button').last()).toHaveText('Send feedbackOpens an email to apps@paolosantucci.com');
+    await expect(settingsPage(page).locator('button').nth(-2)).toHaveText('Send feedbackOpens an email to apps@paolosantucci.com');
     await row(page).click();
 
     await expect.poll(() => page.evaluate(() => window.__mock.feedback)).toEqual([
@@ -1971,6 +1980,32 @@ test.describe('the feedback row', () => {
   });
 });
 
+test.describe('the support row', () => {
+  const row = (page: Page) => settingsPage(page).getByRole('button', { name: SETTINGS.support });
+
+  test('comes last, says what it opens and asks the native side for it', async ({ page }) => {
+    await start(page, { snapshot: NONE });
+    await openSettings(page);
+
+    await expect(settingsPage(page).locator('button').last()).toHaveText('Support the projectOpens Ko-fi in the browser');
+    await row(page).click();
+
+    await expect.poll(() => page.evaluate(() => window.__mock.supportVisits)).toBe(1);
+    await expect(settingsPage(page).getByRole('alert')).toHaveCount(0);
+  });
+
+  test('gives the address when the browser did not open', async ({ page }) => {
+    await start(page, { snapshot: NONE, noBrowser: true });
+    await page.setViewportSize({ width: 390, height: 640 });
+    await openSettings(page);
+
+    await row(page).click();
+
+    await expect(settingsPage(page).getByRole('alert')).toHaveText('The browser did not open. The page is ko-fi.com/D1D31YPYRX.');
+    await expect(settingsPage(page).getByRole('alert')).toBeInViewport({ ratio: 1 });
+  });
+});
+
 test.describe('the Export section', () => {
   test('follows Synchronization', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
@@ -1979,19 +2014,19 @@ test.describe('the Export section', () => {
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
   });
 
-  test('adds one row for each export to the buttons: Back, the Synchronization row, the three menus and the feedback', async ({ page }) => {
+  test('adds one row for each export to the buttons: Back, the Synchronization row, the three menus, the feedback and the support', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox') });
     await openSettings(page);
 
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(6);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(7);
   });
 
-  test('is drawn with no provider, with only Back, the Synchronization row, the three menus and the feedback to focus', async ({ page }) => {
+  test('is drawn with no provider, with only Back, the Synchronization row, the three menus, the feedback and the support to focus', async ({ page }) => {
     await start(page, { snapshot: NONE });
     await openSettings(page);
 
     await expect(settingsPage(page).getByRole('heading', { level: 3 })).toHaveText([...SETTINGS_SECTIONS]);
-    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(6);
+    await expect(settingsPage(page).locator('button:not([disabled])')).toHaveCount(7);
   });
 
   test('is drawn before the settings read has finished', async ({ page }) => {

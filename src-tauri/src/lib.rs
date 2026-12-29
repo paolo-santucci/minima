@@ -38,6 +38,7 @@ mod remote_transfer;
 mod restore_publication;
 mod settings_store;
 mod status_bar;
+mod support;
 mod sync_auth;
 mod sync_foreground;
 mod sync_http;
@@ -88,6 +89,7 @@ use settings_store::{settings_load, settings_reset, settings_save, SettingsStore
 use status_bar::set_status_bar_hidden;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use support::open_support_page;
 use sync_auth::NativeTokenSender;
 use sync_foreground::{
     acquire_sync_session, cancel_sync_run, finish_sync_run, SyncForegroundState,
@@ -384,7 +386,8 @@ pub fn run() {
             edit_book_metadata,
             set_status_bar_hidden,
             take_highlight_link,
-            open_feedback_email
+            open_feedback_email,
+            open_support_page
         ])
         // Lease tokens belong to one document: revoke them when the webview
         // loads a new one (a reload reuses the window) or the window goes away.
@@ -665,8 +668,8 @@ mod tests {
             .collect();
         let handlers = registered_commands();
 
-        assert_eq!(manifest.len(), 65);
-        assert_eq!(handlers.len(), 65);
+        assert_eq!(manifest.len(), 67);
+        assert_eq!(handlers.len(), 67);
         assert_eq!(
             manifest.into_iter().collect::<BTreeSet<_>>(),
             handlers.into_iter().collect::<BTreeSet<_>>()

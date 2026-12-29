@@ -68,6 +68,7 @@
     "allow-edit-book-metadata",
     "allow-set-status-bar-hidden",
     "allow-take-highlight-link",
-    "allow-open-feedback-email"
+    "allow-open-feedback-email",
+    "allow-open-support-page"
   ]
 }

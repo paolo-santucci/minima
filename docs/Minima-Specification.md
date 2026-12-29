@@ -270,6 +270,7 @@ This diagram describes target states. The current implementation keeps much of t
 
 3. **Display** — `E-ink mode` (UI design bible §8.1).
 4. **Feedback** (owner decision, 2026-12-29) — `Send feedback`, one row without a section label. It opens an email to `apps@paolosantucci.com` in the email app, with the version of minima, the system and the device already written. The reader sees all of it and sends it; titles, highlights and notes are never in it. Nothing is sent by minima itself.
+5. **Support** (owner decision, 2026-12-29) — `Support the project`, one row under the feedback one. It opens the Ko-fi page of minima in the browser of the device. A donation is free in its amount and unlocks nothing.
 
 - Folder fields are relative-path text fields with a `Choose` button that opens the picker inside the vault where the platform allows. While one is typed, the folders the vault has are suggested, one level at a time (owner decision, 2026-12-26).
 - Template fields are textareas (≥ 64 px, UX-014) with an expandable `Placeholders` list taken from §9.5, inline validation, and `Reset to default`.
@@ -1214,7 +1215,7 @@ The pinned Foliate checkout is prepared by `scripts/prepare-foliate.mjs` during 
 
 ### 13.4 Native IPC contract
 
-The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 66 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
+The frontend SHALL invoke only narrowly defined native commands. Use typed arguments, bound sizes, validated identifiers and sanitized errors. The following table describes a subset of the registered commands, not proposed arbitrary filesystem or network access. The complete list of 67 commands is `COMMANDS` in `src-tauri/build.rs`; each is granted to window `main` only through `src-tauri/capabilities/default.json`.
 
 | Command | Logical input | Output / effect |
 | --- | --- | --- |
@@ -1234,6 +1235,7 @@ The frontend SHALL invoke only narrowly defined native commands. Use typed argum
 | `read_book_details` | book fingerprint | Catalog metadata of one book. |
 | `take_highlight_link` | none | The link to a highlight the application was last opened with, once: a book fingerprint and a highlight UUID, or null. |
 | `open_feedback_email` | subject and note, at most 500 bytes each | Opens an email to minima in the email app, with the version, the system and the device; `unavailable` when it is known that nothing opens it. |
+| `open_support_page` | none | Opens the Ko-fi page of minima in the browser; `unavailable` when it is known that nothing opens it. |
 | `set_status_bar_hidden` | boolean | Hides or shows the iOS status bar; no effect on Linux and Android. |
 | `read_sync_snapshot` | include pending flag | Local revision, serialized document, optional oldest pending snapshot. |
 | `commit_sync_snapshot` | expected revision, document, optional sequence | Boolean CAS result; exact pending acknowledgement in same transaction. |

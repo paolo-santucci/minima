@@ -85,7 +85,8 @@ and names that run in the log. If `main` moved after the pull request was
 tested, the tree differs and CI runs in full; so it does when the lookup fails.
 
 The `Flatpak bundle` workflow runs on every push to `main`, and on pull requests
-only when they change the packaging, a lockfile or the build configuration. For
+only when they change the packaging, a lockfile or the build configuration. A
+build of `main` also replaces the [public beta](../packaging/flatpak/README.md#the-public-beta). For
 a bundle of any other branch, start it by hand:
 
 ```sh

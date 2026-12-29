@@ -108,8 +108,8 @@ testers:
   android:
     title: Android
     body: The beta arrives through Google Play, in two steps. Use the same Google account you use in the Play Store.
-    group_text: Ask to join the testers’ Google Group. Google Play uses it to know who can install the beta. I approve each request, so wait for the confirmation before the next step.
-    group: Ask to join the group
+    group_text: Join the testers’ Google Group. Google Play uses it to know who can install the beta.
+    group: Join the group
     join_text: Accept the invitation to the test, then install minima from Google Play.
     join: Join the test on Google Play
     stay: If you can, stay in the test for at least two weeks.

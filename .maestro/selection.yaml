@@ -70,6 +70,15 @@ appId: ${APP_ID}
     visible: 'Paragraph 1.*'
     timeout: 60000
 - waitForAnimationToEnd
+# Android explains the hidden bars the first time, over the page.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn:
+          text: 'Got it'
+          optional: true
+- waitForAnimationToEnd
 # From the second page, so that a shift can show both ways.
 - tapOn:
     point: '94%,60%'

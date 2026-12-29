@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview, Android only: selecting text with a finger in E-ink mode, with
+# the gestures and the points of selection.yaml. The selected text must be
+# white on black (01), the bar must be away while the handle is dragged and
+# back once it is let go (02), and after the turn (03) the selection must end
+# with the first word of the new page, not with its last.
+# The files come from device-preview/android.sh.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+- tapOn: 'Settings'
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: 'E-ink mode'
+    direction: DOWN
+- tapOn: 'E-ink mode'
+- waitForAnimationToEnd
+- takeScreenshot: 00-mode
+- back
+- waitForAnimationToEnd
+- tapOn: 'Import EPUB'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      notVisible: 'minima-long.epub'
+    commands:
+      - tapOn: 'Show roots'
+      - tapOn: 'Downloads'
+- tapOn: 'minima-long.epub'
+- extendedWaitUntil:
+    visible: '.*Long Selection.*'
+    timeout: 60000
+- waitForAnimationToEnd
+- tapOn:
+    text: '.*Long Selection.*'
+    below: 'Library.*'
+- extendedWaitUntil:
+    visible: 'Paragraph 1.*'
+    timeout: 60000
+- waitForAnimationToEnd
+# Android explains the hidden bars the first time, over the page.
+- tapOn:
+    text: 'Got it'
+    optional: true
+- waitForAnimationToEnd
+- tapOn:
+    point: '94%,60%'
+- waitForAnimationToEnd
+- longPressOn:
+    point: '50%,60%'
+- waitForAnimationToEnd
+- takeScreenshot: 01-word
+- swipe:
+    start: '54%,64%'
+    end: '80%,75%'
+    duration: 2500
+- waitForAnimationToEnd
+- takeScreenshot: 02-inside
+- tapOn:
+    point: '50%,25%'
+- waitForAnimationToEnd
+- longPressOn:
+    point: '50%,60%'
+- waitForAnimationToEnd
+- swipe:
+    start: '54%,64%'
+    end: '97%,93%'
+    duration: 10000
+- waitForAnimationToEnd
+- takeScreenshot: 03-next-page

@@ -23,6 +23,7 @@ The domain is in `CNAME`, which GitHub writes from Settings → Pages. If it cha
 - **Store links, address, contact email:** `_config.yml`. The store links and the Linux beta appear once their addresses are set.
 - **Testers page:** texts in `_data/`, addresses of the tests in `_config.yml`. Until a test has its address, its button opens an email.
 - **Feedback button:** `{% include feedback.html %}` puts it in any page, in the page's language.
+- **Ko-fi link:** `support_url` in `_config.yml`, for the home page and the footer. A plain link: nothing loads from Ko-fi until someone opens it.
 - **Theme:** `_layouts/`, `_includes/` and `assets/`. Colours and type follow `docs/canon/ui-design-bible.md` on `main`.
 
 ## Preview

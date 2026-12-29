@@ -136,6 +136,11 @@ feedback:
     - What did you expect?
   device: "Device, system and minima version, if you know them:"
 
+support:
+  title: Support the project
+  body: minima is an independent project, with no ads and no telemetry. If you find it useful, you can support its development with a donation of any size.
+  button: Support minima on Ko-fi
+
 get:
   title: Settle in. The rest can wait.
   body: minima is a craft project, made by someone who wanted a better page for their own reading.
@@ -157,6 +162,7 @@ footer:
   testers: Become a tester
   privacy: Privacy
   source: Source code
+  support: Support the project
 
 page:
   time_left: "{n} min left on this page"

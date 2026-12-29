@@ -66,6 +66,17 @@ class SiteTest < Minitest::Test
     PAGES.each { |page, html| assert html.at_css("a[href='mailto:#{CONFIG["email"]}']"), page }
   end
 
+  def test_every_page_links_to_ko_fi
+    PAGES.each { |page, html| assert html.at_css(".site-footer a[href='https://ko-fi.com/D1D31YPYRX']"), page }
+  end
+
+  def test_the_home_page_asks_for_support_in_its_language
+    { "/index.html" => "en", "/it/index.html" => "it" }.each do |page, lang|
+      link = PAGES.fetch(page).at_css("main a[href='https://ko-fi.com/D1D31YPYRX']")
+      assert_equal YAML.load_file("#{ROOT}/_data/#{lang}.yml")["support"]["button"], link&.text, page
+    end
+  end
+
   def test_the_testers_page_shows_every_text_it_needs
     PAGES.slice("/testers/index.html", "/it/testers/index.html").each do |page, html|
       empty = html.css("main h2, main p:not(.status-line), main a").select { |node| node.text.strip.empty? }

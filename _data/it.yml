@@ -129,6 +129,11 @@ feedback:
     - Che cosa ti aspettavi?
   device: "Dispositivo, sistema e versione di minima, se li conosci:"
 
+support:
+  title: Sostieni il progetto
+  body: minima è un progetto indipendente, senza pubblicità né telemetria. Se ti è utile, puoi sostenere lo sviluppo con un’offerta libera.
+  button: Sostieni minima su Ko-fi
+
 get:
   title: Prenditi il tuo tempo. Il resto può aspettare.
   body: minima è un progetto artigianale, nato dal desiderio di avere una pagina migliore per le proprie letture.
@@ -150,6 +155,7 @@ footer:
   testers: Diventa tester
   privacy: Privacy
   source: Codice sorgente
+  support: Sostieni il progetto
 
 page:
   time_left: "{n} min alla fine della pagina"

@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const SCRIPT = fileURLToPath(new URL('./flatpak.sh', import.meta.url));
 const REAL_MANIFEST = fileURLToPath(
-  new URL('../../packaging/flatpak/io.github.paolosantucci.minima.yml', import.meta.url),
+  new URL('../../packaging/flatpak/io.github.paolo_santucci.minima.yml', import.meta.url),
 );
 const README = fileURLToPath(
   new URL('../../packaging/flatpak/README.md', import.meta.url),
@@ -32,9 +32,9 @@ const README = fileURLToPath(
 const WORKFLOW = fileURLToPath(
   new URL('../../.github/workflows/flatpak.yml', import.meta.url),
 );
-const APP_ID = 'io.github.paolosantucci.minima';
+const APP_ID = 'io.github.paolo_santucci.minima';
 const BUNDLE = `${APP_ID}.flatpak`;
-const MANIFEST_REL = 'packaging/flatpak/io.github.paolosantucci.minima.yml';
+const MANIFEST_REL = 'packaging/flatpak/io.github.paolo_santucci.minima.yml';
 const FAKE_COMMIT = 'c'.repeat(64);
 const REQUIRED_REFS = [
   'org.gnome.Platform//51',
@@ -290,7 +290,7 @@ function finishArgs(text) {
 test('manifest pins the provisional GNOME 51 target and narrow sandbox', () => {
   const text = readFileSync(REAL_MANIFEST, 'utf8');
 
-  assert.match(text, /^id: io\.github\.paolosantucci\.minima$/m);
+  assert.match(text, /^id: io\.github\.paolo_santucci\.minima$/m);
   assert.match(text, /^runtime: org\.gnome\.Platform$/m);
   assert.match(text, /^runtime-version: '51'$/m);
   assert.match(text, /^sdk: org\.gnome\.Sdk$/m);
@@ -1103,4 +1103,46 @@ test('the README host-checks assertion rejects a seeded pass claim and a seeded 
     /secret value matching/,
   );
   assert.doesNotThrow(() => assertReadmeHostChecks(text));
+});
+
+// The README's commands are what a person with an older bundle runs, so the
+// block itself is run here, against a made-up home.
+const OLD_APP_ID = 'io.github.paolosantucci.minima';
+
+function moveDataCommands() {
+  const block = readFileSync(README, 'utf8').match(/### Keep the library of an older bundle[\s\S]*?```sh\n([\s\S]*?)```/);
+  assert.ok(block, 'the README has the commands');
+  return block[1];
+}
+
+function homeWithOldLibrary(t) {
+  const home = mkdtempSync(join(tmpdir(), 'minima-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const data = join(home, '.var/app', OLD_APP_ID, 'data', OLD_APP_ID);
+  mkdirSync(join(data, 'localstorage'), { recursive: true });
+  writeFileSync(join(data, 'minima.sqlite3'), 'books');
+  writeFileSync(join(data, 'localstorage/settings'), 'settings');
+  return { home, old: data, moved: join(home, '.var/app', APP_ID, 'data', OLD_APP_ID) };
+}
+
+const runCommands = (home) =>
+  spawnSync('bash', ['-c', moveDataCommands()], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
+
+test('the README commands copy the library of an older bundle and keep the original', (t) => {
+  const { home, old, moved } = homeWithOldLibrary(t);
+  const result = runCommands(home);
+  assert.equal(result.status, 0, result.stderr);
+  for (const root of [old, moved]) {
+    assert.equal(readFileSync(join(root, 'minima.sqlite3'), 'utf8'), 'books');
+    assert.equal(readFileSync(join(root, 'localstorage/settings'), 'utf8'), 'settings');
+  }
+});
+
+test('the README commands never touch a library the new bundle already has', (t) => {
+  const { home, moved } = homeWithOldLibrary(t);
+  mkdirSync(moved, { recursive: true });
+  writeFileSync(join(moved, 'minima.sqlite3'), 'newer books');
+  assert.notEqual(runCommands(home).status, 0);
+  assert.equal(readFileSync(join(moved, 'minima.sqlite3'), 'utf8'), 'newer books');
+  assert.deepEqual(readdirSync(join(home, '.var/app', APP_ID)), ['data']);
 });

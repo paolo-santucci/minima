@@ -292,6 +292,24 @@ native_finish`,
   assert.deepEqual(provenance.lockProof, { ref: 'src-tauri/Cargo.lock', sha256: SHA });
 });
 
+test('installed evidence takes the app ID of its own target', (t) => {
+  const accepts = (target, appId) =>
+    bash(
+      `source "$1"
+native_parse_args ${target} install "$2" "$3"
+NATIVE_APP_ID=${appId}
+native_app_id_is_known`,
+      [newOutdir(t), COMMIT],
+    ).status === 0;
+
+  assert.equal(accepts('flatpak', 'io.github.paolo_santucci.minima'), true);
+  assert.equal(accepts('flatpak', 'io.github.paolosantucci.minima'), false);
+  for (const target of ['android', 'ios']) {
+    assert.equal(accepts(target, 'io.github.paolosantucci.minima'), true, target);
+    assert.equal(accepts(target, 'io.github.paolo_santucci.minima'), false, target);
+  }
+});
+
 test('all-pass steps without a registered package digest are malformed', (t) => {
   const out = newOutdir(t);
   const result = bash(

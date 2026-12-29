@@ -621,3 +621,11 @@ Owner report from the Bigme, build 41: a selection is slow to start, seems not t
 - After a turn the finger still lies at the corner, so the selection took all of the new page. On every device it now takes the first word there, and nothing more until the finger comes away from the line of the turn (`restsAfterTurn`). On the emulator the last move of the handle still took the page, because Android tells of it with or after the release; the end is now corrected at the release too, and for 300 ms after it. Known limit: Android hides the handles of a selection that a script has set, so a finger let go at the corner right after the turn leaves the passage without handles; one that moves on before letting go has them.
 
 The work of one selection change is not the cause as far as measured: with Chromium slowed six times and a chapter of 600 paragraphs, no task passed 50 ms. The panel itself was not tried. `.maestro/selection-eink.yaml` replays the gestures with E-ink mode on. Rubric v1 unchanged.
+
+### Increment: the Flathub id on Linux (2026-12-29)
+
+Flathub writes the hyphen of the GitHub account as an underscore, so the id of the Flatpak is now `io.github.paolo_santucci.minima`. The stores keep `io.github.paolosantucci.minima`, which cannot change after the first upload. The Tauri `identifier` keeps it too, on every platform: the Tauri CLI refuses an underscore there, also from a `tauri.linux.conf.json`. So inside the sandbox the data directory still has the store id. The single-instance plugin takes its D-Bus name from the identifier unless told otherwise; it now gets the Flatpak id (`FLATPAK_ID` in `lib.rs`), because a sandbox may own only names under its own id, and because an old and a new bundle must not answer for each other. A test holds it equal to the manifest.
+
+An installed Flatpak keeps its library under the old id. The commands to copy it are in [packaging/flatpak/README.md](packaging/flatpak/README.md#keep-the-library-of-an-older-bundle), and a test runs them as written.
+
+Not ready for Flathub: its linter refuses `--socket=session-bus`, which the manifest still grants. Rubric v1 unchanged.

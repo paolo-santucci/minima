@@ -1,9 +1,11 @@
 {%- assign privacy = site.pages | where: "ref", "privacy" | where: "lang", page.lang | first -%}
 {%- assign manual = site.pages | where: "ref", "help" | where: "lang", page.lang | first -%}
+{%- assign testers = site.pages | where: "ref", "testers" | where: "lang", page.lang | first -%}
 <footer class="site-footer">
   <p>{{ include.t.footer.contact }} <a href="mailto:{{ site.email }}">{{ site.email }}</a></p>
   <ul>
     <li><a href="{{ manual.url | relative_url }}">{{ include.t.manual }}</a></li>
+    <li><a href="{{ testers.url | relative_url }}">{{ include.t.footer.testers }}</a></li>
     <li><a href="{{ privacy.url | relative_url }}">{{ include.t.footer.privacy }}</a></li>
     <li><a href="{{ site.repository_url }}">{{ include.t.footer.source }}</a></li>
   </ul>

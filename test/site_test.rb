@@ -2,6 +2,7 @@
 # Checks the built site: bundle exec jekyll build && bundle exec ruby test/site_test.rb
 require "minitest/autorun"
 require "nokogiri"
+require "uri"
 require "yaml"
 
 class SiteTest < Minitest::Test
@@ -22,6 +23,7 @@ class SiteTest < Minitest::Test
   def test_every_page_links_to_its_other_language
     { "/index.html" => "/it/", "/it/index.html" => "/",
       "/privacy/index.html" => "/it/privacy/", "/it/privacy/index.html" => "/privacy/",
+      "/testers/index.html" => "/it/testers/", "/it/testers/index.html" => "/testers/",
       "/help/index.html" => "/it/manuale/", "/it/manuale/index.html" => "/help/" }.each do |page, other|
       assert_equal [other], PAGES.fetch(page).css(".site-header nav a[hreflang]").map { |a| a["href"] }, page
     end
@@ -62,6 +64,24 @@ class SiteTest < Minitest::Test
 
   def test_every_page_gives_the_contact_address
     PAGES.each { |page, html| assert html.at_css("a[href='mailto:#{CONFIG["email"]}']"), page }
+  end
+
+  def test_the_testers_page_shows_every_text_it_needs
+    PAGES.slice("/testers/index.html", "/it/testers/index.html").each do |page, html|
+      empty = html.css("main h2, main p:not(.status-line), main a").select { |node| node.text.strip.empty? }
+      assert_empty empty, page
+      assert_includes html.css("main h2").map(&:text), "Android", page
+    end
+  end
+
+  def test_the_feedback_email_holds_the_three_questions
+    { "/testers/index.html" => "en", "/it/testers/index.html" => "it",
+      "/help/index.html" => "en", "/it/manuale/index.html" => "it" }.each do |page, lang|
+      texts = YAML.load(File.read("#{ROOT}/_data/#{lang}.yml", encoding: "UTF-8"))["feedback"]
+      body = PAGES.fetch(page).css("a[href*='body=']").map { |a| URI.decode_uri_component(a["href"][/body=(.*)/, 1]) }
+      assert_equal 1, body.length, page
+      assert_equal texts["questions"].flat_map { |question| [question, ""] } << texts["device"], body.first.split("\r\n"), page
+    end
   end
 
   private

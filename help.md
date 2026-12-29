@@ -258,4 +258,6 @@ There are two notes for the same book in your vault, perhaps because you duplica
 
 ### Something else {#contact}
 
-Write to [{{ site.email }}](mailto:{{ site.email }}). It helps to know what you were doing, what happened, what you expected, and which device you use.
+If the answer isn't here, or there's something you'd like minima to do, write to me.
+
+{% include feedback.html %}

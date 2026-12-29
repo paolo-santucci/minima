@@ -1,0 +1,13 @@
+{%- comment -%}
+The feedback button: an email that already holds the three questions.
+Works in any page, Markdown ones too: {% raw %}{% include feedback.html %}{% endraw %}
+{%- endcomment -%}
+{%- assign feedback = site.data[page.lang].feedback -%}
+{%- capture feedback_body %}{% for question in feedback.questions %}{{ question }}
+
+{% endfor %}{{ feedback.device }}
+{% endcapture -%}
+{%- assign feedback_subject = feedback.subject | url_encode | replace: "+", "%20" -%}
+{%- assign feedback_body = feedback_body | url_encode | replace: "+", "%20" | replace: "%0A", "%0D%0A" -%}
+<p><a class="filled" href="mailto:{{ site.email }}?subject={{ feedback_subject }}&amp;body={{ feedback_body }}">{{ feedback.button }}</a></p>
+<p class="fine-print">{{ feedback.note }} {{ site.email }}.</p>

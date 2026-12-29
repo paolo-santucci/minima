@@ -258,4 +258,6 @@ Nel vault ci sono due note dello stesso libro, forse perché ne hai duplicata un
 
 ### Altro {#contact}
 
-Scrivi a [{{ site.email }}](mailto:{{ site.email }}). Aiuta sapere che cosa stavi facendo, che cosa è successo, che cosa ti aspettavi e quale dispositivo usi.
+Se qui non trovi la risposta, o c'è qualcosa che vorresti da minima, scrivimi.
+
+{% include feedback.html %}

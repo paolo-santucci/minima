@@ -68,7 +68,7 @@ a:hover { text-decoration-thickness: 2px; }
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 3rem;
   margin-top: 6rem; padding-block: 1.5rem 4rem; border-top: 1px solid var(--rule); color: var(--muted);
 }
-.site-footer ul { display: flex; gap: 1.5rem; }
+.site-footer ul { display: flex; flex-wrap: wrap; column-gap: 1.5rem; }
 
 /* Home: the opening, with a page of a book */
 
@@ -135,6 +135,7 @@ mark { background: var(--highlight); color: inherit; text-decoration: underline 
 pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(--card); font: 400 .875rem/1.65 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: break-word; }
 [data-appearance="eink"] pre { border: 1.5px solid #000; }
 
+.passage .command { max-width: 38rem; margin-block: 0 1rem; }
 .kinds { max-width: 34em; margin: 1.5rem 0 0; }
 .kinds div + div { margin-top: 1.25rem; }
 .kinds dt { font-weight: 600; }
@@ -150,7 +151,7 @@ pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(-
 .map-cards .map-chapter { padding: .375rem 1rem; border-radius: 2rem; white-space: nowrap; }
 .map-cards .map-book { padding: 1.25rem 1rem; border: 2px solid var(--ink); border-radius: 14px; }
 .map-book b { display: block; font-size: 1.125rem; line-height: 1.3; }
-.passage > div > .fine-print { font: 400 .875rem/1.6 var(--chrome); color: var(--muted); }
+.passage > div > .fine-print, .text .fine-print { font: 400 .875rem/1.6 var(--chrome); color: var(--muted); }
 
 .appearances { display: grid; grid-template-columns: repeat(3, minmax(0, 9rem)); gap: 1rem; margin: 2rem 0 0; padding: 0; border: 0; font: 400 1rem/1.5 var(--chrome); }
 .appearance { display: block; text-align: center; cursor: pointer; }
@@ -180,6 +181,8 @@ pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(-
 .text p, .text ul { margin-block: 0 1rem; }
 .text ul { padding-left: 1.25rem; }
 .text li { margin-bottom: .375rem; }
+.text .steps { padding-left: 1.25rem; }
+.text .steps li + li { margin-top: 1.5rem; }
 .text .updated { color: var(--muted); font: 400 1rem/1.5 var(--chrome); }
 .text a { overflow-wrap: break-word; }
 /* The manual: its contents, the icons of the app, the tap zones, keys and tables */
@@ -194,7 +197,7 @@ pre { margin: 0; padding: 1.25rem 1.5rem; border-radius: 16px; background: var(-
 .text pre { margin-block: 0 1.25rem; }
 .text :not(pre) > code { font: 400 .875em/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
 kbd { padding: .1em .45em; border: 1px solid var(--muted); border-radius: 6px; font: 400 .8125em/1.5 var(--chrome); white-space: nowrap; }
-.text table { width: 100%; margin-block: 0 1.25rem; border-collapse: collapse; line-height: 1.5; }
+.text table { width: 100%; margin-block: 0 1.25rem; border-collapse: collapse; line-height: 1.5; font-size: min(1em, 5vw); }
 .text :is(th, td) { padding: .625rem 1rem .625rem 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
 .text th { font-weight: 600; }
 .tap-zones { display: grid; grid-template-columns: repeat(2, minmax(0, 14rem)); gap: .75rem 1.5rem; margin: 1.5rem 0 2rem; font: 400 .8125rem/1.3 var(--chrome); }

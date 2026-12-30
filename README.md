@@ -4,21 +4,51 @@
 
 Distraction-free, local-first eBook reader for Linux, Android and iOS.
 
-## Scope
+**[minima.paolosantucci.com](https://minima.paolosantucci.com/)** ·
+[Manual](https://minima.paolosantucci.com/help/) ·
+[Become a tester](https://minima.paolosantucci.com/testers/) ·
+[Privacy](https://minima.paolosantucci.com/privacy/) ·
+[Italiano](https://minima.paolosantucci.com/it/)
 
-- Minimal reading view: text and estimated time remaining in the chapter.
-- Persistent highlights and one Markdown note per book for Obsidian.
-- Offline reading and library synchronization via Dropbox or WebDAV.
-- DRM-free EPUB first; Readium LCP and Adobe DRM after MVP, subject to feasibility.
+## What it does
 
-## Status
+- Shows the text and the time left in the chapter. The controls appear when you
+  ask for them.
+- Paper and Night appearances, an E-ink mode, and pages or scrolling.
+- Highlights and notes, exported as one Markdown note per book. For Obsidian
+  there are also a canvas map of the book and single quotes.
+- Optional synchronization through your own Dropbox or WebDAV folder, started
+  with a tap.
+- No minima account, no telemetry, no ads. The app speaks English and Italian.
 
-The EPUB proof of concept passed browser and Linux CI; Reading Core is in
-development. The M1 locked baseline adds the committed npm and Cargo locks and
-a pinned Foliate source. Installed smoke has not passed on Android, iOS or
-Flatpak, so those lanes remain blocked. See [PoC](docs/poc.md),
-[requirements](docs/requirements.md), [architecture](docs/architecture.md),
-[roadmap](docs/roadmap.md) and [development](docs/development.md).
+Minima reads DRM-free EPUB files up to 50 MB. It does not open books protected
+by DRM; Readium LCP and Adobe DRM may come later, subject to feasibility.
+
+## Try the beta
+
+Minima is in development and not in the stores yet. A beta can have bugs, even
+ones that lose data: keep a copy of your books and export the notes you care
+about.
+
+- **iPhone and iPad:** [join on TestFlight](https://testflight.apple.com/join/Xxab67f7).
+- **Android:** join the testers' group, then the test on Google Play. The two
+  links are on the [testers page](https://minima.paolosantucci.com/testers/).
+- **Linux (x86_64):** download the
+  [Flatpak beta](https://github.com/paolo-santucci/minima/releases/download/flatpak-beta/minima-beta.flatpak)
+  and install it with the
+  [commands on the website](https://minima.paolosantucci.com/#linux).
+
+Something doesn't work? Write to
+[apps@paolosantucci.com](mailto:apps@paolosantucci.com).
+
+## Project documents
+
+- [Specification](docs/Minima-Specification.md),
+  [architecture](docs/architecture.md) and
+  [development memory](DEVELOPMENT.md), which records decisions and progress.
+- [Synchronization](docs/sync.md) and [Obsidian export](docs/obsidian.md).
+- [Development setup](docs/development.md) and
+  [store releases](docs/store-release.md).
 
 ## Development
 

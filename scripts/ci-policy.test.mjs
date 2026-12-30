@@ -187,7 +187,7 @@ test('CI keeps the existing blocking browser and Linux-library gates', () => {
   const e2e = job('e2e');
   assert.match(
     e2e,
-    /^ {6}- run: npx playwright test --project=\$\{\{ matrix\.browser \}\} --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\} --workers=4$/m,
+    /^ {6}- run: npx playwright test --project=\$\{\{ matrix\.browser \}\} --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\} --workers=\$\{\{ matrix\.workers \}\}$/m,
   );
   assert.match(job('linux-native'), /^ {6}- run: npm run build$/m);
 });
@@ -204,7 +204,7 @@ test('the browser jobs run in the Playwright image of the locked version and dow
 test('the e2e matrix covers every shard of both browsers and uploads per-leg failures', () => {
   const e2e = job('e2e');
   assert.match(e2e, /^ {6}fail-fast: false$/m);
-  const legs = [...e2e.matchAll(/^ {10}- \{ browser: (\w+), shard: (\d+), shards: (\d+) \}$/gm)];
+  const legs = [...e2e.matchAll(/^ {10}- \{ browser: (\w+), shard: (\d+), shards: (\d+), workers: \d+ \}$/gm)];
   for (const browser of ['chromium', 'webkit']) {
     const own = legs.filter((leg) => leg[1] === browser);
     assert.ok(own.length > 0, `${browser} runs`);

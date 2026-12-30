@@ -71,13 +71,14 @@ jobs:
       fail-fast: false
       matrix:
         # WebKit runs the same tests about twice as slowly, so it gets twice the shards.
+        # Chromium is faster with a worker per processor; WebKit gains nothing over two.
         include:
-          - { browser: chromium, shard: 1, shards: 2 }
-          - { browser: chromium, shard: 2, shards: 2 }
-          - { browser: webkit, shard: 1, shards: 4 }
-          - { browser: webkit, shard: 2, shards: 4 }
-          - { browser: webkit, shard: 3, shards: 4 }
-          - { browser: webkit, shard: 4, shards: 4 }
+          - { browser: chromium, shard: 1, shards: 2, workers: 4 }
+          - { browser: chromium, shard: 2, shards: 2, workers: 4 }
+          - { browser: webkit, shard: 1, shards: 4, workers: 2 }
+          - { browser: webkit, shard: 2, shards: 4, workers: 2 }
+          - { browser: webkit, shard: 3, shards: 4, workers: 2 }
+          - { browser: webkit, shard: 4, shards: 4, workers: 2 }
     # The browsers and their system libraries come with the image. Installing them
     # took over ten minutes whenever the runner got a slow Ubuntu mirror. The tag
     # is the version of @playwright/test in package-lock.json.
@@ -103,7 +104,7 @@ jobs:
           echo "MINIMA_FOLIATE_SOURCE=$archive" >> "$GITHUB_ENV"
       - name: Install from the committed lockfile
         run: npm ci
-      - run: npx playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --workers=4
+      - run: npx playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --workers=${{ matrix.workers }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

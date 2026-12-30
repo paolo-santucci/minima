@@ -3,8 +3,8 @@ name: Store release
 # Purpose
 # -------
 # Build the release packages of minima on GitHub-hosted runners and send them to
-# the testers: TestFlight (App Store Connect) and the internal testing track of
-# Google Play. Setup, keys and first run: docs/store-release.md.
+# the testers: TestFlight (App Store Connect) and the internal and closed testing
+# tracks of Google Play. Setup, keys and first run: docs/store-release.md.
 #
 # Triggers
 # --------
@@ -197,7 +197,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload to the internal testing track
+      - name: Upload to the internal and closed testing tracks
         if: env.PUBLISHING == 'true' && inputs.upload
         env:
           PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}

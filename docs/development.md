@@ -173,7 +173,7 @@ the smoke of [docs/native-smoke.md](native-smoke.md), it records no operator
 observation and it never edits the register.
 
 The `Store release` workflow uploads signed builds to TestFlight and to the Play
-internal testing track; see [store-release.md](store-release.md).
+internal and closed testing tracks; see [store-release.md](store-release.md).
 
 ### Runs without a runner
 

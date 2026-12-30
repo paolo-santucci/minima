@@ -74,7 +74,9 @@ makes the build fail instead of resolving a different crate tree.
 
 The `CI` workflow ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs
 the checks above on every pull request, with the browser tests split in shards.
-WebKit has more shards than Chromium because it is about twice as slow.
+WebKit has more shards than Chromium because it is about twice as slow. The
+browser jobs run in the official Playwright image, which must have the version of
+`@playwright/test` in `package-lock.json`: change both together.
 
 The same files are not tested twice. When every job of a pull request passes,
 the run keeps an artifact named `ci-validated-<tree>`, after the Git tree it
@@ -166,8 +168,9 @@ minima keeps the hooks in `device-preview/` that call the adapters:
 gh workflow run device-preview.yml --ref <branch> -f target=both -f flow=.maestro/preview.yaml
 ```
 
-Dispatch needs the workflow on `main`; pull requests that change the workflow
-or a flow run it too. A preview is not evidence: a green run says only that the
+Dispatch needs the workflow on `main`; pull requests that change the workflow,
+a hook or the default flow (`.maestro/preview.yaml`) run it too, always with the
+default flow: dispatch any other flow you change. A preview is not evidence: a green run says only that the
 flow's own steps held on a hosted emulator or simulator. It is **not**
 the smoke of [docs/native-smoke.md](native-smoke.md), it records no operator
 observation and it never edits the register.

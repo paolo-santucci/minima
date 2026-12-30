@@ -255,7 +255,7 @@ You have no emulator or simulator in a cloud session or in the development conta
 
 When to use it: before declaring a UI increment done on mobile, to compare a screen with its mockup, or to check that a build launches. When not to: for anything `npm test`, `npm run test:e2e` or the Rust tests can answer.
 
-1. **Write the flow** as a `.yaml` file under `.maestro/` (start from `.maestro/preview.yaml` and keep `appId: ${APP_ID}`; reference: <https://docs.maestro.dev>). Select elements by the accessible names the application already exposes (visible text, `aria-label`); never add a test hook, id or IPC command for a flow. Add `takeScreenshot: <name>` after every step you want to see. Commit and push the flow on your branch. A pull request that changes `.maestro/**`, `device-preview/**` or the workflow runs the default flow by itself.
+1. **Write the flow** as a `.yaml` file under `.maestro/` (start from `.maestro/preview.yaml` and keep `appId: ${APP_ID}`; reference: <https://docs.maestro.dev>). Select elements by the accessible names the application already exposes (visible text, `aria-label`); never add a test hook, id or IPC command for a flow. Add `takeScreenshot: <name>` after every step you want to see. Commit and push the flow on your branch. A pull request that changes `.maestro/preview.yaml`, `device-preview/**` or the workflow runs the default flow on both platforms by itself: do not dispatch the same thing for the same commit. Any other flow runs only when you dispatch it.
 2. **Dispatch** on your branch (the workflow must already be on `main`; pushing and dispatching follow the same authorization as any other push):
 
    ```sh

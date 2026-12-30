@@ -22,9 +22,11 @@ name: Device preview
 # Triggers
 # --------
 # Manual dispatch on any ref (`gh workflow run device-preview.yml --ref
-# <branch>`), and pull requests that change this workflow, a hook or a flow, so
-# a change to the preview is exercised before it merges. Application changes do
-# not start it: it is a tool to look at a build, not a gate.
+# <branch>`), and pull requests that change this workflow, a hook or
+# the default flow, so a change to the preview is exercised before it merges.
+# Another flow does not start it: a pull request runs only the default one, so
+# dispatch the flow you changed. Application changes do not start it either: it
+# is a tool to look at a build, not a gate.
 #
 # What this is not
 # ----------------
@@ -71,7 +73,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/device-preview.yml'
-      - '.maestro/**'
+      - '.maestro/preview.yaml'
       - 'device-preview/**'
 
 permissions:

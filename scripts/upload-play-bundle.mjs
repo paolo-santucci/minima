@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * Uploads a signed Android App Bundle to the internal testing track of Google
- * Play. Called by .github/workflows/store-release.yml; docs/store-release.md
- * explains the service account.
+ * Play, then releases the same build on the closed testing track. Called by
+ * .github/workflows/store-release.yml; docs/store-release.md explains the
+ * service account.
  *
  *   node scripts/upload-play-bundle.mjs <application id> <bundle.aab> <completed|draft>
  *
@@ -16,7 +17,9 @@ import { pathToFileURL } from 'node:url';
 const API = 'https://androidpublisher.googleapis.com';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SCOPE = 'https://www.googleapis.com/auth/androidpublisher';
-const TRACK = 'internal';
+const INTERNAL = 'internal';
+/** The API's name for the closed testing track that every app starts with. */
+const CLOSED = 'alpha';
 
 function signedAssertion(account) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -28,12 +31,13 @@ function signedAssertion(account) {
 }
 
 /**
- * Publishes `bundle` in one edit, which Play applies only when it is committed,
- * and returns the version code Play read from it.
+ * Signs in to Google Play as `account` and returns the two releases of a build.
+ * They are separate edits, because Google reviews a closed testing release and
+ * not an internal one: a problem with the first must not hold back the second.
  *
- * @throws when a call is refused, naming the step and Google's message.
+ * Every call throws when it is refused, naming the step and Google's message.
  */
-export async function uploadBundle({ account, appId, bundle, status, fetch }) {
+export async function connectToPlay({ account, appId, status, fetch }) {
   async function call(step, url, options) {
     const response = await fetch(url, options);
     const text = await response.text();
@@ -52,19 +56,51 @@ export async function uploadBundle({ account, appId, bundle, status, fetch }) {
   const json = { authorization, 'content-type': 'application/json' };
   const edits = `/androidpublisher/v3/applications/${appId}/edits`;
 
-  const { id } = await call('open an edit', `${API}${edits}`, { method: 'POST', headers: json, body: '{}' });
-  const { versionCode } = await call(
-    'upload the bundle',
-    `${API}/upload${edits}/${id}/bundles?uploadType=media`,
-    { method: 'POST', headers: { authorization, 'content-type': 'application/octet-stream' }, body: bundle },
-  );
-  await call('assign the internal track', `${API}${edits}/${id}/tracks/${TRACK}`, {
-    method: 'PUT',
-    headers: json,
-    body: JSON.stringify({ track: TRACK, releases: [{ versionCodes: [String(versionCode)], status }] }),
-  });
-  await call('commit the edit', `${API}${edits}/${id}:commit`, { method: 'POST', headers: json });
-  return versionCode;
+  /** Runs `change` in an edit, which Play applies only when it is committed. */
+  async function inEdit(change) {
+    const { id } = await call('open an edit', `${API}${edits}`, { method: 'POST', headers: json, body: '{}' });
+    const result = await change(id);
+    await call('commit the edit', `${API}${edits}/${id}:commit`, { method: 'POST', headers: json });
+    return result;
+  }
+
+  function assign(id, track, versionCode) {
+    return call(`assign the ${track} track`, `${API}${edits}/${id}/tracks/${track}`, {
+      method: 'PUT',
+      headers: json,
+      body: JSON.stringify({ track, releases: [{ versionCodes: [String(versionCode)], status }] }),
+    });
+  }
+
+  /** @throws when testers do not use the closed track, so the build would reach nobody. */
+  async function requireClosedRelease(id) {
+    const { tracks = [] } = await call('list the tracks', `${API}${edits}/${id}/tracks`, { headers: json });
+    const used = tracks.filter(({ releases }) => releases?.length).map(({ track }) => track);
+    if (!used.includes(CLOSED)) {
+      throw new Error(`the ${CLOSED} track has no release; tracks with one: ${used.join(', ') || 'none'}`);
+    }
+  }
+
+  return {
+    /** Uploads `bundle` to internal testing and returns the version code Play read from it. */
+    uploadToInternal: (bundle) =>
+      inEdit(async (id) => {
+        const { versionCode } = await call(
+          'upload the bundle',
+          `${API}/upload${edits}/${id}/bundles?uploadType=media`,
+          { method: 'POST', headers: { authorization, 'content-type': 'application/octet-stream' }, body: bundle },
+        );
+        await assign(id, INTERNAL, versionCode);
+        return versionCode;
+      }),
+
+    /** Releases an uploaded build on closed testing, which sends it to Google for review. */
+    releaseToClosed: (versionCode) =>
+      inEdit(async (id) => {
+        await requireClosedRelease(id);
+        await assign(id, CLOSED, versionCode);
+      }),
+  };
 }
 
 async function main() {
@@ -74,8 +110,11 @@ async function main() {
   }
   const account = JSON.parse(process.env.PLAY_SERVICE_ACCOUNT);
   const bundle = readFileSync(bundlePath);
-  const versionCode = await uploadBundle({ account, appId, bundle, status, fetch });
-  console.log(`Version code ${versionCode} is on the ${TRACK} track as ${status}.`);
+  const play = await connectToPlay({ account, appId, status, fetch });
+  const versionCode = await play.uploadToInternal(bundle);
+  console.log(`Version code ${versionCode} is on the ${INTERNAL} track as ${status}.`);
+  await play.releaseToClosed(versionCode);
+  console.log(`Version code ${versionCode} is on the ${CLOSED} track as ${status}.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

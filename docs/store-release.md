@@ -2,8 +2,8 @@
 
 The `Store release` workflow
 ([.github/workflows/store-release.yml](../.github/workflows/store-release.yml))
-builds, signs and uploads minima to TestFlight and to the internal testing
-track of Google Play. It never submits the app for public release.
+builds, signs and uploads minima to TestFlight and to the internal and
+closed testing tracks of Google Play. It never submits the app for public release.
 
 The application id is `io.github.paolosantucci.minima` in both stores (owner
 decision, 2026-12-25). It cannot change after the first upload. The Flatpak has another one,
@@ -83,6 +83,9 @@ to a key with the Admin role.
    it by hand to Internal testing in the Play Console.
 3. Set the Play service account. Until the Play Console lets the app leave its
    draft state, choose `play_status` = `draft` and confirm each release there.
+4. Set up Closed testing in the Play Console, on the track that is already there
+   (`alpha` in the API), and release the first build on it by hand. Until then
+   the upload stops after internal testing and says so.
 
 Afterwards, one run uploads both:
 
@@ -96,6 +99,10 @@ gh workflow run store-release.yml -f target=both
   the lane build unsigned packages without the store keys.
 - A failed publishing run is never rerun automatically
   ([development.md](development.md#runs-without-a-runner)).
+- Every Android build goes to internal testing first, then to closed testing,
+  where Google reviews it before the testers get it. If an earlier build is
+  still in review, the new one replaces it. A failure at closed testing leaves
+  the build on internal testing: promote it by hand in the Play Console.
 - The build number is the workflow's run number. Renaming the workflow file
   restarts it, and the stores refuse a number they have seen. The visible
   version is `version` in `src-tauri/tauri.conf.json`.

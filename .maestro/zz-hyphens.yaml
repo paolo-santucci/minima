@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: MPL-2.0
+# Temporary probe: where Android draws the handles in hyphenated text.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+- tapOn: 'Import EPUB'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      notVisible: 'minima-long.epub'
+    commands:
+      - tapOn: 'Show roots'
+      - tapOn: 'Downloads'
+- tapOn: 'minima-long.epub'
+- extendedWaitUntil:
+    visible: '.*Long Selection.*'
+    timeout: 60000
+- waitForAnimationToEnd
+- tapOn:
+    text: '.*Long Selection.*'
+    below: 'Library.*'
+- extendedWaitUntil:
+    visible: 'Paragrafo.*'
+    timeout: 60000
+- waitForAnimationToEnd
+# Android explains the hidden bars the first time, over the page.
+- tapOn:
+    text: 'Got it'
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 00-page
+- longPressOn:
+    point: '163,254'
+- waitForAnimationToEnd
+- takeScreenshot: 01-plain-word
+- swipe:
+    start: '289,316'
+    end: '565,593'
+    duration: 3000
+- waitForAnimationToEnd
+- takeScreenshot: 01-plain-dragged
+- tapOn:
+    point: '540,1900'
+- waitForAnimationToEnd
+- longPressOn:
+    point: '163,712'
+- waitForAnimationToEnd
+- takeScreenshot: 02-joiner-word
+- swipe:
+    start: '289,774'
+    end: '565,1051'
+    duration: 3000
+- waitForAnimationToEnd
+- takeScreenshot: 02-joiner-dragged
+- tapOn:
+    point: '540,1900'
+- waitForAnimationToEnd
+- longPressOn:
+    point: '499,1170'
+- waitForAnimationToEnd
+- takeScreenshot: 03-middle-word
+- swipe:
+    start: '570,1232'
+    end: '565,1509'
+    duration: 3000
+- waitForAnimationToEnd
+- takeScreenshot: 03-middle-dragged
+- tapOn:
+    point: '540,254'
+- waitForAnimationToEnd
+- longPressOn:
+    point: '163,1628'
+- waitForAnimationToEnd
+- takeScreenshot: 04-break-word
+- swipe:
+    start: '289,1690'
+    end: '565,1967'
+    duration: 3000
+- waitForAnimationToEnd
+- takeScreenshot: 04-break-dragged
+- swipe:
+    start: '570,1967'
+    end: '1041,1829'
+    duration: 3000
+- waitForAnimationToEnd
+- takeScreenshot: 04-break-end

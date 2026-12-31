@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Device preview, Android only: Cancel after a Dropbox sign-in that never comes
+# back, as when Dropbox says that the app has reached its limit of users. The
+# app key is made up and a new Chrome stops at its own first questions, so no
+# link is ever sent. The reader returns by the launcher, by Back, and after a
+# minute in the browser.
+#
+# No account, no credential, nothing synchronized.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: '.*responding'
+    commands:
+      - tapOn: 'Wait'
+- extendedWaitUntil:
+    visible: 'Import EPUB'
+    timeout: 90000
+- tapOn: 'Settings'
+- extendedWaitUntil:
+    visible: '.*Not connected.*'
+    timeout: 20000
+- tapOn: '.*Not connected.*'
+- waitForAnimationToEnd
+- takeScreenshot: 01-synchronization
+- tapOn: 'Dropbox.*'
+- extendedWaitUntil:
+    visible: 'Dropbox app key'
+    timeout: 10000
+- tapOn: 'Dropbox app key'
+- inputText: 'abcdefghijklmno'
+- hideKeyboard
+
+# 1. Back to minima from the launcher.
+- scrollUntilVisible:
+    element: 'Connect'
+    direction: DOWN
+- tapOn: 'Connect'
+- extendedWaitUntil:
+    notVisible: 'Connect Dropbox'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 02-browser
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible: 'Waiting for Dropbox'
+    timeout: 20000
+- takeScreenshot: 03-waiting
+- tapOn: 'Cancel'
+- waitForAnimationToEnd
+- takeScreenshot: 04-after-cancel
+- extendedWaitUntil:
+    visible: 'The operation was cancelled.*'
+    timeout: 20000
+
+# 2. Back to minima with the system Back.
+- scrollUntilVisible:
+    element: 'Connect'
+    direction: DOWN
+- tapOn: 'Connect'
+- extendedWaitUntil:
+    notVisible: 'Connect Dropbox'
+    timeout: 30000
+- waitForAnimationToEnd
+- repeat:
+    times: 4
+    while:
+      notVisible: 'Waiting for Dropbox'
+    commands:
+      - pressKey: Back
+      - waitForAnimationToEnd
+- takeScreenshot: 05-waiting-after-back
+- tapOn: 'Cancel'
+- extendedWaitUntil:
+    visible: 'The operation was cancelled.*'
+    timeout: 20000
+
+# 3. Back to minima after more than a minute in the browser.
+- scrollUntilVisible:
+    element: 'Connect'
+    direction: DOWN
+- tapOn: 'Connect'
+- extendedWaitUntil:
+    notVisible: 'Connect Dropbox'
+    timeout: 30000
+- extendedWaitUntil:
+    visible: 'nothing on screen has this text'
+    timeout: 70000
+    optional: true
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible: 'Waiting for Dropbox'
+    timeout: 20000
+- tapOn: 'Cancel'
+- waitForAnimationToEnd
+- takeScreenshot: 06-after-a-minute
+- extendedWaitUntil:
+    visible: 'The operation was cancelled.*'
+    timeout: 20000

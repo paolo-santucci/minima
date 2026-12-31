@@ -4,6 +4,7 @@ use crate::sync_auth::{
     exchange, AccessTokenCache, AuthOutcome, BeginError, CallbackChannel, CallbackSource,
     ExchangeError, FlowRegistry, NativeTokenSender, SystemClock, TokenSender,
 };
+use crate::sync_cancel::{SetupAttempt, SetupAttempts};
 use crate::sync_foreground::AdmissionWatermark;
 use crate::sync_http::{validate_destination, SyncError, SyncErrorCode, SyncSessionCounter};
 use crate::sync_secret::{
@@ -1872,7 +1873,7 @@ pub(crate) struct CancelOutcome {
 /// binds the credential resolved by native code. Tests substitute a scripted
 /// transport, which keeps `cargo test --lib` free of provider traffic.
 pub(crate) trait ProbeFactory: Send + Sync {
-    type Sender: ProbeSender + Sync;
+    type Sender: ProbeSender + Send + Sync + 'static;
 
     /// Build a sender authenticated with `credential`.
     ///
@@ -2045,11 +2046,20 @@ where
             sender,
             app_key,
         } = self;
-        pending.wait(|code, verifier| {
+        let cancel = pending.cancel_signal();
+        let outcome = pending.wait(|code, verifier| {
             // The flow body runs on the blocking pool, so the one exchange can
             // drive its own future without occupying an async worker.
-            tauri::async_runtime::block_on(exchange(&*sender, &app_key, code, &verifier))
-        })
+            tauri::async_runtime::block_on(
+                cancel.run(exchange(&*sender, &app_key, code, &verifier)),
+            )
+        });
+        match outcome {
+            AuthOutcome::Completed(Some(exchanged)) => AuthOutcome::Completed(exchanged),
+            AuthOutcome::Completed(None) | AuthOutcome::Cancelled => AuthOutcome::Cancelled,
+            AuthOutcome::Denied => AuthOutcome::Denied,
+            AuthOutcome::TimedOut => AuthOutcome::TimedOut,
+        }
     }
 }
 
@@ -2101,6 +2111,8 @@ pub(crate) struct ProviderLifecycle<P, F> {
     secrets: Arc<SecretStore>,
     session: SyncSessionCounter,
     seams: SetupSeams<P, F>,
+    /// The setups a cancel can still stop, whatever they are waiting for.
+    attempts: SetupAttempts,
     /// Pending addresses this process reserved but whose backend write
     /// outlived the bounded wait, with their owner tokens. Only this process
     /// can prove their writer settled; cleanup promotes them once
@@ -2127,15 +2139,21 @@ where
             secrets,
             session,
             seams,
+            attempts: SetupAttempts::default(),
             deferred: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Resolve the single pending authorization as cancelled.
+    /// Cancel the setup under way, whether it waits for the browser, the token
+    /// exchange, the provider or the credential store.
     ///
-    /// Idempotent and free of I/O when no flow is pending.
+    /// Idempotent and free of I/O when no setup is running. The attempt is
+    /// cancelled before the flow, so a flow that begins in between is stopped by
+    /// [`Self::launch_flow`].
     pub(crate) fn cancel(&self) -> bool {
-        self.seams.flow.cancel()
+        let attempt = self.attempts.cancel();
+        let flow = self.seams.flow.cancel();
+        attempt || flow
     }
 
     /// Approve, authorize and verify one provider, then activate it.
@@ -2173,16 +2191,20 @@ where
         input: ConnectInput,
         consent: Option<DisclosureInput>,
     ) -> Result<ProviderSession, SyncError> {
+        let attempt = self.attempts.begin();
         match input {
             ConnectInput::Dropbox {
                 destination,
                 app_key,
-            } => self.connect_dropbox(&destination, &app_key, consent).await,
+            } => {
+                self.connect_dropbox(&attempt, &destination, &app_key, consent)
+                    .await
+            }
             ConnectInput::Webdav {
                 destination,
                 credential,
             } => {
-                self.connect_webdav(&destination, &credential, consent)
+                self.connect_webdav(&attempt, &destination, &credential, consent)
                     .await
             }
         }
@@ -2204,9 +2226,12 @@ where
         &self,
         input: ReauthorizeInput,
     ) -> Result<ProviderSession, SyncError> {
+        let attempt = self.attempts.begin();
         match input {
-            ReauthorizeInput::Dropbox => self.reauthorize_dropbox().await,
-            ReauthorizeInput::Webdav { credential } => self.reauthorize_webdav(&credential).await,
+            ReauthorizeInput::Dropbox => self.reauthorize_dropbox(&attempt).await,
+            ReauthorizeInput::Webdav { credential } => {
+                self.reauthorize_webdav(&attempt, &credential).await
+            }
         }
     }
 
@@ -2353,6 +2378,7 @@ where
 
     async fn connect_dropbox(
         &self,
+        attempt: &SetupAttempt,
         destination: &str,
         app_key: &str,
         consent: Option<DisclosureInput>,
@@ -2403,7 +2429,7 @@ where
         // The browser opens only now: the approval row exists and this attempt
         // owns it, so the user is never sent to authorize a setup that already
         // failed locally.
-        if let Err(error) = self.launch_flow(&pending) {
+        if let Err(error) = self.launch_flow(attempt, &pending) {
             self.abandon_address(&address, &owner);
             return Err(error);
         }
@@ -2420,8 +2446,11 @@ where
         // token layer supplies in the Dropbox credential slot and which never
         // leaves native memory.
         let access = SecretCredential::DropboxRefreshToken(response.access_token().to_owned());
-        if let Err(error) = self.probe(ProviderKind::Dropbox, &canonical, &access).await {
-            let _persisted = self.record_failure(&approved);
+        if let Err(error) = self
+            .probe(attempt, ProviderKind::Dropbox, &canonical, &access)
+            .await
+        {
+            self.note_refusal(&approved, &error);
             self.abandon_address(&address, &owner);
             return Err(error);
         }
@@ -2436,7 +2465,10 @@ where
             self.handle_failed_store(&address, &owner, &outcome);
             return Err(secret_error(outcome));
         }
-        let session = match self.activate(&approved, address.id()) {
+        let session = match attempt
+            .settle()
+            .and_then(|()| self.activate(&approved, address.id()))
+        {
             Ok(session) => session,
             Err(error) => {
                 let _retired = self.promote_and_retire(&address, &owner).await;
@@ -2462,6 +2494,7 @@ where
 
     async fn connect_webdav(
         &self,
+        attempt: &SetupAttempt,
         destination: &str,
         credential: &WebdavCredential,
         consent: Option<DisclosureInput>,
@@ -2502,8 +2535,8 @@ where
                 return Err(error);
             }
         };
-        if let Err(error) = self.check_folder(&canonical, &transient).await {
-            let _persisted = self.record_failure(&approved);
+        if let Err(error) = self.check_folder(attempt, &canonical, &transient).await {
+            self.note_refusal(&approved, &error);
             self.abandon_address(&address, &owner);
             return Err(error);
         }
@@ -2514,17 +2547,20 @@ where
             return Err(secret_error(outcome));
         }
         if let Err(error) = self
-            .probe(ProviderKind::Webdav, &canonical, &transient)
+            .probe(attempt, ProviderKind::Webdav, &canonical, &transient)
             .await
         {
-            let _persisted = self.record_failure(&approved);
+            self.note_refusal(&approved, &error);
             // The setup can never use this credential, so it is promoted and
             // removed once its write has settled; a bounded timeout keeps the
             // pending reservation and is not claimable by unrelated cleanup.
             let _retired = self.promote_and_retire(&address, &owner).await;
             return Err(error);
         }
-        let session = match self.activate(&approved, address.id()) {
+        let session = match attempt
+            .settle()
+            .and_then(|()| self.activate(&approved, address.id()))
+        {
             Ok(session) => session,
             Err(error) => {
                 let _retired = self.promote_and_retire(&address, &owner).await;
@@ -2540,7 +2576,10 @@ where
         })
     }
 
-    async fn reauthorize_dropbox(&self) -> Result<ProviderSession, SyncError> {
+    async fn reauthorize_dropbox(
+        &self,
+        attempt: &SetupAttempt,
+    ) -> Result<ProviderSession, SyncError> {
         let previous = self.expect_row(ProviderKind::Dropbox)?;
         let app_key = previous.app_key.clone().ok_or_else(unapproved)?;
         validate_app_key(&app_key)?;
@@ -2561,7 +2600,7 @@ where
                 return Err(error);
             }
         };
-        if let Err(error) = self.launch_flow(&pending) {
+        if let Err(error) = self.launch_flow(attempt, &pending) {
             self.abandon_address(&address, &owner);
             return Err(self.compensated(&previous, &current, error));
         }
@@ -2573,7 +2612,10 @@ where
             }
         };
         let access = SecretCredential::DropboxRefreshToken(response.access_token().to_owned());
-        if let Err(error) = self.probe(ProviderKind::Dropbox, &canonical, &access).await {
+        if let Err(error) = self
+            .probe(attempt, ProviderKind::Dropbox, &canonical, &access)
+            .await
+        {
             self.abandon_address(&address, &owner);
             return Err(self.compensated(&previous, &current, error));
         }
@@ -2587,7 +2629,10 @@ where
             self.handle_failed_store(&address, &owner, &outcome);
             return Err(self.compensated(&previous, &current, secret_error(outcome)));
         }
-        let session = match self.activate_replacement(&current, address.id()) {
+        let session = match attempt
+            .settle()
+            .and_then(|()| self.activate_replacement(&current, address.id()))
+        {
             Ok(session) => session,
             Err(error) => {
                 let _retired = self.promote_and_retire(&address, &owner).await;
@@ -2612,6 +2657,7 @@ where
 
     async fn reauthorize_webdav(
         &self,
+        attempt: &SetupAttempt,
         credential: &WebdavCredential,
     ) -> Result<ProviderSession, SyncError> {
         let previous = self.expect_row(ProviderKind::Webdav)?;
@@ -2629,12 +2675,12 @@ where
                 return Err(error);
             }
         };
-        if let Err(error) = self.check_folder(&canonical, &transient).await {
+        if let Err(error) = self.check_folder(attempt, &canonical, &transient).await {
             self.abandon_address(&address, &owner);
             return Err(self.compensated(&previous, &current, error));
         }
         if let Err(error) = self
-            .probe(ProviderKind::Webdav, &canonical, &transient)
+            .probe(attempt, ProviderKind::Webdav, &canonical, &transient)
             .await
         {
             self.abandon_address(&address, &owner);
@@ -2645,7 +2691,10 @@ where
             self.handle_failed_store(&address, &owner, &outcome);
             return Err(self.compensated(&previous, &current, secret_error(outcome)));
         }
-        let session = match self.activate_replacement(&current, address.id()) {
+        let session = match attempt
+            .settle()
+            .and_then(|()| self.activate_replacement(&current, address.id()))
+        {
             Ok(session) => session,
             Err(error) => {
                 let _retired = self.promote_and_retire(&address, &owner).await;
@@ -2688,9 +2737,11 @@ where
         self.seams.flow.begin(app_key).map_err(begin_error)
     }
 
-    /// Open the browser for a flow `begin_flow` returned. On failure the caller
-    /// drops `pending`, which releases the slot and the listener.
-    fn launch_flow(&self, pending: &F::Pending) -> Result<(), SyncError> {
+    /// Open the browser for a flow `begin_flow` returned, unless the user has
+    /// cancelled the setup meanwhile. On failure the caller drops `pending`,
+    /// which releases the slot and the listener.
+    fn launch_flow(&self, attempt: &SetupAttempt, pending: &F::Pending) -> Result<(), SyncError> {
+        attempt.check()?;
         self.seams.flow.launch(pending).map_err(begin_error)
     }
 
@@ -2711,25 +2762,35 @@ where
     /// Run the authenticated folder check with the transient credential.
     async fn check_folder(
         &self,
+        attempt: &SetupAttempt,
         destination: &str,
         credential: &SecretCredential,
     ) -> Result<(), SyncError> {
         let sender = self.seams.probes.sender(ProviderKind::Webdav, credential)?;
-        check_folder_with(destination, &sender).await
+        let destination = destination.to_owned();
+        attempt
+            .wait_for(async move { check_folder_with(&destination, &sender).await })
+            .await
     }
 
     /// Run the conditional-semantics probe with the credential in memory.
     async fn probe(
         &self,
+        attempt: &SetupAttempt,
         kind: ProviderKind,
         destination: &str,
         credential: &SecretCredential,
     ) -> Result<(), SyncError> {
         let sender = self.seams.probes.sender(kind, credential)?;
-        probe_with(kind, destination, &sender, Instant::now, |entropy| {
-            getrandom::fill(entropy).map_err(|_| ProbeEntropyError)
-        })
-        .await
+        let destination = destination.to_owned();
+        attempt
+            .wait_for(async move {
+                probe_with(kind, &destination, &sender, Instant::now, |entropy| {
+                    getrandom::fill(entropy).map_err(|_| ProbeEntropyError)
+                })
+                .await
+            })
+            .await
     }
 
     /// One short provider-store read; the guard is released before returning.
@@ -2864,6 +2925,14 @@ where
             self.seams.tokens.seed(grant_id, response);
         }
         current
+    }
+
+    /// Persist that the provider refused the setup. A cancelled one was not
+    /// refused: its row stays unverified and inactive, as approved.
+    fn note_refusal(&self, expected: &SyncProviderRow, error: &SyncError) {
+        if error.code != SyncErrorCode::Cancelled {
+            let _persisted = self.record_failure(expected);
+        }
     }
 
     /// Persist `failed, inactive` in one transaction. The session generation is
@@ -3235,7 +3304,7 @@ async fn current_snapshot(
 /// The lifecycle the application manages.
 pub(crate) type NativeLifecycle = ProviderLifecycle<NativeProbes, PlatformFlow>;
 
-/// Resolve the single pending authorization as cancelled.
+/// Cancel the provider setup under way, whatever it is waiting for.
 #[tauri::command]
 pub(crate) fn cancel_sync_connect(state: tauri::State<'_, Arc<NativeLifecycle>>) -> CancelOutcome {
     CancelOutcome {
@@ -5801,6 +5870,243 @@ mod tests {
         assert_eq!(setup.session.current(), 1);
     }
 
+    /// Run `connect` on its own thread and hand back its result as it arrives, so
+    /// a test can require it to end while the provider still holds its reply.
+    fn connect_apart(
+        setup: &fake::TestSetup,
+        input: ConnectInput,
+    ) -> std::sync::mpsc::Receiver<Result<ProviderSession, SyncError>> {
+        let (done, result) = std::sync::mpsc::channel();
+        let lifecycle = Arc::clone(&setup.lifecycle);
+        std::thread::spawn(move || {
+            let _ = done.send(fake::block(lifecycle.connect(input)));
+        });
+        result
+    }
+
+    /// More than a cancelled setup may take, far less than a silent provider does.
+    const PROMPTLY: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn cancel_ends_a_setup_whose_provider_does_not_answer() {
+        let dropbox = || ConnectInput::Dropbox {
+            destination: DROPBOX_FOLDER.to_string(),
+            app_key: APP_KEY.to_string(),
+        };
+        let granted = || {
+            vec![fake::FlowStep::Granted {
+                access: ACCESS,
+                refresh: REFRESH,
+            }]
+        };
+        // The request that hangs: the Dropbox verification, the WebDAV folder
+        // check and the WebDAV verification.
+        let cases = [
+            (
+                "dropbox-probe",
+                dropbox(),
+                granted(),
+                fake::dropbox_probe_script(),
+                1,
+            ),
+            (
+                "webdav-folder",
+                dav_input(DAV, PROVIDER_PASSWORD),
+                Vec::new(),
+                fake::webdav_connect_script(),
+                1,
+            ),
+            (
+                "webdav-probe",
+                dav_input(DAV, PROVIDER_PASSWORD),
+                Vec::new(),
+                fake::webdav_connect_script(),
+                2,
+            ),
+        ];
+        for (name, input, steps, script, held) in cases {
+            let gate = fake::Gate::new();
+            let (setup, _backend) = fake::plain(
+                &format!("cancel-{name}"),
+                fake::ScriptedProbes::gated_after(script, Arc::clone(&gate), held),
+                fake::ScriptedFlow::new(steps),
+            );
+            let result = connect_apart(&setup, input);
+            gate.wait_started();
+
+            let cancelled = setup.lifecycle.cancel();
+            let ended = result.recv_timeout(PROMPTLY);
+            gate.release();
+
+            assert!(cancelled, "{name}: the setup was still running");
+            let error = ended
+                .unwrap_or_else(|_| panic!("{name}: the setup ends without the provider"))
+                .expect_err("a cancelled setup");
+            assert_eq!(error.code, SyncErrorCode::Cancelled, "{name}");
+            let stored = rows(&setup.path).remove(0);
+            assert_eq!(stored.verification, Verification::Unverified, "{name}");
+            assert!(!stored.active, "{name}");
+            assert_eq!(
+                setup.secrets.load(&grant_address(&stored)),
+                SecretOutcome::Absent,
+                "{name}"
+            );
+            assert_eq!(setup.session.current(), 1, "{name}");
+            assert!(
+                !setup.lifecycle.cancel(),
+                "{name}: nothing is left to cancel"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cancelled_verification_still_removes_its_probe_object() {
+        let gate = fake::Gate::new();
+        let (setup, _backend) = fake::plain(
+            "cancel-probe-cleanup",
+            fake::ScriptedProbes::gated_after(fake::webdav_connect_script(), Arc::clone(&gate), 2),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        let result = connect_apart(&setup, dav_input(DAV, PROVIDER_PASSWORD));
+        gate.wait_started();
+        assert!(setup.lifecycle.cancel());
+        assert!(result
+            .recv_timeout(PROMPTLY)
+            .expect("a prompt end")
+            .is_err());
+
+        gate.release();
+
+        let started = Instant::now();
+        while setup.probes.cleanup_count() == 0 && started.elapsed() < PROMPTLY {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(setup.probes.cleanup_count(), 1);
+    }
+
+    #[test]
+    fn a_cancelled_reauthorization_keeps_the_previous_credential() {
+        let gate = fake::Gate::new();
+        let (setup, _backend) = fake::plain(
+            "cancel-reauthorize",
+            fake::ScriptedProbes::gated(fake::webdav_connect_script(), Arc::clone(&gate)),
+            fake::ScriptedFlow::new(Vec::new()),
+        );
+        seed_verified(&setup.path, ProviderKind::Webdav, DAV, None);
+        let address = seed_secret(&setup, ProviderKind::Webdav, &basic_credential(OLD_BEARER));
+        let (done, result) = std::sync::mpsc::channel();
+        let lifecycle = Arc::clone(&setup.lifecycle);
+        std::thread::spawn(move || {
+            let _ = done.send(fake::block(
+                lifecycle.reauthorize(dav_reauthorize(NEW_BEARER)),
+            ));
+        });
+        gate.wait_started();
+
+        let cancelled = setup.lifecycle.cancel();
+        let ended = result.recv_timeout(PROMPTLY);
+        gate.release();
+
+        assert!(cancelled);
+        let error = ended.expect("a prompt end").expect_err("cancelled");
+        assert_eq!(error.code, SyncErrorCode::Cancelled);
+        let stored = row(&setup.path, ProviderKind::Webdav);
+        assert_eq!(stored.verification, Verification::Verified);
+        assert!(stored.active);
+        assert_eq!(
+            setup.secrets.load(&address),
+            SecretOutcome::Loaded(basic_credential(OLD_BEARER))
+        );
+    }
+
+    #[test]
+    fn a_cancel_during_the_credential_write_activates_nothing() {
+        let backend = FakeBackend::new();
+        let cancelling = Arc::new(CancellingBackend {
+            inner: Arc::clone(&backend),
+            lifecycle: std::sync::OnceLock::new(),
+        });
+        let setup = fake::setup(
+            "cancel-store",
+            fake::ScriptedProbes::new(fake::dropbox_probe_script()),
+            fake::ScriptedFlow::new(vec![fake::FlowStep::Granted {
+                access: ACCESS,
+                refresh: REFRESH,
+            }]),
+            Arc::clone(&cancelling) as Arc<dyn SecretBackend>,
+        );
+        let _ = cancelling.lifecycle.set(Arc::clone(&setup.lifecycle));
+
+        let error = fake::block(setup.lifecycle.connect(ConnectInput::Dropbox {
+            destination: DROPBOX_FOLDER.to_string(),
+            app_key: APP_KEY.to_string(),
+        }))
+        .expect_err("a cancelled setup");
+
+        assert_eq!(error.code, SyncErrorCode::Cancelled);
+        let stored = row(&setup.path, ProviderKind::Dropbox);
+        assert!(!stored.active);
+        assert_eq!(backend.writes(), 1);
+        assert_eq!(
+            setup.secrets.load(&grant_address(&stored)),
+            SecretOutcome::Absent,
+            "the written credential is removed"
+        );
+    }
+
+    /// Token endpoint that accepts the request and never answers.
+    struct SilentTokenEndpoint(std::sync::mpsc::Sender<()>);
+
+    impl TokenSender for SilentTokenEndpoint {
+        async fn post(
+            &self,
+            _endpoint: &str,
+            _form: String,
+        ) -> Result<crate::sync_auth::TokenReply, ExchangeError> {
+            let _ = self.0.send(());
+            std::future::pending().await
+        }
+    }
+
+    /// Browser that grants every authorization at once.
+    struct GrantingBrowser(Arc<crate::sync_auth::deep_link::DeepLinkInbox>);
+
+    impl BrowserLauncher for GrantingBrowser {
+        fn open(&self, url: &str) -> Result<(), ()> {
+            let (_, state) = url.split_once("state=").ok_or(())?;
+            self.0
+                .deliver(&format!("minima://oauth?code=granted&state={state}"));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cancel_ends_a_token_exchange_that_gets_no_answer() {
+        let (asked, exchange_started) = std::sync::mpsc::channel();
+        let callback = Arc::new(crate::sync_auth::deep_link::DeepLinkInbox::default());
+        let flow = BrowserFlow {
+            registry: Arc::new(FlowRegistry::default()),
+            sender: Arc::new(SilentTokenEndpoint(asked)),
+            launcher: GrantingBrowser(Arc::clone(&callback)),
+            callback,
+        };
+        let pending = flow.begin(APP_KEY).expect("a reserved flow");
+        flow.launch(&pending).expect("an open browser");
+        let (done, outcome) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(pending.wait());
+        });
+        exchange_started
+            .recv_timeout(PROMPTLY)
+            .expect("the exchange starts");
+
+        assert!(flow.cancel());
+
+        let outcome = outcome.recv_timeout(PROMPTLY).expect("a prompt end");
+        assert!(matches!(outcome, AuthOutcome::Cancelled));
+        assert!(!flow.is_pending(), "a new sign-in can start");
+    }
+
     #[test]
     fn disconnect_cancels_a_pending_flow_then_revokes_without_erasing() {
         let gate = fake::Gate::new();
@@ -6647,6 +6953,37 @@ mod tests {
             0,
             "cleanup does no provider I/O"
         );
+    }
+
+    /// Backend during whose write the user taps Cancel.
+    struct CancellingBackend {
+        inner: Arc<FakeBackend>,
+        lifecycle: std::sync::OnceLock<Arc<fake::TestLifecycle>>,
+    }
+
+    impl SecretBackend for CancellingBackend {
+        fn read(&self, account: &str) -> Result<Option<Vec<u8>>, BackendError> {
+            self.inner.read(account)
+        }
+
+        fn write(&self, account: &str, secret: &[u8]) -> Result<(), BackendError> {
+            if let Some(lifecycle) = self.lifecycle.get() {
+                lifecycle.cancel();
+            }
+            self.inner.write(account, secret)
+        }
+
+        fn erase(&self, account: &str) -> Result<(), BackendError> {
+            self.inner.erase(account)
+        }
+
+        fn probe(&self) -> Result<(), BackendError> {
+            self.inner.probe()
+        }
+
+        fn label(&self) -> &'static str {
+            "cancelling"
+        }
     }
 
     /// Backend whose deletes fail after the revocation was committed.

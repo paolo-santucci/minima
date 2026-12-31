@@ -645,6 +645,16 @@ Owner request, as in Métra. `Support the project`, under the feedback row, open
 
 The row is drawn on every platform. Apple restricts links to payments outside in-app purchase in most countries (guideline 3.1.1) and allows optional gifts between people (3.2.1 vii); which one a review applies is not known. The payments policy of Google Play was not read. Rubric v1 unchanged.
 
+### Increment: Cancel works through the whole connection (2026-12-31)
+
+Reported by a user: `Cancel` did nothing on the waiting page after a Dropbox activation that failed. The cancel reached only the wait for the browser. Later steps show the same page and ignored it: the token exchange (up to 60 s) and the verification of the folder. A WebDAV connection could not be cancelled at all, and a tap while the former setup was being disconnected was lost, so the browser still opened.
+
+- `sync_cancel.rs` holds one signal for each setup; `cancel_sync_connect` raises it. A cancel wins until the activation, and a credential already written is then deleted. A cancelled verification is not recorded as failed.
+- The verification runs as its own task: a cancel stops waiting for it, and it still deletes its probe object.
+- `SyncConnect.svelte` remembers the tap, so nothing that has not begun begins. It also gives the form back at once, without waiting for the native side. This is a protection, not a cause that was found. When the native side ends, the settings are read again; a connection made before the cancel arrived is shown.
+
+Each case was reproduced by a failing test first. **The report itself is not explained.** The user then said that Dropbox, in the browser, refused the account because the app had reached its limit of users: most likely no link came back, so minima was still waiting for the browser, where the cancel already worked. `.maestro/sync-cancel.yaml` cancels three sign-ins left in the browser (return by launcher, by Back, after 70 seconds) and passes on the Android emulator with a debug build (run 52936307487). Not run on a phone, with a release build or against Dropbox. Rubric v1 unchanged.
+
 ### Fix: selection handles in hyphenated text on Android (2026-12-31)
 
 Owner report with a screenshot. When a selection began at the first word of a paragraph with hyphenated lines, Android drew the start handle at the last hyphen of the paragraph, even with one word selected, and a drag then went wrong. Reproduced on the emulator. The reading styles now put an empty, isolated `::before` in each paragraph (`HANDLES_CSS` in `src/lib/typography.ts`); a floated or absolute one does not help, and word joiners in `content` do but break drop caps. `e2e/paragraph-marker.spec.ts` checks that no line moves. WebKit does not have the fault and any `::before` there takes the drop cap away, so the rule leaves WebKit out.

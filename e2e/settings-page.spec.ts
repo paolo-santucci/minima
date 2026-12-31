@@ -66,7 +66,7 @@ interface MockOptions {
   /** The journal also holds the books of this device, as after a synchronization. */
   localSynchronized?: boolean;
   readMode?: 'ok' | 'hold' | 'fail';
-  connectMode?: 'ok' | 'hold' | 'reject' | 'verification-failed';
+  connectMode?: 'ok' | 'hold' | 'deaf' | 'reject' | 'verification-failed';
   disconnectMode?: 'ok' | 'hold' | 'reject' | 'reject-after-revoke' | 'reject-storage-unavailable';
   reauthorizeMode?: 'ok' | 'reject';
   /** The provider reply of a foreground run is held until the test releases it. */
@@ -378,12 +378,14 @@ async function install(page: Page, options: MockOptions) {
                 };
                 throw { code: 'verification-failed', message: 'native rejection' };
               }
-              if (mock.connectMode === 'hold') {
+              if (mock.connectMode === 'hold' || mock.connectMode === 'deaf') {
                 return await new Promise((resolve, reject) => { pendingConnect = { input: args.input, resolve, reject }; });
               }
               return applyConnect(args.input);
             }
             case 'cancel_sync_connect': {
+              // A native side that takes the cancel and does not end.
+              if (mock.connectMode === 'deaf') return { cancelled: true };
               const held = pendingConnect;
               pendingConnect = null;
               held?.reject({ code: 'cancelled', message: 'The operation was cancelled; nothing was changed.' });
@@ -1434,6 +1436,54 @@ test.describe('hold during a change', () => {
 
     await page.keyboard.press('Escape');
     await expect(syncPanel(page)).toBeHidden();
+    await expect(serviceRow(page, 'webdav')).toBeFocused();
+  });
+
+  test('Cancel while the setup in use is being disconnected opens no sign-in', async ({ page }) => {
+    // What a connection that failed its verification leaves: the next attempt disconnects it first.
+    const failed = providerOf('dropbox', { verification: 'failed', active: false, credentialPresent: false });
+    await start(page, { snapshot: { ...NONE, provider: failed }, disconnectMode: 'hold' });
+    await openConnect(page, 'dropbox');
+    await page.locator('#sync-app-key').fill('abcdefghijklmno');
+    await connectButton(page).click();
+    await expect.poll(async () => (await names(page)).includes('disconnect_sync_provider')).toBe(true);
+
+    await syncPanel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.evaluate(() => window.__mock.releaseDisconnect());
+
+    await expect(syncPanel(page).getByRole('alert')).toContainText('cancelled');
+    await expect(connectButton(page)).toBeFocused();
+    expect(await names(page)).not.toContain('connect_sync_provider');
+  });
+
+  test('Cancel gives the page back at once when the native side does not end', async ({ page }) => {
+    await start(page, { snapshot: NONE, connectMode: 'deaf' });
+    await openConnect(page, 'webdav');
+    await fillWebdav(page);
+    await connectButton(page).click();
+
+    await syncPanel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    await expect(syncPanel(page).getByRole('alert')).toContainText('cancelled');
+    await expect(connectButton(page)).toBeFocused();
+    expect(await names(page)).toContain('cancel_sync_connect');
+    await page.keyboard.press('Escape');
+    await expect(serviceRow(page, 'webdav')).toBeFocused();
+  });
+
+  test('a connection that was made before the cancel arrived is shown as connected', async ({ page }) => {
+    await start(page, { snapshot: NONE, connectMode: 'deaf' });
+    await openConnect(page, 'webdav');
+    await fillWebdav(page);
+    await connectButton(page).click();
+    await syncPanel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(connectButton(page)).toBeVisible();
+
+    await page.evaluate(() => window.__mock.releaseConnect());
+
+    // A finished connection returns to the Synchronization page, on the row of its service.
+    await expect(levelHeading(page, 'Synchronization')).toBeVisible();
+    await expect(serviceRow(page, 'webdav')).toContainText('In use');
     await expect(serviceRow(page, 'webdav')).toBeFocused();
   });
 

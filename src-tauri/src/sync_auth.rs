@@ -33,10 +33,10 @@ use crate::sync_auth::core::{
     exchange_form, parse_token_response, PendingFlow, TokenError, TokenResponse, MAX_TOKEN_REPLY,
     TOKEN_ENDPOINT,
 };
+use crate::sync_cancel::CancelSignal;
 use serde::Deserialize;
 use std::fmt;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -645,7 +645,7 @@ pub(crate) struct FlowRegistry {
 }
 
 struct Registration {
-    cancel: Arc<AtomicBool>,
+    cancel: Arc<CancelSignal>,
 }
 
 impl Default for FlowRegistry {
@@ -699,7 +699,7 @@ impl FlowRegistry {
         let pkce = core::pkce().map_err(|_| BeginError::Entropy)?;
         let flow = PendingFlow::begin(pkce);
         let url = flow.authorization_url(app_key);
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(CancelSignal::default());
         *slot = Some(Registration {
             cancel: Arc::clone(&cancel),
         });
@@ -744,7 +744,7 @@ impl FlowRegistry {
         };
         match guard.as_ref() {
             Some(registration) => {
-                registration.cancel.store(true, Ordering::SeqCst);
+                registration.cancel.cancel();
                 true
             }
             None => false,
@@ -755,7 +755,7 @@ impl FlowRegistry {
     ///
     /// A newer flow may have replaced the slot after a cancel; the identity
     /// check prevents an old handle from clearing it.
-    fn finish(&self, cancel: &Arc<AtomicBool>) {
+    fn finish(&self, cancel: &Arc<CancelSignal>) {
         let mut slot = match self.pending.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -798,14 +798,14 @@ pub(crate) struct Granted {
 
 /// What ends a wait early: an explicit cancel or [`CALLBACK_TIMEOUT`].
 pub(crate) struct WaitBound {
-    cancel: Arc<AtomicBool>,
+    cancel: Arc<CancelSignal>,
     start: Instant,
     clock: Arc<dyn MonotonicClock>,
 }
 
 impl WaitBound {
     fn check(&self) -> Result<(), Stop> {
-        if self.cancel.load(Ordering::SeqCst) {
+        if self.cancel.is_cancelled() {
             return Err(Stop::Cancelled);
         }
         if self.clock.now().saturating_duration_since(self.start) >= CALLBACK_TIMEOUT {
@@ -844,6 +844,12 @@ impl<S> PendingAuthorization<S> {
         launch: impl FnOnce(&str) -> Result<(), ()>,
     ) -> Result<(), BeginError> {
         launch(&self.url).map_err(|()| BeginError::LaunchFailed)
+    }
+
+    /// The signal [`FlowRegistry::cancel`] raises, for an exchange that has to
+    /// end with the flow instead of holding its slot until the endpoint answers.
+    pub(crate) fn cancel_signal(&self) -> Arc<CancelSignal> {
+        Arc::clone(&self.bound.cancel)
     }
 }
 

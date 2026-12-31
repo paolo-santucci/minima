@@ -40,6 +40,7 @@ mod settings_store;
 mod status_bar;
 mod support;
 mod sync_auth;
+mod sync_cancel;
 mod sync_foreground;
 mod sync_http;
 mod sync_provider;

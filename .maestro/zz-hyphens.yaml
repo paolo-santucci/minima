@@ -29,7 +29,7 @@ appId: ${APP_ID}
     text: '.*Long Selection.*'
     below: 'Library.*'
 - extendedWaitUntil:
-    visible: 'Paragrafo.*'
+    visible: '.*min left in chapter.*'
     timeout: 60000
 - waitForAnimationToEnd
 # Android explains the hidden bars the first time, over the page.

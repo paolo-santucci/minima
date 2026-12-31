@@ -37,59 +37,50 @@ appId: ${APP_ID}
     text: 'Got it'
     optional: true
 - waitForAnimationToEnd
-- takeScreenshot: 00-page
 - longPressOn:
     point: '163,254'
 - waitForAnimationToEnd
-- takeScreenshot: 01-plain-word
+- takeScreenshot: 01-oof-word
 - swipe:
     start: '289,316'
     end: '565,593'
     duration: 3000
 - waitForAnimationToEnd
-- takeScreenshot: 01-plain-dragged
+- takeScreenshot: 01-oof-dragged
 - tapOn:
     point: '540,1900'
 - waitForAnimationToEnd
 - longPressOn:
     point: '163,712'
 - waitForAnimationToEnd
-- takeScreenshot: 02-joiner-word
+- takeScreenshot: 02-float-word
 - swipe:
     start: '289,774'
     end: '565,1051'
     duration: 3000
 - waitForAnimationToEnd
-- takeScreenshot: 02-joiner-dragged
+- takeScreenshot: 02-float-dragged
 - tapOn:
     point: '540,1900'
 - waitForAnimationToEnd
 - longPressOn:
-    point: '499,1170'
+    point: '163,1170'
 - waitForAnimationToEnd
-- takeScreenshot: 03-middle-word
 - swipe:
-    start: '570,1232'
-    end: '565,1509'
+    start: '289,1232'
+    end: '1041,1369'
     duration: 3000
 - waitForAnimationToEnd
-- takeScreenshot: 03-middle-dragged
+- takeScreenshot: 03-joiner-to-hyphen
 - tapOn:
     point: '540,254'
 - waitForAnimationToEnd
 - longPressOn:
-    point: '163,1628'
+    point: '499,1628'
 - waitForAnimationToEnd
-- takeScreenshot: 04-break-word
 - swipe:
-    start: '289,1690'
-    end: '565,1967'
-    duration: 3000
-- waitForAnimationToEnd
-- takeScreenshot: 04-break-dragged
-- swipe:
-    start: '570,1967'
+    start: '570,1690'
     end: '1041,1829'
     duration: 3000
 - waitForAnimationToEnd
-- takeScreenshot: 04-break-end
+- takeScreenshot: 04-middle-to-hyphen

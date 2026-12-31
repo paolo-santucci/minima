@@ -40,26 +40,26 @@ appId: ${APP_ID}
 - longPressOn:
     point: '163,254'
 - waitForAnimationToEnd
-- takeScreenshot: 01-oof-word
+- takeScreenshot: 01-isolate-word
 - swipe:
     start: '289,316'
     end: '565,593'
     duration: 3000
 - waitForAnimationToEnd
-- takeScreenshot: 01-oof-dragged
+- takeScreenshot: 01-isolate-dragged
 - tapOn:
     point: '540,1900'
 - waitForAnimationToEnd
 - longPressOn:
     point: '163,712'
 - waitForAnimationToEnd
-- takeScreenshot: 02-float-word
+- takeScreenshot: 02-override-word
 - swipe:
     start: '289,774'
     end: '565,1051'
     duration: 3000
 - waitForAnimationToEnd
-- takeScreenshot: 02-float-dragged
+- takeScreenshot: 02-override-dragged
 - tapOn:
     point: '540,1900'
 - waitForAnimationToEnd
@@ -71,16 +71,16 @@ appId: ${APP_ID}
     end: '1041,1369'
     duration: 3000
 - waitForAnimationToEnd
-- takeScreenshot: 03-joiner-to-hyphen
+- takeScreenshot: 03-auto-to-hyphen
 - tapOn:
     point: '540,254'
 - waitForAnimationToEnd
 - longPressOn:
-    point: '499,1628'
+    point: '163,1628'
 - waitForAnimationToEnd
 - swipe:
-    start: '570,1690'
+    start: '289,1690'
     end: '1041,1829'
     duration: 3000
 - waitForAnimationToEnd
-- takeScreenshot: 04-middle-to-hyphen
+- takeScreenshot: 04-dropcap-to-hyphen

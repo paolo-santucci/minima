@@ -2,6 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TYPOGRAPHY, LINE_HEIGHT, MARGIN, normalizeTypography, pageLayout, readerCSS, stepped } from './typography';
 describe('typography preferences', () => {
+  it('moves the text of a paragraph off its first characters, where Android misplaces a selection handle', () => {
+    expect(readerCSS('paper', DEFAULT_TYPOGRAPHY)).toContain('@supports not (-webkit-hyphenate-limit-before: 2) { :where(p)::before { content: ""; unicode-bidi: isolate; } }');
+  });
   it('inverts selected text in E-ink mode, and leaves the system colours elsewhere', () => {
     expect(readerCSS('eink', DEFAULT_TYPOGRAPHY)).toContain('::selection { background-color: #000000FE !important; color: #FFFFFF !important; }');
     expect(readerCSS('eink-night', DEFAULT_TYPOGRAPHY)).toContain('::selection { background-color: #FFFFFFFE !important; color: #000000 !important; }');

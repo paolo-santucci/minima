@@ -651,6 +651,6 @@ Reported by a user: `Cancel` did nothing on the waiting page after a Dropbox act
 
 - `sync_cancel.rs` holds one signal for each setup; `cancel_sync_connect` raises it. A cancel wins until the activation, and a credential already written is then deleted. A cancelled verification is not recorded as failed.
 - The verification runs as its own task: a cancel stops waiting for it, and it still deletes its probe object.
-- `SyncConnect.svelte` remembers the tap, so nothing that has not begun begins.
+- `SyncConnect.svelte` remembers the tap, so nothing that has not begun begins. It also gives the form back at once, without waiting for the native side. This is a protection, not a cause that was found. When the native side ends, the settings are read again; a connection made before the cancel arrived is shown.
 
 Each case was reproduced by a failing test first. **The report itself is not explained.** The user then said that Dropbox, in the browser, refused the account because the app had reached its limit of users: most likely no link came back, so minima was still waiting for the browser, where the cancel already worked. `.maestro/sync-cancel.yaml` cancels three sign-ins left in the browser (return by launcher, by Back, after 70 seconds) and passes on the Android emulator with a debug build (run 52936307487). Not run on a phone, with a release build or against Dropbox. Rubric v1 unchanged.

@@ -3,7 +3,7 @@
      before Connect, and the wait for the service, with Cancel. The Settings page owns the frame
      (Back, title) and the single settings read. -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import Icon from './Icon.svelte';
   import type { SettingsStrings } from './lib/strings';
   import {
@@ -41,8 +41,11 @@
   let { strings, kind, mode, provider, onbeforechange, onchanged, ondone }: Props = $props();
 
   let busy = $state(false);
-  /** Cancel was tapped: what the change has not begun yet must not begin. */
-  let stopped = false;
+  /** One change; `stop` gives the page back at once, whatever the native side is doing. */
+  interface Attempt { stopped: boolean; stop: () => void }
+  /** The change the page follows: a newer one takes its place, and leaving the page ends it. */
+  let current: Attempt | null = null;
+  onDestroy(() => { current = null; });
   let failure = $state('');
   // A configured build prefills the public Dropbox app key; the user may still edit it.
   let appKey = $state(BUILT_IN_DROPBOX_APP_KEY);
@@ -60,25 +63,47 @@
     : provider.kind === kind ? syncStrings.replacesFolder : syncStrings.replaces(strings.providerName(provider.kind)));
 
   /** Runs one approved change. The credential has left the fields by now and lives in `change` only. */
-  async function submit(change: () => Promise<string | null>) {
+  async function submit(change: (attempt: Attempt) => Promise<string | null>) {
     clearCredential();
-    stopped = false;
+    const attempt: Attempt = { stopped: false, stop: () => {} };
+    const stop = new Promise<string>(resolve => {
+      attempt.stop = () => { attempt.stopped = true; resolve(messageFor('cancelled')); };
+    });
+    current = attempt;
     busy = true;
     void tick().then(() => cancelButton?.focus());
+    const work = settle(attempt, change);
     let refused: string | null = null;
     try {
-      // The application gates the foreground action and settles the admitted
-      // run before the native operation changes the configuration.
-      await onbeforechange();
-      refused = stopped ? messageFor('cancelled') : await change();
+      refused = await Promise.race([work, stop]);
     } finally {
-      await onchanged();
+      if (attempt.stopped) void followStopped(attempt, work);
+      else await onchanged();
       busy = false;
     }
     if (refused === null) { ondone(); return; }
     failure = refused;
     await tick();
     submitButton?.focus();
+  }
+
+  /**
+   * The application gates the foreground action and settles the admitted run before the native
+   * operation changes the configuration. What has not begun when Cancel is tapped does not begin.
+   */
+  async function settle(attempt: Attempt, change: (attempt: Attempt) => Promise<string | null>) {
+    await onbeforechange();
+    return attempt.stopped ? messageFor('cancelled') : change(attempt);
+  }
+
+  /** The page is free already. The settings are read again when the native side ends, since it may have connected first. */
+  async function followStopped(attempt: Attempt, work: Promise<string | null>) {
+    await onchanged();
+    const refused = await work.catch(() => messageFor('cancelled'));
+    // The end of a newer change reads the settings itself.
+    if (current !== null && current !== attempt) return;
+    await onchanged();
+    if (refused === null && current === attempt) ondone();
   }
 
   /**
@@ -90,12 +115,12 @@
     failure = '';
     const setup = buildSetup({ provider: kind, appKey, folder, authMode, username, password, token });
     if (!setup.ok) { failure = messageFor(setup.error.code); return; }
-    void submit(async () => {
+    void submit(async attempt => {
       if (provider) {
         const revoked = await syncSettings.disconnect(provider.kind);
         if (revoked.status === 'error') return messageFor(revoked.error.code);
         // The native side has no setup to cancel yet, so the tap is honoured here, before the browser opens.
-        if (stopped) return messageFor('cancelled');
+        if (attempt.stopped) return messageFor('cancelled');
       }
       const connected = await syncSettings.connect(consented(setup.value));
       return connected.status === 'error' ? messageFor(connected.error.code) : null;
@@ -120,7 +145,7 @@
   }
 
   async function cancel() {
-    stopped = true;
+    current?.stop();
     const result = await syncSettings.cancel();
     if (result.status === 'error') failure = messageFor(result.error.code);
   }

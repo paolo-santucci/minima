@@ -647,6 +647,6 @@ The row is drawn on every platform. Apple restricts links to payments outside in
 
 ### Fix: selection handles in hyphenated text on Android (2026-12-31)
 
-Owner report with a screenshot. When a selection began at the first word of a paragraph with hyphenated lines, Android drew the start handle at the last hyphen of the paragraph, even with one word selected, and a drag then went wrong. Reproduced on the emulator. The reading styles now put an empty, isolated `::before` in each paragraph (`HANDLES_CSS` in `src/lib/typography.ts`); a floated or absolute one does not help, and word joiners in `content` do but break drop caps. `e2e/paragraph-marker.spec.ts` checks that no line moves.
+Owner report with a screenshot. When a selection began at the first word of a paragraph with hyphenated lines, Android drew the start handle at the last hyphen of the paragraph, even with one word selected, and a drag then went wrong. Reproduced on the emulator. The reading styles now put an empty, isolated `::before` in each paragraph (`HANDLES_CSS` in `src/lib/typography.ts`); a floated or absolute one does not help, and word joiners in `content` do but break drop caps. `e2e/paragraph-marker.spec.ts` checks that no line moves. WebKit does not have the fault and any `::before` there takes the drop cap away, so the rule leaves WebKit out.
 
 Not fixed: when a selection ends exactly at a hyphen, Android draws the end handle at the start of the next line. That is the same place in the text, and only turning hyphenation off would move it. Rubric v1 unchanged.

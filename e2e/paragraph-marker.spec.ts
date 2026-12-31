@@ -10,7 +10,7 @@ const BOOK = `<style>
 </style>
 <p>${TEXT}</p><p class="cap">${TEXT}</p><p class="own">${TEXT}</p><p></p><p>&nbsp;</p><p><a id="note"></a></p>
 <p><img alt="" width="40" height="40"></p><p><br>${TEXT}</p><p dir="rtl">\u05e9\u05dc\u05d5\u05dd abc, \u05e2\u05d5\u05dc\u05dd 12.</p><p>  <i>Paragrafo</i> lontano</p>`;
-const MARKER = /:where\(p\)::before \{[^}]*\} /;
+const MARKER = /@supports [^{]*\{ :where\(p\)::before \{[^}]*\} \} /;
 
 const layout = async (page: Page, css: string) => {
   await page.setContent(`<html lang="it"><style>${css}</style><body>${BOOK}</body></html>`);
@@ -22,13 +22,13 @@ const layout = async (page: Page, css: string) => {
   }));
 };
 
-test('the marker before a paragraph changes nothing on the page', async ({ page }) => {
+test('the marker before a paragraph changes nothing on the page', async ({ page, browserName }) => {
   const css = readerCSS('paper', DEFAULT_TYPOGRAPHY);
   expect(css).toMatch(MARKER);
   const without = await layout(page, css.replace(MARKER, ''));
   expect(await layout(page, css)).toEqual(without);
-  // The marker is there, and the book's own text before a paragraph wins over it.
+  // Only Chromium gets the marker, and the book's own text before a paragraph wins over it.
   const contents = await page.evaluate(() => ['p', '.own'].map(s => getComputedStyle(document.querySelector(s)!, '::before').content));
-  expect(contents[0]).toBe('""');
+  expect(contents[0]).toBe(browserName === 'chromium' ? '""' : 'none');
   expect(contents[1]).toContain('\u2022');
 });

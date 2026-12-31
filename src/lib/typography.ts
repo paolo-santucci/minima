@@ -77,8 +77,9 @@ export function readerCSS(appearance: AppearanceName, typography: Typography, fo
  * end of a line as characters 0 and 1 of the paragraph, so it drew the start handle there when the selection began
  * at the first word. The isolation adds two invisible characters before the text, and unlike characters in
  * `content` it leaves a drop cap (`::first-letter`) alone. `:where` lets any rule of the book win.
+ * WebKit draws its handles right and would lose the drop cap, so a property only WebKit has keeps it out.
  */
-const HANDLES_CSS = ':where(p)::before { content: ""; unicode-bidi: isolate; } ';
+const HANDLES_CSS = '@supports not (-webkit-hyphenate-limit-before: 2) { :where(p)::before { content: ""; unicode-bidi: isolate; } } ';
 /**
  * E-ink inverts the selected text (bible §4.1): the system's pale tint needs a slow greyscale refresh, so a
  * selection would seem not to move. Chromium thins an opaque selection colour until it is grey, and leaves alone

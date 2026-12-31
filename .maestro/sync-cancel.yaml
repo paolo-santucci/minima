@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # Device preview, Android only: Cancel after a Dropbox sign-in that never comes
-# back. The app key is made up, so Dropbox keeps its error page and sends no
-# link, as when the app has reached its limit of users. The reader returns by
-# the launcher, by Back, and after a minute in the browser.
+# back, as when Dropbox says that the app has reached its limit of users. The
+# app key is made up and a new Chrome stops at its own first questions, so no
+# link is ever sent. The reader returns by the launcher, by Back, and after a
+# minute in the browser.
 #
 # No account, no credential, nothing synchronized.
 appId: ${APP_ID}

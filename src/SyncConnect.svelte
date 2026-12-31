@@ -41,6 +41,8 @@
   let { strings, kind, mode, provider, onbeforechange, onchanged, ondone }: Props = $props();
 
   let busy = $state(false);
+  /** Cancel was tapped: what the change has not begun yet must not begin. */
+  let stopped = false;
   let failure = $state('');
   // A configured build prefills the public Dropbox app key; the user may still edit it.
   let appKey = $state(BUILT_IN_DROPBOX_APP_KEY);
@@ -60,6 +62,7 @@
   /** Runs one approved change. The credential has left the fields by now and lives in `change` only. */
   async function submit(change: () => Promise<string | null>) {
     clearCredential();
+    stopped = false;
     busy = true;
     void tick().then(() => cancelButton?.focus());
     let refused: string | null = null;
@@ -67,7 +70,7 @@
       // The application gates the foreground action and settles the admitted
       // run before the native operation changes the configuration.
       await onbeforechange();
-      refused = await change();
+      refused = stopped ? messageFor('cancelled') : await change();
     } finally {
       await onchanged();
       busy = false;
@@ -91,6 +94,8 @@
       if (provider) {
         const revoked = await syncSettings.disconnect(provider.kind);
         if (revoked.status === 'error') return messageFor(revoked.error.code);
+        // The native side has no setup to cancel yet, so the tap is honoured here, before the browser opens.
+        if (stopped) return messageFor('cancelled');
       }
       const connected = await syncSettings.connect(consented(setup.value));
       return connected.status === 'error' ? messageFor(connected.error.code) : null;
@@ -115,6 +120,7 @@
   }
 
   async function cancel() {
+    stopped = true;
     const result = await syncSettings.cancel();
     if (result.status === 'error') failure = messageFor(result.error.code);
   }

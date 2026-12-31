@@ -1437,6 +1437,23 @@ test.describe('hold during a change', () => {
     await expect(serviceRow(page, 'webdav')).toBeFocused();
   });
 
+  test('Cancel while the setup in use is being disconnected opens no sign-in', async ({ page }) => {
+    // What a connection that failed its verification leaves: the next attempt disconnects it first.
+    const failed = providerOf('dropbox', { verification: 'failed', active: false, credentialPresent: false });
+    await start(page, { snapshot: { ...NONE, provider: failed }, disconnectMode: 'hold' });
+    await openConnect(page, 'dropbox');
+    await page.locator('#sync-app-key').fill('abcdefghijklmno');
+    await connectButton(page).click();
+    await expect.poll(async () => (await names(page)).includes('disconnect_sync_provider')).toBe(true);
+
+    await syncPanel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.evaluate(() => window.__mock.releaseDisconnect());
+
+    await expect(syncPanel(page).getByRole('alert')).toContainText('cancelled');
+    await expect(connectButton(page)).toBeFocused();
+    expect(await names(page)).not.toContain('connect_sync_provider');
+  });
+
   test('Escape and Back close nothing while a confirmed Disconnect is pending', async ({ page }) => {
     await start(page, { snapshot: snapshotOf('dropbox'), disconnectMode: 'hold' });
     await confirmDisconnect(page);

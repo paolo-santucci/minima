@@ -644,3 +644,13 @@ Owner request. `Send feedback`, the last row of Settings, opens an email to `app
 Owner request, as in Métra. `Support the project`, under the feedback row, opens the Ko-fi page of minima in the browser (`open_support_page`, 67 commands). The README, the Sponsor button of GitHub and the site have the same link. Nothing is unlocked and nothing loads from Ko-fi inside the app.
 
 The row is drawn on every platform. Apple restricts links to payments outside in-app purchase in most countries (guideline 3.1.1) and allows optional gifts between people (3.2.1 vii); which one a review applies is not known. The payments policy of Google Play was not read. Rubric v1 unchanged.
+
+### Increment: Cancel works through the whole connection (2026-12-31)
+
+Reported by a user: `Cancel` did nothing on the waiting page after a Dropbox activation that failed. The cancel reached only the wait for the browser. Later steps show the same page and ignored it: the token exchange (up to 60 s) and the verification of the folder. A WebDAV connection could not be cancelled at all, and a tap while the former setup was being disconnected was lost, so the browser still opened.
+
+- `sync_cancel.rs` holds one signal for each setup; `cancel_sync_connect` raises it. A cancel wins until the activation, and a credential already written is then deleted. A cancelled verification is not recorded as failed.
+- The verification runs as its own task: a cancel stops waiting for it, and it still deletes its probe object.
+- `SyncConnect.svelte` remembers the tap, so nothing that has not begun begins.
+
+Each case was reproduced by a failing test first. Which step the user was at is not known. Not run on a device or against Dropbox. Rubric v1 unchanged.

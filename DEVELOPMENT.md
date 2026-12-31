@@ -644,3 +644,9 @@ Owner request. `Send feedback`, the last row of Settings, opens an email to `app
 Owner request, as in Métra. `Support the project`, under the feedback row, opens the Ko-fi page of minima in the browser (`open_support_page`, 67 commands). The README, the Sponsor button of GitHub and the site have the same link. Nothing is unlocked and nothing loads from Ko-fi inside the app.
 
 The row is drawn on every platform. Apple restricts links to payments outside in-app purchase in most countries (guideline 3.1.1) and allows optional gifts between people (3.2.1 vii); which one a review applies is not known. The payments policy of Google Play was not read. Rubric v1 unchanged.
+
+### Fix: selection handles in hyphenated text on Android (2026-12-31)
+
+Owner report with a screenshot. When a selection began at the first word of a paragraph with hyphenated lines, Android drew the start handle at the last hyphen of the paragraph, even with one word selected, and a drag then went wrong. Reproduced on the emulator. The reading styles now put an empty, isolated `::before` in each paragraph (`HANDLES_CSS` in `src/lib/typography.ts`); a floated or absolute one does not help, and word joiners in `content` do but break drop caps. `e2e/paragraph-marker.spec.ts` checks that no line moves.
+
+Not fixed: when a selection ends exactly at a hyphen, Android draws the end handle at the start of the next line. That is the same place in the text, and only turning hyphenation off would move it. Rubric v1 unchanged.

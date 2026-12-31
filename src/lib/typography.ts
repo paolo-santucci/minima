@@ -70,8 +70,15 @@ export function readerCSS(appearance: AppearanceName, typography: Typography, fo
   // Only above: the larger margin wins between neighbours, so a heading keeps the space it has below it.
   const paragraphs = t.paragraphSpacing === null ? '' : ' margin-block: ' + t.paragraphSpacing + 'rem 0 !important;';
   return fontFaces + selectionCSS(appearance) + 'html { font-size: ' + t.size + '% !important; } body { ' + family + ends + 'line-height: ' + t.lineHeight + ' !important; color: ' +
-    pageInk(appearance, moreContrast) + ' !important; background: transparent !important; } p { orphans: 2; widows: 2; ' + align + paragraphs + ' }';
+    pageInk(appearance, moreContrast) + ' !important; background: transparent !important; } ' + HANDLES_CSS + 'p { orphans: 2; widows: 2; ' + align + paragraphs + ' }';
 }
+/**
+ * Keeps Android's selection handles on the selection in hyphenated paragraphs. Chromium counts the hyphen at the
+ * end of a line as characters 0 and 1 of the paragraph, so it drew the start handle there when the selection began
+ * at the first word. The isolation adds two invisible characters before the text, and unlike characters in
+ * `content` it leaves a drop cap (`::first-letter`) alone. `:where` lets any rule of the book win.
+ */
+const HANDLES_CSS = ':where(p)::before { content: ""; unicode-bidi: isolate; } ';
 /**
  * E-ink inverts the selected text (bible §4.1): the system's pale tint needs a slow greyscale refresh, so a
  * selection would seem not to move. Chromium thins an opaque selection colour until it is grey, and leaves alone
